@@ -18,7 +18,11 @@ import {
   writePersonalWatchStatus,
   writeStoredWatchedEpisodesBySeason,
 } from '../src/utils/animeDetailIntelligence';
-import { buildDubProgressBreakdown } from '../src/utils/dubProgress';
+import {
+  buildDubProgressBreakdown,
+  formatSeasonDubEpisodeBadge,
+  normalizeDubSeasonBreakdowns,
+} from '../src/utils/dubProgress';
 
 function createMemoryStorage() {
   const map = new Map<string, string>();
@@ -231,4 +235,37 @@ test('Details 2.0: Architecture contracts — tab reset isolation, dedicated pag
     'utf8'
   );
   assert.ok(routeCode.includes('translations?'));
+
+  // Never show misleading 0/35 eps when dubbed episode count is unverified or 0
+  const unverifiedAnime = {
+    id: '305',
+    title: 'Death Note',
+    episodes_count: 35,
+    languages: ['Tamil', 'Hindi', 'Telugu'],
+    platforms: ['Crunchyroll'],
+  };
+  const breakdowns = normalizeDubSeasonBreakdowns(unverifiedAnime);
+  assert.equal(breakdowns.length, 1);
+  for (const langRow of breakdowns[0].languages) {
+    assert.equal(langRow.dubbedEpisodes, null);
+    const badge = formatSeasonDubEpisodeBadge(langRow);
+    assert.equal(badge.text, 'Available');
+    assert.equal(badge.text.includes('0/35'), false);
+  }
+
+  assert.deepEqual(
+    formatSeasonDubEpisodeBadge({ dubbedEpisodes: 12, totalEpisodes: 24, isComplete: false }),
+    { text: '12 / 24 eps dubbed', tone: 'partial' }
+  );
+  assert.deepEqual(
+    formatSeasonDubEpisodeBadge({ dubbedEpisodes: 35, totalEpisodes: 35, isComplete: true }),
+    { text: 'Complete Dub • 35 eps', tone: 'complete' }
+  );
+
+  const reviewsPanelCode = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/details/RegionalDubReviewsPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(reviewsPanelCode.includes('data-testid="rate-this-dub-toggle"'));
+  assert.ok(reviewsPanelCode.includes('useState<boolean>(false)'));
 });

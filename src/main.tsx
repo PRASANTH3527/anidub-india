@@ -30,7 +30,7 @@ createRoot(document.getElementById('root')!).render(
   </ThemeProvider>
 );
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
       // Non-fatal in restricted/sandboxed preview frames

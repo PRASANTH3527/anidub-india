@@ -112,9 +112,16 @@ export function getVerifiedClerkUsername(
     cleanStr(tokenClaims.preferred_username);
   if (username) return username.slice(0, 50);
 
+  const directUserObjName = cleanStr(userObj.name);
+  const validDirectName =
+    directUserObjName && !/^User_[A-Za-z0-9]{4,8}$/.test(directUserObjName)
+      ? directUserObjName
+      : '';
+
   const combinedName =
     cleanStr([userObj.firstName, userObj.lastName].filter(Boolean).join(' ')) ||
     cleanStr(userObj.fullName) ||
+    validDirectName ||
     cleanStr(tokenClaims.name) ||
     cleanStr(tokenClaims.full_name) ||
     cleanStr([tokenClaims.first_name || tokenClaims.given_name, tokenClaims.last_name || tokenClaims.family_name].filter(Boolean).join(' '));
@@ -128,6 +135,7 @@ export function getVerifiedClerkUsername(
 
   const email =
     cleanStr(userObj.primaryEmailAddress?.emailAddress) ||
+    cleanStr(userObj.email) ||
     cleanStr(fallbackEmail) ||
     cleanStr(tokenClaims.email) ||
     cleanStr(tokenClaims.email_address);
@@ -135,6 +143,8 @@ export function getVerifiedClerkUsername(
     const local = email.split('@')[0].trim();
     if (local) return local.slice(0, 50);
   }
+
+  if (directUserObjName) return directUserObjName.slice(0, 50);
 
   const uid = cleanStr(userObj.id) || cleanStr(fallbackUserId) || cleanStr(tokenClaims.sub);
   if (uid) {
@@ -154,6 +164,7 @@ export function buildVerifiedChatIdentity(input: ChatIdentityInput): VerifiedCha
   const email =
     cleanStr(input.email) ||
     cleanStr(input.clerkUser?.primaryEmailAddress?.emailAddress) ||
+    cleanStr((input.clerkUser as any)?.email) ||
     cleanStr(input.claims?.email) ||
     null;
 
@@ -176,9 +187,11 @@ export function buildVerifiedChatIdentity(input: ChatIdentityInput): VerifiedCha
   };
 
   addCandidate(canonicalUsername);
+  addCandidate(`User_${userId.slice(-6)}`);
   addCandidate(input.username);
   addCandidate(input.clerkUser?.username);
   addCandidate(input.clerkUser?.fullName);
+  addCandidate((input.clerkUser as any)?.name);
   addCandidate([input.clerkUser?.firstName, input.clerkUser?.lastName].filter(Boolean).join(' '));
   addCandidate(input.claims?.username);
   addCandidate(input.claims?.preferred_username);

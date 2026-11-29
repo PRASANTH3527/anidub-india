@@ -57,6 +57,7 @@ import { useToast } from './Toast';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber, normalizeRegionalSearchQuery } from '../i18n/languageRegistry';
+import { EXPLORE_QUICK_DUB_HUBS } from '../utils/dubHubs';
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 
@@ -109,6 +110,7 @@ export interface CatalogViewProps {
   onToggleSubscriptionPlatform?: (platformId: string) => void;
   onToggleMySubscriptionsEnabled?: (enabled: boolean) => void;
   onClearSubscriptions?: () => void;
+  onNavigateDubHub?: (path: string) => void;
 }
 
 export const FALLBACK_SEED_ANIME: Anime[] = [];
@@ -242,6 +244,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   onToggleSubscriptionPlatform,
   onToggleMySubscriptionsEnabled,
   onClearSubscriptions,
+  onNavigateDubHub,
 }) => {
   const toast = useToast();
   const { t } = useTranslation(['explore', 'common']);
@@ -1350,6 +1353,48 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
           </div>
         </button>
+
+        {/* 4b. COMPACT HORIZONTAL "BROWSE BY DUB HUB" QUICK-ACCESS CHIP ROW */}
+        <div
+          data-testid="explore-dub-hub-chips"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+        >
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)] shrink-0 mr-1">
+            Dub Hubs:
+          </span>
+          {EXPLORE_QUICK_DUB_HUBS.map((hub) => {
+            const isFree = hub.path === '/free-dubbed-anime';
+            return (
+              <a
+                key={hub.path}
+                href={hub.path}
+                data-testid={`explore-dub-hub-chip-${hub.path.replace(/\//g, '-').replace(/^-/, '')}`}
+                onClick={(e) => {
+                  if (onNavigateDubHub) {
+                    e.preventDefault();
+                    onNavigateDubHub(hub.path);
+                  }
+                }}
+                className={`h-[32px] min-h-[32px] px-2.5 rounded-full text-[11px] font-bold shrink-0 inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  isFree
+                    ? 'bg-emerald-500/12 hover:bg-emerald-500/20 text-[#34D399] border-emerald-500/30'
+                    : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+                }`}
+              >
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+                    isFree
+                      ? 'bg-emerald-500/25 text-[#34D399]'
+                      : 'bg-[var(--accent-primary)]/20 text-[var(--accent-hover)]'
+                  }`}
+                >
+                  {hub.badge}
+                </span>
+                <span>{hub.label}</span>
+              </a>
+            );
+          })}
+        </div>
 
         {/* 3. FLAGSHIP "FILTER & SORT ANIME" BOTTOM SHEET (Eclipse Dark, Zero Native select dropdown) */}
         {isSmartFilterOpen && (

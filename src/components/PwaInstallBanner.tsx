@@ -1,0 +1,171 @@
+import React from 'react';
+import { Download, Share, PlusSquare, Smartphone, X } from 'lucide-react';
+import { usePwaInstall } from '../hooks/usePWAInstall';
+
+export interface PwaInstallGuideModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  isIos?: boolean;
+}
+
+export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
+  isOpen,
+  onClose,
+  isIos = false,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Install AniDub India App"
+      data-testid="pwa-install-guide-modal"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm text-[var(--text-primary)]"
+    >
+      <div className="w-full sm:max-w-[420px] rounded-t-[20px] sm:rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5 text-[var(--accent-hover)]" />
+            </div>
+            <div>
+              <h3 className="text-[16px] font-extrabold text-[var(--text-primary)]">
+                Install AniDub India App
+              </h3>
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                Full-screen home screen experience — no Play Store needed
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close install guide"
+            data-testid="close-pwa-guide-modal"
+            className="w-9 h-9 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 2-Step Visual Guide */}
+        <div className="space-y-2.5">
+          <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-hover)] font-extrabold text-[13px] shrink-0">
+              1
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                <span>Tap</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--accent-hover)]">
+                  <Share className="w-3 h-3" />
+                  Share ⬆
+                </span>
+                <span>{isIos ? 'in Safari toolbar' : 'or Browser Menu ⋮'}</span>
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                Open your browser&apos;s share or options menu at the top or bottom bar.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-hover)] font-extrabold text-[13px] shrink-0">
+              2
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] font-bold text-[var(--text-primary)] flex items-center gap-1.5 flex-wrap">
+                <span>Select</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--accent-hover)]">
+                  <PlusSquare className="w-3 h-3" />
+                  Add to Home Screen
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                Launch AniDub India anytime from your Home Screen like a native app.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full min-h-[44px] rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[13px] font-extrabold transition-colors cursor-pointer"
+        >
+          Got it
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const PwaInstallBanner: React.FC = () => {
+  const {
+    isStandalone,
+    isIos,
+    shouldShowBanner,
+    isGuideModalOpen,
+    setIsGuideModalOpen,
+    dismissBanner,
+    triggerInstall,
+  } = usePwaInstall();
+
+  if (isStandalone) return null;
+
+  return (
+    <>
+      {shouldShowBanner && (
+        <div
+          data-testid="pwa-install-banner"
+          className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2"
+        >
+          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3.5 py-2 flex items-center justify-between gap-2.5 shadow-sm">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4 text-[var(--accent-hover)]" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[12px] sm:text-[13px] font-bold text-[var(--text-primary)] truncate">
+                  Install AniDub India App
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                  Fast, standalone regional dub tracker on your Home Screen
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void triggerInstall()}
+                data-testid="pwa-banner-install-btn"
+                className="min-h-[36px] px-3 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11px] sm:text-[12px] font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Install</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissBanner}
+                aria-label="Dismiss install app banner"
+                data-testid="pwa-banner-dismiss-btn"
+                className="w-8 h-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <PwaInstallGuideModal
+        isOpen={isGuideModalOpen}
+        onClose={() => setIsGuideModalOpen(false)}
+        isIos={isIos}
+      />
+    </>
+  );
+};

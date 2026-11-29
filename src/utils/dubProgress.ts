@@ -495,7 +495,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
 
 export interface NormalizedSeasonLanguageRow {
   language: string;
-  dubbedEpisodes: number;
+  dubbedEpisodes: number | null;
   totalEpisodes: number | null;
   isComplete: boolean;
 }
@@ -505,6 +505,47 @@ export interface NormalizedSeasonBreakdown {
   title: string;
   totalEpisodes: number | null;
   languages: NormalizedSeasonLanguageRow[];
+}
+
+export function formatSeasonDubEpisodeBadge(row: {
+  dubbedEpisodes: number | null;
+  totalEpisodes: number | null;
+  isComplete?: boolean;
+}): { text: string; tone: 'complete' | 'partial' | 'available' } {
+  const dubbed =
+    typeof row.dubbedEpisodes === 'number' && row.dubbedEpisodes > 0
+      ? row.dubbedEpisodes
+      : null;
+  const total =
+    typeof row.totalEpisodes === 'number' && row.totalEpisodes > 0
+      ? row.totalEpisodes
+      : null;
+
+  if (row.isComplete || (dubbed !== null && total !== null && dubbed >= total)) {
+    return {
+      text: total !== null ? `Complete Dub • ${total} eps` : 'Complete Dub',
+      tone: 'complete',
+    };
+  }
+
+  if (dubbed !== null && total !== null && dubbed < total) {
+    return {
+      text: `${dubbed} / ${total} eps dubbed`,
+      tone: 'partial',
+    };
+  }
+
+  if (dubbed !== null) {
+    return {
+      text: `${dubbed} eps dubbed`,
+      tone: 'partial',
+    };
+  }
+
+  return {
+    text: 'Available',
+    tone: 'available',
+  };
 }
 
 export function normalizeDubSeasonBreakdowns(
@@ -519,7 +560,10 @@ export function normalizeDubSeasonBreakdowns(
       .filter((l) => l.status !== 'unavailable')
       .map((l) => ({
         language: l.language,
-        dubbedEpisodes: l.episodesDubbed ?? 0,
+        dubbedEpisodes:
+          typeof l.episodesDubbed === 'number' && l.episodesDubbed > 0
+            ? l.episodesDubbed
+            : null,
         totalEpisodes: l.totalEpisodes,
         isComplete: l.status === 'complete',
       })),

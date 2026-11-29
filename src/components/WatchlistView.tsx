@@ -14,6 +14,7 @@ import { ConfirmDialog, LibraryPageSkeleton } from './ui/EclipseState';
 import { normalizeDubSeasonBreakdowns } from '../utils/dubProgress';
 import { cloudflareApi } from '../services/cloudflareApi';
 import { useTranslation } from 'react-i18next';
+import { MyAnimeCardModal } from './MyAnimeCardModal';
 
 export interface WatchlistViewProps {
   watchlist: any[];
@@ -97,6 +98,7 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   const [confirmRemoveAnime, setConfirmRemoveAnime] = useState<{ id: string; title: string } | null>(null);
   const [activeOverflowId, setActiveOverflowId] = useState<string | null>(null);
   const [undoBanner, setUndoBanner] = useState<UndoProgressAction | null>(null);
+  const [isAnimeCardModalOpen, setIsAnimeCardModalOpen] = useState(false);
 
   const handleUpdateStatus = (id: string, status: WatchlistStatus) => {
     try {
@@ -318,11 +320,22 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     return (
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-5 pb-24 text-[var(--text-primary)]">
         {/* Header */}
-        <div className="mb-4">
-          <h1 className="text-[24px] sm:text-[30px] font-bold text-[var(--text-primary)] leading-[1.2] tracking-[-0.02em]">
-            {t('library:title', 'My Library')}
-          </h1>
-          <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">{t('library:subtitle', '0 saved anime')}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h1 className="text-[24px] sm:text-[30px] font-bold text-[var(--text-primary)] leading-[1.2] tracking-[-0.02em]">
+              {t('library:title', 'My Library')}
+            </h1>
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">{t('library:subtitle', '0 saved anime')}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsAnimeCardModalOpen(true)}
+            data-testid="library-share-anime-card-btn"
+            className="min-h-[42px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>Share My Anime Card</span>
+          </button>
         </div>
 
         {/* Slim Guest Sign-In Prompt */}
@@ -374,6 +387,15 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
             <span>{t('library:browseExplore', 'Explore anime')}</span>
           </button>
         </div>
+
+        <MyAnimeCardModal
+          isOpen={isAnimeCardModalOpen}
+          onClose={() => setIsAnimeCardModalOpen(false)}
+          user={user}
+          watchlist={enrichedItems}
+          catalogList={animeListProp || catalogList}
+          onShowToast={onShowToast}
+        />
       </section>
     );
   }
@@ -391,15 +413,26 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          aria-label="Export Watchlist (CSV)"
-          className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-2 transition-colors duration-180"
-        >
-          <Download className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-          <span>{t('library:exportCsv', 'Export Watchlist (CSV)')}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsAnimeCardModalOpen(true)}
+            data-testid="library-share-anime-card-btn"
+            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors duration-180 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>Share My Anime Card</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            aria-label="Export Watchlist (CSV)"
+            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-2 transition-colors duration-180"
+          >
+            <Download className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+            <span>{t('library:exportCsv', 'Export Watchlist (CSV)')}</span>
+          </button>
+        </div>
       </div>
 
       {/* Slim Guest Sign-In Sync Banner when signed out */}
@@ -685,6 +718,15 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
             setConfirmRemoveAnime(null);
           }
         }}
+      />
+
+      <MyAnimeCardModal
+        isOpen={isAnimeCardModalOpen}
+        onClose={() => setIsAnimeCardModalOpen(false)}
+        user={user}
+        watchlist={enrichedItems}
+        catalogList={animeListProp || catalogList}
+        onShowToast={onShowToast}
       />
     </section>
   );

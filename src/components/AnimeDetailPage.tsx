@@ -18,6 +18,7 @@ import { generateOttUrl } from '../utils/ottRedirect';
 import { OptimizedImage } from './OptimizedImage';
 import {
   buildDubProgressBreakdown,
+  formatSeasonDubEpisodeBadge,
   normalizeDubSeasonBreakdowns,
   NormalizedSeasonBreakdown,
 } from '../utils/dubProgress';
@@ -26,6 +27,7 @@ import {
   computeEpisodeProgressStats,
   createWatchedSetFromCount,
   getEpisodeRanges,
+  getLanguageScriptBadge,
   markAllEpisodesWatched,
   readPersonalWatchStatus,
   readStoredWatchedEpisodesBySeason,
@@ -72,6 +74,7 @@ export interface AnimeDetailPageProps {
   onResolvedAnime?: (resolved: any) => void;
   allAnime?: any[];
   onClose: () => void;
+  onSelectGenre?: (genre: string) => void;
   isInWatchlist?: boolean;
   watchlist?: any[];
   onToggleWatchlist: (id: any, e?: any) => void;
@@ -104,6 +107,24 @@ type DetailTabId = 'overview' | 'seasons-dubs' | 'progress' | 'reviews';
 
 const UNVERIFIED_COUNT_LABEL = 'Episode count not verified';
 const LEGACY_UNVERIFIED_COUNT_FALLBACK = 'Count not verified';
+
+const FULL_NATIVE_LANGUAGE_LABELS: Record<string, string> = {
+  Tamil: 'தமிழ்',
+  Hindi: 'हिन्दी',
+  Telugu: 'తెలుగు',
+  Malayalam: 'മലയാളം',
+  Kannada: 'ಕನ್ನಡ',
+  Bengali: 'বাংলা',
+};
+
+const SYNOPSIS_REGIONAL_LOCALES: Array<{ code: string; label: string }> = [
+  { code: 'ta', label: 'தமிழ்' },
+  { code: 'hi', label: 'हिन्दी' },
+  { code: 'te', label: 'తెలుగు' },
+  { code: 'ml', label: 'മലയാളം' },
+  { code: 'kn', label: 'ಕನ್ನಡ' },
+  { code: 'bn', label: 'বাংলা' },
+];
 
 /**
  * Derive verified franchise entries strictly from catalog relationships or normalized root title
@@ -193,6 +214,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   onResolvedAnime,
   allAnime = [],
   onClose,
+  onSelectGenre,
   isInWatchlist: isInWatchlistProp,
   watchlist,
   onToggleWatchlist,
@@ -216,6 +238,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const [internalReportOpen, setInternalReportOpen] = useState<boolean>(false);
   const [wsReviewError, setWsReviewError] = useState<string | null>(null);
   const [publishedTranslation, setPublishedTranslation] = useState<AnimeTranslationItem | null>(null);
+  const [translationsByLocale, setTranslationsByLocale] = useState<Record<string, AnimeTranslationItem>>({});
+  const [selectedSynopsisLocale, setSelectedSynopsisLocale] = useState<string>('en');
   const [showOriginalSynopsis, setShowOriginalSynopsis] = useState<boolean>(false);
 
   const onResolvedAnimeRef = useRef(onResolvedAnime);
@@ -256,23 +280,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     return normalizeAnimeRecord(rawAnimeRecord);
   }, [rawAnimeRecord]);
 
-  // Fetch published localized synopsis/title whenever active UI locale is non-English
+  // Fetch published localized synopsis/title for active UI locale AND available regional translations
   useEffect(() => {
     setShowOriginalSynopsis(false);
-    if (!anime?.id || !uiLocale || uiLocale === 'en') {
+    if (!anime?.id) {
       setPublishedTranslation(null);
+      setTranslationsByLocale({});
+      setSelectedSynopsisLocale('en');
       return;
     }
 
+    let cancelled = false;
+    const initialMap: Record<string, AnimeTranslationItem> = {};
     if (
       anime.hasPublishedTranslation &&
-      anime.translationLocale === uiLocale &&
+      anime.translationLocale &&
       (anime.localizedSynopsis || anime.localizedTitle || anime.localizedDescription)
     ) {
-      setPublishedTranslation({
+      const preloaded: AnimeTranslationItem = {
         id: 0,
         anime_id: String(anime.id),
-        locale: uiLocale,
+        locale: anime.translationLocale,
         localized_title: anime.localizedTitle || null,
         synopsis: anime.localizedSynopsis || null,
         description: anime.localizedDescription || null,
@@ -281,19 +309,45 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         updated_by: null,
         created_at: '',
         updated_at: '',
-      });
-      return;
+      };
+      initialMap[anime.translationLocale] = preloaded;
+      if (anime.translationLocale === uiLocale) {
+        setPublishedTranslation(preloaded);
+        setSelectedSynopsisLocale(uiLocale);
+      }
     }
 
-    let cancelled = false;
-    cloudflareApi
-      .fetchPublicAnimeTranslation(anime.id, uiLocale)
-      .then((tr) => {
-        if (!cancelled) setPublishedTranslation(tr);
+    const localesToCheck = Array.from(
+      new Set([
+        ...(uiLocale && uiLocale !== 'en' ? [uiLocale] : []),
+        ...SYNOPSIS_REGIONAL_LOCALES.map((l) => l.code),
+      ])
+    );
+
+    Promise.allSettled(
+      localesToCheck.map(async (loc) => {
+        if (initialMap[loc]) return { loc, tr: initialMap[loc] };
+        const tr = await cloudflareApi.fetchPublicAnimeTranslation(anime.id, loc);
+        return { loc, tr };
       })
-      .catch(() => {
-        if (!cancelled) setPublishedTranslation(null);
-      });
+    ).then((results) => {
+      if (cancelled) return;
+      const nextMap: Record<string, AnimeTranslationItem> = { ...initialMap };
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value.tr && r.value.tr.synopsis?.trim()) {
+          nextMap[r.value.loc] = r.value.tr;
+        }
+      }
+      setTranslationsByLocale(nextMap);
+      if (uiLocale && uiLocale !== 'en' && nextMap[uiLocale]) {
+        setPublishedTranslation(nextMap[uiLocale]);
+        setSelectedSynopsisLocale(uiLocale);
+      } else {
+        setPublishedTranslation(null);
+        setSelectedSynopsisLocale('en');
+      }
+    });
+
     return () => {
       cancelled = true;
     };
@@ -466,6 +520,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     setActiveDubLangFilter('All');
     setDubReviewSubmitState('idle');
     setDubReviewSubmitError(null);
+    setWsReviewError(null);
     setD1FranchiseEntries([]);
     setVerifiedCastEntries([]);
     setVerifiedCastLanguages([]);
@@ -768,6 +823,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     void persistWatchedBySeason(nextBySeason, true);
   };
 
+  const handleIncrementNextEpisode = () => {
+    if (episodeStats.nextEpisode) {
+      handleToggleEpisode(episodeStats.nextEpisode);
+      onShowToast?.(`Marked Episode ${episodeStats.nextEpisode} as watched`, 'success');
+    } else {
+      handleStepEpisodeCount(episodeStats.watchedCount + 1);
+    }
+  };
+
   const handleMarkAllWatched = () => {
     if (!currentSeasonMaxEpisodes || currentSeasonMaxEpisodes <= 0) return;
     const nextList = markAllEpisodesWatched(currentSeasonMaxEpisodes);
@@ -856,6 +920,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
     setDubReviewSubmitState('posting');
     setDubReviewSubmitError(null);
+    setWsReviewError(null);
     try {
       const token = await getToken();
       const verifiedReviewerName = getVerifiedClerkUsername(user) || user?.name || 'AnimeFan_IN';
@@ -954,10 +1019,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     }
   };
 
+  const handleGenrePillClick = (genre: string) => {
+    if (onSelectGenre) {
+      onSelectGenre(genre);
+      return;
+    }
+    onClose();
+  };
+
   // Strict Data Honesty: Only verified OTT platforms from the record; NEVER default to Crunchyroll
   const verifiedPlatforms = Array.isArray(anime.platforms)
     ? anime.platforms.filter((p) => Boolean(p && p.trim().length > 0))
     : [];
+
+  const getLanguagesForPlatform = (platformName: string): string[] => {
+    const pLower = platformName.toLowerCase();
+    const matched = indianDubCards
+      .filter((c) => c.platforms.some((p) => p.toLowerCase() === pLower))
+      .map((c) => c.language);
+    if (matched.length > 0) return matched;
+    return indianDubCards.map((c) => c.language);
+  };
 
   const updatedDateDisplay = anime.lastUpdated
     ? formatLocaleDate(anime.lastUpdated, uiLocale, {
@@ -1003,6 +1085,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     },
   ];
 
+  const availableSynopsisLocales = useMemo(() => {
+    const list: Array<{ code: string; label: string }> = [{ code: 'en', label: 'EN' }];
+    for (const loc of SYNOPSIS_REGIONAL_LOCALES) {
+      if (translationsByLocale[loc.code]?.synopsis?.trim()) {
+        list.push(loc);
+      }
+    }
+    return list;
+  }, [translationsByLocale]);
+
   const activeLocaleMeta = LANGUAGE_REGISTRY.find((lang) => lang.code === uiLocale);
   const activeLocalizedTitle =
     uiLocale !== 'en' && publishedTranslation?.localized_title
@@ -1010,18 +1102,29 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       : uiLocale !== 'en' && anime.hasPublishedTranslation && anime.translationLocale === uiLocale && anime.localizedTitle
         ? anime.localizedTitle.trim()
         : null;
+
+  const selectedTranslationObj =
+    selectedSynopsisLocale !== 'en'
+      ? translationsByLocale[selectedSynopsisLocale] ||
+        (selectedSynopsisLocale === uiLocale ? publishedTranslation : null)
+      : null;
+
   const activeLocalizedSynopsis =
-    uiLocale !== 'en' && publishedTranslation?.synopsis
+    selectedTranslationObj?.synopsis?.trim() ||
+    (uiLocale !== 'en' && publishedTranslation?.synopsis
       ? publishedTranslation.synopsis.trim()
       : uiLocale !== 'en' && anime.hasPublishedTranslation && anime.translationLocale === uiLocale && anime.localizedSynopsis
         ? anime.localizedSynopsis.trim()
-        : null;
-  const hasLocalizedSynopsis = Boolean(activeLocalizedSynopsis);
+        : null);
+
+  const hasLocalizedSynopsis = Boolean(
+    activeLocalizedSynopsis || Object.keys(translationsByLocale).length > 0
+  );
   const originalEnglishSynopsis =
     anime.synopsis || t('animeDetails:noSynopsis', 'No verified synopsis available yet.');
   const synopsisText =
-    hasLocalizedSynopsis && !showOriginalSynopsis
-      ? (activeLocalizedSynopsis as string)
+    selectedSynopsisLocale !== 'en' && !showOriginalSynopsis && activeLocalizedSynopsis
+      ? activeLocalizedSynopsis
       : originalEnglishSynopsis;
   const isLongSynopsis = synopsisText.length > 240;
 
@@ -1032,11 +1135,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     !anime.poster || anime.poster === '/logo.png' || anime.poster.endsWith('/logo.png');
   const backdropUrl = anime.bannerImage || (!posterIsPlaceholderLogo ? anime.poster : '');
   const isFallbackBlurredBanner = !anime.bannerImage && Boolean(backdropUrl);
-  const animeFormatLabel = anime.type || 'Series';
+  const animeFormatLabel = anime.type || 'TV Series';
   const publicationStatusLabel = anime.status || null;
   const episodeMetaLabel =
     anime.episodesCount && anime.episodesCount > 0
-      ? `${formatLocaleNumber(anime.episodesCount, uiLocale)} ${t('animeDetails:episodes', 'Episodes')}`
+      ? `${formatLocaleNumber(anime.episodesCount, uiLocale)} Eps`
       : null;
 
   const seasonEpisodeDisplay =
@@ -1052,13 +1155,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const hasVerifiedStudio = Boolean(anime.studio && anime.studio.trim().length > 0);
 
   const renderPrimaryActions = (isDesktopSidebar: boolean) => (
-    <div className={isDesktopSidebar ? 'space-y-2.5' : 'space-y-2.5 mt-4'}>
-      {/* 48px Primary CTA */}
+    <div className={isDesktopSidebar ? 'space-y-2.5' : 'space-y-2.5 mt-3.5'}>
+      {/* Full-width glowing primary ▶ Where to Watch CTA */}
       <button
         type="button"
         onClick={handlePrimaryWhereToWatchClick}
         data-testid="hero-where-to-watch-cta"
-        className="w-full min-h-[48px] px-5 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors duration-180 motion-reduce:transition-none shadow-sm cursor-pointer"
+        className="w-full min-h-[46px] px-5 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors duration-180 motion-reduce:transition-none shadow-md cursor-pointer"
       >
         <Play className="w-4 h-4 fill-current shrink-0" />
         <span className="truncate">{t('animeDetails:whereToWatch', 'Where to Watch')}</span>
@@ -1069,186 +1172,98 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         )}
       </button>
 
-      {/* Library & Personal Watch Status (Desktop Sidebar stacks neatly; Mobile uses crisp horizontal action row) */}
-      {isDesktopSidebar ? (
-        <>
-          <button
-            type="button"
-            onClick={(e) => onToggleWatchlist(anime.id, e)}
-            aria-label={
-              isInWatchlist
-                ? t('animeDetails:inLibrary', 'In library')
-                : t('animeDetails:addToLibrary', 'Add to library')
-            }
-            className={`w-full min-h-[44px] px-4 rounded-[var(--radius-control)] font-semibold text-[13px] flex items-center justify-center gap-2 border transition-colors duration-180 cursor-pointer ${
-              isInWatchlist
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
-                : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+      {/* Clean 4-item action bar directly underneath (Save, Follow, Share, Report) */}
+      <div className="flex items-center gap-1.5 w-full">
+        <button
+          type="button"
+          onClick={(e) => onToggleWatchlist(anime.id, e)}
+          aria-label={
+            isInWatchlist
+              ? t('animeDetails:inLibrary', 'Saved in library')
+              : t('animeDetails:addToLibrary', 'Save to library')
+          }
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
+            isInWatchlist
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+              : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+          }`}
+        >
+          <Heart
+            className={`w-3.5 h-3.5 shrink-0 ${
+              isInWatchlist ? 'fill-current text-[var(--accent-primary)]' : ''
             }`}
+          />
+          <span className="truncate">
+            {isInWatchlist ? 'Saved' : 'Save'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleFollow}
+          data-testid={isDesktopSidebar ? 'detail-follow-btn' : 'detail-follow-btn-mobile'}
+          aria-label={
+            isFollowed
+              ? t('animeDetails:following', 'Following')
+              : t('animeDetails:follow', 'Follow')
+          }
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
+            isFollowed
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+              : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+          }`}
+        >
+          {isFollowed ? (
+            <Bell className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current shrink-0" />
+          ) : (
+            <Bell className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          )}
+          <span className="truncate">
+            {isFollowed ? 'Following' : 'Follow'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleShare}
+          aria-label={t('animeDetails:share', 'Share')}
+          title={t('animeDetails:share', 'Share')}
+          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-colors duration-180 cursor-pointer"
+        >
+          <Share2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span className="truncate">Share</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (onReportIssue) onReportIssue(anime);
+            else setInternalReportOpen(true);
+          }}
+          aria-label={t('animeDetails:reportWrongInfo', 'Report wrong info')}
+          title={t('animeDetails:reportWrongInfo', 'Report wrong info')}
+          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-colors duration-180 cursor-pointer"
+        >
+          <Flag className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+          <span className="truncate">Report</span>
+        </button>
+      </div>
+
+      {isDesktopSidebar && (
+        <div className="pt-1">
+          <select
+            id="desktop-personal-status-select"
+            aria-label="Personal watch status"
+            value={personalWatchStatus}
+            onChange={(e) => handlePersonalStatusChange(e.target.value as WatchlistStatus)}
+            className="w-full min-h-[40px] px-3 rounded-[var(--radius-control)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
           >
-            <Heart
-              className={`w-4 h-4 shrink-0 ${
-                isInWatchlist ? 'fill-current text-[var(--accent-primary)]' : ''
-              }`}
-            />
-            <span className="truncate">
-              {isInWatchlist
-                ? t('animeDetails:inLibrary', 'In Library')
-                : t('animeDetails:addToLibrary', 'Add to Library')}
-            </span>
-          </button>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="desktop-personal-status-select"
-              className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-            >
-              My Watch Status
-            </label>
-            <select
-              id="desktop-personal-status-select"
-              aria-label="Personal watch status"
-              value={personalWatchStatus}
-              onChange={(e) => handlePersonalStatusChange(e.target.value as WatchlistStatus)}
-              className="w-full min-h-[44px] px-3 rounded-[var(--radius-control)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
-            >
-              {statusOptions.map((st) => (
-                <option key={st} value={st}>
-                  {getLocalizedStatusLabel(st)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleFollow}
-              data-testid="detail-follow-btn"
-              aria-label={
-                isFollowed
-                  ? t('animeDetails:following', 'Following')
-                  : t('animeDetails:follow', 'Follow')
-              }
-              className={`flex-1 min-h-[44px] px-3 rounded-[var(--radius-control)] font-semibold text-[13px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
-                isFollowed
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
-                  : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
-              }`}
-            >
-              {isFollowed ? (
-                <Bell className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-              ) : (
-                <BellOff className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-              )}
-              <span>
-                {isFollowed
-                  ? t('animeDetails:following', 'Following')
-                  : t('animeDetails:follow', 'Follow')}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleShare}
-              aria-label={t('animeDetails:share', 'Share')}
-              title={t('animeDetails:share', 'Share')}
-              className="min-h-[44px] min-w-[44px] rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 transition-colors duration-180 cursor-pointer"
-            >
-              <Share2 className="w-4 h-4 text-[var(--text-secondary)]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (onReportIssue) onReportIssue(anime);
-                else setInternalReportOpen(true);
-              }}
-              aria-label={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-              title={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-              className="min-h-[44px] min-w-[44px] rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 transition-colors duration-180 cursor-pointer"
-            >
-              <Flag className="w-4 h-4 text-[#F87171]" />
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={(e) => onToggleWatchlist(anime.id, e)}
-            aria-label={
-              isInWatchlist
-                ? t('animeDetails:inLibrary', 'In library')
-                : t('animeDetails:addToLibrary', 'Add to library')
-            }
-            className={`flex-1 min-h-[44px] min-w-[44px] px-3 rounded-[var(--radius-control)] font-semibold text-[13px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
-              isInWatchlist
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
-                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)]'
-            }`}
-          >
-            <Heart
-              className={`w-4 h-4 shrink-0 ${
-                isInWatchlist ? 'fill-current text-[var(--accent-primary)]' : ''
-              }`}
-            />
-            <span className="truncate">
-              {isInWatchlist
-                ? t('animeDetails:inLibrary', 'Saved')
-                : t('common:save', 'Library')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleFollow}
-            data-testid="detail-follow-btn-mobile"
-            aria-label={
-              isFollowed
-                ? t('animeDetails:following', 'Following')
-                : t('animeDetails:follow', 'Follow')
-            }
-            className={`flex-1 min-h-[44px] min-w-[44px] px-3 rounded-[var(--radius-control)] font-semibold text-[13px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
-              isFollowed
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
-                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)]'
-            }`}
-          >
-            {isFollowed ? (
-              <Bell className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-            ) : (
-              <BellOff className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-            )}
-            <span className="truncate">
-              {isFollowed
-                ? t('animeDetails:following', 'Following')
-                : t('animeDetails:follow', 'Follow')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleShare}
-            aria-label={t('animeDetails:share', 'Share')}
-            title={t('animeDetails:share', 'Share')}
-            className="min-h-[44px] min-w-[44px] rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 transition-colors duration-180 cursor-pointer"
-          >
-            <Share2 className="w-4 h-4 text-[var(--text-secondary)]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (onReportIssue) onReportIssue(anime);
-              else setInternalReportOpen(true);
-            }}
-            aria-label={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-            title={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-            className="min-h-[44px] min-w-[44px] rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 transition-colors duration-180 cursor-pointer"
-          >
-            <Flag className="w-4 h-4 text-[#F87171]" />
-          </button>
+            {statusOptions.map((st) => (
+              <option key={st} value={st}>
+                {getLocalizedStatusLabel(st)}
+              </option>
+            ))}
+          </select>
         </div>
       )}
     </div>
@@ -1291,57 +1306,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }}
       />
 
-      {/* Compact Sticky Top Sub-Navigation Strip */}
-      <div
-        className={`${
-          asPage ? 'sticky top-14 lg:top-16 z-30' : 'sticky top-0 z-30'
-        } flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 h-[52px] bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]`}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onClose}
-            data-testid="detail-back-button"
-            aria-label="Back to catalog"
-            className="min-h-[44px] min-w-[44px] px-3 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center gap-2 text-[13px] font-semibold shrink-0 transition-colors duration-180 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 text-[var(--accent-primary)]" />
-            <span>{t('common:back', 'Back')}</span>
-          </button>
-          <span className="text-[13px] font-semibold text-[var(--text-secondary)] truncate hidden sm:inline">
-            {anime.title}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {onEditAnime && user?.isAdmin && (
-            <button
-              type="button"
-              onClick={() => onEditAnime(anime)}
-              aria-label="Edit Anime Info"
-              className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center gap-1.5 text-[12px] font-semibold transition-colors duration-180 cursor-pointer"
-            >
-              <Edit className="w-4 h-4 text-[var(--accent-primary)]" />
-              <span className="hidden sm:inline">Edit</span>
-            </button>
-          )}
-          {!asPage && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close detail view"
-              className="min-h-[44px] min-w-[44px] rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center transition-colors duration-180 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Main Scrollable Content Area */}
       <div className={asPage ? 'w-full' : 'overflow-y-auto flex-1 pb-10'}>
-        {/* 1. COMPACT CINEMATIC BACKDROP BANNER */}
-        <div className="relative w-full h-[188px] sm:h-[220px] lg:h-[310px] overflow-hidden bg-[var(--bg-elevated)] select-none">
+        {/* 1. CINEMATIC HERO BACKDROP WITH INTEGRATED FLOATING BACK PILL */}
+        <div className="relative w-full h-[176px] sm:h-[210px] lg:h-[270px] overflow-hidden bg-[var(--bg-elevated)] select-none">
           {backdropUrl ? (
             <img
               src={backdropUrl}
@@ -1352,27 +1320,66 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               loading="lazy"
               className={`w-full h-full object-cover object-center ${
                 isFallbackBlurredBanner
-                  ? 'scale-110 blur-[12px] opacity-45'
+                  ? 'scale-110 blur-[14px] opacity-45'
                   : 'opacity-80'
               }`}
             />
           ) : null}
-          {/* Theme-aware restrained gradient scrim into --bg-canvas (WCAG AA safe in Dark & Light themes) */}
+
+          {/* Theme-aware gradient scrim into --bg-canvas */}
           <div
             className="absolute inset-0 pointer-events-none"
             style={{
               background:
-                'linear-gradient(to bottom, rgba(0,0,0,0.08) 0%, color-mix(in srgb, var(--bg-canvas) 45%, transparent) 52%, var(--bg-canvas) 100%)',
+                'linear-gradient(to bottom, rgba(0,0,0,0.32) 0%, color-mix(in srgb, var(--bg-canvas) 45%, transparent) 52%, var(--bg-canvas) 100%)',
             }}
           />
+
+          {/* Floating Glass Top Navigation Overlay (Back pill + Admin Edit / Close) */}
+          <div className="absolute top-3 left-0 right-0 z-20 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              data-testid="detail-back-button"
+              aria-label="Back to catalog"
+              className="min-h-[38px] px-3.5 rounded-full bg-[var(--bg-surface)]/85 hover:bg-[var(--bg-elevated)] backdrop-blur-md text-[var(--text-primary)] border border-[var(--border-subtle)] shadow-sm inline-flex items-center gap-1.5 text-[13px] font-bold transition-colors duration-180 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-[var(--accent-primary)]" />
+              <span>{t('common:back', 'Back')}</span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              {onEditAnime && user?.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => onEditAnime(anime)}
+                  aria-label="Edit Anime Info"
+                  className="min-h-[38px] px-3.5 rounded-full bg-[var(--bg-surface)]/85 hover:bg-[var(--bg-elevated)] backdrop-blur-md text-[var(--text-primary)] border border-[var(--border-subtle)] shadow-sm inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors duration-180 cursor-pointer"
+                >
+                  <Edit className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <span>Edit</span>
+                </button>
+              )}
+              {!asPage && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close detail view"
+                  className="min-h-[38px] min-w-[38px] rounded-full bg-[var(--bg-surface)]/85 hover:bg-[var(--bg-elevated)] backdrop-blur-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] shadow-sm flex items-center justify-center transition-colors duration-180 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* 2. EDITORIAL TWO-COLUMN CONTAINER (Desktop 1024px+ / Compact Single-Column Mobile) */}
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 -mt-20 sm:-mt-24 lg:-mt-32 relative z-10">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 -mt-24 sm:-mt-28 lg:-mt-32 relative z-10">
           <div className="lg:grid lg:grid-cols-[276px_minmax(0,1fr)] lg:gap-8 items-start">
             {/* DESKTOP STICKY LEFT SIDEBAR */}
-            <aside className="hidden lg:flex lg:flex-col gap-4 lg:sticky lg:top-[132px]">
-              <div className="w-full aspect-[2/3] rounded-[var(--radius-card)] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl">
+            <aside className="hidden lg:flex lg:flex-col gap-4 lg:sticky lg:top-[84px]">
+              <div className="relative w-full aspect-[2/3] rounded-[var(--radius-card)] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl">
                 <OptimizedImage
                   src={anime.poster}
                   alt={anime.title}
@@ -1383,61 +1390,24 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   aspectRatio="portrait"
                   priority={true}
                 />
+                {heroRating && (
+                  <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-[8px] bg-black/75 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[12px] font-extrabold text-white tabular-nums shadow-md">
+                    <Star className="w-3.5 h-3.5 fill-[#FBBF24] text-[#FBBF24]" />
+                    {heroRating.value.toFixed(1)}
+                  </span>
+                )}
               </div>
 
               {renderPrimaryActions(true)}
-
-              {/* Compact Key Facts Card (Only verified facts shown) */}
-              <div className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
-                <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                  Anime Facts
-                </h2>
-                <dl className="space-y-2.5 text-[13px]">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">Format</dt>
-                    <dd className="font-semibold text-[var(--text-primary)] text-right">{animeFormatLabel}</dd>
-                  </div>
-                  {publicationStatusLabel && (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-[var(--text-secondary)]">Release Status</dt>
-                      <dd className="font-semibold text-[var(--text-primary)] text-right">
-                        {publicationStatusLabel}
-                      </dd>
-                    </div>
-                  )}
-                  {anime.releaseYear && anime.releaseYear > 0 && (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-[var(--text-secondary)]">Year</dt>
-                      <dd className="font-semibold text-[var(--text-primary)] tabular-nums text-right">
-                        {anime.releaseYear}
-                      </dd>
-                    </div>
-                  )}
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">Episodes</dt>
-                    <dd className="font-semibold text-[var(--text-primary)] tabular-nums text-right">
-                      {episodeMetaLabel || LEGACY_UNVERIFIED_COUNT_FALLBACK}
-                    </dd>
-                  </div>
-                  {hasVerifiedStudio && (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-[var(--text-secondary)]">Studio</dt>
-                      <dd className="font-semibold text-[var(--text-primary)] text-right truncate">
-                        {anime.studio}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-              </div>
             </aside>
 
             {/* RIGHT PRIMARY CONTENT COLUMN (AND MOBILE FULL FLOW) */}
             <div className="min-w-0">
               {/* HERO HEADER BLOCK */}
-              <header className="mb-5">
-                {/* Mobile Poster + Compact Title Row */}
+              <header className="mb-4">
+                {/* Tighter Hero Card: Left Poster + Right Title & Metadata */}
                 <div className="flex items-end gap-3.5 sm:gap-5 lg:block">
-                  <div className="lg:hidden w-[104px] sm:w-[120px] aspect-[2/3] rounded-[12px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl shrink-0">
+                  <div className="relative lg:hidden w-[106px] sm:w-[124px] aspect-[2/3] rounded-[14px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl shrink-0">
                     <OptimizedImage
                       src={anime.poster}
                       alt={anime.title}
@@ -1448,20 +1418,29 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       aspectRatio="portrait"
                       priority={true}
                     />
+                    {heroRating && (
+                      <span
+                        data-testid="hero-single-rating"
+                        className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-[7px] bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[11px] font-extrabold text-white tabular-nums shadow-sm"
+                      >
+                        <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
+                        {heroRating.value.toFixed(1)}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex-1 min-w-0 pb-0.5 lg:pb-0">
-                    {/* Publication Status + Single Clean Rating Row */}
+                    {/* Status Pill + Desktop Rating */}
                     <div className="flex flex-wrap items-center gap-2 mb-1.5">
                       {publicationStatusLabel && (
                         <span
                           data-testid="publication-status-badge"
-                          className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
                             anime.status === 'Airing'
-                              ? 'text-[#059669] dark:text-[#34D399]'
+                              ? 'bg-[#34D399]/12 border-[#34D399]/35 text-[#059669] dark:text-[#34D399]'
                               : anime.status === 'Upcoming'
-                                ? 'text-[#B45309] dark:text-[#FBBF24]'
-                                : 'text-[var(--text-secondary)]'
+                                ? 'bg-[#FBBF24]/12 border-[#FBBF24]/35 text-[#B45309] dark:text-[#FBBF24]'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
                           <span
@@ -1470,7 +1449,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 ? 'bg-[#34D399]'
                                 : anime.status === 'Upcoming'
                                   ? 'bg-[#FBBF24]'
-                                  : 'bg-[var(--text-muted)]'
+                                  : 'bg-[var(--accent-primary)]'
                             }`}
                           />
                           {publicationStatusLabel}
@@ -1478,24 +1457,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       )}
 
                       {heroRating && (
-                        <>
-                          {publicationStatusLabel && (
-                            <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
-                          )}
-                          <span
-                            data-testid="hero-single-rating"
-                            className="inline-flex items-center gap-1 text-[13px] font-bold text-[var(--text-primary)] tabular-nums"
-                          >
-                            <Star className="w-3.5 h-3.5 fill-[#FBBF24] text-[#FBBF24]" />
-                            {heroRating.value.toFixed(1)}
-                            <span className="text-[11px] font-normal text-[var(--text-muted)]">/10</span>
-                          </span>
-                        </>
+                        <span className="hidden lg:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-[#FBBF24] text-[#FBBF24]" />
+                          {heroRating.value.toFixed(1)}
+                          <span className="text-[11px] font-normal text-[var(--text-muted)]">/10</span>
+                        </span>
                       )}
                     </div>
 
-                    {/* Official English Title (Untouched) */}
-                    <h1 className="text-[22px] sm:text-[28px] lg:text-[34px] font-extrabold text-[var(--text-primary)] leading-[1.15] tracking-[-0.02em] break-words">
+                    {/* Bold Anime Title */}
+                    <h1 className="text-[21px] sm:text-[27px] lg:text-[34px] font-extrabold text-[var(--text-primary)] leading-[1.15] tracking-[-0.02em] break-words">
                       {anime.title}
                     </h1>
 
@@ -1503,72 +1474,51 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       activeLocalizedTitle.toLowerCase() !== anime.title.toLowerCase() && (
                         <p
                           data-testid="localized-anime-subtitle"
-                          className="text-[14px] sm:text-[15px] font-semibold text-[var(--accent-primary)] mt-1 leading-snug"
+                          className="text-[13px] sm:text-[15px] font-semibold text-[var(--accent-primary)] mt-0.5 leading-snug"
                         >
                           {activeLocalizedTitle}
                         </p>
                       )}
 
-                    {anime.japaneseTitle && (
-                      <p className="text-[12px] sm:text-[13px] text-[var(--text-secondary)] mt-0.5 truncate">
-                        {anime.japaneseTitle}
-                      </p>
-                    )}
-
-                    {/* Clean Unboxed Metadata Strip (dot-separated, zero pill clutter) */}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2 text-[12px] sm:text-[13px] text-[var(--text-secondary)] font-medium">
+                    {/* Compact Metadata Row (2002 • TV Series • 220 Eps) */}
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1.5 text-[12px] sm:text-[13px] text-[var(--text-secondary)] font-semibold">
                       {anime.releaseYear && anime.releaseYear > 0 && (
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                          {anime.releaseYear}
-                        </span>
-                      )}
-                      {anime.releaseYear && anime.releaseYear > 0 && (
-                        <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+                        <>
+                          <span className="tabular-nums">{anime.releaseYear}</span>
+                          <span className="text-[var(--text-muted)]" aria-hidden="true">•</span>
+                        </>
                       )}
                       <span>{animeFormatLabel}</span>
                       {episodeMetaLabel && (
                         <>
-                          <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 tabular-nums">
-                            <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                            {episodeMetaLabel}
-                          </span>
-                        </>
-                      )}
-                      {hasVerifiedGenres && (
-                        <>
-                          <span className="hidden sm:inline text-[var(--text-muted)]" aria-hidden="true">·</span>
-                          <span className="hidden sm:inline text-[var(--text-secondary)]">
-                            {anime.genres.slice(0, 3).join(', ')}
-                          </span>
+                          <span className="text-[var(--text-muted)]" aria-hidden="true">•</span>
+                          <span className="tabular-nums">{episodeMetaLabel}</span>
                         </>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Compact Indian Dub Availability Summary Strip (High above the fold on Mobile & Desktop) */}
-                <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                {/* Clean Dub Language Chips (தமிழ் Tamil, हिन्दी Hindi, తెలుగు Telugu — WITHOUT "LISTED" suffix) */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   {indianDubCards.length > 0 ? (
-                    <>
-                      {indianDubCards.map((card) => (
+                    indianDubCards.map((card) => {
+                      const nativeWord =
+                        FULL_NATIVE_LANGUAGE_LABELS[card.language] || card.scriptBadge;
+                      return (
                         <button
                           key={card.language}
                           type="button"
                           onClick={() => setActiveTab('seasons-dubs')}
-                          className="min-h-[34px] px-2.5 py-1 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                          className="min-h-[30px] px-2.5 py-1 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
-                          <span className="w-5 h-5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
-                            {card.scriptBadge}
+                          <span className="text-[var(--accent-primary)] font-bold">
+                            {nativeWord}
                           </span>
                           <span>{card.language}</span>
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
-                            {card.status}
-                          </span>
                         </button>
-                      ))}
-                    </>
+                      );
+                    })
                   ) : (
                     <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                       Indian dub availability not verified yet
@@ -1576,20 +1526,20 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   )}
                 </div>
 
-                {/* Mobile Primary & Secondary Actions (Above the fold!) */}
+                {/* Mobile Primary CTA + 4-Item Action Strip */}
                 <div className="lg:hidden">{renderPrimaryActions(false)}</div>
               </header>
 
-              {/* 3. STICKY NAVIGATION TABS (Overview | Seasons & Dubs | Watch Progress | Reviews) */}
+              {/* 3. STICKY CLEAN 4-TAB BAR (Overview | Seasons & Dubs | Watch Progress | Reviews) */}
               <div
                 role="tablist"
                 aria-label="Anime detail sections"
                 data-testid="anime-detail-tablist"
                 className={`${
-                  asPage ? 'sticky top-[104px] lg:top-[112px] z-20 pt-1' : 'sticky top-[52px] z-20 pt-1'
-                } -mx-4 px-4 sm:mx-0 sm:px-0 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] mb-6`}
+                  asPage ? 'sticky top-14 lg:top-16 z-20' : 'sticky top-0 z-20'
+                } bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] mb-5`}
               >
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <div className="flex items-center justify-between sm:justify-start sm:gap-2">
                   {tabs.map((tab) => {
                     const isActive = activeTab === tab.id;
                     return (
@@ -1600,9 +1550,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         data-testid={`detail-tab-${tab.id}`}
                         aria-selected={isActive}
                         onClick={() => setActiveTab(tab.id)}
-                        className={`relative min-h-[44px] px-3 sm:px-4 text-[13px] sm:text-[14px] font-semibold whitespace-nowrap border-b-2 transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                        className={`relative min-h-[44px] px-1.5 sm:px-4 text-[11.5px] sm:text-[14px] font-bold text-center whitespace-nowrap border-b-2 transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
                           isActive
-                            ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+                            ? 'border-[var(--accent-primary)] text-[var(--accent-primary)]'
                             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
@@ -1615,44 +1565,84 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'overview' && (
-                <div className="space-y-6" role="tabpanel" data-testid="detail-panel-overview">
-                  {/* Synopsis Card with On-Demand Auto-Translation + Show Original Toggle */}
+                <div className="space-y-4" role="tabpanel" data-testid="detail-panel-overview">
+                  {/* Synopsis Card with Inline Regional Language Toggle Pill */}
                   <section className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
+                        <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)]">
                           {t('animeDetails:synopsis', 'Synopsis')}
                         </h2>
-                        {hasLocalizedSynopsis && !showOriginalSynopsis && (
+                        {hasLocalizedSynopsis && !showOriginalSynopsis && selectedSynopsisLocale !== 'en' && (
                           <span
                             data-testid="synopsis-localized-badge"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30"
                           >
                             <Languages className="w-3 h-3" />
-                            {activeLocaleMeta?.nativeName || uiLocale.toUpperCase()}
+                            {activeLocaleMeta?.nativeName || selectedSynopsisLocale.toUpperCase()}
                           </span>
                         )}
                       </div>
 
-                      {hasLocalizedSynopsis && (
+                      {/* Compact inline regional language toggle pill when translated synopses exist */}
+                      {availableSynopsisLocales.length > 1 ? (
+                        <div
+                          className="inline-flex items-center rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5"
+                          role="group"
+                          aria-label="Synopsis language"
+                        >
+                          {availableSynopsisLocales.map((loc) => {
+                            const active =
+                              (loc.code === 'en' && (selectedSynopsisLocale === 'en' || showOriginalSynopsis)) ||
+                              (loc.code !== 'en' && selectedSynopsisLocale === loc.code && !showOriginalSynopsis);
+                            return (
+                              <button
+                                key={loc.code}
+                                type="button"
+                                data-testid={
+                                  loc.code === 'en'
+                                    ? 'toggle-original-synopsis'
+                                    : `synopsis-lang-${loc.code}`
+                                }
+                                onClick={() => {
+                                  if (loc.code === 'en') {
+                                    setSelectedSynopsisLocale('en');
+                                    setShowOriginalSynopsis(true);
+                                  } else {
+                                    setSelectedSynopsisLocale(loc.code);
+                                    setShowOriginalSynopsis(false);
+                                  }
+                                }}
+                                className={`min-h-[28px] px-2.5 rounded-[7px] text-[11px] font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {loc.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : hasLocalizedSynopsis ? (
                         <button
                           type="button"
                           data-testid="toggle-original-synopsis"
                           onClick={() => setShowOriginalSynopsis((prev) => !prev)}
-                          className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
+                          className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
                         >
                           <Languages className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                           {showOriginalSynopsis
                             ? `${activeLocaleMeta?.nativeName || uiLocale.toUpperCase()}`
-                            : 'Original English'}
+                            : 'EN'}
                         </button>
-                      )}
+                      ) : null}
                     </div>
 
                     <p
                       data-testid="anime-synopsis-text"
-                      className={`text-[14px] sm:text-[15px] text-[var(--text-secondary)] leading-[1.68] ${
-                        !isSynopsisExpanded && isLongSynopsis ? 'line-clamp-4' : ''
+                      className={`text-[14px] sm:text-[15px] text-[var(--text-secondary)] leading-[1.65] ${
+                        !isSynopsisExpanded && isLongSynopsis ? 'line-clamp-3' : ''
                       }`}
                     >
                       {synopsisText}
@@ -1662,63 +1652,55 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsSynopsisExpanded((prev) => !prev)}
-                        className="mt-2.5 min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--accent-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="mt-2 min-h-[34px] text-[12px] font-bold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <span>{isSynopsisExpanded ? 'Show Less' : 'Read More'}</span>
+                        <span>{isSynopsisExpanded ? 'Show less' : 'Read more'}</span>
                         {isSynopsisExpanded ? (
-                          <ChevronUp className="w-4 h-4" />
+                          <ChevronUp className="w-3.5 h-3.5" />
                         ) : (
-                          <ChevronDown className="w-4 h-4" />
+                          <ChevronDown className="w-3.5 h-3.5" />
                         )}
                       </button>
                     )}
                   </section>
 
-                  {/* Prominent "Where to Watch (India)" Verified OTT Hub */}
+                  {/* Where to Watch (India) Card with Verified India badge & per-platform dub language pills */}
                   <section
                     ref={whereToWatchRef}
                     id="where-to-watch-section"
                     data-testid="where-to-watch-card"
                     className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
-                          <Play className="w-4 h-4 text-[var(--accent-primary)] fill-current" />
+                        <div className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
+                          <Play className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current" />
                         </div>
                         <div>
-                          <h2 className="text-[16px] sm:text-[17px] font-bold text-[var(--text-primary)]">
+                          <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)]">
                             {t('animeDetails:whereToWatchIndia', 'Where to Watch (India)')}
                           </h2>
-                          <p className="text-[12px] text-[var(--text-secondary)]">
-                            {t('animeDetails:streamingNote', 'Official legal streaming platforms verified for India.')}
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {t('animeDetails:streamingNote', 'Official streaming platforms available in India')}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                          <Globe className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                          India
-                        </span>
-                        {updatedDateDisplay && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] tabular-nums">
-                            <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
-                            Updated {updatedDateDisplay}
-                          </span>
-                        )}
-                      </div>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#34D399]/12 border border-[#34D399]/30 text-[11px] font-bold text-[#059669] dark:text-[#34D399]">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        Verified India
+                      </span>
                     </div>
 
                     {verifiedPlatforms.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {verifiedPlatforms.map((platform) => {
                           const ottUrl = generateOttUrl(
                             platform,
                             anime.title,
                             anime.streamingLinks?.[platform]
                           );
-                          const hasDirectLink = Boolean(anime.streamingLinks?.[platform]);
+                          const platformLanguages = getLanguagesForPlatform(platform);
                           return (
                             <a
                               key={platform}
@@ -1733,7 +1715,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   language_code: uiLocale,
                                 });
                               }}
-                              className="min-h-[56px] px-4 py-3 rounded-[12px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 transition-colors duration-180 group"
+                              className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 transition-colors duration-180 group"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
@@ -1742,20 +1724,32 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     className="w-4 h-4 text-[var(--text-primary)]"
                                   />
                                 </div>
-                                <div className="min-w-0">
-                                  <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
-                                    {platform}
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                                      {platform}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
+                                      Verified India
+                                    </span>
                                   </div>
-                                  <div className="text-[11px] text-[var(--text-secondary)]">
-                                    {hasDirectLink
-                                      ? 'Direct Verified Link'
-                                      : 'Official Platform Search (India)'}
-                                  </div>
+                                  {platformLanguages.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {platformLanguages.map((lang) => (
+                                        <span
+                                          key={lang}
+                                          className="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]"
+                                        >
+                                          {lang}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-                              <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[var(--accent-primary)] group-hover:translate-x-0.5 transition-transform shrink-0">
+                              <span className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 inline-flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform shrink-0">
                                 Watch
-                                <ExternalLink className="w-3.5 h-3.5" />
+                                <ExternalLink className="w-3 h-3" />
                               </span>
                             </a>
                           );
@@ -1784,7 +1778,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           <button
                             type="button"
                             onClick={() => onReportIssue(anime)}
-                            className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 transition-colors cursor-pointer"
+                            className="min-h-[40px] px-3.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 transition-colors cursor-pointer"
                           >
                             Submit verified OTT link
                           </button>
@@ -1793,76 +1787,80 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     )}
                   </section>
 
-                  {/* Lazy-Loaded Official Trailer (Hides completely when no verified YouTube trailer exists) */}
-                  <OfficialTrailerCard
-                    trailer={officialTrailer}
-                    animeTitle={anime.title}
-                    fallbackPoster={anime.poster}
-                  />
-
-                  {/* Structured Anime Information Card (Gracefully hides unverified optional fields) */}
-                  <section className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5">
-                    <h2 className="text-[16px] font-bold text-[var(--text-primary)] mb-4">
-                      Anime Information
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                  {/* Compact 2×2 Info Grid + Interactive Clickable Genre Pills */}
+                  <section className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-3.5">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                           SEASONS &amp; EPISODES
                         </div>
-                        <div className="text-[14px] font-semibold text-[var(--text-primary)] tabular-nums">
+                        <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] tabular-nums truncate">
                           {seasonEpisodeDisplay}
                         </div>
                       </div>
 
-                      <div>
-                        <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-                          OFFICIAL SOURCE
+                      <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                          STUDIO
                         </div>
-                        {officialSourceUrl ? (
-                          <a
-                            href={officialSourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--accent-primary)] hover:underline break-all"
-                          >
-                            <span>Official Announcement</span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          </a>
-                        ) : (
-                          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                            {verifiedPlatforms.length > 0
-                              ? verifiedPlatforms.join(', ')
-                              : 'Source not verified'}
-                          </div>
-                        )}
+                        <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
+                          {hasVerifiedStudio ? anime.studio : 'Studio not listed'}
+                        </div>
                       </div>
 
-                      {hasVerifiedStudio && (
-                        <div>
-                          <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-                            Animation Studio
-                          </div>
-                          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                            {anime.studio}
-                          </div>
+                      <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                          OFFICIAL SOURCE
                         </div>
-                      )}
+                        <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
+                          {officialSourceUrl ? (
+                            <a
+                              href={officialSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline"
+                            >
+                              <span>Official Stream</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : verifiedPlatforms.length > 0 ? (
+                            verifiedPlatforms.join(', ')
+                          ) : (
+                            'Source not verified'
+                          )}
+                        </div>
+                      </div>
 
-                      {hasVerifiedGenres && (
-                        <div>
-                          <div className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1">
-                            Genres
-                          </div>
-                          <div className="text-[14px] font-medium text-[var(--text-primary)]">
-                            {anime.genres.join(' · ')}
-                          </div>
+                      <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                          STATUS &amp; UPDATED
                         </div>
-                      )}
+                        <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
+                          {updatedDateDisplay
+                            ? `Updated ${updatedDateDisplay}`
+                            : publicationStatusLabel || 'Verified'}
+                        </div>
+                      </div>
                     </div>
+
+                    {hasVerifiedGenres && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {anime.genres.map((genre) => (
+                          <button
+                            key={genre}
+                            type="button"
+                            data-testid={`genre-pill-${genre.toLowerCase().replace(/\s+/g, '-')}`}
+                            onClick={() => handleGenrePillClick(genre)}
+                            className="min-h-[30px] px-3 py-1 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-[12px] font-semibold transition-colors cursor-pointer"
+                          >
+                            {genre}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
-                  {/* Anime Universe & Smart Watch Order (Hides completely when no verified links exist) */}
+                  {/* Franchise Watch Order Card (Only shown when >= 2 approved entries exist) */}
                   <AnimeUniverseSection
                     data-testid="franchise-watch-order"
                     d1Entries={d1FranchiseEntries}
@@ -1870,7 +1868,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     currentAnimeId={anime.id}
                     allAnime={allAnime}
                     onSelectAnime={onSelectAnime}
-                    titleLabel={t('animeDetails:franchiseOrder', 'Anime Universe & Watch Order')}
+                    titleLabel={t('animeDetails:franchiseOrder', 'Watch Order')}
+                  />
+
+                  {/* Lazy-Loaded Official Trailer (Hides completely when no verified YouTube trailer exists) */}
+                  <OfficialTrailerCard
+                    trailer={officialTrailer}
+                    animeTitle={anime.title}
+                    fallbackPoster={anime.poster}
                   />
 
                   {/* Verified Characters & Indian Voice Actors (Hides completely when no verified cast exists) */}
@@ -1882,103 +1887,125 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                 </div>
               )}
 
-              {/* TAB 2: SEASONS & DUBS (INDIAN DUB INTELLIGENCE HUB) */}
+              {/* TAB 2: SEASONS & DUBS (UNIFIED SCANNABLE EXPERIENCE — ZERO 0/35 EPS BUG) */}
               {activeTab === 'seasons-dubs' && (
-                <div className="space-y-5" role="tabpanel" data-testid="detail-panel-dubs">
-                  {/* Indian Dub Intelligence Language Cards */}
+                <div className="space-y-4" role="tabpanel" data-testid="detail-panel-dubs">
                   <section
                     data-testid="indian-dub-intelligence-grid"
-                    className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5"
+                    className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                          Indian Dub Intelligence
+                          Seasons &amp; Regional Dubs
                         </h2>
                         <p className="text-[12px] text-[var(--text-secondary)]">
-                          Honest per-language availability from verified catalog records.
+                          Verified Indian dub languages and OTT streaming availability
                         </p>
                       </div>
                       {dubProgress?.overallBadgeText && (
-                        <span className="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                        <span className="px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] tabular-nums">
                           {dubProgress.overallBadgeText}
                         </span>
                       )}
                     </div>
 
+                    {/* Horizontal Scrollable Season Selector Pills with Episode Count Badge */}
+                    {seasonBreakdowns.length > 0 && (
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                        {seasonBreakdowns.map((season) => {
+                          const active =
+                            season.seasonNumber === (activeMatrixSeason?.seasonNumber ?? 1);
+                          return (
+                            <button
+                              key={season.seasonNumber}
+                              type="button"
+                              onClick={() => setSelectedMatrixSeason(season.seasonNumber)}
+                              className={`min-h-[38px] px-3.5 rounded-[10px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <span>{season.title || `Season ${season.seasonNumber}`}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold tabular-nums ${
+                                  active
+                                    ? 'bg-black/15 text-[var(--accent-on-primary)]'
+                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {season.totalEpisodes && season.totalEpisodes > 0
+                                  ? `${season.totalEpisodes} eps`
+                                  : LEGACY_UNVERIFIED_COUNT_FALLBACK}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Compact 1-Line Language Cards for Active Season */}
                     {indianDubCards.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {indianDubCards.map((card) => (
-                          <div
-                            key={card.language}
-                            data-testid={`dub-intel-card-${card.language.toLowerCase()}`}
-                            className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-9 h-9 rounded-[10px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[15px] font-extrabold flex items-center justify-center shrink-0">
-                                  {card.scriptBadge}
+                      <div className="space-y-2">
+                        {indianDubCards.map((card) => {
+                          const seasonLangRow = activeMatrixSeason?.languages.find(
+                            (l) => l.language.toLowerCase() === card.language.toLowerCase()
+                          );
+                          const badgeInfo = formatSeasonDubEpisodeBadge({
+                            dubbedEpisodes:
+                              seasonLangRow?.dubbedEpisodes ?? card.episodesDubbed,
+                            totalEpisodes:
+                              seasonLangRow?.totalEpisodes ??
+                              activeMatrixSeason?.totalEpisodes ??
+                              card.totalEpisodes,
+                            isComplete:
+                              seasonLangRow?.isComplete ?? card.status === 'Complete',
+                          });
+                          const platformText =
+                            card.platforms.length > 0
+                              ? card.platforms.join(', ')
+                              : verifiedPlatforms.length > 0
+                                ? verifiedPlatforms.join(', ')
+                                : 'OTT not verified';
+
+                          return (
+                            <div
+                              key={card.language}
+                              data-testid={`dub-intel-card-${card.language.toLowerCase()}`}
+                              className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">
+                                  {getLanguageScriptBadge(card.language)}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
-                                    {card.language} Dub
-                                  </div>
-                                  <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                    {card.platforms.length > 0
-                                      ? card.platforms.join(', ')
-                                      : 'OTT not verified'}
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+                                      {card.language}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                                      • {platformText}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
 
                               <span
                                 data-testid={`dub-status-${card.language.toLowerCase()}`}
-                                className={`px-2 py-0.5 rounded-[6px] text-[11px] font-bold border shrink-0 ${getDubStatusBadgeClasses(
-                                  card.status
-                                )}`}
+                                className={`px-2.5 py-1 rounded-[8px] text-[11px] font-bold border shrink-0 tabular-nums ${
+                                  badgeInfo.tone === 'complete'
+                                    ? getDubStatusBadgeClasses('Complete')
+                                    : badgeInfo.tone === 'partial'
+                                      ? getDubStatusBadgeClasses('Partial')
+                                      : getDubStatusBadgeClasses(card.status)
+                                }`}
                               >
-                                {card.status}
+                                {badgeInfo.text}
                               </span>
                             </div>
-
-                            {card.episodesDubbed !== null ? (
-                              <div className="space-y-1.5">
-                                <div className="flex items-center justify-between text-[12px] tabular-nums">
-                                  <span className="text-[var(--text-secondary)]">
-                                    {card.totalEpisodes
-                                      ? `${card.episodesDubbed} / ${card.totalEpisodes} episodes dubbed`
-                                      : `${card.episodesDubbed} dubbed episodes verified`}
-                                  </span>
-                                  {card.progressPercent !== null && (
-                                    <span className="font-bold text-[var(--text-primary)]">
-                                      {card.progressPercent}%
-                                    </span>
-                                  )}
-                                </div>
-                                {card.progressPercent !== null && (
-                                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
-                                    <div
-                                      className="h-full rounded-full transition-all duration-300"
-                                      style={{
-                                        width: `${card.progressPercent}%`,
-                                        backgroundColor:
-                                          card.status === 'Complete'
-                                            ? '#34D399'
-                                            : 'var(--accent-primary)',
-                                      }}
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="text-[12px] text-[var(--text-secondary)]">
-                                {card.status === 'Announced'
-                                  ? 'Dub announced — episode count pending release'
-                                  : UNVERIFIED_COUNT_LABEL}
-                              </div>
-                            )}
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : (
                       <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-[13px] text-[var(--text-secondary)]">
@@ -1986,203 +2013,45 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       </div>
                     )}
                   </section>
-
-                  {/* Season × Language Matrix */}
-                  <section className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                      <div>
-                        <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                          Season &amp; Regional Dub Breakdown
-                        </h3>
-                        <p className="text-[12px] text-[var(--text-secondary)]">
-                          {dubProgress?.overallBadgeText || UNVERIFIED_COUNT_LABEL}
-                        </p>
-                      </div>
-                      {dubProgress?.statusLabel && (
-                        <span className="px-2.5 py-1 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 text-[12px] font-semibold">
-                          {dubProgress.statusLabel}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Desktop Table */}
-                    <div className="hidden sm:block overflow-x-auto rounded-[12px] border border-[var(--border-subtle)]">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">
-                            <th className="py-3 px-4">Season</th>
-                            <th className="py-3 px-4">Episodes</th>
-                            <th className="py-3 px-4">Regional Dubs</th>
-                            <th className="py-3 px-4">OTT Platforms</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[var(--border-subtle)] text-[13px]">
-                          {seasonBreakdowns.map((season) => (
-                            <tr
-                              key={season.seasonNumber}
-                              className="bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 transition-colors"
-                            >
-                              <td className="py-3.5 px-4 font-bold text-[var(--text-primary)]">
-                                {season.title || `Season ${season.seasonNumber}`}
-                              </td>
-                              <td className="py-3.5 px-4 text-[var(--text-secondary)] tabular-nums">
-                                {season.totalEpisodes && season.totalEpisodes > 0
-                                  ? `${season.totalEpisodes} eps`
-                                  : `${UNVERIFIED_COUNT_LABEL} (${LEGACY_UNVERIFIED_COUNT_FALLBACK})`}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                {season.languages.length > 0 ? (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {season.languages.map((l) => (
-                                      <span
-                                        key={l.language}
-                                        className="px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] tabular-nums"
-                                      >
-                                        <strong className="text-[var(--accent-primary)]">
-                                          {l.language}:
-                                        </strong>{' '}
-                                        {l.totalEpisodes
-                                          ? `${l.dubbedEpisodes}/${l.totalEpisodes} eps`
-                                          : l.dubbedEpisodes > 0
-                                            ? `${l.dubbedEpisodes} eps`
-                                            : LEGACY_UNVERIFIED_COUNT_FALLBACK}
-                                      </span>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="text-[var(--text-secondary)]">
-                                    {LEGACY_UNVERIFIED_COUNT_FALLBACK}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                {verifiedPlatforms.length > 0 ? (
-                                  <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                                    {verifiedPlatforms.join(', ')}
-                                  </span>
-                                ) : (
-                                  <span className="text-[12px] text-[var(--text-secondary)]">
-                                    Not verified
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Mobile Season Pills + Stacked Rows */}
-                    <div className="sm:hidden space-y-3">
-                      {seasonBreakdowns.length > 1 && (
-                        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                          {seasonBreakdowns.map((season) => {
-                            const active =
-                              season.seasonNumber === (activeMatrixSeason?.seasonNumber ?? 1);
-                            return (
-                              <button
-                                key={season.seasonNumber}
-                                type="button"
-                                onClick={() => setSelectedMatrixSeason(season.seasonNumber)}
-                                className={`min-h-[44px] px-3.5 rounded-[10px] text-[13px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                                  active
-                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                                }`}
-                              >
-                                Season {season.seasonNumber}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {activeMatrixSeason && (
-                        <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-[14px] font-bold text-[var(--text-primary)]">
-                              {activeMatrixSeason.title || `Season ${activeMatrixSeason.seasonNumber}`}
-                            </div>
-                            <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
-                              {activeMatrixSeason.totalEpisodes && activeMatrixSeason.totalEpisodes > 0
-                                ? `${activeMatrixSeason.totalEpisodes} Episodes`
-                                : LEGACY_UNVERIFIED_COUNT_FALLBACK}
-                            </span>
-                          </div>
-
-                          {activeMatrixSeason.languages.length > 0 ? (
-                            <div className="space-y-2">
-                              {activeMatrixSeason.languages.map((langProgress) => (
-                                <div
-                                  key={langProgress.language}
-                                  className="p-2.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                                >
-                                  <div>
-                                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                                      {langProgress.language} Dub
-                                    </span>
-                                    {verifiedPlatforms.length > 0 && (
-                                      <div className="text-[11px] text-[var(--text-secondary)]">
-                                        {verifiedPlatforms.join(', ')}
-                                      </div>
-                                    )}
-                                  </div>
-                                  <span
-                                    className={`text-[12px] font-bold tabular-nums ${
-                                      langProgress.isComplete
-                                        ? 'text-[#059669] dark:text-[#34D399]'
-                                        : 'text-[var(--accent-primary)]'
-                                    }`}
-                                  >
-                                    {langProgress.totalEpisodes
-                                      ? `${langProgress.dubbedEpisodes}/${langProgress.totalEpisodes} eps`
-                                      : langProgress.dubbedEpisodes > 0
-                                        ? `${langProgress.dubbedEpisodes} eps`
-                                        : LEGACY_UNVERIFIED_COUNT_FALLBACK}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-[12px] text-[var(--text-secondary)]">
-                              Per-language episode counts have not been verified for this season.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </section>
                 </div>
               )}
 
-              {/* TAB 3: WATCH PROGRESS (ADVANCED SEASON & EPISODE EXPLORER) */}
+              {/* TAB 3: WATCH PROGRESS (COMPACT & EFFORTLESS TRACKING) */}
               {activeTab === 'progress' && (
                 <div
-                  className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-5"
+                  className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
                   role="tabpanel"
                   data-testid="detail-panel-progress"
                 >
-                  {/* Header: Strictly separates Personal Watch Status from Anime Publication Status */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                        {t('animeDetails:progress.title', 'Episode Progress')}
-                      </h2>
-                      <p className="text-[12px] text-[var(--text-secondary)]">
-                        Track individual episodes · Release status:{' '}
-                        <strong className="text-[var(--text-primary)]">
-                          {publicationStatusLabel || 'Unverified'}
-                        </strong>
-                      </p>
-                    </div>
+                  {/* Compact Top Header Card: Status Dropdown + Visual Progress Bar + +1 Watched + Mark Season Watched */}
+                  <div className="p-3.5 sm:p-4 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-primary)]">
+                          <Compass className="w-3.5 h-3.5 shrink-0" />
+                          <span data-testid="continue-watching-indicator" className="truncate">
+                            {episodeStats.isCompleted
+                              ? `Season ${selectedProgressSeason} Completed`
+                              : episodeStats.nextEpisode
+                                ? `Next: Episode ${episodeStats.nextEpisode}`
+                                : `Season ${selectedProgressSeason}`}
+                          </span>
+                        </div>
+                        <div
+                          data-testid="progress-watched-summary"
+                          className="text-[18px] sm:text-[20px] font-extrabold text-[var(--text-primary)] tabular-nums mt-0.5"
+                        >
+                          {episodeStats.watchedCount} /{' '}
+                          {currentSeasonMaxEpisodes !== null ? currentSeasonMaxEpisodes : '?'}{' '}
+                          Episodes
+                          {currentSeasonMaxEpisodes !== null && (
+                            <span className="ml-1.5 text-[13px] font-bold text-[var(--accent-primary)]">
+                              • {episodeStats.percent}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-                    <div className="flex items-center gap-2">
-                      <label
-                        htmlFor="progress-personal-status-select"
-                        className="text-[12px] font-medium text-[var(--text-secondary)] hidden sm:inline"
-                      >
-                        My Status:
-                      </label>
                       <select
                         id="progress-personal-status-select"
                         aria-label="Personal watchlist status"
@@ -2191,7 +2060,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         onChange={(e) =>
                           handlePersonalStatusChange(e.target.value as WatchlistStatus)
                         }
-                        className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
                       >
                         {statusOptions.map((st) => (
                           <option key={st} value={st}>
@@ -2199,108 +2068,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </option>
                         ))}
                       </select>
-                    </div>
-                  </div>
-
-                  {/* Multi-Season Selector Pills (only when multi-season data exists) */}
-                  {seasonBreakdowns.length > 1 && (
-                    <div>
-                      <div className="text-[12px] font-semibold text-[var(--text-secondary)] mb-2">
-                        Select Season
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {seasonBreakdowns.map((s) => (
-                          <button
-                            key={s.seasonNumber}
-                            type="button"
-                            onClick={() => {
-                              setSelectedProgressSeason(s.seasonNumber);
-                              setSelectedEpisodeChunkIdx(0);
-                            }}
-                            className={`min-h-[44px] px-3.5 rounded-[10px] text-[13px] font-semibold border transition-colors cursor-pointer ${
-                              selectedProgressSeason === s.seasonNumber
-                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {s.title || `Season ${s.seasonNumber}`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Continue Watching & Progress Meter Card */}
-                  <div className="p-4 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--accent-primary)]">
-                          <Compass className="w-3.5 h-3.5" />
-                          <span data-testid="continue-watching-indicator">
-                            {episodeStats.isCompleted
-                              ? `Season ${selectedProgressSeason} Completed`
-                              : episodeStats.nextEpisode
-                                ? `Continue Watching · Next: Episode ${episodeStats.nextEpisode}`
-                                : `Season ${selectedProgressSeason}`}
-                          </span>
-                        </div>
-                        <div
-                          data-testid="progress-watched-summary"
-                          className="text-[20px] font-extrabold text-[var(--text-primary)] tabular-nums mt-0.5"
-                        >
-                          {episodeStats.watchedCount}
-                          <span className="text-[14px] font-medium text-[var(--text-secondary)]">
-                            {' '}
-                            / {currentSeasonMaxEpisodes !== null ? currentSeasonMaxEpisodes : '?'}{' '}
-                            Episodes
-                          </span>
-                          {currentSeasonMaxEpisodes !== null && (
-                            <span className="ml-2 text-[13px] font-bold text-[var(--accent-primary)]">
-                              · {episodeStats.percent}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Bulk Controls (44px min height) */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        {currentSeasonMaxEpisodes !== null && currentSeasonMaxEpisodes > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleMarkAllWatched}
-                            data-testid="mark-all-watched-btn"
-                            disabled={episodeStats.isCompleted}
-                            className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <CheckCheck className="w-4 h-4" />
-                            <span>Mark all watched</span>
-                          </button>
-                        )}
-
-                        {progressUndoSnapshot && (
-                          <button
-                            type="button"
-                            onClick={handleUndoProgress}
-                            data-testid="undo-progress-btn"
-                            className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                            <span>Undo</span>
-                          </button>
-                        )}
-
-                        {episodeStats.watchedCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleResetSeasonProgress}
-                            data-testid="reset-progress-btn"
-                            className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Reset</span>
-                          </button>
-                        )}
-                      </div>
                     </div>
 
                     {currentSeasonMaxEpisodes !== null && (
@@ -2316,36 +2083,110 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         />
                       </div>
                     )}
+
+                    {/* Quick Action Buttons: +1 Watched (Ep N) + Mark Season Watched + Undo/Reset */}
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {!episodeStats.isCompleted && (
+                        <button
+                          type="button"
+                          onClick={handleIncrementNextEpisode}
+                          data-testid="plus-one-watched-btn"
+                          className="min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>
+                            {episodeStats.nextEpisode
+                              ? `+1 Watched (Ep ${episodeStats.nextEpisode})`
+                              : '+1 Watched'}
+                          </span>
+                        </button>
+                      )}
+
+                      {currentSeasonMaxEpisodes !== null && currentSeasonMaxEpisodes > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllWatched}
+                          data-testid="mark-all-watched-btn"
+                          disabled={episodeStats.isCompleted}
+                          className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-45 text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                          <span>Mark Season Watched</span>
+                        </button>
+                      )}
+
+                      {progressUndoSnapshot && (
+                        <button
+                          type="button"
+                          onClick={handleUndoProgress}
+                          data-testid="undo-progress-btn"
+                          className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                          <span>Undo</span>
+                        </button>
+                      )}
+
+                      {episodeStats.watchedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleResetSeasonProgress}
+                          data-testid="reset-progress-btn"
+                          className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Interactive Numbered Episode Grid (when verified total episode count exists) */}
+                  {/* Compact Season Pills (when multi-season data exists) */}
+                  {seasonBreakdowns.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {seasonBreakdowns.map((s) => (
+                        <button
+                          key={s.seasonNumber}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProgressSeason(s.seasonNumber);
+                            setSelectedEpisodeChunkIdx(0);
+                          }}
+                          className={`min-h-[36px] px-3 rounded-[9px] text-[12px] font-bold whitespace-nowrap border transition-colors shrink-0 cursor-pointer ${
+                            selectedProgressSeason === s.seasonNumber
+                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {s.title || `Season ${s.seasonNumber}`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Interactive Numbered Episode Grid + Range Chunk Pills (1-50, 51-100...) */}
                   {currentSeasonMaxEpisodes !== null &&
                   currentSeasonMaxEpisodes > 0 &&
                   activeEpisodeRange ? (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[13px] font-semibold text-[var(--text-secondary)]">
-                          Tap an episode to mark watched or unwatched
-                        </span>
-                        {episodeRanges.length > 1 && (
-                          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                            {episodeRanges.map((chunk) => (
-                              <button
-                                key={chunk.label}
-                                type="button"
-                                onClick={() => setSelectedEpisodeChunkIdx(chunk.index)}
-                                className={`min-h-[36px] px-3 rounded-[8px] text-[12px] font-bold tabular-nums border transition-colors cursor-pointer ${
-                                  activeEpisodeRange.index === chunk.index
-                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                                }`}
-                              >
-                                {chunk.label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                      {episodeRanges.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                          {episodeRanges.map((chunk) => (
+                            <button
+                              key={chunk.label}
+                              type="button"
+                              onClick={() => setSelectedEpisodeChunkIdx(chunk.index)}
+                              className={`min-h-[34px] px-3 rounded-[8px] text-[12px] font-bold tabular-nums border whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
+                                activeEpisodeRange.index === chunk.index
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {chunk.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       <div
                         data-testid="episode-grid"
@@ -2365,7 +2206,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               aria-pressed={isWatched}
                               aria-label={`Episode ${epNum}${isWatched ? ' watched' : ''}`}
                               onClick={() => handleToggleEpisode(epNum)}
-                              className={`min-h-[44px] min-w-[44px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-all duration-150 cursor-pointer ${
+                              className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-all duration-150 cursor-pointer ${
                                 isWatched
                                   ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
                                   : isNext
@@ -2381,10 +2222,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     </div>
                   ) : (
                     /* Honest Fallback Stepper when total episode count is unverified */
-                    <div className="p-4 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <p className="text-[13px] text-[var(--text-secondary)]">
-                        Total episode count is not verified yet. Use quick counters to log watched
-                        episodes.
+                    <div className="p-3.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                      <p className="text-[12px] text-[var(--text-secondary)]">
+                        Episode count not verified yet. Use quick counters to log watched episodes.
                       </p>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
@@ -2392,7 +2232,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           aria-label="Decrease watched episodes"
                           onClick={() => handleStepEpisodeCount(episodeStats.watchedCount - 1)}
                           disabled={episodeStats.watchedCount <= 0}
-                          className="min-h-[44px] min-w-[44px] rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
                         >
                           <Minus className="w-4 h-4" />
                         </button>
@@ -2400,7 +2240,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           type="button"
                           aria-label="Increase watched episodes"
                           onClick={() => handleStepEpisodeCount(episodeStats.watchedCount + 1)}
-                          className="min-h-[44px] min-w-[44px] rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold flex items-center justify-center transition-colors cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold flex items-center justify-center transition-colors cursor-pointer"
                         >
                           <Plus className="w-4 h-4" />
                         </button>
@@ -2412,7 +2252,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
               {/* TAB 4: REGIONAL 5-SLIDER DUB REVIEWS */}
               {activeTab === 'reviews' && (
-                <div className="space-y-5" role="tabpanel" data-testid="detail-panel-reviews">
+                <div className="space-y-4" role="tabpanel" data-testid="detail-panel-reviews">
                   <RegionalDubReviewsPanel
                     animeTitle={anime.title}
                     availableLanguages={indianDubCards.map((c) => c.language)}
@@ -2442,7 +2282,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         type="button"
                         onClick={() => setWsReviewError(null)}
                         aria-label="Dismiss review notice"
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-[8px] hover:bg-red-500/15 cursor-pointer"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-[8px] hover:bg-red-500/15 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2451,8 +2291,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
                   {/* Preserved Community Reviews from earlier endpoint (shown only if records exist) */}
                   {reviews.length > 0 && (
-                    <div className="space-y-3 pt-2">
-                      <h3 className="text-[14px] font-bold text-[var(--text-secondary)]">
+                    <div className="space-y-2.5 pt-1">
+                      <h3 className="text-[13px] font-bold text-[var(--text-secondary)]">
                         Community Notes ({reviews.length})
                       </h3>
                       {reviews.map((rev) => {
@@ -2466,7 +2306,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[14px] font-bold text-[var(--text-primary)]">
+                                <span className="text-[13px] font-bold text-[var(--text-primary)]">
                                   {rev.userName}
                                 </span>
                                 <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[#B45309] dark:text-[#FBBF24] text-[11px] font-bold tabular-nums flex items-center gap-1">
@@ -2486,21 +2326,21 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
                             {isMasked ? (
                               <div className="p-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
-                                <span className="text-[13px] text-[var(--text-secondary)]">
-                                  This review is hidden by Spoiler Shield.
+                                <span className="text-[12px] text-[var(--text-secondary)]">
+                                  Hidden by Spoiler Shield
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setRevealedReviewIds((prev) => ({ ...prev, [rev.id]: true }))
                                   }
-                                  className="min-h-[44px] px-3 rounded-[8px] bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold cursor-pointer"
+                                  className="min-h-[34px] px-3 rounded-[8px] bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold cursor-pointer"
                                 >
                                   Reveal Spoiler
                                 </button>
                               </div>
                             ) : (
-                              <p className="text-[14px] text-[var(--text-primary)] leading-relaxed">
+                              <p className="text-[13px] text-[var(--text-primary)] leading-relaxed">
                                 {rev.comment}
                               </p>
                             )}
@@ -2509,9 +2349,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleLikeReview(rev.id)}
-                                className="min-h-[44px] px-3 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                className="min-h-[34px] px-2.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                               >
-                                <ThumbsUp className="w-3.5 h-3.5" />
+                                <ThumbsUp className="w-3 h-3" />
                                 <span className="tabular-nums">Helpful ({rev.likes})</span>
                               </button>
                             </div>

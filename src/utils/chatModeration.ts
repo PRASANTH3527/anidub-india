@@ -97,3 +97,66 @@ export function stripSpoilerMarker(text: string): string {
 export function isChatMessageSpoiler(msg: { text?: string; isSpoiler?: boolean }): boolean {
   return containsSpoilerContent(String(msg?.text || ''), Boolean(msg?.isSpoiler));
 }
+
+export interface ChatAnimeAttachment {
+  id: number | string;
+  title: string;
+  year?: number | string;
+  image?: string;
+  languages?: string[];
+  slug?: string;
+}
+
+const ANIME_ATTACHMENT_REGEX = /\s*\[ANIME_CARD:(\{[\s\S]*\})\]\s*$/;
+
+export function formatChatAnimeAttachment(
+  text: string,
+  attachment?: ChatAnimeAttachment | null
+): string {
+  const cleanText = String(text || '').trim();
+  if (!attachment || !attachment.title) return cleanText;
+  const payload: ChatAnimeAttachment = {
+    id: attachment.id,
+    title: String(attachment.title).slice(0, 120),
+    year: attachment.year,
+    image: attachment.image ? String(attachment.image).slice(0, 300) : undefined,
+    languages: Array.isArray(attachment.languages)
+      ? attachment.languages.slice(0, 6)
+      : undefined,
+    slug: attachment.slug,
+  };
+  const tag = `[ANIME_CARD:${JSON.stringify(payload)}]`;
+  return cleanText ? `${cleanText} ${tag}` : tag;
+}
+
+export function parseChatAnimeAttachment(rawText: string): {
+  text: string;
+  attachment: ChatAnimeAttachment | null;
+} {
+  const input = String(rawText || '');
+  const match = input.match(ANIME_ATTACHMENT_REGEX);
+  if (!match) {
+    return { text: input, attachment: null };
+  }
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (!parsed || !parsed.title) {
+      return { text: input, attachment: null };
+    }
+    const stripped = input.replace(ANIME_ATTACHMENT_REGEX, '').trim();
+    return {
+      text: stripped,
+      attachment: {
+        id: parsed.id ?? '',
+        title: String(parsed.title),
+        year: parsed.year,
+        image: parsed.image,
+        languages: Array.isArray(parsed.languages) ? parsed.languages : [],
+        slug: parsed.slug,
+      },
+    };
+  } catch {
+    return { text: input, attachment: null };
+  }
+}
+

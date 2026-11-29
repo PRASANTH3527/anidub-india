@@ -1,0 +1,531 @@
+import { getCloudflareUrl } from '../config/cloudflare';
+import { getClerkSessionToken } from '../lib/clerk';
+import type {
+  CommunityProfile,
+  DubIntelStatus,
+  DubRequestItem,
+  FavoriteDubItem,
+  FeedComment,
+  FeedPost,
+  FeedPostCategory,
+  ProfileReviewCard,
+  ProfileTierListCard,
+  RankTier,
+  SquadId,
+} from '../utils/communityHubData';
+
+export interface ApiLibraryStats {
+  dubsWatched: number;
+  episodesTracked: number;
+  primaryLanguage: string;
+}
+
+export interface ApiProfilePayload {
+  clerkUserId: string;
+  handle: string;
+  displayName: string;
+  avatar?: string;
+  coverTheme: string;
+  coverGradient: string;
+  bio: string;
+  languageFlair: string;
+  squadId: SquadId;
+  squadName: string;
+  xp: number;
+  rankTier: RankTier;
+  xpNextTier: number;
+  streakDays: number;
+  favoriteAnimeIds: string[];
+  followersCount: number;
+  followingCount: number;
+  postsCount: number;
+  isFollowing?: boolean;
+  favoriteDubs?: Array<{
+    id: number | string;
+    title: string;
+    year: number;
+    language: string;
+    platform: string;
+    slug?: string;
+    coverUrl?: string;
+  }>;
+  libraryStats?: ApiLibraryStats;
+  tierLists?: ProfileTierListCard[];
+  reviews?: ProfileReviewCard[];
+}
+
+export interface ApiFeedPostPayload {
+  id: string;
+  authorId: string;
+  authorHandle: string;
+  authorName: string;
+  authorAvatar?: string;
+  authorRank: RankTier;
+  authorSquad: string;
+  authorFlair: string;
+  postType: 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me';
+  category: FeedPostCategory;
+  title: string;
+  content: string;
+  animeId?: string | null;
+  attachedAnime?: {
+    id: number | string;
+    title: string;
+    year?: number;
+    language: string;
+    platform: string;
+    slug?: string;
+  };
+  intelStatus?: DubIntelStatus;
+  intelStatusRaw?: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED';
+  tierList?: { S: string[]; A: string[]; B: string[]; C: string[] } | null;
+  isSpoiler: boolean;
+  upvotesCount: number;
+  commentsCount: number;
+  hasUpvoted: boolean;
+  createdAt: string;
+}
+
+export interface ApiCommentPayload {
+  id: string;
+  postId: string;
+  parentCommentId?: string | null;
+  authorId: string;
+  authorHandle: string;
+  authorName: string;
+  authorFlair: string;
+  authorAvatar?: string;
+  content: string;
+  recommendedAnimeId?: string | null;
+  isBestPick: boolean;
+  createdAt: string;
+}
+
+export interface ApiDubRequestPayload {
+  id: string;
+  animeTitle: string;
+  animeId?: string | null;
+  targetLanguage: string;
+  preferredOtt: string;
+  requesterId: string;
+  requestedByHandle: string;
+  reason?: string;
+  upvotesCount: number;
+  status: string;
+  hasUpvoted: boolean;
+  createdAt: string;
+}
+
+export class CommunityApiError extends Error {
+  status: number;
+  data: any;
+
+  constructor(message: string, status: number, data?: any) {
+    super(message);
+    this.name = 'CommunityApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: Record<string, unknown>;
+    requireAuth?: boolean;
+  } = {}
+): Promise<T> {
+  const { method = 'GET', body, requireAuth = false } = options;
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  try {
+    const token = await getClerkSessionToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    } else if (requireAuth) {
+      throw new CommunityApiError('Please sign in to continue.', 401);
+    }
+  } catch (err) {
+    if (err instanceof CommunityApiError) throw err;
+    if (requireAuth) {
+      throw new CommunityApiError('Please sign in to continue.', 401);
+    }
+  }
+
+  const url = getCloudflareUrl(path);
+  const res = await fetch(url, {
+    method,
+    headers,
+    credentials: 'include',
+    cache: 'no-store',
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    throw new CommunityApiError(
+      data?.error || `Request failed (${res.status})`,
+      res.status,
+      data
+    );
+  }
+
+  return data as T;
+}
+
+export function formatRelativeTime(isoString?: string | null): string {
+  if (!isoString) return 'Just now';
+  const parsed = Date.parse(isoString);
+  if (Number.isNaN(parsed)) return isoString;
+  const diffMs = Math.max(0, Date.now() - parsed);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  const weeks = Math.floor(days / 7);
+  return `${weeks}w ago`;
+}
+
+export function mapApiProfileToCommunityProfile(
+  api: ApiProfilePayload,
+  fallback?: CommunityProfile
+): CommunityProfile & {
+  clerkUserId?: string;
+  isFollowing?: boolean;
+  dubsWatched?: number;
+  episodesTracked?: number;
+  primaryLanguage?: string;
+} {
+  const favDubs: FavoriteDubItem[] =
+    api.favoriteDubs && api.favoriteDubs.length > 0
+      ? api.favoriteDubs.map((f, idx) => ({
+          id: Number(f.id) || idx + 1,
+          title: f.title,
+          year: Number(f.year) || 2024,
+          language: f.language || 'Tamil',
+          platform: f.platform || 'Crunchyroll',
+          slug: f.slug,
+        }))
+      : fallback?.favoriteDubs || [];
+
+  return {
+    clerkUserId: api.clerkUserId,
+    handle: api.handle,
+    displayName: api.displayName,
+    avatar: api.avatar || fallback?.avatar,
+    coverGradient:
+      api.coverGradient ||
+      fallback?.coverGradient ||
+      'from-[#7C5CFF]/45 via-[#6366F1]/25 to-[#0F172A]',
+    bio: api.bio || fallback?.bio || '',
+    rankTier: api.rankTier || 'Genin',
+    xp: Number(api.xp || 0),
+    xpNextTier: Number(api.xpNextTier || 800),
+    streakDays: Number(api.streakDays || 1),
+    squadId: api.squadId || 'tamil-shinobi',
+    squadName: api.squadName || 'Tamil Shinobi',
+    languageFlair: api.languageFlair || 'Tamil Dub OG',
+    followersCount: Number(api.followersCount || 0),
+    followingCount: Number(api.followingCount || 0),
+    postsCount: Number(api.postsCount || 0),
+    isVerifiedCreator: true,
+    isFollowing: api.isFollowing,
+    dubsWatched: api.libraryStats?.dubsWatched,
+    episodesTracked: api.libraryStats?.episodesTracked,
+    primaryLanguage: api.libraryStats?.primaryLanguage,
+    favoriteDubs: favDubs,
+    tierLists: api.tierLists || fallback?.tierLists || [],
+    reviews: api.reviews || fallback?.reviews || [],
+  };
+}
+
+export function mapApiPostToFeedPost(
+  api: ApiFeedPostPayload,
+  comments: FeedComment[] = []
+): FeedPost {
+  return {
+    id: api.id,
+    authorHandle: api.authorHandle,
+    authorName: api.authorName,
+    authorRank: api.authorRank,
+    authorSquad: api.authorSquad,
+    authorFlair: api.authorFlair,
+    timestamp: formatRelativeTime(api.createdAt),
+    category: api.category,
+    title: api.title || api.content.slice(0, 80),
+    body: api.content,
+    isSpoiler: api.isSpoiler,
+    intelStatus: api.intelStatus,
+    attachedAnime: api.attachedAnime,
+    tierList: api.tierList || undefined,
+    upvotes: api.upvotesCount,
+    upvoted: api.hasUpvoted,
+    reactions: {
+      '🔥': { count: Math.max(0, Math.floor(api.upvotesCount / 2)), reacted: false },
+      '❤️': { count: 0, reacted: false },
+      '😂': { count: 0, reacted: false },
+    },
+    comments,
+  };
+}
+
+export function mapApiCommentToFeedComment(api: ApiCommentPayload): FeedComment {
+  return {
+    id: api.id,
+    authorHandle: api.authorHandle,
+    authorName: api.authorName,
+    authorFlair: api.authorFlair,
+    text: api.content,
+    timestamp: formatRelativeTime(api.createdAt),
+    isBestPick: api.isBestPick,
+  };
+}
+
+export function mapApiDubRequestToItem(api: ApiDubRequestPayload): DubRequestItem {
+  const allowedLangs = ['Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Bengali'] as const;
+  const matched =
+    allowedLangs.find((l) => l.toLowerCase() === String(api.targetLanguage).toLowerCase()) ||
+    'Tamil';
+  return {
+    id: api.id,
+    animeTitle: api.animeTitle,
+    releaseYear: new Date(api.createdAt || Date.now()).getFullYear() || 2025,
+    targetLanguage: matched,
+    preferredPlatform: api.preferredOtt || 'Crunchyroll',
+    requestedByHandle: api.requestedByHandle || 'community_fan',
+    reason:
+      api.reason || 'High community demand for an official regional Indian dub release!',
+    upvotes: api.upvotesCount,
+    upvoted: api.hasUpvoted,
+  };
+}
+
+export function mapCategoryToPostType(
+  category: FeedPostCategory
+): 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me' {
+  switch (category) {
+    case 'Dub Intel':
+      return 'dub_intel';
+    case 'Tier Lists':
+      return 'tier_list';
+    case 'Recommend Me':
+      return 'recommend_me';
+    default:
+      return 'hot_take';
+  }
+}
+
+// ============================================================================
+// Profile APIs
+// ============================================================================
+
+export async function fetchMyProfile(): Promise<{
+  profile: ApiProfilePayload;
+  libraryStats: ApiLibraryStats;
+}> {
+  return requestJson('/api/profiles/me', { method: 'GET', requireAuth: true });
+}
+
+export async function checkHandleAvailability(handle: string): Promise<{
+  available: boolean;
+  valid: boolean;
+  normalized: string;
+  message: string;
+}> {
+  const qs = new URLSearchParams({ handle });
+  return requestJson(`/api/profiles/check-handle?${qs.toString()}`, { method: 'GET' });
+}
+
+export async function updateMyProfile(payload: {
+  handle?: string;
+  display_name?: string;
+  bio?: string;
+  language_flair?: string;
+  squad_id?: SquadId;
+  cover_theme?: string;
+  favorite_anime_ids?: string[];
+  avatar_url?: string;
+}): Promise<{ ok: boolean; profile: ApiProfilePayload }> {
+  return requestJson('/api/profiles/me', {
+    method: 'PUT',
+    body: payload,
+    requireAuth: true,
+  });
+}
+
+export async function fetchPublicProfile(handle: string): Promise<{
+  profile: ApiProfilePayload;
+  posts: ApiFeedPostPayload[];
+  tierLists: ProfileTierListCard[];
+  reviews: ProfileReviewCard[];
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/profiles/${clean}`, { method: 'GET' });
+}
+
+export async function toggleFollowProfile(handle: string): Promise<{
+  ok: boolean;
+  handle: string;
+  isFollowing: boolean;
+  followersCount: number;
+  followingCount: number;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/profiles/${clean}/follow`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+// ============================================================================
+// Community Feed & Comments APIs
+// ============================================================================
+
+export async function fetchCommunityPosts(params?: {
+  type?: 'all' | 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me';
+  limit?: number;
+  offset?: number;
+}): Promise<{ posts: ApiFeedPostPayload[] }> {
+  const qs = new URLSearchParams();
+  if (params?.type) qs.set('type', params.type);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/community/posts${suffix}`, { method: 'GET' });
+}
+
+export async function createCommunityPost(payload: {
+  post_type: 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me';
+  title?: string;
+  content: string;
+  anime_id?: string | number | null;
+  intel_status?: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED';
+  tier_list_json?: string | { S: string[]; A: string[]; B: string[]; C: string[] } | null;
+  is_spoiler?: boolean;
+}): Promise<{ ok: boolean; xpAwarded: number; post: ApiFeedPostPayload }> {
+  return requestJson('/api/community/posts', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function toggleCommunityPostVote(postId: string): Promise<{
+  ok: boolean;
+  postId: string;
+  hasUpvoted: boolean;
+  upvotesCount: number;
+}> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/vote`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function fetchPostComments(
+  postId: string
+): Promise<{ comments: ApiCommentPayload[] }> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/comments`, {
+    method: 'GET',
+  });
+}
+
+export async function createPostComment(
+  postId: string,
+  payload: {
+    content: string;
+    parent_comment_id?: string | null;
+    recommended_anime_id?: string | number | null;
+  }
+): Promise<{ ok: boolean; xpAwarded: number; comment: ApiCommentPayload }> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/comments`, {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function awardBestPickComment(commentId: string): Promise<{
+  ok: boolean;
+  commentId: string;
+  postId: string;
+  isBestPick: boolean;
+  xpAwarded: number;
+}> {
+  return requestJson(`/api/community/comments/${encodeURIComponent(commentId)}/best-pick`, {
+    method: 'PATCH',
+    requireAuth: true,
+  });
+}
+
+export async function updateAdminIntelStatus(
+  postId: string,
+  intelStatus: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
+): Promise<{
+  ok: boolean;
+  postId: string;
+  intelStatus: DubIntelStatus;
+  intelStatusRaw: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED';
+}> {
+  return requestJson(
+    `/api/admin/community/posts/${encodeURIComponent(postId)}/intel-status`,
+    {
+      method: 'PATCH',
+      body: { intel_status: intelStatus },
+      requireAuth: true,
+    }
+  );
+}
+
+// ============================================================================
+// Dub Request Board APIs
+// ============================================================================
+
+export async function fetchDubRequests(
+  language = 'all'
+): Promise<{ requests: ApiDubRequestPayload[] }> {
+  const qs = new URLSearchParams({ language });
+  return requestJson(`/api/community/dub-requests?${qs.toString()}`, { method: 'GET' });
+}
+
+export async function createDubRequest(payload: {
+  anime_title: string;
+  anime_id?: string | number | null;
+  target_language: string;
+  preferred_ott?: string;
+  reason?: string;
+}): Promise<{ ok: boolean; xpAwarded: number; request: ApiDubRequestPayload }> {
+  return requestJson('/api/community/dub-requests', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function toggleDubRequestUpvote(requestId: string): Promise<{
+  ok: boolean;
+  requestId: string;
+  hasUpvoted: boolean;
+  upvotesCount: number;
+}> {
+  return requestJson(`/api/community/dub-requests/${encodeURIComponent(requestId)}/upvote`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}

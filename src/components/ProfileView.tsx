@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   User, Bookmark, CheckCircle, Play, LogOut, Shield, Sparkles, Lock,
-  MessageSquare, FileText, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette
+  MessageSquare, FileText, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette, Smartphone, Download
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -15,6 +15,19 @@ import { useUser, useClerk } from '../lib/clerk';
 import { ProfilePageSkeleton } from './ui/EclipseState';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  CommunityProfile,
+  getOwnCommunityProfile,
+  saveOwnCommunityProfile,
+} from '../utils/communityHubData';
+import {
+  fetchMyProfile,
+  mapApiProfileToCommunityProfile,
+} from '../services/communityApi';
+import { EditHandleModal, PublicProfileModal } from './community/PublicProfileModal';
+import { MyAnimeCardModal } from './MyAnimeCardModal';
+import { usePwaInstall } from '../hooks/usePWAInstall';
+import { PwaInstallGuideModal } from './PwaInstallBanner';
 
 export interface ProfileViewProps {
   user?: {
@@ -179,6 +192,44 @@ export function ProfileView({
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [avatarCategory, setAvatarCategory] = useState<(typeof AVATAR_CATEGORIES)[number]>('All');
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
+  const [communityProfile, setCommunityProfile] = useState<CommunityProfile>(() =>
+    getOwnCommunityProfile(user)
+  );
+  const [isEditHandleModalOpen, setIsEditHandleModalOpen] = useState(false);
+  const [isPreviewPublicProfileOpen, setIsPreviewPublicProfileOpen] = useState(false);
+  const [isAnimeCardModalOpen, setIsAnimeCardModalOpen] = useState(false);
+  const {
+    isStandalone,
+    isIos,
+    isGuideModalOpen,
+    setIsGuideModalOpen,
+    triggerInstall,
+  } = usePwaInstall();
+
+  useEffect(() => {
+    const localProfile = getOwnCommunityProfile(user);
+    setCommunityProfile(localProfile);
+
+    if (!user?.id) return;
+    let active = true;
+    fetchMyProfile()
+      .then((res) => {
+        if (!active || !res?.profile) return;
+        const hydrated = mapApiProfileToCommunityProfile(res.profile, localProfile);
+        setCommunityProfile(hydrated);
+        saveOwnCommunityProfile(hydrated, user);
+        if (typeof res.libraryStats?.episodesTracked === 'number' && res.libraryStats.episodesTracked > 0) {
+          setEpisodesWatchedTotal((prev) => Math.max(prev, res.libraryStats.episodesTracked));
+        }
+      })
+      .catch(() => {
+        // Gracefully keep local profile if D1 is unreachable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) {
@@ -449,6 +500,82 @@ export function ProfileView({
         </div>
       )}
 
+      {/* 1.5 Community Hub Public @handle Identity Card */}
+      <div
+        data-testid="profile-community-handle-card"
+        className="rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsPreviewPublicProfileOpen(true)}
+            className="relative w-12 h-12 rounded-full bg-[var(--accent-primary)]/15 border-2 border-[var(--accent-primary)] flex items-center justify-center text-[15px] font-extrabold text-[var(--accent-hover)] overflow-hidden shrink-0 cursor-pointer"
+            title="Preview your Instagram-style public profile"
+          >
+            {activeAvatarUrl || communityProfile.avatar ? (
+              <img
+                src={activeAvatarUrl || communityProfile.avatar}
+                alt={communityProfile.displayName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span>{communityProfile.displayName.slice(0, 2).toUpperCase()}</span>
+            )}
+          </button>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                data-testid="profile-current-handle"
+                className="text-[16px] font-extrabold text-[var(--text-primary)] truncate"
+              >
+                @{communityProfile.handle}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/35">
+                {communityProfile.rankTier}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                {communityProfile.squadName}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                {communityProfile.languageFlair}
+              </span>
+            </div>
+            <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2">
+              {communityProfile.bio}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="open-my-anime-card-btn"
+            onClick={() => setIsAnimeCardModalOpen(true)}
+            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>Share My Anime Card</span>
+          </button>
+          <button
+            type="button"
+            data-testid="profile-preview-public-btn"
+            onClick={() => setIsPreviewPublicProfileOpen(true)}
+            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            View @handle
+          </button>
+          <button
+            type="button"
+            data-testid="profile-edit-handle-btn"
+            onClick={() => setIsEditHandleModalOpen(true)}
+            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            Edit @handle
+          </button>
+        </div>
+      </div>
+
       {/* 2. Unified Grouped Settings List (44px+ touch rows) */}
       <div
         data-testid="profile-settings-support"
@@ -492,6 +619,39 @@ export function ProfileView({
             </div>
           </button>
         </div>
+
+        {/* Row 0.25: Install AniDub India App (PWA) — hidden when already running in standalone mode */}
+        {!isStandalone && (
+          <div className="p-3 sm:p-4" data-testid="profile-install-app-row">
+            <button
+              type="button"
+              onClick={() => void triggerInstall()}
+              data-testid="profile-install-app-btn"
+              className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-[var(--accent-primary)]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Install AniDub India App
+                  </div>
+                  <div className="text-[12px] text-[var(--text-secondary)] truncate">
+                    Add to Home Screen for an instant full-screen mobile app experience
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="px-2.5 py-1 rounded-[8px] bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 text-[12px] font-bold text-[var(--accent-hover)] inline-flex items-center gap-1">
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install App</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+              </div>
+            </button>
+          </div>
+        )}
 
         {/* Row 0.5: Website Language & Region (Separate from Dub Filter) */}
         <div className="p-3 sm:p-4" data-testid="profile-language-card">
@@ -827,6 +987,52 @@ export function ProfileView({
           </div>
         </div>
       )}
+
+      {/* Edit Profile & @handle Modal */}
+      {isEditHandleModalOpen && (
+        <EditHandleModal
+          currentUser={user}
+          onClose={() => setIsEditHandleModalOpen(false)}
+          onSaved={(updated) => {
+            setCommunityProfile(updated);
+          }}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* Preview Own Public Instagram-Style @handle Profile Modal */}
+      {isPreviewPublicProfileOpen && (
+        <PublicProfileModal
+          handle={communityProfile.handle}
+          currentUser={user}
+          catalogList={combinedCatalog}
+          onClose={() => setIsPreviewPublicProfileOpen(false)}
+          onOpenEditProfile={() => {
+            setIsPreviewPublicProfileOpen(false);
+            setIsEditHandleModalOpen(true);
+          }}
+          onOpenAuth={onOpenAuth}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* Shareable My Anime Card Studio Modal */}
+      <MyAnimeCardModal
+        isOpen={isAnimeCardModalOpen}
+        onClose={() => setIsAnimeCardModalOpen(false)}
+        user={user}
+        profileOverride={communityProfile}
+        watchlist={watchlist}
+        catalogList={combinedCatalog}
+        onShowToast={onShowToast}
+      />
+
+      {/* PWA 2-Step Install Guide Modal */}
+      <PwaInstallGuideModal
+        isOpen={isGuideModalOpen}
+        onClose={() => setIsGuideModalOpen(false)}
+        isIos={isIos}
+      />
     </section>
   );
 }

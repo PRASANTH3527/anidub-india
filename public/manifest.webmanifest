@@ -1,15 +1,14 @@
 {
-  "id": "/",
-  "name": "AniDub India — Indian Dubbed Anime Directory",
-  "short_name": "AniDub IN",
-  "description": "Legal Indian dubbed anime discovery directory for Hindi, Tamil, Telugu, Malayalam, and Kannada dubs on official OTT platforms.",
+  "name": "AniDub India",
+  "short_name": "AniDub",
+  "description": "Discover official Tamil, Hindi, Telugu, Malayalam, Kannada & Bengali dubbed anime in India with verified streaming links and episode trackers.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "theme_color": "#0b0f17",
-  "background_color": "#0b0f17",
-  "categories": ["entertainment", "lifestyle"],
+  "background_color": "#0B0A10",
+  "theme_color": "#0B0A10",
+  "categories": ["entertainment", "video"],
   "icons": [
     {
       "src": "/pwa-192x192.png",

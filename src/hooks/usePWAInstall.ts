@@ -1,65 +1,149 @@
-import { useEffect, useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
+  readonly platforms?: string[];
+  readonly userChoice: Promise<{
+    outcome: 'accepted' | 'dismissed';
+    platform: string;
+  }>;
   prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+const DISMISS_STORAGE_KEY = 'anidub_pwa_banner_dismissed_v1';
+
+let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+const listeners = new Set<() => void>();
+
+function notifyListeners() {
+  listeners.forEach((fn) => fn());
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    globalDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifyListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    globalDeferredPrompt = null;
+    notifyListeners();
+  });
+}
+
+export function checkIsStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const isStandaloneDisplay =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches;
+    const isIosStandalone = Boolean((window.navigator as any)?.standalone);
+    return isStandaloneDisplay || isIosStandalone;
+  } catch {
+    return false;
+  }
+}
+
+export function checkIsIosDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => globalDeferredPrompt
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => checkIsStandalonePwa());
+  const [isIos] = useState<boolean>(() => checkIsIosDevice());
+  const [isBannerDismissed, setIsBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DISMISS_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIOSDevice);
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    const sync = () => {
+      setDeferredPrompt(globalDeferredPrompt);
+      setIsStandalone(checkIsStandalonePwa());
     };
+    listeners.add(sync);
 
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    let mql: MediaQueryList | null = null;
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      mql = window.matchMedia('(display-mode: standalone)');
+      mql.addEventListener?.('change', sync);
+    }
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      listeners.delete(sync);
+      mql?.removeEventListener?.('change', sync);
     };
   }, []);
 
-  const install = async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+  const dismissBanner = useCallback(() => {
+    setIsBannerDismissed(true);
+    try {
+      localStorage.setItem(DISMISS_STORAGE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const install = useCallback(async (): Promise<boolean> => {
+    if (!globalDeferredPrompt) return false;
+    await globalDeferredPrompt.prompt();
+    const { outcome } = await globalDeferredPrompt.userChoice;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
+      globalDeferredPrompt = null;
+      notifyListeners();
       return true;
     }
     return false;
-  };
+  }, []);
+
+  const triggerInstall = useCallback(async (): Promise<'accepted' | 'dismissed' | 'guide'> => {
+    if (globalDeferredPrompt) {
+      try {
+        await globalDeferredPrompt.prompt();
+        const choice = await globalDeferredPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          globalDeferredPrompt = null;
+          notifyListeners();
+          return 'accepted';
+        }
+        return 'dismissed';
+      } catch {
+        setIsGuideModalOpen(true);
+        return 'guide';
+      }
+    }
+    setIsGuideModalOpen(true);
+    return 'guide';
+  }, []);
+
+  const shouldShowBanner = !isStandalone && !isBannerDismissed;
 
   return {
     isInstallable: Boolean(deferredPrompt),
-    isInstalled,
-    isIOS,
+    isInstalled: isStandalone,
+    isIOS: isIos,
     install,
+    canNativePrompt: Boolean(deferredPrompt),
+    isStandalone,
+    isIos,
+    shouldShowBanner,
+    isGuideModalOpen,
+    setIsGuideModalOpen,
+    dismissBanner,
+    triggerInstall,
   };
 }
+
+export const usePwaInstall = usePWAInstall;
 
 export function useOnlineStatus(): boolean {
   const [isOnline, setIsOnline] = useState(

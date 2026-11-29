@@ -19,6 +19,7 @@ import { handleAdminOpsProRoutes } from '../../src/server/routes/adminOpsProRout
 import { handleAdminPhase3Routes } from '../../src/server/routes/adminPhase3Routes';
 import { handleAdminPhase35Routes } from '../../src/server/routes/adminPhase35Routes';
 import { handleCommunityRoutes } from '../../src/server/routes/communityRoutes';
+import { handleCommunityPhase1Routes } from '../../src/server/routes/communityPhase1Routes';
 import { handleUserRoutes } from '../../src/server/routes/userRoutes';
 import { handleAnimeRoutes } from '../../src/server/routes/animeRoutes';
 import { handleAnimeDetailsV2Routes } from '../../src/server/routes/animeDetailsV2Routes';
@@ -28,6 +29,7 @@ const ROUTE_HANDLERS = [
   handleAdminPhase35Routes,
   handleAdminPhase3Routes,
   handleAdminOpsProRoutes,
+  handleCommunityPhase1Routes,
   handleAdminRoutes,
   handleTranslationRoutes,
   handleAnimeDetailsV2Routes,

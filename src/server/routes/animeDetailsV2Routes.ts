@@ -17,6 +17,7 @@
  */
 
 import { getAuth, getAdminAuth } from '../../utils/auth';
+import { getVerifiedClerkUsername } from '../../utils/chatIdentity';
 import {
   computeDubReviewAggregates,
   computeDubReviewAggregatesByLanguage,
@@ -249,8 +250,25 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
     }
 
     const idOrSlug = decodeURIComponent(getReviewsMatch[1]).trim();
+    const verifiedSessionName = getVerifiedClerkUsername(
+      (auth.session as any).clerkUser,
+      auth.session.claims,
+      auth.session.email,
+      auth.session.userId
+    );
+    const clientSubmittedName = String(body.user_name || '').trim();
+    const validClientName =
+      clientSubmittedName && !/^User_[A-Za-z0-9]{4,8}$/.test(clientSubmittedName)
+        ? clientSubmittedName
+        : '';
     const displayName = String(
-      body.user_name || auth.session.email?.split('@')[0] || 'AnimeFan_IN'
+      (verifiedSessionName && !/^User_[A-Za-z0-9]{4,8}$/.test(verifiedSessionName)
+        ? verifiedSessionName
+        : '') ||
+        validClientName ||
+        verifiedSessionName ||
+        auth.session.email?.split('@')[0] ||
+        'AnimeFan_IN'
     )
       .trim()
       .slice(0, 60);

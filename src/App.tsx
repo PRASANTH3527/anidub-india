@@ -44,6 +44,12 @@ import {
   writeScopedJson,
 } from './utils/accountIsolation';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { PwaInstallBanner } from './components/PwaInstallBanner';
+import {
+  parseDubHubPath,
+  buildDubHubSeoMeta,
+  type ParsedDubHubRoute,
+} from './utils/dubHubs';
 import { PageViewSkeleton, DetailModalSkeleton } from './components/SkeletonGrid';
 import { Button } from './components/ui/Button';
 import { useToast } from './components/Toast';
@@ -71,6 +77,7 @@ const AnimeTierListMaker = lazy(() => import('./components/AnimeTierListMaker').
 const RecommendationSystem = lazy(() => import('./components/RecommendationSystem').then(m => ({ default: m.RecommendationSystem })));
 const CommunityChatView = lazy(() => import('./components/CommunityChatView').then(m => ({ default: m.CommunityChatView })));
 const LanguageLandingView = lazy(() => import('./components/LanguageLandingView').then(m => ({ default: m.LanguageLandingView })));
+const SeoDubHubView = lazy(() => import('./components/SeoDubHubView').then(m => ({ default: m.SeoDubHubView })));
 const LegalPage = lazy(() => import('./components/LegalPage').then(m => ({ default: m.LegalPage })));
 const CompareAnimeModal = lazy(() => import('./components/CompareAnimeModal').then(m => ({ default: m.CompareAnimeModal })));
 
@@ -83,6 +90,10 @@ export default function App() {
     if (typeof window === 'undefined') return null;
     const parsed = parseLanguageFromPath(window.location.pathname);
     return parsed ? parsed.language : null;
+  });
+  const [activeDubHubRoute, setActiveDubHubRoute] = useState<ParsedDubHubRoute | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseDubHubPath(window.location.pathname);
   });
   const [feedView, setFeedView] = useState('library');
   const [searchQuery, setSearchQuery] = useState('');
@@ -241,6 +252,7 @@ export default function App() {
   }, [selectedAnimeId, findLoadedAnimeBySlugOrId]);
 
   const exploreReturnScrollRef = useRef<number>(0);
+  const [initialCommunityHandle, setInitialCommunityHandle] = useState<string | null>(null);
   const isDetailRouteActive =
     selectedAnimeId !== null || deepLinkLoading || Boolean(deepLinkNotFoundSlug);
 
@@ -324,8 +336,9 @@ export default function App() {
     setDeepLinkNotFoundSlug(null);
     setDeepLinkLoading(false);
     setActiveTab(resolvedTab);
-    if (resolvedTab !== 'language') {
+    if (resolvedTab !== 'language' && resolvedTab !== 'dubhub') {
       setSelectedSeoLanguage(null);
+      setActiveDubHubRoute(null);
       if (typeof window !== 'undefined') {
         const pathByTab: Record<string, string> = {
           explore: '/',
@@ -359,20 +372,35 @@ export default function App() {
     [handleNavigateTab]
   );
 
-  const handleNavigateLanguage = useCallback((language: string) => {
-    const normalized = normalizeLanguageName(language) || 'Hindi';
-    const slug = getLanguageSlug(normalized);
-    setSelectedAnimeId(null);
-    setSelectedSeoLanguage(normalized);
-    setActiveTab('language');
-    if (typeof window !== 'undefined') {
-      const targetPath = `/dubbed-anime/${slug}`;
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({ language: normalized }, '', targetPath);
+  const handleNavigateDubHub = useCallback(
+    (path: string) => {
+      const parsed = parseDubHubPath(path);
+      if (!parsed) return;
+      setSelectedAnimeId(null);
+      setSelectedAnimeRecord(null);
+      setDeepLinkNotFoundSlug(null);
+      setActiveDubHubRoute(parsed);
+      setSelectedSeoLanguage(parsed.languageLabel);
+      setActiveTab('dubhub');
+      void ensureFullCatalogIndex();
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== parsed.path) {
+          window.history.pushState({ dubHubPath: parsed.path }, '', parsed.path);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, []);
+    },
+    [ensureFullCatalogIndex]
+  );
+
+  const handleNavigateLanguage = useCallback(
+    (language: string) => {
+      const normalized = normalizeLanguageName(language) || 'Hindi';
+      const slug = getLanguageSlug(normalized);
+      handleNavigateDubHub(`/dubs/${slug}`);
+    },
+    [handleNavigateDubHub]
+  );
 
   const resolveDeepLinkAnime = useCallback(
     async (slugOrId: string) => {
@@ -445,9 +473,11 @@ export default function App() {
         setSelectedAnimeRecord(null);
         if (typeof window !== 'undefined' && window.location.pathname.startsWith('/anime/')) {
           const fallbackPath =
-            activeTab === 'language' && selectedSeoLanguage
-              ? `/dubbed-anime/${getLanguageSlug(selectedSeoLanguage)}`
-              : '/';
+            activeTab === 'dubhub' && activeDubHubRoute
+              ? activeDubHubRoute.path
+              : activeTab === 'language' && selectedSeoLanguage
+                ? `/dubbed-anime/${getLanguageSlug(selectedSeoLanguage)}`
+                : '/';
           window.history.pushState(null, '', fallbackPath);
         }
         if (typeof window !== 'undefined') {
@@ -518,6 +548,14 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const pathname = window.location.pathname;
+    const dubHubMatch = parseDubHubPath(pathname);
+    if (dubHubMatch) {
+      setActiveDubHubRoute(dubHubMatch);
+      setSelectedSeoLanguage(dubHubMatch.languageLabel);
+      setActiveTab('dubhub');
+      void ensureFullCatalogIndex();
+      return;
+    }
     const languageMatch = parseLanguageFromPath(pathname);
     if (languageMatch) {
       setSelectedSeoLanguage(languageMatch.language);
@@ -569,6 +607,11 @@ export default function App() {
         window.history.replaceState(null, '', '/');
       }
     } else if (pathname === '/chat') {
+      setInitialCommunityHandle(null);
+      setActiveTab('chat');
+    } else if (pathname.startsWith('/u/')) {
+      const handleSlug = pathname.replace(/^\/u\//, '').split('/')[0].split('?')[0];
+      setInitialCommunityHandle(handleSlug || null);
       setActiveTab('chat');
     } else if (pathname === '/tierlist' || pathname === '/tier-list') {
       setActiveTab('tierlist');
@@ -577,13 +620,24 @@ export default function App() {
     } else if (pathname === '/profile') {
       setActiveTab('profile');
     }
-  }, [isAdminAuthenticated]);
+  }, [isAdminAuthenticated, ensureFullCatalogIndex]);
 
   // Handle browser back and forward buttons cleanly (including deep-links outside first 24)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
       const pathname = window.location.pathname;
+      const dubHubMatch = parseDubHubPath(pathname);
+      if (dubHubMatch) {
+        setSelectedAnimeId(null);
+        setSelectedAnimeRecord(null);
+        setDeepLinkNotFoundSlug(null);
+        setActiveDubHubRoute(dubHubMatch);
+        setSelectedSeoLanguage(dubHubMatch.languageLabel);
+        setActiveTab('dubhub');
+        void ensureFullCatalogIndex();
+        return;
+      }
       const languageMatch = parseLanguageFromPath(pathname);
       if (languageMatch) {
         setSelectedAnimeId(null);
@@ -640,6 +694,11 @@ export default function App() {
         } else if (pathname === '/submit') {
           setIsDubModalOpen(true);
         } else if (pathname === '/chat') {
+          setInitialCommunityHandle(null);
+          setActiveTab('chat');
+        } else if (pathname.startsWith('/u/')) {
+          const handleSlug = pathname.replace(/^\/u\//, '').split('/')[0].split('?')[0];
+          setInitialCommunityHandle(handleSlug || null);
           setActiveTab('chat');
         } else if (pathname === '/tierlist' || pathname === '/tier-list') {
           setActiveTab('tierlist');
@@ -675,6 +734,11 @@ export default function App() {
         );
         return;
       }
+    }
+
+    if (activeTab === 'dubhub' && activeDubHubRoute) {
+      updateDocumentSeoMeta(buildDubHubSeoMeta(activeDubHubRoute, origin));
+      return;
     }
 
     if (activeTab === 'language' && selectedSeoLanguage) {
@@ -725,7 +789,7 @@ export default function App() {
     }
 
     updateDocumentSeoMeta(buildDefaultSeoMeta(origin, uiLocale));
-  }, [activeTab, selectedSeoLanguage, selectedAnimeId, findLoadedAnimeBySlugOrId, uiLocale]);
+  }, [activeTab, activeDubHubRoute, selectedSeoLanguage, selectedAnimeId, findLoadedAnimeBySlugOrId, uiLocale]);
 
   useEffect(() => {
     fetchCatalogList();
@@ -1151,6 +1215,9 @@ export default function App() {
         />
       )}
 
+      {/* COMPACT DISMISSIBLE PWA INSTALL BANNER */}
+      {!isAdminRouteActive && activeTab !== 'chat' && <PwaInstallBanner />}
+
       {/* 2. ADMIN DASHBOARD (Protected strictly by Clerk Admin Auth) */}
       {isAdminWorkspaceMounted && (
         <Suspense fallback={<ViewLoadingFallback />}>
@@ -1218,7 +1285,11 @@ export default function App() {
       {!isAdminWorkspaceMounted && (
       <main
         className={`flex-grow w-full max-w-full overflow-x-clip ${
-          isDetailRouteActive ? 'pt-0 pb-12 lg:pb-8' : 'pt-3 sm:pt-5 pb-24 lg:pb-16'
+          isDetailRouteActive
+            ? 'pt-0 pb-12 lg:pb-8'
+            : activeTab === 'chat'
+              ? 'pt-0 pb-0 lg:pt-4 lg:pb-6'
+              : 'pt-3 sm:pt-5 pb-24 lg:pb-16'
         } transition-colors duration-150 box-border`}
       >
         {isDetailRouteActive ? (
@@ -1289,6 +1360,12 @@ export default function App() {
                     addToRecentlyViewed(anime);
                   }}
                   onClose={() => handleOpenAnime(null)}
+                  onSelectGenre={(genre) => {
+                    handleOpenAnime(null);
+                    setSearchQuery(genre);
+                    setFeedView('library');
+                    handleNavigateTab('explore');
+                  }}
                   watchlist={watchlist}
                   onToggleWatchlist={handleToggleWatchlist}
                   onCompareAnime={(anime) => handleOpenCompare(anime)}
@@ -1351,6 +1428,7 @@ export default function App() {
                 onToggleSubscriptionPlatform={handleToggleSubscriptionPlatform}
                 onToggleMySubscriptionsEnabled={handleToggleMySubscriptionsEnabled}
                 onClearSubscriptions={handleClearSubscriptions}
+                onNavigateDubHub={handleNavigateDubHub}
               />
             )}
 
@@ -1451,6 +1529,24 @@ export default function App() {
               </Suspense>
             )}
 
+            {/* DEDICATED OTT + LANGUAGE SEO DUB HUB VIEW (/free-dubbed-anime, /dubs/:language, /ott/:platform/:language) */}
+            {activeTab === 'dubhub' && activeDubHubRoute && (
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <SeoDubHubView
+                  hubRoute={activeDubHubRoute}
+                  catalogList={effectiveFullCatalog}
+                  watchlist={watchlist}
+                  onToggleWatchlist={handleToggleWatchlist}
+                  onSelectAnime={(anime) => {
+                    handleOpenAnime(anime);
+                    addToRecentlyViewed(anime);
+                  }}
+                  onNavigateHub={handleNavigateDubHub}
+                  onBackToCatalog={() => handleNavigateTab('explore')}
+                />
+              </Suspense>
+            )}
+
             {/* REGIONAL LANGUAGE SEO LANDING VIEW (/dubbed-anime/:language) */}
             {activeTab === 'language' && selectedSeoLanguage && (
               <Suspense fallback={<ViewLoadingFallback />}>
@@ -1471,11 +1567,15 @@ export default function App() {
               </Suspense>
             )}
 
-            {/* LIVE COMMUNITY CHAT VIEW */}
+            {/* LIVE COMMUNITY CHAT & HUB VIEW */}
             {activeTab === 'chat' && (
               <Suspense fallback={<ViewLoadingFallback />}>
                 <CommunityChatView
+                  user={currentUserSummary}
+                  catalogList={effectiveFullCatalog}
+                  onShowToast={handleAppToast}
                   onNavigateToCatalog={() => handleNavigateTab('explore')}
+                  initialProfileHandle={initialCommunityHandle}
                   onSelectAnime={(anime) => {
                     handleOpenAnime(anime);
                     addToRecentlyViewed(anime);
@@ -1522,13 +1622,14 @@ export default function App() {
       </main>
       )}
 
-      {/* COMPACT FOOTER WITH LEGAL LINKS (Hidden on full feedback page and admin routes) */}
-      {activeTab !== 'feedback' && !isAdminRouteActive && (
+      {/* COMPACT FOOTER WITH LEGAL LINKS (Hidden on full feedback page, live chat app view, and admin routes) */}
+      {activeTab !== 'feedback' && activeTab !== 'chat' && !isAdminRouteActive && (
         <Suspense fallback={null}>
           <FeedbackSection
             mode="footer"
             onSubmitDub={() => setIsDubModalOpen(true)}
             onNavigateLanguage={handleNavigateLanguage}
+            onNavigateDubHub={handleNavigateDubHub}
             onOpenFeedbackPage={() => handleNavigateTab('feedback')}
             onOpenLegal={handleOpenLegal}
             onOpenPrivacy={() => handleNavigateTab('privacy')}

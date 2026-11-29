@@ -1,28 +1,206 @@
-import React, { useState, useMemo } from 'react';
-import { MessageSquare, ShieldCheck, Globe } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Hash,
+  ShieldCheck,
+  MessageSquare,
+  Flame,
+  Sparkles,
+  Swords,
+  ArrowBigUp,
+  Radio,
+  Crown,
+  Clock,
+  ChevronRight,
+  Plus,
+  MessageCircle,
+  Share2,
+  EyeOff,
+  Eye,
+  Trophy,
+  CheckCircle2,
+  Mic,
+  Quote,
+  Play,
+  Pause,
+  ExternalLink,
+  Users,
+  X,
+  Edit3,
+  Film,
+  Send,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
 import { useUser, useClerk } from '../lib/clerk';
+import {
+  CommunityProfile,
+  FeedPost,
+  FeedPostCategory,
+  DubIntelStatus,
+  ArenaPoll,
+  DreamCastCard,
+  IconicDialogueCard,
+  DubRequestItem,
+  WatchPartyRoom,
+  SquadId,
+  RankTier,
+  SEEDED_COMMUNITY_PROFILES,
+  REGIONAL_SQUADS_LIST,
+  INITIAL_FEED_POSTS,
+  INITIAL_ARENA_POLLS,
+  INITIAL_DREAM_CAST_CARDS,
+  INITIAL_ICONIC_DIALOGUES,
+  INITIAL_DUB_REQUESTS,
+  INITIAL_WATCH_PARTIES,
+  getOwnCommunityProfile,
+  saveOwnCommunityProfile,
+} from '../utils/communityHubData';
+import { PublicProfileModal, EditHandleModal } from './community/PublicProfileModal';
+import { isAuthorizedClerkAdmin } from '../utils/auth';
+import {
+  CommunityApiError,
+  awardBestPickComment,
+  createCommunityPost,
+  createDubRequest,
+  createPostComment,
+  fetchCommunityPosts,
+  fetchDubRequests,
+  fetchMyProfile,
+  fetchPostComments,
+  mapApiCommentToFeedComment,
+  mapApiDubRequestToItem,
+  mapApiPostToFeedPost,
+  mapApiProfileToCommunityProfile,
+  mapCategoryToPostType,
+  toggleCommunityPostVote,
+  toggleDubRequestUpvote,
+  updateAdminIntelStatus,
+  updateMyProfile,
+} from '../services/communityApi';
+
+export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'requests' | 'rooms';
 
 export interface CommunityChatViewProps {
-  user?: { id?: string; name: string; email: string; avatar?: string } | null;
+  user?: { id?: string; name: string; email: string; avatar?: string; isAdmin?: boolean } | null;
+  catalogList?: any[];
   onOpenAuth?: () => void;
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
   onNavigateToCatalog?: () => void;
   onSelectAnime?: (anime: any) => void;
+  initialProfileHandle?: string | null;
+  initialHubTab?: CommunityHubTab;
 }
 
-const ROOMS = [
-  { id: 'Global', key: 'community:rooms.general', fallback: 'General' },
-  { id: 'Tamil', key: 'community:rooms.tamil', fallback: 'Tamil Dubs' },
-  { id: 'Hindi', key: 'community:rooms.hindi', fallback: 'Hindi Dubs' },
-  { id: 'Telugu', key: 'community:rooms.telugu', fallback: 'Telugu Dubs' },
+export const CHAT_ROOMS = [
+  {
+    id: 'Global',
+    key: 'community:rooms.general',
+    fallback: 'General',
+    shortBadge: 'IN',
+    roleLabel: 'Anime Fan',
+    description: 'All Indian anime dubs, daily watch parties & chatter',
+  },
+  {
+    id: 'Tamil',
+    key: 'community:rooms.tamil',
+    fallback: 'Tamil Dubs',
+    shortBadge: 'த',
+    roleLabel: 'Tamil Dub Fan',
+    description: 'Tamil dub releases, voice actors & Crunchyroll/OTT drops',
+  },
+  {
+    id: 'Hindi',
+    key: 'community:rooms.hindi',
+    fallback: 'Hindi Dubs',
+    shortBadge: 'हि',
+    roleLabel: 'Hindi Dub Fan',
+    description: 'Hindi dub releases, voice actors & OTT simulcasts',
+  },
+  {
+    id: 'Telugu',
+    key: 'community:rooms.telugu',
+    fallback: 'Telugu Dubs',
+    shortBadge: 'తె',
+    roleLabel: 'Telugu Dub Fan',
+    description: 'Telugu dub releases, voice actors & regional updates',
+  },
+  {
+    id: 'Malayalam',
+    key: 'community:rooms.malayalam',
+    fallback: 'Malayalam',
+    shortBadge: 'മ',
+    roleLabel: 'Malayalam Dub Fan',
+    description: 'Malayalam anime dub releases, news & community picks',
+  },
+  {
+    id: 'Requests',
+    key: 'community:rooms.requests',
+    fallback: 'Dub Requests',
+    shortBadge: 'REQ',
+    roleLabel: 'Dub Requester',
+    description: 'Request & vote on the next anime that deserves an Indian dub',
+  },
 ] as const;
+
+const HUB_NAV_TABS: { id: CommunityHubTab; label: string; badge?: string }[] = [
+  { id: 'pulse', label: 'Pulse' },
+  { id: 'feed', label: 'Feed' },
+  { id: 'arena', label: 'Arena' },
+  { id: 'requests', label: 'Requests' },
+  { id: 'rooms', label: 'Rooms', badge: 'LIVE' },
+];
+
+const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
+  { id: 'All', label: 'All' },
+  { id: 'Hot Takes', label: 'Hot Takes' },
+  { id: 'Dub Intel', label: 'Dub Intel' },
+  { id: 'Tier Lists', label: 'Tier Lists' },
+  { id: 'Recommend Me', label: 'Recommend Me' },
+];
+
+const REQUEST_LANG_FILTERS = ['All', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Bengali'] as const;
+
+function getRankBadgeColors(rank: RankTier) {
+  switch (rank) {
+    case 'Dub Legend':
+      return {
+        ring: 'ring-amber-400',
+        bg: 'bg-amber-500/15',
+        text: 'text-amber-300',
+        border: 'border-amber-500/40',
+      };
+    case 'Hashira':
+      return {
+        ring: 'ring-violet-400',
+        bg: 'bg-violet-500/15',
+        text: 'text-violet-300',
+        border: 'border-violet-500/40',
+      };
+    case 'Jonin':
+      return {
+        ring: 'ring-cyan-400',
+        bg: 'bg-cyan-500/15',
+        text: 'text-cyan-300',
+        border: 'border-cyan-500/40',
+      };
+    default:
+      return {
+        ring: 'ring-emerald-400',
+        bg: 'bg-emerald-500/15',
+        text: 'text-emerald-300',
+        border: 'border-emerald-500/40',
+      };
+  }
+}
 
 export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   user: userProp,
+  catalogList = [],
   onOpenAuth: onOpenAuthProp,
   onShowToast,
+  onSelectAnime,
+  initialProfileHandle = null,
+  initialHubTab = 'pulse',
 }) => {
   const { t } = useTranslation(['community']);
   const { isSignedIn, user: clerkUser } = useUser();
@@ -37,76 +215,2806 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         name: clerkUser.fullName || clerkUser.username || email.split('@')[0] || 'AnimeFan_IN',
         email,
         avatar: clerkUser.imageUrl,
+        isAdmin: isAuthorizedClerkAdmin(clerkUser),
       };
     }
     return null;
   }, [userProp, isSignedIn, clerkUser]);
 
   const onOpenAuth = onOpenAuthProp || (() => openSignIn?.());
+
+  // Core Hub Navigation State
+  const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(initialHubTab);
+  const [roomsMode, setRoomsMode] = useState<'chat' | 'watchparty'>('chat');
   const [selectedRoom, setSelectedRoom] = useState<string>('Global');
 
-  return (
-    <section className="max-w-[1040px] mx-auto px-4 sm:px-6 pt-5 pb-24 text-[var(--text-primary)] space-y-5">
-      {/* Header & Room Filter Pills (44px touch targets) */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] mb-1">
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Regional Anime Hub</span>
-          </div>
-          <h1 className="text-[24px] sm:text-[30px] font-bold text-[var(--text-primary)] leading-[1.2] tracking-[-0.02em]">
-            {t('community:title', 'Community Chat')}
-          </h1>
-          <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
-            {t('community:subtitle', 'Live discussion with Indian anime dub fans')}
-          </p>
-        </div>
+  // Own Profile & Public @handle Modal State
+  const [ownProfile, setOwnProfile] = useState<CommunityProfile>(() =>
+    getOwnCommunityProfile(user)
+  );
+  const [selectedProfileHandle, setSelectedProfileHandle] = useState<string | null>(
+    initialProfileHandle
+  );
+  const [isEditHandleOpen, setIsEditHandleOpen] = useState(false);
 
-        {/* 44px Room Filter Pills */}
-        <div
+  // Hydrate own profile from D1 (/api/profiles/me) when signed in
+  useEffect(() => {
+    const local = getOwnCommunityProfile(user);
+    setOwnProfile(local);
+    if (!user?.id) return;
+    let active = true;
+    fetchMyProfile()
+      .then((res) => {
+        if (!active || !res?.profile) return;
+        const hydrated = mapApiProfileToCommunityProfile(res.profile, local);
+        setOwnProfile(hydrated);
+        saveOwnCommunityProfile(hydrated, user);
+      })
+      .catch(() => {
+        // Fallback smoothly to local profile
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (initialProfileHandle) {
+      setSelectedProfileHandle(initialProfileHandle);
+    }
+  }, [initialProfileHandle]);
+
+  // Pulse Tab State: Hype Countdown & Reaction Bursts
+  const [hypeSecondsLeft, setHypeSecondsLeft] = useState<number>(2 * 3600 + 14 * 60 + 38);
+  const [hypeReactions, setHypeReactions] = useState<{ '🔥': number; '🤯': number; '😭': number }>({
+    '🔥': 418,
+    '🤯': 192,
+    '😭': 127,
+  });
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setHypeSecondsLeft((prev) => (prev > 0 ? prev - 1 : 7200));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formattedCountdown = useMemo(() => {
+    const hrs = Math.floor(hypeSecondsLeft / 3600);
+    const mins = Math.floor((hypeSecondsLeft % 3600) / 60);
+    const secs = hypeSecondsLeft % 60;
+    return `${String(hrs).padStart(2, '0')}h : ${String(mins).padStart(2, '0')}m : ${String(
+      secs
+    ).padStart(2, '0')}s`;
+  }, [hypeSecondsLeft]);
+
+  // Feed Tab State
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>(() => {
+    try {
+      const saved = localStorage.getItem('anidub_hub_feed_posts_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_FEED_POSTS;
+  });
+  const [feedFilter, setFeedFilter] = useState<'All' | FeedPostCategory>('All');
+  const [revealedPostSpoilers, setRevealedPostSpoilers] = useState<Record<string, boolean>>({});
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>('post_1');
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [isNewPostModalOpen, setIsNewPostModalOpen] = useState(false);
+
+  // New Post Draft State
+  const [newPostCategory, setNewPostCategory] = useState<FeedPostCategory>('Hot Takes');
+  const [newPostTitle, setNewPostTitle] = useState('');
+  const [newPostBody, setNewPostBody] = useState('');
+  const [newPostIntelStatus, setNewPostIntelStatus] = useState<DubIntelStatus>('LIKELY');
+  const [newPostIsSpoiler, setNewPostIsSpoiler] = useState(false);
+  const [newPostAnimeId, setNewPostAnimeId] = useState<string>('');
+  const [newPostTierS, setNewPostTierS] = useState('Solo Leveling, Demon Slayer');
+  const [newPostTierA, setNewPostTierA] = useState('Jujutsu Kaisen, Naruto Shippuden');
+  const [newPostTierB, setNewPostTierB] = useState('Blue Lock');
+  const [newPostTierC, setNewPostTierC] = useState('Tower of God S2');
+
+  // Arena Tab State (Polls, Regional Squads, Dream Cast, Iconic Dialogues — NO TRIVIA)
+  const [arenaPolls, setArenaPolls] = useState<ArenaPoll[]>(INITIAL_ARENA_POLLS);
+  const [squads, setSquads] = useState(REGIONAL_SQUADS_LIST);
+  const [dreamCasts, setDreamCasts] = useState<DreamCastCard[]>(INITIAL_DREAM_CAST_CARDS);
+  const [dialogues, setDialogues] = useState<IconicDialogueCard[]>(INITIAL_ICONIC_DIALOGUES);
+
+  // Requests Tab State
+  const [dubRequests, setDubRequests] = useState<DubRequestItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('anidub_hub_dub_requests_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_DUB_REQUESTS;
+  });
+  const [requestLangFilter, setRequestLangFilter] =
+    useState<(typeof REQUEST_LANG_FILTERS)[number]>('All');
+  const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+  const [reqTitleDraft, setReqTitleDraft] = useState('');
+  const [reqLangDraft, setReqLangDraft] = useState<'Tamil' | 'Hindi' | 'Telugu' | 'Malayalam' | 'Bengali'>('Tamil');
+  const [reqOttDraft, setReqOttDraft] = useState('Crunchyroll');
+  const [reqReasonDraft, setReqReasonDraft] = useState('');
+
+  // Hydrate live Community Feed & Dub Requests from Cloudflare D1
+  useEffect(() => {
+    let active = true;
+
+    fetchCommunityPosts({ type: 'all', limit: 30, offset: 0 })
+      .then((res) => {
+        if (!active || !Array.isArray(res?.posts) || res.posts.length === 0) return;
+        const liveMapped = res.posts.map((p) => mapApiPostToFeedPost(p));
+        const liveIds = new Set(liveMapped.map((p) => p.id));
+        setFeedPosts((prev) => {
+          const seededTail = prev.filter((p) => !liveIds.has(p.id) && p.id.startsWith('post_'));
+          return [...liveMapped, ...seededTail];
+        });
+      })
+      .catch(() => {
+        // Keep seeded/local posts when running without D1
+      });
+
+    fetchDubRequests('all')
+      .then((res) => {
+        if (!active || !Array.isArray(res?.requests) || res.requests.length === 0) return;
+        const liveMapped = res.requests.map((r) => mapApiDubRequestToItem(r));
+        const liveIds = new Set(liveMapped.map((r) => r.id));
+        setDubRequests((prev) => {
+          const seededTail = prev.filter((r) => !liveIds.has(r.id) && r.id.startsWith('req_'));
+          return [...liveMapped, ...seededTail].sort((a, b) => b.upvotes - a.upvotes);
+        });
+      })
+      .catch(() => {
+        // Keep seeded/local dub requests when running without D1
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  // Load live D1 comments when expanding a post thread
+  useEffect(() => {
+    if (!expandedCommentsPostId) return;
+    if (/^post_[1-4]$/.test(expandedCommentsPostId)) return;
+    let active = true;
+    fetchPostComments(expandedCommentsPostId)
+      .then((res) => {
+        if (!active || !Array.isArray(res?.comments)) return;
+        const mapped = res.comments.map((c) => mapApiCommentToFeedComment(c));
+        setFeedPosts((prev) =>
+          prev.map((post) =>
+            post.id === expandedCommentsPostId ? { ...post, comments: mapped } : post
+          )
+        );
+      })
+      .catch(() => {
+        // Keep existing local comments
+      });
+    return () => {
+      active = false;
+    };
+  }, [expandedCommentsPostId]);
+
+  // Watch Parties State (inside Rooms tab)
+  const [watchParties, setWatchParties] = useState<WatchPartyRoom[]>(INITIAL_WATCH_PARTIES);
+  const [selectedPartyId, setSelectedPartyId] = useState<string>(INITIAL_WATCH_PARTIES[0].id);
+  const [isPartyPlaying, setIsPartyPlaying] = useState<boolean>(true);
+  const [partyReactions, setPartyReactions] = useState<{ '🔥': number; '😱': number; '😭': number; '👏': number }>({
+    '🔥': 84,
+    '😱': 39,
+    '😭': 21,
+    '👏': 56,
+  });
+  const [partyCommentDraft, setPartyCommentDraft] = useState('');
+  const [isHostPartyModalOpen, setIsHostPartyModalOpen] = useState(false);
+  const [hostAnimeTitle, setHostAnimeTitle] = useState('');
+  const [hostEpisodeLabel, setHostEpisodeLabel] = useState('Season 1 • Episode 1');
+  const [hostLanguage, setHostLanguage] = useState('Tamil');
+  const [hostPlatform, setHostPlatform] = useState('Crunchyroll');
+
+  // Sync watch party playback clock when playing
+  useEffect(() => {
+    if (!isPartyPlaying) return;
+    const interval = setInterval(() => {
+      setWatchParties((prev) =>
+        prev.map((wp) =>
+          wp.id === selectedPartyId && wp.elapsedSeconds < wp.durationSeconds
+            ? { ...wp, elapsedSeconds: wp.elapsedSeconds + 1 }
+            : wp
+        )
+      );
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isPartyPlaying, selectedPartyId]);
+
+  const handleOpenProfile = (handle: string) => {
+    setSelectedProfileHandle(handle);
+  };
+
+  // Vote on Arena / Pulse Poll
+  const handleVotePoll = (pollId: string, optionId: string) => {
+    setArenaPolls((prev) =>
+      prev.map((poll) => {
+        if (poll.id !== pollId) return poll;
+        if (poll.votedOptionId === optionId) return poll;
+        const alreadyVoted = Boolean(poll.votedOptionId);
+        return {
+          ...poll,
+          votedOptionId: optionId,
+          totalVotes: alreadyVoted ? poll.totalVotes : poll.totalVotes + 1,
+          options: poll.options.map((opt) => {
+            if (opt.id === optionId) return { ...opt, votes: opt.votes + 1 };
+            if (opt.id === poll.votedOptionId)
+              return { ...opt, votes: Math.max(0, opt.votes - 1) };
+            return opt;
+          }),
+        };
+      })
+    );
+    onShowToast?.('Vote recorded in Arena!', 'success');
+  };
+
+  // Join Regional Squad (Updates User Profile Flair & Persists to D1 when signed in)
+  const handleJoinSquad = async (squadId: SquadId, squadName: string, flairLabel: string) => {
+    const updated = saveOwnCommunityProfile(
+      {
+        squadId,
+        squadName,
+        languageFlair: flairLabel,
+      },
+      user
+    );
+    setOwnProfile(updated);
+    setSquads((prev) =>
+      prev.map((s) =>
+        s.id === squadId ? { ...s, monthlyXp: s.monthlyXp + 25 } : s
+      )
+    );
+    if (user?.id) {
+      updateMyProfile({ squad_id: squadId, language_flair: flairLabel }).catch(() => {
+        // Silent fallback if D1 unavailable
+      });
+    }
+    onShowToast?.(`Joined ${squadName}! Profile flair updated (+25 Squad XP)`, 'success');
+  };
+
+  // Feed Interactions (Live D1 + Optimistic UI + Guest Sign-In Prompt)
+  const handleTogglePostUpvote = async (postId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to post and vote in the Community Hub.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const prevPosts = feedPosts;
+    setFeedPosts((prev) => {
+      const next = prev.map((post) =>
+        post.id === postId
+          ? {
+              ...post,
+              upvoted: !post.upvoted,
+              upvotes: post.upvoted ? Math.max(0, post.upvotes - 1) : post.upvotes + 1,
+            }
+          : post
+      );
+      try {
+        localStorage.setItem('anidub_hub_feed_posts_v2', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+
+    if (/^post_[1-4]$/.test(postId)) return;
+
+    try {
+      const res = await toggleCommunityPostVote(postId);
+      setFeedPosts((prev) =>
+        prev.map((post) =>
+          post.id === postId
+            ? { ...post, upvoted: res.hasUpvoted, upvotes: res.upvotesCount }
+            : post
+        )
+      );
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setFeedPosts(prevPosts);
+        onShowToast?.('Sign in to vote on posts.', 'info');
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleTogglePostReaction = (postId: string, emoji: string) => {
+    setFeedPosts((prev) =>
+      prev.map((post) => {
+        if (post.id !== postId) return post;
+        const current = post.reactions[emoji] || { count: 0, reacted: false };
+        const nextEntry = {
+          count: current.reacted ? Math.max(0, current.count - 1) : current.count + 1,
+          reacted: !current.reacted,
+        };
+        return {
+          ...post,
+          reactions: {
+            ...post.reactions,
+            [emoji]: nextEntry,
+          },
+        };
+      })
+    );
+  };
+
+  const handleAddFeedComment = async (postId: string) => {
+    const text = (commentDrafts[postId] || '').trim();
+    if (!text) return;
+    if (!user?.id) {
+      onShowToast?.('Sign in to reply to community posts.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const tempId = `c_${Date.now()}`;
+    const optimisticComment = {
+      id: tempId,
+      authorHandle: ownProfile.handle,
+      authorName: ownProfile.displayName,
+      authorFlair: ownProfile.languageFlair,
+      text,
+      timestamp: 'Just now',
+    };
+
+    setFeedPosts((prev) => {
+      const next = prev.map((post) =>
+        post.id === postId
+          ? {
+              ...post,
+              comments: [...post.comments, optimisticComment],
+            }
+          : post
+      );
+      try {
+        localStorage.setItem('anidub_hub_feed_posts_v2', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
+
+    if (/^post_[1-4]$/.test(postId)) {
+      onShowToast?.('Reply posted! (+5 XP)', 'success');
+      return;
+    }
+
+    try {
+      const res = await createPostComment(postId, { content: text });
+      const liveComment = mapApiCommentToFeedComment(res.comment);
+      setFeedPosts((prev) =>
+        prev.map((post) =>
+          post.id === postId
+            ? {
+                ...post,
+                comments: post.comments.map((c) => (c.id === tempId ? liveComment : c)),
+              }
+            : post
+        )
+      );
+      onShowToast?.(`Reply posted! (+${res.xpAwarded || 5} XP)`, 'success');
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        onShowToast?.('Sign in to post replies.', 'info');
+        onOpenAuth?.();
+      } else {
+        onShowToast?.('Reply posted!', 'success');
+      }
+    }
+  };
+
+  const handleToggleBestPick = async (postId: string, commentId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to award Best Pick.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const prevPosts = feedPosts;
+    setFeedPosts((prev) =>
+      prev.map((post) =>
+        post.id === postId
+          ? {
+              ...post,
+              comments: post.comments.map((c) =>
+                c.id === commentId ? { ...c, isBestPick: !c.isBestPick } : c
+              ),
+            }
+          : post
+      )
+    );
+
+    if (/^post_[1-4]$/.test(postId) || commentId.startsWith('c_')) {
+      onShowToast?.('Best Pick 🏆 award toggled (+25 XP)', 'success');
+      return;
+    }
+
+    try {
+      const res = await awardBestPickComment(commentId);
+      setFeedPosts((prev) =>
+        prev.map((post) =>
+          post.id === postId
+            ? {
+                ...post,
+                comments: post.comments.map((c) =>
+                  c.id === commentId ? { ...c, isBestPick: res.isBestPick } : c
+                ),
+              }
+            : post
+        )
+      );
+      onShowToast?.(
+        res.xpAwarded > 0
+          ? `Best Pick 🏆 awarded (+${res.xpAwarded} XP to recommender)!`
+          : 'Best Pick 🏆 confirmed!',
+        'success'
+      );
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && (err.status === 401 || err.status === 403)) {
+        setFeedPosts(prevPosts);
+        onShowToast?.(err.message, 'error');
+        if (err.status === 401) onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleAdminUpdateIntelStatus = async (
+    postId: string,
+    nextRawStatus: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
+  ) => {
+    if (!user?.isAdmin) return;
+    const prevPosts = feedPosts;
+    const displayStatus: DubIntelStatus =
+      nextRawStatus === 'OFFICIAL_VERIFIED' ? 'OFFICIAL VERIFIED' : nextRawStatus;
+
+    setFeedPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, intelStatus: displayStatus } : p))
+    );
+
+    if (/^post_[1-4]$/.test(postId)) {
+      onShowToast?.(`Updated Dub Intel status to ${displayStatus}`, 'success');
+      return;
+    }
+
+    try {
+      const res = await updateAdminIntelStatus(postId, nextRawStatus);
+      setFeedPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, intelStatus: res.intelStatus } : p))
+      );
+      onShowToast?.(`Admin verified Dub Intel as ${res.intelStatus}`, 'success');
+    } catch (err: any) {
+      setFeedPosts(prevPosts);
+      onShowToast?.(err?.message || 'Failed to update Dub Intel status.', 'error');
+    }
+  };
+
+  const handleCreateNewPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPostTitle.trim() || !newPostBody.trim()) return;
+    if (!user?.id) {
+      onShowToast?.('Sign in to publish posts to the Community Feed.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const selectedCatalogAnime = catalogList.find(
+      (a) => String(a.id) === String(newPostAnimeId)
+    );
+
+    const parsedTierList =
+      newPostCategory === 'Tier Lists'
+        ? {
+            S: newPostTierS
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            A: newPostTierA
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            B: newPostTierB
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            C: newPostTierC
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }
+        : undefined;
+
+    const tempId = `local_post_${Date.now()}`;
+    const optimisticPost: FeedPost = {
+      id: tempId,
+      authorHandle: ownProfile.handle,
+      authorName: ownProfile.displayName,
+      authorRank: ownProfile.rankTier,
+      authorSquad: ownProfile.squadName,
+      authorFlair: ownProfile.languageFlair,
+      timestamp: 'Just now',
+      category: newPostCategory,
+      intelStatus: newPostCategory === 'Dub Intel' ? newPostIntelStatus : undefined,
+      title: newPostTitle.trim(),
+      body: newPostBody.trim(),
+      isSpoiler: newPostIsSpoiler,
+      attachedAnime: selectedCatalogAnime
+        ? {
+            id: selectedCatalogAnime.id,
+            title: selectedCatalogAnime.title,
+            year: selectedCatalogAnime.releaseYear || 2024,
+            language: Array.isArray(selectedCatalogAnime.languages)
+              ? selectedCatalogAnime.languages.slice(0, 3).join(' • ')
+              : 'Tamil • Hindi',
+            platform: selectedCatalogAnime.streamPlatform || 'Crunchyroll',
+            slug: selectedCatalogAnime.slug,
+          }
+        : undefined,
+      tierList: parsedTierList,
+      upvotes: 1,
+      upvoted: true,
+      reactions: {
+        '🔥': { count: 1, reacted: true },
+        '❤️': { count: 0, reacted: false },
+        '😂': { count: 0, reacted: false },
+      },
+      comments: [],
+    };
+
+    setFeedPosts((prev) => {
+      const next = [optimisticPost, ...prev];
+      try {
+        localStorage.setItem('anidub_hub_feed_posts_v2', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setNewPostTitle('');
+    setNewPostBody('');
+    setNewPostIsSpoiler(false);
+    setNewPostAnimeId('');
+    setIsNewPostModalOpen(false);
+
+    try {
+      const res = await createCommunityPost({
+        post_type: mapCategoryToPostType(newPostCategory),
+        title: optimisticPost.title,
+        content: optimisticPost.body,
+        anime_id: selectedCatalogAnime?.id ?? null,
+        intel_status:
+          newPostCategory === 'Dub Intel'
+            ? (newPostIntelStatus.replace(/\s+/g, '_') as 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED')
+            : undefined,
+        tier_list_json: parsedTierList || null,
+        is_spoiler: optimisticPost.isSpoiler,
+      });
+      const livePost = mapApiPostToFeedPost(res.post);
+      if (!livePost.attachedAnime && optimisticPost.attachedAnime) {
+        livePost.attachedAnime = optimisticPost.attachedAnime;
+      }
+      setFeedPosts((prev) => prev.map((p) => (p.id === tempId ? livePost : p)));
+      onShowToast?.(`Post published! (+${res.xpAwarded || 10} XP)`, 'success');
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setFeedPosts((prev) => prev.filter((p) => p.id !== tempId));
+        onShowToast?.('Sign in to publish posts.', 'info');
+        onOpenAuth?.();
+      } else {
+        onShowToast?.('Post published to Community Feed!', 'success');
+      }
+    }
+  };
+
+  // Requests Leaderboard Upvote + Sort (Live D1 atomic toggle + optimistic UI)
+  const handleToggleRequestUpvote = async (reqId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to upvote dub requests.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const prevRequests = dubRequests;
+    setDubRequests((prev) => {
+      const updated = prev
+        .map((req) =>
+          req.id === reqId
+            ? {
+                ...req,
+                upvoted: !req.upvoted,
+                upvotes: req.upvoted ? Math.max(0, req.upvotes - 1) : req.upvotes + 1,
+              }
+            : req
+        )
+        .sort((a, b) => b.upvotes - a.upvotes);
+      try {
+        localStorage.setItem('anidub_hub_dub_requests_v2', JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
+
+    if (/^req_[1-5]$/.test(reqId)) return;
+
+    try {
+      const res = await toggleDubRequestUpvote(reqId);
+      setDubRequests((prev) =>
+        prev
+          .map((req) =>
+            req.id === reqId
+              ? { ...req, upvoted: res.hasUpvoted, upvotes: res.upvotesCount }
+              : req
+          )
+          .sort((a, b) => b.upvotes - a.upvotes)
+      );
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setDubRequests(prevRequests);
+        onShowToast?.('Sign in to upvote dub requests.', 'info');
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleSubmitDubRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reqTitleDraft.trim()) return;
+    if (!user?.id) {
+      onShowToast?.('Sign in to submit a dub request.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const titleClean = reqTitleDraft.trim();
+    const reasonClean =
+      reqReasonDraft.trim() ||
+      'High community demand for an official regional Indian dub release!';
+
+    const tempId = `local_dreq_${Date.now()}`;
+    const optimisticReq: DubRequestItem = {
+      id: tempId,
+      animeTitle: titleClean,
+      releaseYear: 2025,
+      targetLanguage: reqLangDraft,
+      preferredPlatform: reqOttDraft,
+      requestedByHandle: ownProfile.handle,
+      upvotes: 1,
+      upvoted: true,
+      reason: reasonClean,
+    };
+
+    setDubRequests((prev) => {
+      const next = [...prev, optimisticReq].sort((a, b) => b.upvotes - a.upvotes);
+      try {
+        localStorage.setItem('anidub_hub_dub_requests_v2', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setReqTitleDraft('');
+    setReqReasonDraft('');
+    setIsRequestModalOpen(false);
+
+    try {
+      const res = await createDubRequest({
+        anime_title: titleClean,
+        target_language: reqLangDraft,
+        preferred_ott: reqOttDraft,
+        reason: reasonClean,
+      });
+      const liveItem = mapApiDubRequestToItem(res.request);
+      setDubRequests((prev) =>
+        prev
+          .map((r) => (r.id === tempId ? liveItem : r))
+          .sort((a, b) => b.upvotes - a.upvotes)
+      );
+      onShowToast?.(`Dub Request added! (+${res.xpAwarded || 10} XP)`, 'success');
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 409) {
+        setDubRequests((prev) => prev.filter((r) => r.id !== tempId));
+        onShowToast?.(
+          err.message || 'This anime & language request already exists — upvote it instead!',
+          'info'
+        );
+      } else if (err instanceof CommunityApiError && err.status === 401) {
+        setDubRequests((prev) => prev.filter((r) => r.id !== tempId));
+        onShowToast?.('Sign in to submit a dub request.', 'info');
+        onOpenAuth?.();
+      } else {
+        onShowToast?.('Dub Request added to Most Wanted Leaderboard!', 'success');
+      }
+    }
+  };
+
+  // Watch Party Companion Handlers
+  const activeWatchParty =
+    watchParties.find((wp) => wp.id === selectedPartyId) || watchParties[0];
+
+  const formatTimer = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleSendPartyComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partyCommentDraft.trim() || !activeWatchParty) return;
+    const text = partyCommentDraft.trim();
+    setWatchParties((prev) =>
+      prev.map((wp) =>
+        wp.id === activeWatchParty.id
+          ? {
+              ...wp,
+              messages: [
+                ...wp.messages,
+                {
+                  id: `wpm_${Date.now()}`,
+                  handle: ownProfile.handle,
+                  text,
+                  timestamp: formatTimer(wp.elapsedSeconds),
+                },
+              ],
+            }
+          : wp
+      )
+    );
+    setPartyCommentDraft('');
+  };
+
+  const handleCreateWatchParty = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hostAnimeTitle.trim()) return;
+    const newParty: WatchPartyRoom = {
+      id: `wp_${Date.now()}`,
+      title: `${hostAnimeTitle.trim()} — ${hostLanguage} Dub Sync`,
+      animeTitle: hostAnimeTitle.trim(),
+      episodeLabel: hostEpisodeLabel.trim() || 'Season 1 • Episode 1',
+      language: hostLanguage,
+      platform: hostPlatform,
+      watchUrl: 'https://www.crunchyroll.com',
+      hostHandle: ownProfile.handle,
+      status: 'LIVE SYNC',
+      viewersCount: 1,
+      elapsedSeconds: 0,
+      durationSeconds: 1440,
+      messages: [
+        {
+          id: `wpm_init_${Date.now()}`,
+          handle: ownProfile.handle,
+          text: `Welcome to the ${hostAnimeTitle.trim()} ${hostLanguage} Dub Sync room! Open ${hostPlatform} and press play together.`,
+          timestamp: '00:00',
+        },
+      ],
+    };
+    setWatchParties((prev) => [newParty, ...prev]);
+    setSelectedPartyId(newParty.id);
+    setHostAnimeTitle('');
+    setIsHostPartyModalOpen(false);
+    onShowToast?.('Companion Sync Room is LIVE!', 'success');
+  };
+
+  const filteredFeedPosts = useMemo(() => {
+    if (feedFilter === 'All') return feedPosts;
+    return feedPosts.filter((p) => p.category === feedFilter);
+  }, [feedPosts, feedFilter]);
+
+  const filteredDubRequests = useMemo(() => {
+    if (requestLangFilter === 'All') return dubRequests;
+    return dubRequests.filter((r) => r.targetLanguage === requestLangFilter);
+  }, [dubRequests, requestLangFilter]);
+
+  const totalSquadXp = useMemo(
+    () => squads.reduce((acc, s) => acc + s.monthlyXp, 0) || 1,
+    [squads]
+  );
+
+  const seededCreatorsList = useMemo(
+    () => Object.values(SEEDED_COMMUNITY_PROFILES),
+    []
+  );
+
+  const topDubRequest = dubRequests[0];
+  const featuredPoll = arenaPolls[0];
+
+  return (
+    <section
+      data-testid="community-chat-viewport"
+      className="w-full max-w-[1280px] mx-auto px-0 sm:px-4 lg:px-6 h-[calc(100dvh-115px)] lg:h-[calc(100dvh-104px)] lg:max-h-[860px] text-[var(--text-primary)] flex flex-col overflow-hidden"
+    >
+      <div className="flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] border-x-0 sm:border border-[var(--border-subtle)] flex flex-col overflow-hidden">
+        {/* 1. Compact Top Community Hub Header + Own @handle Pill */}
+        <header className="px-3.5 py-2.5 bg-[var(--bg-elevated)]/85 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[15px] sm:text-[16px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+                  Community Hub
+                </h1>
+                <span className="hidden xs:inline-flex px-1.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-bold text-[#34D399]">
+                  INDIA
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Clickable Own @handle Avatar Pill + Quick Edit @handle button */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="hub-own-handle-pill"
+              onClick={() => handleOpenProfile(ownProfile.handle)}
+              className="h-8 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Open your Instagram-style @handle public profile"
+            >
+              <span className="w-5 h-5 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center text-[10px] font-extrabold text-[var(--accent-hover)] overflow-hidden">
+                {ownProfile.avatar ? (
+                  <img
+                    src={ownProfile.avatar}
+                    alt={ownProfile.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  ownProfile.displayName.slice(0, 2).toUpperCase()
+                )}
+              </span>
+              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[125px] truncate">
+                @{ownProfile.handle}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="hub-edit-handle-btn"
+              onClick={() => setIsEditHandleOpen(true)}
+              aria-label="Edit your @handle and profile"
+              title="Customize your @handle"
+              className="w-8 h-8 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* 2. Slim Horizontal Scrollable 5-Tab Bar (Pulse | Feed | Arena | Requests | Rooms) */}
+        <nav
           role="tablist"
-          aria-label="Select chat room"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+          aria-label="Community Hub sections"
+          data-testid="community-hub-tabs"
+          className="px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
         >
-          {ROOMS.map((room) => {
-            const active = selectedRoom === room.id;
+          {HUB_NAV_TABS.map((tab) => {
+            const active = activeHubTab === tab.id;
             return (
               <button
-                key={room.id}
+                key={tab.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedRoom(room.id)}
-                className={`min-h-[44px] px-4 rounded-[12px] text-[13px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all duration-180 motion-reduce:transition-none ${
+                data-testid={`hub-tab-${tab.id}`}
+                onClick={() => setActiveHubTab(tab.id)}
+                className={`h-8 px-3.5 rounded-full text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                   active
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Globe className="w-3.5 h-3.5 shrink-0" />
-                <span>{t(room.key, room.fallback)}</span>
+                <span>{tab.label}</span>
+                {tab.badge && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold tracking-wider ${
+                      active
+                        ? 'bg-black/25 text-[var(--accent-on-primary)]'
+                        : 'bg-emerald-500/15 text-[#34D399]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}
+        </nav>
+
+        {/* 3. Active Sub-Tab Body */}
+        {activeHubTab === 'rooms' ? (
+          /* TAB 5: ROOMS (Live Chat | Watch Parties Companion) */
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {/* Sub-header pill switcher: Live Chat | Watch Parties */}
+            <div className="px-3 py-1.5 bg-[var(--bg-elevated)]/55 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  data-testid="rooms-mode-chat"
+                  onClick={() => setRoomsMode('chat')}
+                  className={`h-7 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    roomsMode === 'chat'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Live Chat</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="rooms-mode-watchparty"
+                  onClick={() => setRoomsMode('watchparty')}
+                  className={`h-7 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    roomsMode === 'watchparty'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Watch Parties</span>
+                </button>
+              </div>
+
+              {roomsMode === 'watchparty' && (
+                <button
+                  type="button"
+                  data-testid="host-watch-party-btn"
+                  onClick={() => setIsHostPartyModalOpen(true)}
+                  className="h-7 px-2.5 rounded-lg bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/35 text-[11px] font-bold text-[var(--accent-hover)] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Host Sync Room</span>
+                </button>
+              )}
+            </div>
+
+            {roomsMode === 'chat' ? (
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* Desktop Left Rooms Sidebar (1024px+): 6 Regional Channels & Guidelines */}
+                <aside
+                  aria-label="Chat channels sidebar"
+                  data-testid="desktop-rooms-sidebar"
+                  className="hidden lg:flex lg:w-[248px] shrink-0 flex-col bg-[var(--bg-elevated)]/55 border-r border-[var(--border-subtle)] justify-between"
+                >
+                  <div className="p-3 space-y-2.5 overflow-y-auto">
+                    <div className="px-2 pt-1 flex items-center justify-between">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Rooms</span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {CHAT_ROOMS.length} channels
+                      </span>
+                    </div>
+
+                    <div className="space-y-1" role="navigation" aria-label="Desktop room channels">
+                      {CHAT_ROOMS.map((room) => {
+                        const active = selectedRoom === room.id;
+                        const label = t(room.key, room.fallback);
+                        return (
+                          <button
+                            key={`sidebar_${room.id}`}
+                            type="button"
+                            onClick={() => setSelectedRoom(room.id)}
+                            className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors duration-150 cursor-pointer border ${
+                              active
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
+                                : 'bg-transparent text-[var(--text-secondary)] border-transparent hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <span
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+                                active
+                                  ? 'bg-black/20 text-[var(--accent-on-primary)]'
+                                  : 'bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              <Hash className="w-3.5 h-3.5" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13px] font-bold leading-tight truncate">{label}</div>
+                              <div
+                                className={`text-[11px] truncate mt-0.5 ${
+                                  active ? 'text-[var(--accent-on-primary)]/80' : 'text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {room.description}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="p-3 m-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#34D399]">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Regional Hub Rules</span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      Tap any @handle to view their profile. Tag spoilers with 👁️ and share anime cards with 🎬.
+                    </p>
+                  </div>
+                </aside>
+
+                {/* Main Full-Height Embedded LiveChat Stage */}
+                <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+                  <LiveChat
+                    user={user}
+                    catalogList={catalogList}
+                    onSelectAnime={onSelectAnime}
+                    onOpenAuth={onOpenAuth}
+                    onShowToast={onShowToast}
+                    embedded={true}
+                    activeRoom={selectedRoom}
+                    onSelectRoom={setSelectedRoom}
+                    onSelectUserHandle={handleOpenProfile}
+                  />
+                </div>
+              </div>
+            ) : (
+              /* Watch Parties Companion Sync View (Official OTT Companion Sync) */
+              <div
+                data-testid="watch-parties-view"
+                className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4"
+              >
+                {/* Room Selector Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {watchParties.map((wp) => {
+                    const isSelected = wp.id === activeWatchParty?.id;
+                    return (
+                      <button
+                        key={wp.id}
+                        type="button"
+                        onClick={() => setSelectedPartyId(wp.id)}
+                        className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] shadow-sm'
+                            : 'bg-[var(--bg-elevated)]/55 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                            ● {wp.status}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1">
+                            <Users className="w-3 h-3 text-[var(--accent-primary)]" />
+                            {wp.viewersCount} syncing
+                          </span>
+                        </div>
+                        <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                          {wp.animeTitle}
+                        </div>
+                        <div className="text-[12px] text-[var(--text-secondary)] truncate">
+                          {wp.episodeLabel}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-[11px]">
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--accent-hover)]">
+                            {wp.language} • {wp.platform}
+                          </span>
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenProfile(wp.hostHandle);
+                            }}
+                            className="font-bold text-[var(--text-secondary)] hover:text-[var(--accent-hover)]"
+                          >
+                            Host @{wp.hostHandle}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Watch Party Companion Console */}
+                {activeWatchParty && (
+                  <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 sm:p-4 space-y-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-[16px] font-extrabold text-[var(--text-primary)]">
+                            {activeWatchParty.title}
+                          </h2>
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-bold text-[#34D399]">
+                            Official OTT Companion Sync
+                          </span>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                          {activeWatchParty.episodeLabel} • Hosted by{' '}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
+                            className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                          >
+                            @{activeWatchParty.hostHandle}
+                          </button>
+                        </p>
+                      </div>
+
+                      <a
+                        href={activeWatchParty.watchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-8 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+                      >
+                        <span>Watch on {activeWatchParty.platform}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+
+                    {/* Synced Playback Timer + Play/Pause Sync Bar */}
+                    <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid="watch-party-play-toggle"
+                            onClick={() => setIsPartyPlaying((p) => !p)}
+                            className="w-8 h-8 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
+                            aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
+                          >
+                            {isPartyPlaying ? (
+                              <Pause className="w-4 h-4" />
+                            ) : (
+                              <Play className="w-4 h-4" />
+                            )}
+                          </button>
+                          <div>
+                            <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
+                              {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
+                              {formatTimer(activeWatchParty.durationSeconds)}
+                            </div>
+                            <div className="text-[10px] text-[var(--text-secondary)]">
+                              Match your {activeWatchParty.platform} player to this timestamp
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Floating Emoji Reaction Bar */}
+                        <div className="flex items-center gap-1">
+                          {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() =>
+                                setPartyReactions((prev) => ({
+                                  ...prev,
+                                  [emoji]: prev[emoji] + 1,
+                                }))
+                              }
+                              className="h-7 px-2 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>{emoji}</span>
+                              <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
+                                {partyReactions[emoji]}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (activeWatchParty.elapsedSeconds /
+                                  Math.max(1, activeWatchParty.durationSeconds)) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Live Companion Chat Stream */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Live Episode Reactions
+                      </div>
+                      <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                        {activeWatchParty.messages.map((c) => (
+                          <div
+                            key={c.id}
+                            className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-start justify-between gap-2 text-[12px]"
+                          >
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenProfile(c.handle)}
+                                className="font-bold text-[var(--accent-hover)] hover:underline mr-1.5 cursor-pointer"
+                              >
+                                @{c.handle}
+                              </button>
+                              <span className="text-[var(--text-primary)]">{c.text}</span>
+                            </div>
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
+                              {c.timestamp}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={partyCommentDraft}
+                          onChange={(e) => setPartyCommentDraft(e.target.value)}
+                          placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
+                          className="flex-1 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                        />
+                        <button
+                          type="submit"
+                          className="h-9 px-3.5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Send</span>
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA, REQUESTS */
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
+            {/* TAB 1: PULSE (Community Home Bento Overview) */}
+            {activeHubTab === 'pulse' && (
+              <div data-testid="hub-pulse-view" className="space-y-4">
+                {/* Featured Creators Strip (Instagram-style @handle Story Circles) */}
+                <div className="p-3 rounded-2xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] truncate">
+                      Featured Dub Creators
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditHandleOpen(true)}
+                      className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Edit @{ownProfile.handle}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-0.5">
+                    {[ownProfile, ...seededCreatorsList].map((creator) => {
+                      const rankStyle = getRankBadgeColors(creator.rankTier);
+                      return (
+                        <button
+                          key={creator.handle}
+                          type="button"
+                          data-testid={`creator-circle-${creator.handle}`}
+                          onClick={() => handleOpenProfile(creator.handle)}
+                          className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
+                        >
+                          <div
+                            className={`w-12 h-12 rounded-full ring-2 ${rankStyle.ring} bg-[var(--bg-surface)] flex items-center justify-center text-[13px] font-extrabold text-[var(--accent-hover)] overflow-hidden transition-transform group-hover:scale-105`}
+                          >
+                            {creator.avatar ? (
+                              <img
+                                src={creator.avatar}
+                                alt={creator.displayName}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
+                            )}
+                          </div>
+                          <span className="text-[11px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-hover)] max-w-[92px] truncate">
+                            @{creator.handle}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold border ${rankStyle.bg} ${rankStyle.text} ${rankStyle.border}`}
+                          >
+                            {creator.rankTier}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Responsive 2-Column Bento Grid on Desktop */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                  {/* Card 1: Episode Drop Hype Card (7 cols) */}
+                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-[10px] font-extrabold text-rose-400 inline-flex items-center gap-1">
+                          <Flame className="w-3 h-3" />
+                          NEXT REGIONAL DUB DROP
+                        </span>
+                        <span
+                          data-testid="pulse-hype-countdown"
+                          className="px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-extrabold font-mono text-[var(--accent-hover)] tabular-nums inline-flex items-center gap-1.5"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                          {formattedCountdown}
+                        </span>
+                      </div>
+
+                      <h2 className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] leading-snug">
+                        Solo Leveling Season 2 Ep 9 — Tamil, Hindi &amp; Telugu SimulDub
+                      </h2>
+                      <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                        Jeju Island Raid build-up drops tonight on Crunchyroll India. Join the regional hype room or tap a live reaction!
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        {(['🔥', '🤯', '😭'] as const).map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() =>
+                              setHypeReactions((prev) => ({
+                                ...prev,
+                                [emoji]: prev[emoji] + 1,
+                              }))
+                            }
+                            className="h-8 px-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
+                          >
+                            <span>{emoji}</span>
+                            <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                              {hypeReactions[emoji]}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="pulse-join-hype-room"
+                        onClick={() => {
+                          setActiveHubTab('rooms');
+                          setRoomsMode('chat');
+                        }}
+                        className="h-8 px-3.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <span>Join Hype Room</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Featured Dub Battle Quick Poll (5 cols) */}
+                  {featuredPoll && (
+                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-2.5">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
+                            <Swords className="w-3.5 h-3.5" />
+                            FEATURED DUB BATTLE
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                            {featuredPoll.totalVotes.toLocaleString()} votes
+                          </span>
+                        </div>
+                        <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                          {featuredPoll.title}
+                        </h3>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {featuredPoll.options.map((opt) => {
+                          const pct = Math.round(
+                            (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
+                          );
+                          const isVoted = featuredPoll.votedOptionId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
+                              className={`relative w-full p-2 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                isVoted
+                                  ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent-primary)]/40'
+                              }`}
+                            >
+                              <div
+                                className="absolute inset-y-0 left-0 bg-[var(--accent-primary)]/15 transition-all duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                              <div className="relative flex items-center justify-between gap-2 text-[12px]">
+                                <span className="font-bold text-[var(--text-primary)] truncate">
+                                  {opt.label}{' '}
+                                  <span className="text-[11px] font-normal text-[var(--text-secondary)]">
+                                    ({opt.subtitle})
+                                  </span>
+                                </span>
+                                <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
+                                  {pct}%
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Card 3: Regional Squad War Bar (7 cols) */}
+                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <Crown className="w-4 h-4 text-amber-400" />
+                        <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                          Regional Squad Faction War
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveHubTab('arena')}
+                        className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                      >
+                        Join Squad in Arena →
+                      </button>
+                    </div>
+
+                    {/* Multi-segment progress bar */}
+                    <div className="w-full h-2.5 rounded-full bg-[var(--bg-surface)] overflow-hidden flex">
+                      {squads.map((sq) => (
+                        <div
+                          key={sq.id}
+                          style={{
+                            width: `${Math.round((sq.monthlyXp / totalSquadXp) * 100)}%`,
+                            backgroundColor: sq.accentColor,
+                          }}
+                          title={`${sq.name}: ${sq.monthlyXp.toLocaleString()} XP`}
+                        />
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {squads.map((sq, idx) => {
+                        const isUserSquad = ownProfile.squadId === sq.id;
+                        return (
+                          <div
+                            key={sq.id}
+                            className={`p-2 rounded-xl border ${
+                              isUserSquad
+                                ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-surface)]/70 border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[10px] font-bold">
+                              <span style={{ color: sq.accentColor }}>#{idx + 1}</span>
+                              {idx === 0 && <Crown className="w-3 h-3 text-amber-400" />}
+                            </div>
+                            <div className="text-[12px] font-extrabold text-[var(--text-primary)] truncate mt-0.5">
+                              {sq.name}
+                            </div>
+                            <div className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                              {sq.monthlyXp.toLocaleString()} XP
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Card 4: Top Most Wanted Dub #1 Mini Spotlight (5 cols) */}
+                  {topDubRequest && (
+                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-extrabold text-amber-300">
+                          #1 MOST WANTED DUB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveHubTab('requests')}
+                          className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                        >
+                          See all requests →
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] truncate">
+                          {topDubRequest.animeTitle}
+                        </h3>
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                            {topDubRequest.targetLanguage} Dub
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                            {topDubRequest.preferredPlatform}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProfile(topDubRequest.requestedByHandle)}
+                          className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-hover)] block cursor-pointer"
+                        >
+                          Requested by @{topDubRequest.requestedByHandle}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRequestUpvote(topDubRequest.id)}
+                        className={`w-full h-8 rounded-xl border text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          topDubRequest.upvoted
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        <ArrowBigUp className="w-4 h-4" />
+                        <span>
+                          {topDubRequest.upvoted ? 'Upvoted' : 'Upvote Request'} •{' '}
+                          {topDubRequest.upvotes.toLocaleString()}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: FEED (Threads, Dub Intel, Tier Lists, Recommend Me) */}
+            {activeHubTab === 'feed' && (
+              <div data-testid="hub-feed-view" className="space-y-3.5">
+                {/* Filter Pills + "+ New Post" Button on a Single Row */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {FEED_FILTERS.map((f) => {
+                      const active = feedFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setFeedFilter(f.id)}
+                          className={`h-8 px-3 rounded-full text-[12px] font-bold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
+                            active
+                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="hub-new-post-btn"
+                    onClick={() => setIsNewPostModalOpen(true)}
+                    className="h-8 px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Post</span>
+                  </button>
+                </div>
+
+                {/* Feed Post Cards */}
+                <div className="space-y-3">
+                  {filteredFeedPosts.map((post) => {
+                    const rankStyle = getRankBadgeColors(post.authorRank);
+                    const isSpoilerHidden = post.isSpoiler && !revealedPostSpoilers[post.id];
+                    const isCommentsOpen = expandedCommentsPostId === post.id;
+
+                    return (
+                      <article
+                        key={post.id}
+                        data-testid="hub-feed-post-card"
+                        className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-3"
+                      >
+                        {/* Author Header (Clickable @handle + Rank + Squad + Category Badge) */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(post.authorHandle)}
+                              className={`w-9 h-9 rounded-full ring-2 ${rankStyle.ring} bg-[var(--bg-surface)] flex items-center justify-center text-[11px] font-extrabold text-[var(--accent-hover)] shrink-0 cursor-pointer`}
+                            >
+                              {post.authorName.slice(0, 2).toUpperCase()}
+                            </button>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProfile(post.authorHandle)}
+                                  className="text-[13px] font-extrabold text-[var(--text-primary)] hover:text-[var(--accent-hover)] truncate cursor-pointer"
+                                >
+                                  @{post.authorHandle}
+                                </button>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${rankStyle.bg} ${rankStyle.text} ${rankStyle.border}`}
+                                >
+                                  {post.authorRank}
+                                </span>
+                                <span className="text-[11px] text-[var(--text-secondary)]">
+                                  • {post.timestamp}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                                {post.authorSquad} • {post.authorFlair}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                            {post.intelStatus && (
+                              user?.isAdmin ? (
+                                <select
+                                  aria-label="Admin Dub Intel verification status"
+                                  value={post.intelStatus === 'OFFICIAL VERIFIED' ? 'OFFICIAL_VERIFIED' : post.intelStatus}
+                                  onChange={(e) =>
+                                    handleAdminUpdateIntelStatus(
+                                      post.id,
+                                      e.target.value as 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
+                                    )
+                                  }
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-extrabold border bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--accent-primary)]/40 cursor-pointer focus:outline-none"
+                                >
+                                  <option value="RUMOR">RUMOR</option>
+                                  <option value="LIKELY">LIKELY</option>
+                                  <option value="OFFICIAL_VERIFIED">OFFICIAL VERIFIED</option>
+                                </select>
+                              ) : (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                    post.intelStatus === 'OFFICIAL VERIFIED'
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                      : post.intelStatus === 'LIKELY'
+                                        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                                        : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                  }`}
+                                >
+                                  {post.intelStatus}
+                                </span>
+                              )
+                            )}
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                              {post.category}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Title & Body (with Optional Spoiler Blur Overlay) */}
+                        <div className="space-y-1.5">
+                          <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] leading-snug">
+                            {post.title}
+                          </h3>
+
+                          {isSpoilerHidden ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedPostSpoilers((prev) => ({ ...prev, [post.id]: true }))
+                              }
+                              className="w-full p-3 rounded-xl bg-[var(--bg-surface)] border border-amber-500/35 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2 text-[12px] font-bold text-amber-300">
+                                <EyeOff className="w-4 h-4 shrink-0" />
+                                <span>Spoiler Tagged — Tap to reveal discussion</span>
+                              </div>
+                              <Eye className="w-4 h-4 text-[var(--text-secondary)]" />
+                            </button>
+                          ) : (
+                            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                              {post.body}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Optional Attached Mini Anime Card */}
+                        {post.attachedAnime && (
+                          <div
+                            onClick={() => {
+                              const found = catalogList.find(
+                                (a) =>
+                                  String(a.id) === String(post.attachedAnime?.id) ||
+                                  a.title?.toLowerCase() ===
+                                    post.attachedAnime?.title.toLowerCase()
+                              );
+                              if (found && onSelectAnime) onSelectAnime(found);
+                            }}
+                            className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-12 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                                <Film className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                                  {post.attachedAnime.title}
+                                </div>
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] font-bold text-[var(--accent-hover)]">
+                                    {post.attachedAnime.language}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] text-[var(--text-secondary)]">
+                                    {post.attachedAnime.platform}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                          </div>
+                        )}
+
+                        {/* Optional Visual S / A / B / C Tier List Preview */}
+                        {post.tierList && (
+                          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden divide-y divide-[var(--border-subtle)]">
+                            {(
+                              [
+                                { tier: 'S', color: '#F43F5E', items: post.tierList.S },
+                                { tier: 'A', color: '#F59E0B', items: post.tierList.A },
+                                { tier: 'B', color: '#10B981', items: post.tierList.B },
+                                { tier: 'C', color: '#38BDF8', items: post.tierList.C },
+                              ] as const
+                            ).map((row) => (
+                              <div key={row.tier} className="flex items-stretch">
+                                <div
+                                  className="w-10 shrink-0 flex items-center justify-center text-[13px] font-black text-white"
+                                  style={{ backgroundColor: row.color }}
+                                >
+                                  {row.tier}
+                                </div>
+                                <div className="p-2 flex flex-wrap gap-1.5 items-center">
+                                  {row.items.map((item) => (
+                                    <span
+                                      key={item}
+                                      className="px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)]"
+                                    >
+                                      {item}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Post Action Bar: Upvote, Comments, Emoji Reactions, Share */}
+                        <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePostUpvote(post.id)}
+                              className={`h-7 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                post.upvoted
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
+                              }`}
+                            >
+                              <ArrowBigUp className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">{post.upvotes}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCommentsPostId((prev) =>
+                                  prev === post.id ? null : post.id
+                                )
+                              }
+                              className="h-7 px-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{post.comments.length}</span>
+                            </button>
+
+                            {(['🔥', '❤️', '😂'] as const).map((emoji) => {
+                              const entry = post.reactions[emoji] || { count: 0, reacted: false };
+                              return (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => handleTogglePostReaction(post.id, emoji)}
+                                  className={`h-7 px-2 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                    entry.reacted
+                                      ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--accent-hover)]'
+                                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  <span>{emoji}</span>
+                                  <span className="tabular-nums text-[10px]">
+                                    {entry.count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
+                            }
+                            className="h-7 px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            <span>Share</span>
+                          </button>
+                        </div>
+
+                        {/* Expandable Inline Comments & "Recommend Me" Best Pick 🏆 Bounty */}
+                        {isCommentsOpen && (
+                          <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                            {post.comments.map((c) => (
+                              <div
+                                key={c.id}
+                                className={`p-2.5 rounded-xl border text-[12px] space-y-1 ${
+                                  c.isBestPick
+                                    ? 'bg-amber-500/10 border-amber-500/40'
+                                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenProfile(c.authorHandle)}
+                                      className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                                    >
+                                      @{c.authorHandle}
+                                    </button>
+                                    <span className="text-[10px] text-[var(--text-secondary)]">
+                                      • {c.timestamp}
+                                    </span>
+                                  </div>
+
+                                  {post.category === 'Recommend Me' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleBestPick(post.id, c.id)}
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                                        c.isBestPick
+                                          ? 'bg-amber-400 text-slate-950'
+                                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-amber-300 border border-[var(--border-subtle)]'
+                                      }`}
+                                    >
+                                      <Trophy className="w-3 h-3" />
+                                      <span>{c.isBestPick ? 'Best Pick 🏆 (+25 XP)' : 'Award Best Pick'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="text-[var(--text-primary)] leading-relaxed">{c.text}</p>
+                              </div>
+                            ))}
+
+                            <div className="flex items-center gap-2 pt-1">
+                              <input
+                                type="text"
+                                value={commentDrafts[post.id] || ''}
+                                onChange={(e) =>
+                                  setCommentDrafts((prev) => ({
+                                    ...prev,
+                                    [post.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder={`Reply as @${ownProfile.handle}...`}
+                                className="flex-1 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddFeedComment(post.id)}
+                                className="h-8 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold cursor-pointer shrink-0"
+                              >
+                                Reply
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: ARENA (Dub Battles, Polls, Regional Squads, Voice Cast & Dialogues — NO TRIVIA) */}
+            {activeHubTab === 'arena' && (
+              <div data-testid="hub-arena-view" className="space-y-5">
+                {/* Section 1: Dub Battles & Live Polls */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Swords className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        Dub Battles &amp; Live Polls
+                      </h2>
+                    </div>
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      1-tap instant community results
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {arenaPolls.map((poll) => {
+                      const maxVotes = Math.max(...poll.options.map((o) => o.votes), 1);
+                      return (
+                        <div
+                          key={poll.id}
+                          className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                              {poll.category} • {poll.languageTag}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                              {poll.totalVotes.toLocaleString()} votes
+                            </span>
+                          </div>
+                          <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                            {poll.title}
+                          </h3>
+                          <div className="space-y-1.5">
+                            {poll.options.map((opt) => {
+                              const pct = Math.round(
+                                (opt.votes / Math.max(1, poll.totalVotes)) * 100
+                              );
+                              const isLeading = opt.votes === maxVotes;
+                              const isVoted = poll.votedOptionId === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => handleVotePoll(poll.id, opt.id)}
+                                  className={`relative w-full p-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                    isVoted
+                                      ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent-primary)]/40'
+                                  }`}
+                                >
+                                  <div
+                                    className="absolute inset-y-0 left-0 bg-[var(--accent-primary)]/15 transition-all duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                  <div className="relative flex items-center justify-between gap-2 text-[12px]">
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                                        <span className="truncate">{opt.label}</span>
+                                        {isLeading && (
+                                          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-extrabold shrink-0">
+                                            LEADING
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                                        {opt.subtitle}
+                                      </div>
+                                    </div>
+                                    <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
+                                      {pct}%
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section 2: Regional Squads & Monthly Faction Wars */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Crown className="w-4 h-4 text-amber-400" />
+                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        Regional Squads &amp; Faction Wars
+                      </h2>
+                    </div>
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      Your Squad:{' '}
+                      <strong className="text-[var(--accent-hover)]">{ownProfile.squadName}</strong>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {squads.map((sq, idx) => {
+                      const joined = ownProfile.squadId === sq.id;
+                      return (
+                        <div
+                          key={sq.id}
+                          className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-3 ${
+                            joined
+                              ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] shadow-sm'
+                              : 'bg-[var(--bg-elevated)]/70 border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                                style={{
+                                  backgroundColor: `${sq.accentColor}22`,
+                                  color: sq.accentColor,
+                                }}
+                              >
+                                Rank #{idx + 1}
+                              </span>
+                              {idx === 0 && (
+                                <Crown className="w-4 h-4 text-amber-400" />
+                              )}
+                            </div>
+                            <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                              {sq.name}
+                            </h3>
+                            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                              {sq.motto}
+                            </p>
+                            <div className="pt-1 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                              <span>{sq.membersCount.toLocaleString()} members</span>
+                              <span className="font-bold text-[var(--text-primary)] tabular-nums">
+                                {sq.monthlyXp.toLocaleString()} XP
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid={`join-squad-${sq.language.toLowerCase()}`}
+                            onClick={() => handleJoinSquad(sq.id, sq.name, sq.flairLabel)}
+                            className={`w-full h-8 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                              joined
+                                ? 'bg-emerald-500/15 text-[#34D399] border border-emerald-500/35'
+                                : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:bg-[var(--accent-hover)]'
+                            }`}
+                          >
+                            {joined ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Active Squad</span>
+                              </>
+                            ) : (
+                              <span>Join Squad</span>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section 3: Voice Artist Spotlight & Dream Fan-Cast + Iconic Dub Dialogues Wall */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Dream Fan-Cast Voting (6 cols) */}
+                  <div className="lg:col-span-6 space-y-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Mic className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        Voice Artist Dream Fan-Cast
+                      </h2>
+                    </div>
+
+                    {dreamCasts.map((dc) => (
+                      <div
+                        key={dc.id}
+                        className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-2.5"
+                      >
+                        <div>
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-hover)]">
+                            {dc.targetLanguage}
+                          </span>
+                          <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                            Who should voice {dc.characterName}?
+                          </h3>
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {dc.animeTitle}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {dc.options.map((cand) => {
+                            const isPicked = dc.votedActorId === cand.id;
+                            return (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                onClick={() =>
+                                  setDreamCasts((prev) =>
+                                    prev.map((item) =>
+                                      item.id === dc.id
+                                        ? {
+                                            ...item,
+                                            votedActorId: cand.id,
+                                            options: item.options.map((c) =>
+                                              c.id === cand.id
+                                                ? { ...c, votes: c.votes + 1 }
+                                                : c
+                                            ),
+                                          }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between text-[12px] cursor-pointer ${
+                                  isPicked
+                                    ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]'
+                                    : 'bg-[var(--bg-surface)]/75 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-[var(--text-primary)] truncate">
+                                    {cand.actorName}
+                                  </div>
+                                  <div className="text-[10px] text-[var(--text-secondary)] truncate">
+                                    {cand.knownFor}
+                                  </div>
+                                </div>
+                                <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
+                                  {cand.votes} votes
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Iconic Dub Dialogues Wall (6 cols) */}
+                  <div className="lg:col-span-6 space-y-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        Iconic Regional Dub Dialogues
+                      </h2>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {dialogues.map((dlg) => (
+                        <div
+                          key={dlg.id}
+                          className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-2"
+                        >
+                          <p className="text-[13px] font-bold italic text-[var(--text-primary)] leading-relaxed">
+                            {dlg.quoteNative}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {dlg.quoteTranslit}
+                          </p>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="text-[var(--text-secondary)]">
+                              <strong className="text-[var(--text-primary)]">
+                                {dlg.characterName}
+                              </strong>{' '}
+                              • {dlg.animeTitle} ({dlg.language}) • by{' '}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenProfile(dlg.submittedByHandle)}
+                                className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                              >
+                                @{dlg.submittedByHandle}
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDialogues((prev) =>
+                                  prev.map((d) =>
+                                    d.id === dlg.id
+                                      ? {
+                                          ...d,
+                                          upvoted: !d.upvoted,
+                                          upvotes: d.upvoted ? d.upvotes - 1 : d.upvotes + 1,
+                                        }
+                                      : d
+                                  )
+                                )
+                              }
+                              className={`h-7 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                dlg.upvoted
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              <ArrowBigUp className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">{dlg.upvotes}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: REQUESTS (Most Wanted Dubs Leaderboard) */}
+            {activeHubTab === 'requests' && (
+              <div data-testid="hub-requests-view" className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {REQUEST_LANG_FILTERS.map((lang) => {
+                      const active = requestLangFilter === lang;
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => setRequestLangFilter(lang)}
+                          className={`h-8 px-3 rounded-full text-[12px] font-bold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
+                            active
+                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {lang}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="open-request-dub-modal-btn"
+                    onClick={() => setIsRequestModalOpen(true)}
+                    className="h-8 px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Request Dub</span>
+                  </button>
+                </div>
+
+                {/* Ranked Leaderboard Cards */}
+                <div className="space-y-2.5">
+                  {filteredDubRequests.map((req, index) => (
+                    <div
+                      key={req.id}
+                      data-testid="dub-request-card"
+                      className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-black shrink-0 ${
+                            index === 0
+                              ? 'bg-amber-400 text-slate-950'
+                              : index === 1
+                                ? 'bg-slate-300 text-slate-950'
+                                : index === 2
+                                  ? 'bg-amber-700 text-white'
+                                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          #{index + 1}
+                        </div>
+
+                        <div className="min-w-0">
+                          <h3 className="text-[14px] font-extrabold text-[var(--text-primary)] truncate">
+                            {req.animeTitle}
+                          </h3>
+                          <p className="text-[12px] text-[var(--text-secondary)] line-clamp-1 mt-0.5">
+                            {req.reason}
+                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                              {req.targetLanguage} Dub
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                              Target: {req.preferredPlatform}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(req.requestedByHandle)}
+                              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-hover)] cursor-pointer"
+                            >
+                              • by @{req.requestedByHandle}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="dub-request-upvote-btn"
+                        onClick={() => handleToggleRequestUpvote(req.id)}
+                        className={`h-11 px-3.5 rounded-xl border text-[12px] font-extrabold flex flex-col items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          req.upvoted
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        <ArrowBigUp className="w-4 h-4 -mb-0.5" />
+                        <span className="tabular-nums">{req.upvotes.toLocaleString()}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal 1: Instagram-Style Public @handle User Profile Modal */}
+      {selectedProfileHandle && (
+        <PublicProfileModal
+          handle={selectedProfileHandle}
+          currentUser={user}
+          feedPosts={feedPosts}
+          catalogList={catalogList}
+          onClose={() => setSelectedProfileHandle(null)}
+          onOpenEditProfile={() => {
+            setSelectedProfileHandle(null);
+            setIsEditHandleOpen(true);
+          }}
+          onOpenChatRoom={() => {
+            setSelectedProfileHandle(null);
+            setActiveHubTab('rooms');
+            setRoomsMode('chat');
+          }}
+          onSelectAnime={(anime) => {
+            setSelectedProfileHandle(null);
+            if (onSelectAnime) onSelectAnime(anime);
+          }}
+          onOpenAuth={onOpenAuth}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* Modal 2: Edit Own @handle & Profile Modal */}
+      {isEditHandleOpen && (
+        <EditHandleModal
+          currentUser={user}
+          onClose={() => setIsEditHandleOpen(false)}
+          onSaved={(updated) => setOwnProfile(updated)}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* Modal 3: "+ New Post" Feed Creation Modal */}
+      {isNewPostModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create Community Post"
+          data-testid="new-feed-post-modal"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleCreateNewPost}
+            className="w-full sm:max-w-[500px] max-h-[90dvh] sm:rounded-2xl rounded-t-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                Create Community Post (@{ownProfile.handle})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsNewPostModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Post Category
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(['Hot Takes', 'Dub Intel', 'Tier Lists', 'Recommend Me'] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setNewPostCategory(cat)}
+                      className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                        newPostCategory === cat
+                          ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {newPostCategory === 'Dub Intel' && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                    Intel Verification Tag
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['RUMOR', 'LIKELY', 'OFFICIAL VERIFIED'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setNewPostIntelStatus(st)}
+                        className={`h-8 px-2 rounded-xl border text-[10px] font-extrabold cursor-pointer ${
+                          newPostIntelStatus === st
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Headline
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newPostTitle}
+                  onChange={(e) => setNewPostTitle(e.target.value)}
+                  placeholder="e.g., Solo Leveling S2 Tamil Dub voice direction is peak!"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Discussion Details
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newPostBody}
+                  onChange={(e) => setNewPostBody(e.target.value)}
+                  placeholder="Share your thoughts, dub review, or recommendation request..."
+                  className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] resize-none"
+                />
+              </div>
+
+              {newPostCategory === 'Tier Lists' && (
+                <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-hover)]">
+                    Quick Tier List Builder (Comma-separated titles)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded bg-rose-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
+                      S
+                    </span>
+                    <input
+                      type="text"
+                      value={newPostTierS}
+                      onChange={(e) => setNewPostTierS(e.target.value)}
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded bg-amber-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
+                      A
+                    </span>
+                    <input
+                      type="text"
+                      value={newPostTierA}
+                      onChange={(e) => setNewPostTierA(e.target.value)}
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded bg-emerald-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
+                      B
+                    </span>
+                    <input
+                      type="text"
+                      value={newPostTierB}
+                      onChange={(e) => setNewPostTierB(e.target.value)}
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded bg-sky-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
+                      C
+                    </span>
+                    <input
+                      type="text"
+                      value={newPostTierC}
+                      onChange={(e) => setNewPostTierC(e.target.value)}
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setNewPostIsSpoiler((p) => !p)}
+                  className={`h-8 px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    newPostIsSpoiler
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>{newPostIsSpoiler ? 'Spoiler Blur Enabled' : 'Tag as Spoiler'}</span>
+                </button>
+
+                {catalogList.length > 0 && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Film className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                    <select
+                      value={newPostAnimeId}
+                      onChange={(e) => setNewPostAnimeId(e.target.value)}
+                      className="h-8 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] max-w-[180px]"
+                    >
+                      <option value="">Attach Anime Card (Optional)</option>
+                      {catalogList.slice(0, 40).map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsNewPostModalOpen(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                Publish Post
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
+      )}
 
-      {/* Community Guidelines Slim Notice */}
-      <div className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-4 py-2.5 flex items-center gap-2.5 text-[12px] text-[var(--text-secondary)]">
-        <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0" />
-        <span>
-          Respectful regional discussion only. Spoiler-tag plot twists and never share unofficial piracy links.
-        </span>
-      </div>
+      {/* Modal 4: "+ Request Dub" Modal */}
+      {isRequestModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Request Regional Dub"
+          data-testid="request-dub-modal"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleSubmitDubRequest}
+            className="w-full sm:max-w-[440px] sm:rounded-2xl rounded-t-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                Nominate Anime for Indian Dub
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsRequestModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-      {/* Embedded LiveChat Container */}
-      <LiveChat
-        user={user}
-        onOpenAuth={onOpenAuth}
-        onShowToast={onShowToast}
-        embedded={true}
-        activeRoom={selectedRoom}
-      />
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Anime Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={reqTitleDraft}
+                  onChange={(e) => setReqTitleDraft(e.target.value)}
+                  placeholder="e.g., Bleach: Thousand-Year Blood War"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Target Regional Language
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Bengali'] as const).map((lang) => {
+                    const selected = reqLangDraft === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setReqLangDraft(lang)}
+                        className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Target Streaming Platform
+                </label>
+                <select
+                  value={reqOttDraft}
+                  onChange={(e) => setReqOttDraft(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                >
+                  <option value="Crunchyroll">Crunchyroll</option>
+                  <option value="Netflix">Netflix</option>
+                  <option value="JioHotstar">JioHotstar</option>
+                  <option value="Muse India">Muse India</option>
+                  <option value="Anime Times">Anime Times</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Why should this get dubbed?
+                </label>
+                <textarea
+                  rows={2}
+                  value={reqReasonDraft}
+                  onChange={(e) => setReqReasonDraft(e.target.value)}
+                  placeholder="Share why regional fans want this dub..."
+                  className="w-full p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsRequestModalOpen(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                Submit Request
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal 5: "+ Host Sync Room" Watch Party Modal */}
+      {isHostPartyModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Host Companion Watch Party"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleCreateWatchParty}
+            className="w-full sm:max-w-[420px] sm:rounded-2xl rounded-t-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                Host OTT Companion Sync Room
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsHostPartyModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Anime Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={hostAnimeTitle}
+                  onChange={(e) => setHostAnimeTitle(e.target.value)}
+                  placeholder="e.g., Dandadan"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Episode &amp; Session Label
+                </label>
+                <input
+                  type="text"
+                  value={hostEpisodeLabel}
+                  onChange={(e) => setHostEpisodeLabel(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                    Dub Language
+                  </label>
+                  <select
+                    value={hostLanguage}
+                    onChange={(e) => setHostLanguage(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                  >
+                    <option value="Tamil">Tamil</option>
+                    <option value="Hindi">Hindi</option>
+                    <option value="Telugu">Telugu</option>
+                    <option value="Malayalam">Malayalam</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                    Official OTT App
+                  </label>
+                  <select
+                    value={hostPlatform}
+                    onChange={(e) => setHostPlatform(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                  >
+                    <option value="Crunchyroll">Crunchyroll</option>
+                    <option value="Netflix">Netflix</option>
+                    <option value="JioHotstar">JioHotstar</option>
+                    <option value="Muse India">Muse India</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsHostPartyModalOpen(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                Start Sync Room
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   );
 };

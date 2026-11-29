@@ -11,6 +11,7 @@ export interface FeedbackSectionProps {
   mode?: 'full' | 'footer';
   onSubmitDub?: () => void;
   onNavigateLanguage?: (language: string) => void;
+  onNavigateDubHub?: (path: string) => void;
   onOpenFeedbackPage?: () => void;
   onOpenPrivacy?: () => void;
   onOpenCopyright?: () => void;
@@ -25,10 +26,11 @@ const FEEDBACK_CATEGORIES = [
 ] as const;
 
 const REGIONAL_FOOTER_LANGUAGES = [
-  { name: 'Hindi', slug: 'hindi' },
   { name: 'Tamil', slug: 'tamil' },
+  { name: 'Hindi', slug: 'hindi' },
   { name: 'Telugu', slug: 'telugu' },
   { name: 'Malayalam', slug: 'malayalam' },
+  { name: 'Bengali', slug: 'bengali' },
   { name: 'Kannada', slug: 'kannada' },
 ] as const;
 
@@ -36,6 +38,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   onShowToast,
   onOpenLegal,
   onNavigateLanguage,
+  onNavigateDubHub,
   onOpenPrivacy,
   onOpenCopyright,
   mode = 'footer',
@@ -108,9 +111,14 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               {REGIONAL_FOOTER_LANGUAGES.map((lang) => (
                 <a
                   key={lang.slug}
-                  href={`/dubbed-anime/${lang.slug}`}
+                  href={`/dubs/${lang.slug}`}
+                  data-testid={`footer-dub-hub-${lang.slug}`}
+                  data-legacy-seo-path={`/dubbed-anime/${lang.slug}`}
                   onClick={(e) => {
-                    if (onNavigateLanguage) {
+                    if (onNavigateDubHub) {
+                      e.preventDefault();
+                      onNavigateDubHub(`/dubs/${lang.slug}`);
+                    } else if (onNavigateLanguage) {
                       e.preventDefault();
                       onNavigateLanguage(lang.name);
                     }
@@ -123,6 +131,19 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   })}
                 </a>
               ))}
+              <a
+                href="/free-dubbed-anime"
+                data-testid="footer-dub-hub-free"
+                onClick={(e) => {
+                  if (onNavigateDubHub) {
+                    e.preventDefault();
+                    onNavigateDubHub('/free-dubbed-anime');
+                  }
+                }}
+                className="min-h-[40px] px-3 py-1.5 rounded-[8px] bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-[12px] font-bold text-[#34D399] inline-flex items-center transition-colors"
+              >
+                Free Official Dubs
+              </a>
             </div>
           </nav>
 

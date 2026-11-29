@@ -158,6 +158,30 @@ test('getVerifiedClerkUsername and validateChatSender enforce exact Clerk identi
   });
   assert.equal(adminCheck.ok, true);
   assert.equal(adminCheck.verifiedUsername, 'Admin');
+
+  // User summary object { id, name, email } (like App.tsx currentUserSummary) resolves to "Prasanth" instead of "User_hUrD3s"
+  const summaryUser = {
+    id: 'user_2xYzAbChUrD3s',
+    name: 'Prasanth',
+    email: 'prasanth@example.com',
+    isAdmin: false,
+  };
+  assert.equal(getVerifiedClerkUsername(summaryUser), 'Prasanth');
+
+  // Even if a client sends its own auto-generated User_xxxxxx fallback ID while JWT claims have "Prasanth",
+  // validateChatSender recognizes it as the same authenticated Clerk user and normalizes to "Prasanth"
+  const prasanthIdentity = buildVerifiedChatIdentity({
+    userId: 'user_2xYzAbChUrD3s',
+    email: 'prasanth@example.com',
+    claims: { sub: 'user_2xYzAbChUrD3s', name: 'Prasanth' },
+  });
+  const fallbackCheck = validateChatSender({
+    claimedUsername: 'User_hUrD3s',
+    identity: prasanthIdentity,
+    env,
+  });
+  assert.equal(fallbackCheck.ok, true);
+  assert.equal(fallbackCheck.verifiedUsername, 'Prasanth');
 });
 
 test('ChatRoom Durable Object rejects URL ?token=, authenticates via initial { type: "auth" } payload, and rejects spoofed WS messages', async () => {
@@ -525,3 +549,79 @@ test('verifyChatTokenDirect rejects unverified or invalid JWT tokens with strict
   assert.equal(session.authenticated, false);
   assert.equal(session.userId, null);
 });
+
+test('formatChatAnimeAttachment and parseChatAnimeAttachment round-trip anime share cards cleanly without backend schema changes', async () => {
+  const {
+    formatChatAnimeAttachment,
+    parseChatAnimeAttachment,
+  } = await import('../src/utils/chatModeration');
+
+  const attachment = {
+    id: 42,
+    title: 'Solo Leveling',
+    year: 2024,
+    image: 'https://cdn.example.com/solo.jpg',
+    languages: ['Tamil', 'Hindi', 'Telugu'],
+    slug: 'solo-leveling',
+  };
+
+  const encoded = formatChatAnimeAttachment('Peak Tamil dub!', attachment);
+  assert.ok(encoded.includes('Peak Tamil dub!'));
+  assert.ok(encoded.includes('[ANIME_CARD:'));
+
+  const decoded = parseChatAnimeAttachment(encoded);
+  assert.equal(decoded.text, 'Peak Tamil dub!');
+  assert.ok(decoded.attachment);
+  assert.equal(decoded.attachment?.title, 'Solo Leveling');
+  assert.equal(decoded.attachment?.year, 2024);
+  assert.deepEqual(decoded.attachment?.languages, ['Tamil', 'Hindi', 'Telugu']);
+
+  const plain = parseChatAnimeAttachment('Just a normal message');
+  assert.equal(plain.text, 'Just a normal message');
+  assert.equal(plain.attachment, null);
+});
+
+test('validateUserHandle and resolveCommunityProfileByHandle enforce ^[a-z0-9_]{3,20}$ format, check uniqueness, and resolve seeded & dynamic profiles', async () => {
+  const {
+    validateUserHandle,
+    resolveCommunityProfileByHandle,
+    SEEDED_COMMUNITY_PROFILES,
+  } = await import('../src/utils/communityHubData');
+
+  assert.equal(Object.keys(SEEDED_COMMUNITY_PROFILES).length, 5);
+
+  // Valid available handle
+  const validRes = validateUserHandle('@chennai_shinobi_99');
+  assert.equal(validRes.valid, true);
+  assert.equal(validRes.normalized, 'chennai_shinobi_99');
+  assert.equal(validRes.message, '@chennai_shinobi_99 available ✓');
+
+  // Invalid characters or length
+  const shortRes = validateUserHandle('ab');
+  assert.equal(shortRes.valid, false);
+
+  const invalidCharsRes = validateUserHandle('bad-handle!');
+  assert.equal(invalidCharsRes.valid, false);
+
+  // Taken seeded handle when not owned by current user
+  const takenRes = validateUserHandle('tamil_shinobi', 'my_own_handle');
+  assert.equal(takenRes.valid, false);
+  assert.ok(takenRes.message.includes('already claimed'));
+
+  // Allowed when it is the user's current handle
+  const ownRes = validateUserHandle('tamil_shinobi', 'tamil_shinobi');
+  assert.equal(ownRes.valid, true);
+
+  // Resolve seeded creator profile
+  const seeded = resolveCommunityProfileByHandle('@hindi_hashira');
+  assert.equal(seeded.handle, 'hindi_hashira');
+  assert.equal(seeded.rankTier, 'Dub Legend');
+
+  // Resolve dynamic unknown handle cleanly
+  const dynamic = resolveCommunityProfileByHandle('new_otaku_fan');
+  assert.equal(dynamic.handle, 'new_otaku_fan');
+  assert.ok(dynamic.favoriteDubs.length > 0);
+});
+
+
+

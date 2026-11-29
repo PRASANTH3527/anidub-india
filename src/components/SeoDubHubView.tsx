@@ -1,0 +1,484 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  ArrowLeft,
+  Film,
+  Flame,
+  Globe,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Star,
+  Tv,
+  X,
+} from 'lucide-react';
+import { AnimeCard } from './AnimeCard';
+import { cloudflareApi } from '../services/cloudflareApi';
+import {
+  DUB_HUB_LANGUAGES,
+  DUB_HUB_PLATFORMS,
+  ParsedDubHubRoute,
+  DubHubSortBy,
+  DubHubMediaType,
+  buildDubHubPath,
+  buildDubHubSeoMeta,
+  filterCatalogForDubHub,
+} from '../utils/dubHubs';
+import { updateDocumentSeoMeta } from '../utils/seoMeta';
+
+export interface SeoDubHubViewProps {
+  hubRoute: ParsedDubHubRoute;
+  catalogList: any[];
+  watchlist: number[];
+  onToggleWatchlist: (animeId: number) => void;
+  onSelectAnime: (anime: any) => void;
+  onNavigateHub: (path: string) => void;
+  onBackToCatalog: () => void;
+}
+
+const HUB_OTT_PILLS = [
+  { slug: null, label: 'All OTTs' },
+  { slug: 'crunchyroll', label: 'Crunchyroll' },
+  { slug: 'jiohotstar', label: 'JioHotstar' },
+  { slug: 'netflix', label: 'Netflix' },
+  { slug: 'prime-video', label: 'Prime Video' },
+  { slug: 'anime-times', label: 'Anime Times' },
+  { slug: 'muse-india', label: 'Muse India' },
+] as const;
+
+export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
+  hubRoute,
+  catalogList,
+  watchlist,
+  onToggleWatchlist,
+  onSelectAnime,
+  onNavigateHub,
+  onBackToCatalog,
+}) => {
+  const [sortBy, setSortBy] = useState<DubHubSortBy>('rating');
+  const [mediaType, setMediaType] = useState<DubHubMediaType>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [remoteHubItems, setRemoteHubItems] = useState<any[]>([]);
+
+  // Reset search when route changes and dynamically update document.title + meta description
+  useEffect(() => {
+    setSearchQuery('');
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://anidub.in';
+    const seoPayload = buildDubHubSeoMeta(hubRoute, origin);
+    updateDocumentSeoMeta(seoPayload);
+  }, [hubRoute]);
+
+  // Also fetch matching catalog slice from D1 API if preloaded catalogList is still small/empty on direct URL landing
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await cloudflareApi.fetchCatalog({
+          page: 1,
+          limit: 48,
+          language: hubRoute.languageLabel || undefined,
+          platform: hubRoute.canonicalPlatform || undefined,
+        });
+        if (!cancelled && Array.isArray(res?.data) && res.data.length > 0) {
+          setRemoteHubItems(res.data);
+        }
+      } catch {
+        // Fallback to preloaded catalogList
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform]);
+
+  const combinedSourceCatalog = useMemo(() => {
+    const byId = new Map<string, any>();
+    for (const item of catalogList || []) {
+      if (item && item.id !== undefined) byId.set(String(item.id), item);
+    }
+    for (const item of remoteHubItems) {
+      if (item && item.id !== undefined && !byId.has(String(item.id))) {
+        byId.set(String(item.id), item);
+      }
+    }
+    return Array.from(byId.values());
+  }, [catalogList, remoteHubItems]);
+
+  const matchingAnime = useMemo(() => {
+    return filterCatalogForDubHub(combinedSourceCatalog, hubRoute, {
+      sortBy,
+      mediaType,
+      searchQuery,
+    });
+  }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, searchQuery]);
+
+  const heroTitle = useMemo(() => {
+    if (hubRoute.kind === 'free') {
+      return hubRoute.languageLabel
+        ? `Free Official ${hubRoute.languageLabel} Dubbed Anime`
+        : 'Free Official Indian Dubbed Anime';
+    }
+    if (hubRoute.kind === 'ott' && hubRoute.platformLabel) {
+      return hubRoute.languageLabel
+        ? `${hubRoute.platformLabel} ${hubRoute.languageLabel} Dubbed Anime`
+        : `${hubRoute.platformLabel} Regional Dubbed Anime`;
+    }
+    return `${hubRoute.languageLabel || 'Regional'} Dubbed Anime List`;
+  }, [hubRoute]);
+
+  const heroSubtitle = useMemo(() => {
+    if (hubRoute.kind === 'free') {
+      return 'Official regional dubbed anime streaming free on Muse India, Ani-One Asia, and YouTube in India.';
+    }
+    if (hubRoute.kind === 'ott' && hubRoute.platformLabel) {
+      const platformMeta = DUB_HUB_PLATFORMS.find((p) => p.slug === hubRoute.platformSlug);
+      if (hubRoute.languageLabel) {
+        return `Verified ${hubRoute.languageLabel} audio anime series and movies streaming on ${hubRoute.platformLabel} India.`;
+      }
+      return (
+        platformMeta?.tagline ||
+        `Official Tamil, Hindi, Telugu & Malayalam dubbed anime streaming on ${hubRoute.platformLabel}.`
+      );
+    }
+    return `Explore verified ${hubRoute.languageLabel || 'Indian regional'} dubbed anime across Crunchyroll, JioHotstar, Netflix, Prime Video & Anime Times.`;
+  }, [hubRoute]);
+
+  const badgeLabel = useMemo(() => {
+    if (hubRoute.kind === 'free') return 'FREE OFFICIAL DUBS';
+    if (hubRoute.platformLabel && hubRoute.languageLabel) {
+      return `${hubRoute.platformLabel.toUpperCase()} · ${hubRoute.languageLabel.toUpperCase()}`;
+    }
+    if (hubRoute.platformLabel) return `${hubRoute.platformLabel.toUpperCase()} INDIA HUB`;
+    return `${(hubRoute.languageLabel || 'REGIONAL').toUpperCase()} DUB HUB`;
+  }, [hubRoute]);
+
+  const handleLanguagePillClick = (langSlug: string | 'free') => {
+    if (langSlug === 'free') {
+      onNavigateHub('/free-dubbed-anime');
+      return;
+    }
+    if (hubRoute.platformSlug) {
+      // Toggle language inside current OTT hub
+      const nextLang = hubRoute.languageSlug === langSlug ? null : langSlug;
+      onNavigateHub(
+        buildDubHubPath({
+          platformSlug: hubRoute.platformSlug,
+          languageSlug: nextLang,
+        })
+      );
+      return;
+    }
+    onNavigateHub(`/dubs/${langSlug}`);
+  };
+
+  const handleOttPillClick = (platformSlug: string | null) => {
+    if (!platformSlug) {
+      if (hubRoute.languageSlug) {
+        onNavigateHub(`/dubs/${hubRoute.languageSlug}`);
+      } else {
+        onNavigateHub('/free-dubbed-anime');
+      }
+      return;
+    }
+    onNavigateHub(
+      buildDubHubPath({
+        platformSlug,
+        languageSlug: hubRoute.languageSlug,
+      })
+    );
+  };
+
+  return (
+    <section
+      data-testid="seo-dub-hub-view"
+      className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 pb-24 text-[var(--text-primary)] overflow-x-clip box-border space-y-4"
+    >
+      {/* Top Breadcrumb + Back to Full Catalog */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBackToCatalog}
+          data-testid="dub-hub-back-btn"
+          className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+          <span>Explore All Dubs</span>
+        </button>
+
+        <div className="text-[11px] font-semibold text-[var(--text-secondary)] truncate">
+          AniDub India <span className="mx-1">/</span>
+          <span className="text-[var(--accent-hover)] font-bold">{heroTitle}</span>
+        </div>
+      </div>
+
+      {/* Compact Themed Hero Header */}
+      <div
+        data-testid="dub-hub-hero"
+        className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-6 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            data-testid="dub-hub-badge"
+            className="px-2.5 py-1 rounded-full bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 text-[10px] sm:text-[11px] font-extrabold tracking-wider uppercase text-[var(--accent-hover)] inline-flex items-center gap-1.5"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>{badgeLabel}</span>
+          </span>
+
+          <span
+            data-testid="dub-hub-count-badge"
+            className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--text-primary)] tabular-nums"
+          >
+            {matchingAnime.length} {matchingAnime.length === 1 ? 'Anime Title' : 'Anime Titles'}
+          </span>
+        </div>
+
+        <div>
+          <h1
+            data-testid="dub-hub-heading"
+            className="text-[20px] sm:text-[28px] font-extrabold text-[var(--text-primary)] tracking-tight leading-tight"
+          >
+            {heroTitle}
+          </h1>
+          <p className="text-[12px] sm:text-[13.5px] text-[var(--text-secondary)] mt-1 max-w-3xl leading-relaxed">
+            {heroSubtitle}
+          </p>
+        </div>
+
+        {/* Cross-Link Row 1: Languages + Free Dubs */}
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)] shrink-0 mr-1">
+              Language:
+            </span>
+            {DUB_HUB_LANGUAGES.map((lang) => {
+              const active = !hubRoute.freeOnly && hubRoute.languageSlug === lang.slug;
+              return (
+                <button
+                  key={lang.slug}
+                  type="button"
+                  data-testid={`hub-lang-pill-${lang.slug}`}
+                  onClick={() => handleLanguagePillClick(lang.slug)}
+                  className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+                  }`}
+                >
+                  <span>{lang.label}</span>
+                  <span
+                    className={`hidden sm:inline text-[10px] ${
+                      active ? 'text-[var(--accent-on-primary)]/85' : 'text-[var(--accent-hover)]'
+                    }`}
+                  >
+                    {lang.native}
+                  </span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              data-testid="hub-lang-pill-free"
+              onClick={() => handleLanguagePillClick('free')}
+              className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                hubRoute.freeOnly
+                  ? 'bg-emerald-500 text-black border-emerald-400'
+                  : 'bg-emerald-500/12 text-[#34D399] border-emerald-500/30 hover:border-emerald-400'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Free Dubs</span>
+            </button>
+          </div>
+
+          {/* Cross-Link Row 2: OTT Platforms */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)] shrink-0 mr-1">
+              Platform:
+            </span>
+            {HUB_OTT_PILLS.map((ott) => {
+              const active =
+                ott.slug === null
+                  ? !hubRoute.platformSlug && !hubRoute.freeOnly
+                  : hubRoute.platformSlug === ott.slug;
+              return (
+                <button
+                  key={ott.slug || 'all-otts'}
+                  type="button"
+                  data-testid={`hub-ott-pill-${ott.slug || 'all'}`}
+                  onClick={() => handleOttPillClick(ott.slug)}
+                  className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+                  }`}
+                >
+                  <Tv className="w-3 h-3 shrink-0" />
+                  <span>{ott.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Search, Sort & Media Type Controls Bar */}
+      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2.5 sm:p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+        {/* Search within Hub */}
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-[var(--accent-primary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={`Search inside ${heroTitle}...`}
+            data-testid="dub-hub-search-input"
+            className="w-full h-[38px] pl-8 pr-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear hub search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+          {/* Media Type Chips (All / TV Series / Movies) */}
+          <div className="inline-flex items-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5">
+            {(
+              [
+                { id: 'ALL', label: 'All' },
+                { id: 'TV', label: 'TV Series' },
+                { id: 'MOVIE', label: 'Movies' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`hub-type-${item.id.toLowerCase()}`}
+                onClick={() => setMediaType(item.id)}
+                className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                  mediaType === item.id
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Sort Chips (Top Rated / Newest / Popular) */}
+          <div className="inline-flex items-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5">
+            {(
+              [
+                { id: 'rating', label: 'Top Rated', icon: Star },
+                { id: 'newest', label: 'Newest', icon: Sparkles },
+                { id: 'popularity', label: 'Popular', icon: Flame },
+              ] as const
+            ).map((s) => {
+              const Icon = s.icon;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  data-testid={`hub-sort-${s.id}`}
+                  onClick={() => setSortBy(s.id)}
+                  className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                    sortBy === s.id
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{s.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Responsive Anime Grid or Clean Empty State */}
+      {matchingAnime.length > 0 ? (
+        <div
+          data-testid="dub-hub-grid"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
+        >
+          {matchingAnime.map((anime: any) => (
+            <AnimeCard
+              key={anime.id}
+              anime={anime}
+              onSelect={onSelectAnime}
+              isBookmarked={watchlist.includes(Number(anime.id))}
+              onToggleBookmark={onToggleWatchlist}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          data-testid="dub-hub-empty-state"
+          className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-8 sm:p-12 text-center max-w-xl mx-auto space-y-4"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center mx-auto">
+            <Film className="w-6 h-6 text-[var(--accent-primary)]" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-[17px] font-extrabold text-[var(--text-primary)]">
+              No titles found for {heroTitle}
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+              We haven&apos;t indexed verified titles for this specific OTT + Language filter combination yet. Try browsing all OTTs for this language or reset filters.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {(mediaType !== 'ALL' || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMediaType('ALL');
+                  setSearchQuery('');
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Sub-Filters</span>
+              </button>
+            )}
+            {hubRoute.languageSlug && hubRoute.platformSlug && (
+              <button
+                type="button"
+                onClick={() => onNavigateHub(`/dubs/${hubRoute.languageSlug}`)}
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                View All {hubRoute.languageLabel} Dubs
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateHub('/dubs/tamil')}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--accent-hover)] cursor-pointer"
+            >
+              Browse Tamil Dubs
+            </button>
+            <button
+              type="button"
+              onClick={onBackToCatalog}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] cursor-pointer"
+            >
+              Full Explore Catalog
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
