@@ -99,11 +99,16 @@ export function isChatMessageSpoiler(msg: { text?: string; isSpoiler?: boolean }
 }
 
 export interface ChatAnimeAttachment {
-  id: number | string;
+  id?: number | string;
+  animeId?: number | string;
   title: string;
   year?: number | string;
   image?: string;
+  poster?: string;
   languages?: string[];
+  Language?: string;
+  platform?: string;
+  status?: string;
   slug?: string;
 }
 
@@ -115,14 +120,22 @@ export function formatChatAnimeAttachment(
 ): string {
   const cleanText = String(text || '').trim();
   if (!attachment || !attachment.title) return cleanText;
+  const resolvedId = attachment.id ?? attachment.animeId ?? '';
+  const resolvedImage = attachment.image || attachment.poster;
   const payload: ChatAnimeAttachment = {
-    id: attachment.id,
+    id: resolvedId,
     title: String(attachment.title).slice(0, 120),
     year: attachment.year,
-    image: attachment.image ? String(attachment.image).slice(0, 300) : undefined,
+    image: resolvedImage ? String(resolvedImage).slice(0, 300) : undefined,
     languages: Array.isArray(attachment.languages)
       ? attachment.languages.slice(0, 6)
-      : undefined,
+      : attachment.Language
+        ? String(attachment.Language)
+            .split(',')
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(0, 6)
+        : undefined,
     slug: attachment.slug,
   };
   const tag = `[ANIME_CARD:${JSON.stringify(payload)}]`;
@@ -144,14 +157,20 @@ export function parseChatAnimeAttachment(rawText: string): {
       return { text: input, attachment: null };
     }
     const stripped = input.replace(ANIME_ATTACHMENT_REGEX, '').trim();
+    const langs = Array.isArray(parsed.languages) ? parsed.languages : [];
     return {
       text: stripped,
       attachment: {
-        id: parsed.id ?? '',
+        id: parsed.id ?? parsed.animeId ?? '',
+        animeId: parsed.animeId ?? parsed.id ?? '',
         title: String(parsed.title),
         year: parsed.year,
-        image: parsed.image,
-        languages: Array.isArray(parsed.languages) ? parsed.languages : [],
+        image: parsed.image || parsed.poster,
+        poster: parsed.poster || parsed.image,
+        languages: langs,
+        Language: parsed.Language || langs.join(', '),
+        platform: parsed.platform,
+        status: parsed.status,
         slug: parsed.slug,
       },
     };
@@ -159,4 +178,56 @@ export function parseChatAnimeAttachment(rawText: string): {
     return { text: input, attachment: null };
   }
 }
+
+export const SPOILER_SHIELD_STORAGE_KEY = 'anidub_chat_spoiler_shield_v1';
+
+export function loadSpoilerShieldEnabled(storage?: Storage | null): boolean {
+  const targetStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage) return true;
+  try {
+    const raw = targetStorage.getItem(SPOILER_SHIELD_STORAGE_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSpoilerShieldEnabled(enabled: boolean, storage?: Storage | null): void {
+  const targetStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage) return;
+  try {
+    targetStorage.setItem(SPOILER_SHIELD_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {}
+}
+
+export function shouldGroupChatMessages(
+  prev: { user: string; isSelf?: boolean; room?: string; createdAtIso?: string } | null | undefined,
+  curr: { user: string; isSelf?: boolean; room?: string; createdAtIso?: string } | null | undefined
+): boolean {
+  if (!prev || !curr) return false;
+  if (Boolean(prev.isSelf) !== Boolean(curr.isSelf)) return false;
+  if (prev.room && curr.room && prev.room !== curr.room) return false;
+  const prevUser = normalizeChatUsername(prev.user).toLowerCase();
+  const currUser = normalizeChatUsername(curr.user).toLowerCase();
+  return Boolean(prevUser) && prevUser === currUser;
+}
+
+export function sanitizeAndValidateChatMessage(rawText: string): {
+  valid: boolean;
+  sanitized: string;
+  error?: string;
+} {
+  const sanitized = String(rawText || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+  if (!sanitized) {
+    return { valid: false, sanitized: '', error: 'Message cannot be empty.' };
+  }
+  if (sanitized.length > 500) {
+    return { valid: false, sanitized: sanitized.slice(0, 500), error: 'Message exceeds 500 characters.' };
+  }
+  return { valid: true, sanitized };
+}
+
 

@@ -111,3 +111,22 @@ test('splitCountdownParts formats hours, minutes, seconds with zero padding', ()
     seconds: '00',
   });
 });
+
+test('Step 1 Chat 3.0: resolveCanonicalRoomConfig preserves existing D1 room IDs and maps slugs cleanly', async () => {
+  const {
+    resolveCanonicalRoomConfig,
+    formatMessageDateSeparator,
+    CHAT_DIRECTORY_ROOMS,
+  } = await import('../src/components/community/chat/chatTypes');
+
+  assert.equal(resolveCanonicalRoomConfig('general').id, 'Global');
+  assert.equal(resolveCanonicalRoomConfig('Global').id, 'Global');
+  assert.equal(resolveCanonicalRoomConfig('tamil').id, 'Tamil');
+  assert.equal(resolveCanonicalRoomConfig('hindi').id, 'Hindi');
+  assert.equal(resolveCanonicalRoomConfig('telugu').id, 'Telugu');
+  assert.equal(resolveCanonicalRoomConfig('malayalam').id, 'Malayalam');
+  assert.equal(resolveCanonicalRoomConfig('announcements').readOnlyForNonAdmin, true);
+  assert.ok(CHAT_DIRECTORY_ROOMS.length >= 9);
+  assert.equal(formatMessageDateSeparator(new Date().toISOString()), 'Today');
+});
+

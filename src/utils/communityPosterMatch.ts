@@ -107,6 +107,66 @@ export function resolveCatalogAnimePoster(
 }
 
 /**
+ * Finds the matching anime object from the catalog by id, slug, or title.
+ */
+export function findMatchingCatalogAnime(
+  catalogList: any[] | undefined | null,
+  queryOrLookup?:
+    | string
+    | null
+    | {
+        animeId?: string | number | null;
+        id?: string | number | null;
+        title?: string | null;
+        slug?: string | null;
+      },
+  queryId?: string | number | null
+): any | null {
+  if (!Array.isArray(catalogList) || catalogList.length === 0) return null;
+
+  const isObj = queryOrLookup !== null && typeof queryOrLookup === 'object';
+  const rawTitle = isObj ? queryOrLookup?.title : queryOrLookup;
+  const rawId = isObj ? (queryOrLookup?.id ?? queryOrLookup?.animeId) : queryId;
+  const rawSlug = isObj ? queryOrLookup?.slug : null;
+
+  const targetId = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+  const targetSlug = rawSlug ? String(rawSlug).trim().toLowerCase() : '';
+  const targetTitleExact = String(rawTitle || '').trim().toLowerCase();
+  const targetTitleNormalized = normalizeTitleKey(rawTitle);
+
+  if (targetId || targetSlug) {
+    const byIdOrSlug = catalogList.find((item) => {
+      if (!item) return false;
+      if (targetId && String(item.id) === targetId) return true;
+      if (targetSlug && String(item.slug || '').toLowerCase() === targetSlug) return true;
+      return false;
+    });
+    if (byIdOrSlug) return byIdOrSlug;
+  }
+  if (targetTitleExact) {
+    const byTitle = catalogList.find(
+      (item) => String(item?.title || item?.name || '').trim().toLowerCase() === targetTitleExact
+    );
+    if (byTitle) return byTitle;
+  }
+  if (targetTitleNormalized.length >= 3) {
+    const fuzzy = catalogList.find((item) => {
+      const candidateNorm = normalizeTitleKey(item?.title || item?.name);
+      if (!candidateNorm || candidateNorm.length < 3) return false;
+      return (
+        candidateNorm === targetTitleNormalized ||
+        candidateNorm.startsWith(targetTitleNormalized) ||
+        targetTitleNormalized.startsWith(candidateNorm) ||
+        (targetTitleNormalized.length >= 5 && candidateNorm.includes(targetTitleNormalized)) ||
+        (candidateNorm.length >= 5 && targetTitleNormalized.includes(candidateNorm))
+      );
+    });
+    if (fuzzy) return fuzzy;
+  }
+  return null;
+}
+
+/**
  * Deterministic stylized gradient & 2-letter monogram fallback when no poster image is available.
  */
 export function getPosterFallbackGradient(title?: string | null): PosterFallbackStyle {

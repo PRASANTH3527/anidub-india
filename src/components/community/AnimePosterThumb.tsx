@@ -6,36 +6,43 @@ import {
 
 export interface AnimePosterThumbProps {
   catalogList?: any[];
+  catalog?: any[];
   id?: string | number | null;
   animeId?: string | number | null;
   slug?: string | null;
   title: string;
   image?: string | null;
+  posterUrl?: string | null;
   size?: 'sm' | 'md';
   className?: string;
 }
 
 export const AnimePosterThumb: React.FC<AnimePosterThumbProps> = ({
   catalogList,
+  catalog,
   id,
   animeId,
   slug,
   title,
   image,
+  posterUrl,
   size = 'md',
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
+  const effectiveCatalog = catalogList ?? catalog;
+  const effectiveImage = image ?? posterUrl;
+
   const resolvedUrl = useMemo(
     () =>
-      resolveCatalogAnimePoster(catalogList, {
+      resolveCatalogAnimePoster(effectiveCatalog, {
         id: animeId ?? id,
         slug,
         title,
-        image,
+        image: effectiveImage,
       }),
-    [catalogList, animeId, id, slug, title, image]
+    [effectiveCatalog, animeId, id, slug, title, effectiveImage]
   );
 
   const fallback = useMemo(() => getPosterFallbackGradient(title), [title]);
