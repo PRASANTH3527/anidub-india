@@ -14,6 +14,8 @@ import {
   Share2,
   Sparkles,
   Loader2,
+  Mic,
+  MicOff,
   Search,
   SlidersHorizontal,
   Star,
@@ -58,6 +60,9 @@ import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber, normalizeRegionalSearchQuery } from '../i18n/languageRegistry';
 import { EXPLORE_QUICK_DUB_HUBS } from '../utils/dubHubs';
+import { useVoiceSearch } from '../hooks/useVoiceSearch';
+import { VoiceVisualizer } from './VoiceVisualizer';
+import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 
@@ -511,6 +516,20 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     }, 260);
     return () => clearTimeout(timer);
   }, [effectiveSearch, userId]);
+
+  const voiceSearch = useVoiceSearch({
+    locale: uiLocale,
+    onTranscript: (cleaned, { isFinal }) => {
+      handleSearchChange(cleaned);
+      // Bypass typing debounce so voice results filter immediately
+      setDebouncedSearch(cleaned);
+      if (isFinal && cleaned.length >= 2) {
+        setRecentSearches(addRecentSearch(cleaned, userId));
+      }
+    },
+    onError: (msg) => toast.error('Voice Search', msg),
+    onUnsupported: (msg) => toast.info('Voice Search', msg),
+  });
 
   // Sync active catalog filters to shareable URL query string
   useEffect(() => {
@@ -1177,7 +1196,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         </div>
 
-        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, 44x44px clear button when typing) */}
+        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls) */}
         <div className="space-y-1.5">
           <div className="relative flex items-center">
             <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
@@ -1185,19 +1204,69 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               type="text"
               value={effectiveSearch}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder={t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')}
-              className="w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)] rounded-[12px] pl-10 pr-12 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none"
+              data-testid="catalog-search-input"
+              placeholder={
+                voiceSearch.isListening
+                  ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
+                  : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
+              }
+              className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
+                voiceSearch.isListening
+                  ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
+                  : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
+              } rounded-[12px] pl-10 ${
+                effectiveSearch ? 'pr-[92px]' : 'pr-12'
+              } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none`}
             />
-            {effectiveSearch && (
+            <div className="absolute right-0.5 flex items-center">
+              {effectiveSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSearchChange('');
+                    setDebouncedSearch('');
+                  }}
+                  aria-label={t('common:clear', 'Clear search query')}
+                  data-testid="catalog-search-clear-btn"
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => handleSearchChange('')}
-                aria-label={t('common:clear', 'Clear search query')}
-                className="absolute right-0.5 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[12px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                onClick={voiceSearch.toggleListening}
+                data-testid="catalog-voice-search-btn"
+                aria-label={
+                  voiceSearch.isListening
+                    ? 'Stop voice search'
+                    : voiceSearch.isSupported
+                      ? 'Search anime by voice'
+                      : 'Voice search unavailable in this browser'
+                }
+                aria-pressed={voiceSearch.isListening}
+                title={
+                  voiceSearch.isListening
+                    ? 'Stop voice search'
+                    : voiceSearch.isSupported
+                      ? 'Search anime by voice'
+                      : 'Voice search is not supported in this browser'
+                }
+                className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                  voiceSearch.isListening
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
+                    : voiceSearch.isSupported
+                      ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]'
+                      : 'text-[var(--text-muted)] opacity-60 hover:opacity-90'
+                }`}
               >
-                <X className="w-4 h-4" />
+                {voiceSearch.isSupported ? (
+                  <Mic className="w-4 h-4" />
+                ) : (
+                  <MicOff className="w-4 h-4" />
+                )}
               </button>
-            )}
+            </div>
           </div>
 
           {recentSearches.length > 0 && (
@@ -2277,6 +2346,19 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           <ArrowUp className="w-5 h-5" />
         </button>
       )}
+
+      <VoiceVisualizer
+        isListening={voiceSearch.isListening}
+        transcript={voiceSearch.transcript}
+        languageLabel={voiceSearch.speechLang}
+        onClose={voiceSearch.stopListening}
+      />
+      <MicPermissionBottomSheet
+        isOpen={voiceSearch.showPermissionSheet}
+        isPermanentlyBlocked={voiceSearch.isPermanentlyBlocked}
+        onClose={voiceSearch.closePermissionSheet}
+        onAllow={voiceSearch.retryPermission}
+      />
     </div>
   );
 };

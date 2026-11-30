@@ -4,6 +4,8 @@ import {
   Film,
   Flame,
   Globe,
+  Mic,
+  MicOff,
   RotateCcw,
   Search,
   Sparkles,
@@ -24,6 +26,11 @@ import {
   filterCatalogForDubHub,
 } from '../utils/dubHubs';
 import { updateDocumentSeoMeta } from '../utils/seoMeta';
+import { useLanguage } from '../context/LanguageContext';
+import { useToast } from './Toast';
+import { useVoiceSearch } from '../hooks/useVoiceSearch';
+import { VoiceVisualizer } from './VoiceVisualizer';
+import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
 
 export interface SeoDubHubViewProps {
   hubRoute: ParsedDubHubRoute;
@@ -54,10 +61,21 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   onNavigateHub,
   onBackToCatalog,
 }) => {
+  const { language: uiLocale } = useLanguage();
+  const toast = useToast();
   const [sortBy, setSortBy] = useState<DubHubSortBy>('rating');
   const [mediaType, setMediaType] = useState<DubHubMediaType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteHubItems, setRemoteHubItems] = useState<any[]>([]);
+
+  const voiceSearch = useVoiceSearch({
+    locale: uiLocale,
+    onTranscript: (cleaned) => {
+      setSearchQuery(cleaned);
+    },
+    onError: (msg) => toast.error('Voice Search', msg),
+    onUnsupported: (msg) => toast.info('Voice Search', msg),
+  });
 
   // Reset search when route changes and dynamically update document.title + meta description
   useEffect(() => {
@@ -333,20 +351,65 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search inside ${heroTitle}...`}
+            placeholder={
+              voiceSearch.isListening
+                ? 'Listening… speak an anime title'
+                : `Search inside ${heroTitle}...`
+            }
             data-testid="dub-hub-search-input"
-            className="w-full h-[38px] pl-8 pr-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none"
+            className={`w-full h-[38px] pl-8 ${
+              searchQuery ? 'pr-16' : 'pr-9'
+            } rounded-lg bg-[var(--bg-elevated)] border ${
+              voiceSearch.isListening
+                ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
+                : 'border-[var(--border-subtle)] focus:border-[var(--accent-primary)]'
+            } text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none`}
           />
-          {searchQuery && (
+          <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear hub search"
+                className="w-7 h-7 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear hub search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              onClick={voiceSearch.toggleListening}
+              data-testid="dub-hub-voice-search-btn"
+              aria-label={
+                voiceSearch.isListening
+                  ? 'Stop voice search'
+                  : voiceSearch.isSupported
+                    ? 'Search hub by voice'
+                    : 'Voice search unavailable in this browser'
+              }
+              aria-pressed={voiceSearch.isListening}
+              title={
+                voiceSearch.isListening
+                  ? 'Stop voice search'
+                  : voiceSearch.isSupported
+                    ? 'Search by voice'
+                    : 'Voice search is not supported in this browser'
+              }
+              className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                voiceSearch.isListening
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
+                  : voiceSearch.isSupported
+                    ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-surface)]'
+                    : 'text-[var(--text-muted)] opacity-60'
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
+              {voiceSearch.isSupported ? (
+                <Mic className="w-3.5 h-3.5" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5" />
+              )}
             </button>
-          )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
@@ -479,6 +542,19 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           </div>
         </div>
       )}
+
+      <VoiceVisualizer
+        isListening={voiceSearch.isListening}
+        transcript={voiceSearch.transcript}
+        languageLabel={voiceSearch.speechLang}
+        onClose={voiceSearch.stopListening}
+      />
+      <MicPermissionBottomSheet
+        isOpen={voiceSearch.showPermissionSheet}
+        isPermanentlyBlocked={voiceSearch.isPermanentlyBlocked}
+        onClose={voiceSearch.closePermissionSheet}
+        onAllow={voiceSearch.retryPermission}
+      />
     </section>
   );
 };

@@ -59,6 +59,8 @@ import {
   saveOwnCommunityProfile,
 } from '../utils/communityHubData';
 import { PublicProfileModal, EditHandleModal } from './community/PublicProfileModal';
+import { AnimePosterThumb } from './community/AnimePosterThumb';
+import { splitCountdownParts } from '../utils/communityPosterMatch';
 import { isAuthorizedClerkAdmin } from '../utils/auth';
 import {
   CommunityApiError,
@@ -185,30 +187,34 @@ function getRankBadgeColors(rank: RankTier) {
     case 'Dub Legend':
       return {
         ring: 'ring-amber-400',
-        bg: 'bg-amber-500/15',
-        text: 'text-amber-300',
-        border: 'border-amber-500/40',
+        storyRing: 'from-amber-400 via-orange-500 to-rose-500',
+        bg: 'bg-amber-500/12',
+        text: 'text-amber-500',
+        border: 'border-amber-500/30',
       };
     case 'Hashira':
       return {
-        ring: 'ring-violet-400',
-        bg: 'bg-violet-500/15',
-        text: 'text-violet-300',
-        border: 'border-violet-500/40',
+        ring: 'ring-[var(--accent-primary)]',
+        storyRing: 'from-violet-500 via-fuchsia-500 to-pink-500',
+        bg: 'bg-[var(--accent-primary)]/12',
+        text: 'text-[var(--accent-primary)]',
+        border: 'border-[var(--accent-primary)]/30',
       };
     case 'Jonin':
       return {
-        ring: 'ring-cyan-400',
-        bg: 'bg-cyan-500/15',
-        text: 'text-cyan-300',
-        border: 'border-cyan-500/40',
+        ring: 'ring-sky-400',
+        storyRing: 'from-cyan-400 via-sky-500 to-indigo-500',
+        bg: 'bg-sky-500/12',
+        text: 'text-sky-500',
+        border: 'border-sky-500/30',
       };
     default:
       return {
         ring: 'ring-emerald-400',
-        bg: 'bg-emerald-500/15',
-        text: 'text-emerald-300',
-        border: 'border-emerald-500/40',
+        storyRing: 'from-emerald-400 via-teal-500 to-cyan-500',
+        bg: 'bg-emerald-500/12',
+        text: 'text-emerald-500',
+        border: 'border-emerald-500/30',
       };
   }
 }
@@ -1775,53 +1781,74 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
   const topDubRequest = dubRequests[0];
   const featuredPoll = arenaPolls[0];
+  const countdownParts = useMemo(() => splitCountdownParts(hypeSecondsLeft), [hypeSecondsLeft]);
+
+  const roomsModeToggle = (
+    <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)]/60 shrink-0">
+      <button
+        type="button"
+        data-testid="rooms-mode-chat"
+        onClick={() => setRoomsMode('chat')}
+        className={`h-6.5 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+          roomsMode === 'chat'
+            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <MessageSquare className="w-3 h-3" />
+        <span>Live Chat</span>
+      </button>
+      <button
+        type="button"
+        data-testid="rooms-mode-watchparty"
+        onClick={() => setRoomsMode('watchparty')}
+        className={`h-6.5 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+          roomsMode === 'watchparty'
+            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <Radio className="w-3 h-3" />
+        <span>Watch Parties</span>
+      </button>
+    </div>
+  );
 
   return (
     <section
       data-testid="community-chat-viewport"
       className="w-full max-w-[1280px] mx-auto px-0 sm:px-4 lg:px-6 h-[calc(100dvh-115px)] lg:h-[calc(100dvh-104px)] lg:max-h-[860px] text-[var(--text-primary)] flex flex-col overflow-hidden"
     >
-      <div className="flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] border-x-0 sm:border border-[var(--border-subtle)] flex flex-col overflow-hidden">
-        {/* 1. Compact Top Community Hub Header + Own @handle Pill */}
-        <header className="px-3.5 py-2.5 bg-[var(--bg-elevated)]/85 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-              <Sparkles className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-[15px] sm:text-[16px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
-                  Community Hub
-                </h1>
-                <span className="hidden xs:inline-flex px-1.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-bold text-[#34D399]">
-                  INDIA
-                </span>
-              </div>
-            </div>
-          </div>
+      <div className="relative flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] sm:border border-[var(--border-subtle)]/70 flex flex-col overflow-hidden">
+        {/* 1. Minimal Sticky App Header (h-11) — Clean Title Left, Compact @handle Pill Right */}
+        <header className="h-11 px-4 bg-[var(--bg-surface)]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
+          <h1 className="text-[17px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+            Community
+          </h1>
 
-          {/* Right: Clickable Own @handle Avatar Pill + Quick Edit @handle button */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               data-testid="hub-own-handle-pill"
               onClick={() => handleOpenProfile(ownProfile.handle)}
-              className="h-8 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Open your Instagram-style @handle public profile"
+              className="h-8 pl-1 pr-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Open your public @handle profile"
             >
-              <span className="w-5 h-5 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center text-[10px] font-extrabold text-[var(--accent-hover)] overflow-hidden">
-                {ownProfile.avatar ? (
-                  <img
-                    src={ownProfile.avatar}
-                    alt={ownProfile.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  ownProfile.displayName.slice(0, 2).toUpperCase()
-                )}
+              <span className="w-6 h-6 rounded-full bg-gradient-to-tr from-[var(--accent-primary)] to-fuchsia-500 p-[1.5px] shrink-0">
+                <span className="w-full h-full rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[9.5px] font-extrabold text-[var(--accent-primary)] overflow-hidden">
+                  {ownProfile.avatar ? (
+                    <img
+                      src={ownProfile.avatar}
+                      alt={ownProfile.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    ownProfile.displayName.slice(0, 2).toUpperCase()
+                  )}
+                </span>
               </span>
-              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[125px] truncate">
+              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[120px] truncate">
                 @{ownProfile.handle}
               </span>
             </button>
@@ -1832,19 +1859,19 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               onClick={() => setIsEditHandleOpen(true)}
               aria-label="Edit your @handle and profile"
               title="Customize your @handle"
-              className="w-8 h-8 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)]/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Edit3 className="w-3.5 h-3.5" />
             </button>
           </div>
         </header>
 
-        {/* 2. Slim Horizontal Scrollable 5-Tab Bar (Pulse | Feed | Arena | Requests | Rooms) */}
+        {/* 2. Edge-to-Edge X/Instagram-Style Underline Tab Bar */}
         <nav
           role="tablist"
           aria-label="Community Hub sections"
           data-testid="community-hub-tabs"
-          className="px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+          className="px-2 sm:px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/60 flex items-center justify-between sm:justify-start sm:gap-6 overflow-x-auto no-scrollbar shrink-0"
         >
           {HUB_NAV_TABS.map((tab) => {
             const active = activeHubTab === tab.id;
@@ -1856,23 +1883,24 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 aria-selected={active}
                 data-testid={`hub-tab-${tab.id}`}
                 onClick={() => setActiveHubTab(tab.id)}
-                className={`h-8 px-3.5 rounded-full text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                className={`relative h-10 px-2.5 sm:px-1 text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                   active
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
-                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                    ? 'font-bold text-[var(--text-primary)]'
+                    : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span>{tab.label}</span>
-                {tab.badge && (
+                {tab.id === 'rooms' && (
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold tracking-wider ${
-                      active
-                        ? 'bg-black/25 text-[var(--accent-on-primary)]'
-                        : 'bg-emerald-500/15 text-[#34D399]'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
+                    aria-label="Live"
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                  />
+                )}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 inset-x-1.5 sm:inset-x-0 h-[2.5px] rounded-full bg-[var(--accent-primary)]"
+                  />
                 )}
               </button>
             );
@@ -1881,72 +1909,27 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
         {/* 3. Active Sub-Tab Body */}
         {activeHubTab === 'rooms' ? (
-          /* TAB 5: ROOMS (Live Chat | Watch Parties Companion) */
+          /* TAB 5: ROOMS (Live Chat | Watch Parties — Collapsed 2-Row Telegram/Discord Layout) */
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Sub-header pill switcher: Live Chat | Watch Parties */}
-            <div className="px-3 py-1.5 bg-[var(--bg-elevated)]/55 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-              <div className="inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                <button
-                  type="button"
-                  data-testid="rooms-mode-chat"
-                  onClick={() => setRoomsMode('chat')}
-                  className={`h-7 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    roomsMode === 'chat'
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Live Chat</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="rooms-mode-watchparty"
-                  onClick={() => setRoomsMode('watchparty')}
-                  className={`h-7 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    roomsMode === 'watchparty'
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>Watch Parties</span>
-                </button>
-              </div>
-
-              {roomsMode === 'watchparty' && (
-                <button
-                  type="button"
-                  data-testid="host-watch-party-btn"
-                  onClick={() => setIsHostPartyModalOpen(true)}
-                  className="h-7 px-2.5 rounded-lg bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/35 text-[11px] font-bold text-[var(--accent-hover)] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Host Sync Room</span>
-                </button>
-              )}
-            </div>
-
             {roomsMode === 'chat' ? (
               <div className="flex-1 min-h-0 flex overflow-hidden">
-                {/* Desktop Left Rooms Sidebar (1024px+): 6 Regional Channels & Guidelines */}
+                {/* Desktop Left Rooms Sidebar (1024px+): 6 Regional Channels */}
                 <aside
                   aria-label="Chat channels sidebar"
                   data-testid="desktop-rooms-sidebar"
-                  className="hidden lg:flex lg:w-[248px] shrink-0 flex-col bg-[var(--bg-elevated)]/55 border-r border-[var(--border-subtle)] justify-between"
+                  className="hidden lg:flex lg:w-[236px] shrink-0 flex-col bg-[var(--bg-elevated)]/35 border-r border-[var(--border-subtle)]/60 justify-between"
                 >
-                  <div className="p-3 space-y-2.5 overflow-y-auto">
-                    <div className="px-2 pt-1 flex items-center justify-between">
-                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Rooms</span>
-                      </div>
+                  <div className="p-3 space-y-2 overflow-y-auto">
+                    <div className="px-2 pt-0.5 flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Channels
+                      </span>
                       <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                        {CHAT_ROOMS.length} channels
+                        {CHAT_ROOMS.length} live
                       </span>
                     </div>
 
-                    <div className="space-y-1" role="navigation" aria-label="Desktop room channels">
+                    <div className="space-y-0.5" role="navigation" aria-label="Desktop room channels">
                       {CHAT_ROOMS.map((room) => {
                         const active = selectedRoom === room.id;
                         const label = t(room.key, room.fallback);
@@ -1955,28 +1938,31 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                             key={`sidebar_${room.id}`}
                             type="button"
                             onClick={() => setSelectedRoom(room.id)}
-                            className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors duration-150 cursor-pointer border ${
+                            className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors duration-150 cursor-pointer ${
                               active
-                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
-                                : 'bg-transparent text-[var(--text-secondary)] border-transparent hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]'
+                                ? 'bg-[var(--accent-primary)]/14 text-[var(--text-primary)]'
+                                : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/65 hover:text-[var(--text-primary)]'
                             }`}
                           >
                             <span
-                              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+                              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
                                 active
-                                  ? 'bg-black/20 text-[var(--accent-on-primary)]'
-                                  : 'bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)]'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                                  : 'bg-[var(--bg-elevated)]/80 text-[var(--text-secondary)]'
                               }`}
                             >
                               <Hash className="w-3.5 h-3.5" />
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-bold leading-tight truncate">{label}</div>
-                              <div
-                                className={`text-[11px] truncate mt-0.5 ${
-                                  active ? 'text-[var(--accent-on-primary)]/80' : 'text-[var(--text-secondary)]'
-                                }`}
-                              >
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[13px] font-bold leading-tight truncate">
+                                  {label}
+                                </span>
+                                {active && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" />
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
                                 {room.description}
                               </div>
                             </div>
@@ -1986,18 +1972,18 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-3 m-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#34D399]">
+                  <div className="p-3 m-2.5 rounded-xl bg-[var(--bg-elevated)]/55 border border-[var(--border-subtle)]/50 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-500">
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span>Regional Hub Rules</span>
+                      <span>Room Guidelines</span>
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                      Tap any @handle to view their profile. Tag spoilers with 👁️ and share anime cards with 🎬.
+                      Tap any @handle to view profiles. Use the spoiler shield or share anime cards right in chat.
                     </p>
                   </div>
                 </aside>
 
-                {/* Main Full-Height Embedded LiveChat Stage */}
+                {/* Main Full-Height Embedded LiveChat Stage (Row 1 embeds roomsModeToggle) */}
                 <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
                   <LiveChat
                     user={user}
@@ -2010,296 +1996,320 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     activeRoom={selectedRoom}
                     onSelectRoom={setSelectedRoom}
                     onSelectUserHandle={handleOpenProfile}
+                    headerLeftSlot={roomsModeToggle}
                   />
                 </div>
               </div>
             ) : (
-              /* Watch Parties Companion Sync View (Official OTT Companion Sync) */
-              <div
-                data-testid="watch-parties-view"
-                className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4"
-              >
-                {/* Room Selector Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {watchParties.map((wp) => {
-                    const isSelected = wp.id === activeWatchParty?.id;
-                    return (
-                      <button
-                        key={wp.id}
-                        type="button"
-                        onClick={() => setSelectedPartyId(wp.id)}
-                        className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] shadow-sm'
-                            : 'bg-[var(--bg-elevated)]/55 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                            ● {wp.status}
-                          </span>
-                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1">
-                            <Users className="w-3 h-3 text-[var(--accent-primary)]" />
-                            {wp.viewersCount} syncing
-                          </span>
-                        </div>
-                        <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
-                          {wp.animeTitle}
-                        </div>
-                        <div className="text-[12px] text-[var(--text-secondary)] truncate">
-                          {wp.episodeLabel}
-                        </div>
-                        <div className="mt-2 flex items-center justify-between text-[11px]">
-                          <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--accent-hover)]">
-                            {wp.language} • {wp.platform}
-                          </span>
-                          <span
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenProfile(wp.hostHandle);
-                            }}
-                            className="font-bold text-[var(--text-secondary)] hover:text-[var(--accent-hover)]"
-                          >
-                            Host @{wp.hostHandle}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+              /* Watch Parties Companion Sync View (Single Slim Top Row + Soft Translucent Cards) */
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="px-3 py-1.5 bg-[var(--bg-surface)]/95 border-b border-[var(--border-subtle)]/60 flex items-center justify-between gap-2 shrink-0">
+                  {roomsModeToggle}
+                  <button
+                    type="button"
+                    data-testid="host-watch-party-btn"
+                    onClick={() => setIsHostPartyModalOpen(true)}
+                    className="h-7 px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Host Sync</span>
+                  </button>
                 </div>
 
-                {/* Active Watch Party Companion Console */}
-                {activeWatchParty && (
-                  <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 sm:p-4 space-y-3.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-[16px] font-extrabold text-[var(--text-primary)]">
-                            {activeWatchParty.title}
-                          </h2>
-                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-bold text-[#34D399]">
-                            Official OTT Companion Sync
-                          </span>
+                <div
+                  data-testid="watch-parties-view"
+                  className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4"
+                >
+                  {/* Room Selector Strip */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {watchParties.map((wp) => {
+                      const isSelected = wp.id === activeWatchParty?.id;
+                      return (
+                        <button
+                          key={wp.id}
+                          type="button"
+                          onClick={() => setSelectedPartyId(wp.id)}
+                          className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[var(--bg-elevated)]/80 border-[var(--accent-primary)]/60 shadow-xs'
+                              : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/35'
+                          }`}
+                        >
+                          <AnimePosterThumb
+                            catalogList={catalogList}
+                            title={wp.animeTitle}
+                            size="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 mb-0.5">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-500">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                                {wp.status}
+                              </span>
+                              <span className="text-[11px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-1">
+                                <Users className="w-3 h-3 text-[var(--accent-primary)]" />
+                                {wp.viewersCount}
+                              </span>
+                            </div>
+                            <div className="text-[13.5px] font-extrabold text-[var(--text-primary)] truncate">
+                              {wp.animeTitle}
+                            </div>
+                            <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                              {wp.episodeLabel}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                              <span className="font-semibold text-[var(--accent-primary)] truncate">
+                                {wp.language} · {wp.platform}
+                              </span>
+                              <span
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenProfile(wp.hostHandle);
+                                }}
+                                className="font-semibold hover:text-[var(--accent-primary)] shrink-0"
+                              >
+                                @{wp.hostHandle}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Watch Party Companion Console */}
+                  {activeWatchParty && (
+                    <div className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]/50">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-[15.5px] font-extrabold text-[var(--text-primary)]">
+                              {activeWatchParty.title}
+                            </h2>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-[10px] font-bold text-emerald-500">
+                              Official OTT Sync
+                            </span>
+                          </div>
+                          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                            {activeWatchParty.episodeLabel} · Hosted by{' '}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
+                              className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                            >
+                              @{activeWatchParty.hostHandle}
+                            </button>
+                          </p>
                         </div>
-                        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                          {activeWatchParty.episodeLabel} • Hosted by{' '}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
-                            className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
-                          >
-                            @{activeWatchParty.hostHandle}
-                          </button>
-                        </p>
+
+                        <a
+                          href={activeWatchParty.watchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+                        >
+                          <span>Watch on {activeWatchParty.platform}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
                       </div>
 
-                      <a
-                        href={activeWatchParty.watchUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-8 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-                      >
-                        <span>Watch on {activeWatchParty.platform}</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
-
-                    {/* Synced Playback Timer + Host-Only Sync Controls */}
-                    <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {isCurrentUserPartyHost ? (
-                            <>
-                              <button
-                                type="button"
-                                data-testid="watch-party-play-toggle"
-                                onClick={() =>
-                                  handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
-                                }
-                                className="w-8 h-8 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
-                                aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
-                              >
-                                {isPartyPlaying ? (
-                                  <Pause className="w-4 h-4" />
-                                ) : (
-                                  <Play className="w-4 h-4" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleHostSyncUpdate({
-                                    playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
-                                  })
-                                }
-                                className="h-7 px-2 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                title="Rewind 15 seconds"
-                              >
-                                -15s
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleHostSyncUpdate({
-                                    playbackSeconds: activeWatchParty.elapsedSeconds + 15,
-                                  })
-                                }
-                                className="h-7 px-2 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                title="Forward 15 seconds"
-                              >
-                                +15s
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
-                                }
-                                aria-label="Reset sync timer"
-                                title="Reset to 00:00"
-                                className="w-7 h-7 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              </button>
-                              {activeWatchParty.isLiveD1 && (
+                      {/* Synced Playback Timer + Host-Only Sync Controls */}
+                      <div className="p-3 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)]/50 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {isCurrentUserPartyHost ? (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => handleHostSyncUpdate({ isActive: false })}
-                                  className="h-7 px-2 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/30 text-[10px] font-bold text-[#F87171] inline-flex items-center gap-1 cursor-pointer"
-                                  title="End Watch Party"
+                                  data-testid="watch-party-play-toggle"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
+                                  }
+                                  className="w-8 h-8 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
+                                  aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
                                 >
-                                  <Power className="w-3 h-3" />
-                                  <span>End</span>
+                                  {isPartyPlaying ? (
+                                    <Pause className="w-4 h-4" />
+                                  ) : (
+                                    <Play className="w-4 h-4" />
+                                  )}
                                 </button>
-                              )}
-                            </>
-                          ) : (
-                            <span className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                              <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                              <span>Synced to @{activeWatchParty.hostHandle}</span>
-                            </span>
-                          )}
-                          <div>
-                            <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
-                              {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
-                              {formatTimer(activeWatchParty.durationSeconds)}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({
+                                      playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
+                                    })
+                                  }
+                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                  title="Rewind 15 seconds"
+                                >
+                                  -15s
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({
+                                      playbackSeconds: activeWatchParty.elapsedSeconds + 15,
+                                    })
+                                  }
+                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                  title="Forward 15 seconds"
+                                >
+                                  +15s
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
+                                  }
+                                  aria-label="Reset sync timer"
+                                  title="Reset to 00:00"
+                                  className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                                {activeWatchParty.isLiveD1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleHostSyncUpdate({ isActive: false })}
+                                    className="h-7 px-2.5 rounded-full bg-rose-500/12 hover:bg-rose-500/20 text-[10.5px] font-bold text-rose-500 inline-flex items-center gap-1 cursor-pointer"
+                                    title="End Watch Party"
+                                  >
+                                    <Power className="w-3 h-3" />
+                                    <span>End</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <span className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)]/80 text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                                <Lock className="w-3 h-3 text-[var(--accent-primary)]" />
+                                <span>Synced to @{activeWatchParty.hostHandle}</span>
+                              </span>
+                            )}
+                            <div>
+                              <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
+                                {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
+                                {formatTimer(activeWatchParty.durationSeconds)}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--text-secondary)]">
+                                Match your {activeWatchParty.platform} player to this time
+                              </div>
                             </div>
-                            <div className="text-[10px] text-[var(--text-secondary)]">
-                              Match your {activeWatchParty.platform} player to this timestamp
-                            </div>
+                          </div>
+
+                          {/* Floating Emoji Reaction Bar */}
+                          <div className="flex items-center gap-1">
+                            {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() =>
+                                  setPartyReactions((prev) => ({
+                                    ...prev,
+                                    [emoji]: prev[emoji] + 1,
+                                  }))
+                                }
+                                className="h-7 px-2 rounded-full bg-[var(--bg-elevated)]/75 hover:bg-[var(--bg-elevated)] text-[11px] font-semibold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
+                              >
+                                <span>{emoji}</span>
+                                <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
+                                  {partyReactions[emoji]}
+                                </span>
+                              </button>
+                            ))}
                           </div>
                         </div>
 
-                        {/* Floating Emoji Reaction Bar */}
-                        <div className="flex items-center gap-1">
-                          {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={() =>
-                                setPartyReactions((prev) => ({
-                                  ...prev,
-                                  [emoji]: prev[emoji] + 1,
-                                }))
-                              }
-                              className="h-7 px-2 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (activeWatchParty.elapsedSeconds /
+                                    Math.max(1, activeWatchParty.durationSeconds)) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Live Companion Chat Stream */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                          Live Episode Reactions
+                        </div>
+                        <div className="max-h-44 overflow-y-auto divide-y divide-[var(--border-subtle)]/40 pr-1">
+                          {activeWatchParty.messages.map((c) => (
+                            <div
+                              key={c.id}
+                              className="py-2 flex items-start justify-between gap-2 text-[12.5px]"
                             >
-                              <span>{emoji}</span>
-                              <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
-                                {partyReactions[emoji]}
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProfile(c.handle)}
+                                  className="font-bold text-[var(--accent-primary)] hover:underline mr-1.5 cursor-pointer"
+                                >
+                                  @{c.handle}
+                                </button>
+                                <span className="text-[var(--text-primary)]">{c.text}</span>
+                              </div>
+                              <span className="text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
+                                {c.timestamp}
                               </span>
-                            </button>
+                            </div>
                           ))}
                         </div>
-                      </div>
 
-                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.round(
-                                (activeWatchParty.elapsedSeconds /
-                                  Math.max(1, activeWatchParty.durationSeconds)) *
-                                  100
-                              )
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Live Companion Chat Stream */}
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        Live Episode Reactions
-                      </div>
-                      <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-                        {activeWatchParty.messages.map((c) => (
-                          <div
-                            key={c.id}
-                            className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-start justify-between gap-2 text-[12px]"
+                        <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={partyCommentDraft}
+                            onChange={(e) => setPartyCommentDraft(e.target.value)}
+                            placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
+                            className="flex-1 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                          />
+                          <button
+                            type="submit"
+                            className="h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                           >
-                            <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenProfile(c.handle)}
-                                className="font-bold text-[var(--accent-hover)] hover:underline mr-1.5 cursor-pointer"
-                              >
-                                @{c.handle}
-                              </button>
-                              <span className="text-[var(--text-primary)]">{c.text}</span>
-                            </div>
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
-                              {c.timestamp}
-                            </span>
-                          </div>
-                        ))}
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Send</span>
+                          </button>
+                        </form>
                       </div>
-
-                      <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
-                        <input
-                          type="text"
-                          value={partyCommentDraft}
-                          onChange={(e) => setPartyCommentDraft(e.target.value)}
-                          placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
-                          className="flex-1 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                        />
-                        <button
-                          type="submit"
-                          className="h-9 px-3.5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Send</span>
-                        </button>
-                      </form>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
           </div>
         ) : (
           /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA, REQUESTS */
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
-            {/* TAB 1: PULSE (Community Home Bento Overview) */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {/* TAB 1: PULSE (Instagram Stories + Gradient Hero Countdown + Translucent Bento) */}
             {activeHubTab === 'pulse' && (
-              <div data-testid="hub-pulse-view" className="space-y-4">
-                {/* Featured Creators Strip (Instagram-style @handle Story Circles) */}
-                <div className="p-3 rounded-2xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] truncate">
-                      Featured Dub Creators
+              <div data-testid="hub-pulse-view" className="pb-6">
+                {/* Borderless Instagram-Style Stories Strip */}
+                <div className="pt-3 pb-3 border-b border-[var(--border-subtle)]/50">
+                  <div className="px-4 mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Active Creators
                     </span>
                     <button
                       type="button"
                       onClick={() => setIsEditHandleOpen(true)}
-                      className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline shrink-0 cursor-pointer"
+                      className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline shrink-0 cursor-pointer"
                     >
                       Edit @{ownProfile.handle}
                     </button>
                   </div>
-                  <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-0.5">
+                  <div className="px-4 flex items-center gap-3.5 overflow-x-auto no-scrollbar pb-0.5">
                     {[ownProfile, ...seededCreatorsList].map((creator) => {
                       const rankStyle = getRankBadgeColors(creator.rankTier);
                       return (
@@ -2308,29 +2318,28 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                           type="button"
                           data-testid={`creator-circle-${creator.handle}`}
                           onClick={() => handleOpenProfile(creator.handle)}
-                          className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
+                          className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer w-[68px]"
                         >
                           <div
-                            className={`w-12 h-12 rounded-full ring-2 ${rankStyle.ring} bg-[var(--bg-surface)] flex items-center justify-center text-[13px] font-extrabold text-[var(--accent-hover)] overflow-hidden transition-transform group-hover:scale-105`}
+                            className={`w-[54px] h-[54px] rounded-full p-[2px] bg-gradient-to-tr ${rankStyle.storyRing} transition-transform group-hover:scale-105`}
                           >
-                            {creator.avatar ? (
-                              <img
-                                src={creator.avatar}
-                                alt={creator.displayName}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
-                            )}
+                            <div className="w-full h-full rounded-full bg-[var(--bg-surface)] p-[2px] overflow-hidden">
+                              <div className="w-full h-full rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] font-extrabold text-[var(--accent-primary)] overflow-hidden">
+                                {creator.avatar ? (
+                                  <img
+                                    src={creator.avatar}
+                                    alt={creator.displayName}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <span className="text-[11px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-hover)] max-w-[92px] truncate">
+                          <span className="text-[11px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] w-full text-center truncate">
                             @{creator.handle}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold border ${rankStyle.bg} ${rankStyle.text} ${rankStyle.border}`}
-                          >
-                            {creator.rankTier}
                           </span>
                         </button>
                       );
@@ -2338,34 +2347,48 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   </div>
                 </div>
 
-                {/* Responsive 2-Column Bento Grid on Desktop */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-                  {/* Card 1: Episode Drop Hype Card (7 cols) */}
-                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
-                    <div className="space-y-2">
+                {/* Responsive Bento Stage */}
+                <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                  {/* Card 1: Subtle Gradient Hero — Next Regional Dub Drop (7 cols) */}
+                  <div className="lg:col-span-7 rounded-2xl bg-gradient-to-br from-[var(--accent-primary)]/14 via-[var(--bg-elevated)]/65 to-[var(--bg-elevated)]/35 border border-[var(--accent-primary)]/25 p-4 sm:p-5 flex flex-col justify-between gap-4">
+                    <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-[10px] font-extrabold text-rose-400 inline-flex items-center gap-1">
-                          <Flame className="w-3 h-3" />
-                          NEXT REGIONAL DUB DROP
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-rose-500">
+                          <Flame className="w-3.5 h-3.5" />
+                          <span>Next Regional Dub Drop</span>
                         </span>
-                        <span
+
+                        {/* Tabular Countdown Blocks (02h : 14m : 36s) */}
+                        <div
                           data-testid="pulse-hype-countdown"
-                          className="px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-extrabold font-mono text-[var(--accent-hover)] tabular-nums inline-flex items-center gap-1.5"
+                          aria-label={`Drop countdown ${formattedCountdown}`}
+                          className="inline-flex items-center gap-1 font-mono tabular-nums"
                         >
-                          <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                          {formattedCountdown}
-                        </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)]/60 text-[12px] font-extrabold text-[var(--text-primary)]">
+                            {countdownParts.hours}h
+                          </span>
+                          <span className="text-[11px] font-bold text-[var(--text-secondary)]">:</span>
+                          <span className="px-2 py-0.5 rounded-lg bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)]/60 text-[12px] font-extrabold text-[var(--text-primary)]">
+                            {countdownParts.minutes}m
+                          </span>
+                          <span className="text-[11px] font-bold text-[var(--text-secondary)]">:</span>
+                          <span className="px-2 py-0.5 rounded-lg bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)]/60 text-[12px] font-extrabold text-[var(--accent-primary)]">
+                            {countdownParts.seconds}s
+                          </span>
+                        </div>
                       </div>
 
-                      <h2 className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] leading-snug">
-                        Solo Leveling Season 2 Ep 9 — Tamil, Hindi &amp; Telugu SimulDub
-                      </h2>
-                      <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                        Jeju Island Raid build-up drops tonight on Crunchyroll India. Join the regional hype room or tap a live reaction!
-                      </p>
+                      <div className="space-y-1">
+                        <h2 className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] leading-snug tracking-tight">
+                          Solo Leveling Season 2 Ep 9 — Tamil, Hindi &amp; Telugu SimulDub
+                        </h2>
+                        <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+                          Jeju Island Raid build-up drops tonight on Crunchyroll India. Jump into the live regional room or tap a reaction.
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+                    <div className="pt-2.5 border-t border-[var(--border-subtle)]/45 flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5">
                         {(['🔥', '🤯', '😭'] as const).map((emoji) => (
                           <button
@@ -2377,7 +2400,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                 [emoji]: prev[emoji] + 1,
                               }))
                             }
-                            className="h-8 px-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
+                            className="h-8 px-2.5 rounded-full bg-[var(--bg-surface)]/75 hover:bg-[var(--bg-surface)] text-[12px] font-semibold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
                           >
                             <span>{emoji}</span>
                             <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
@@ -2394,7 +2417,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                           setActiveHubTab('rooms');
                           setRoomsMode('chat');
                         }}
-                        className="h-8 px-3.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        className="h-8 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <span>Join Hype Room</span>
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -2404,81 +2427,94 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
                   {/* Card 2: Featured Dub Battle Quick Poll (5 cols) */}
                   {featuredPoll && (
-                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-2.5">
+                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 flex flex-col justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
+                          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
                             <Swords className="w-3.5 h-3.5" />
-                            FEATURED DUB BATTLE
+                            <span>Featured Dub Battle</span>
                           </span>
-                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                          <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
                             {featuredPoll.totalVotes.toLocaleString()} votes
                           </span>
                         </div>
-                        <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                        <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] leading-snug">
                           {featuredPoll.title}
                         </h3>
                       </div>
 
                       <div className="space-y-1.5">
-                        {featuredPoll.options.map((opt) => {
-                          const pct = Math.round(
-                            (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
+                        {(() => {
+                          const maxFeaturedVotes = Math.max(
+                            ...featuredPoll.options.map((o) => o.votes),
+                            1
                           );
-                          const isVoted = featuredPoll.votedOptionId === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
-                              className={`relative w-full p-2 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
-                                isVoted
-                                  ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent-primary)]/40'
-                              }`}
-                            >
-                              <div
-                                className="absolute inset-y-0 left-0 bg-[var(--accent-primary)]/15 transition-all duration-300"
-                                style={{ width: `${pct}%` }}
-                              />
-                              <div className="relative flex items-center justify-between gap-2 text-[12px]">
-                                <span className="font-bold text-[var(--text-primary)] truncate">
-                                  {opt.label}{' '}
-                                  <span className="text-[11px] font-normal text-[var(--text-secondary)]">
-                                    ({opt.subtitle})
+                          return featuredPoll.options.map((opt) => {
+                            const pct = Math.round(
+                              (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
+                            );
+                            const isVoted = featuredPoll.votedOptionId === opt.id;
+                            const isLeading = opt.votes === maxFeaturedVotes;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
+                                className={`relative w-full px-3 py-2 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                  isVoted
+                                    ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]/85 shadow-[0_0_0_1px_var(--accent-primary)]'
+                                    : isLeading
+                                      ? 'border-[var(--accent-primary)]/35 bg-[var(--bg-surface)]/65 hover:border-[var(--accent-primary)]/60'
+                                      : 'border-[var(--border-subtle)]/55 bg-[var(--bg-surface)]/55 hover:border-[var(--accent-primary)]/40'
+                                }`}
+                              >
+                                <div
+                                  className={`absolute inset-y-0 left-0 transition-all duration-500 ${
+                                    isLeading
+                                      ? 'bg-[var(--accent-primary)]/18'
+                                      : 'bg-[var(--accent-primary)]/10'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                                <div className="relative flex items-center justify-between gap-2 text-[12px]">
+                                  <span className="font-bold text-[var(--text-primary)] truncate">
+                                    {opt.label}{' '}
+                                    <span className="text-[11px] font-normal text-[var(--text-secondary)]">
+                                      · {opt.subtitle}
+                                    </span>
                                   </span>
-                                </span>
-                                <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
-                                  {pct}%
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
+                                  <span className="font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
+                                    {pct}%
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          });
+                        })()}
                       </div>
                     </div>
                   )}
 
                   {/* Card 3: Regional Squad War Bar (7 cols) */}
-                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <Crown className="w-4 h-4 text-amber-400" />
-                        <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                        <Crown className="w-4 h-4 text-amber-500" />
+                        <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)]">
                           Regional Squad Faction War
                         </h3>
                       </div>
                       <button
                         type="button"
                         onClick={() => setActiveHubTab('arena')}
-                        className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                        className="text-[11.5px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
                       >
-                        Join Squad in Arena →
+                        Arena →
                       </button>
                     </div>
 
                     {/* Multi-segment progress bar */}
-                    <div className="w-full h-2.5 rounded-full bg-[var(--bg-surface)] overflow-hidden flex">
+                    <div className="w-full h-2 rounded-full bg-[var(--bg-surface)] overflow-hidden flex gap-0.5">
                       {squads.map((sq) => (
                         <div
                           key={sq.id}
@@ -2486,6 +2522,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                             width: `${Math.round((sq.monthlyXp / totalSquadXp) * 100)}%`,
                             backgroundColor: sq.accentColor,
                           }}
+                          className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-500"
                           title={`${sq.name}: ${sq.monthlyXp.toLocaleString()} XP`}
                         />
                       ))}
@@ -2497,20 +2534,20 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         return (
                           <div
                             key={sq.id}
-                            className={`p-2 rounded-xl border ${
+                            className={`p-2.5 rounded-xl transition-colors ${
                               isUserSquad
-                                ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]'
-                                : 'bg-[var(--bg-surface)]/70 border-[var(--border-subtle)]'
+                                ? 'bg-[var(--bg-surface)]/90 ring-1 ring-[var(--accent-primary)]/50'
+                                : 'bg-[var(--bg-surface)]/55'
                             }`}
                           >
-                            <div className="flex items-center justify-between text-[10px] font-bold">
+                            <div className="flex items-center justify-between text-[10.5px] font-bold">
                               <span style={{ color: sq.accentColor }}>#{idx + 1}</span>
-                              {idx === 0 && <Crown className="w-3 h-3 text-amber-400" />}
+                              {idx === 0 && <Crown className="w-3 h-3 text-amber-500" />}
                             </div>
-                            <div className="text-[12px] font-extrabold text-[var(--text-primary)] truncate mt-0.5">
+                            <div className="text-[12.5px] font-extrabold text-[var(--text-primary)] truncate mt-0.5">
                               {sq.name}
                             </div>
-                            <div className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                            <div className="text-[10.5px] text-[var(--text-secondary)] tabular-nums">
                               {sq.monthlyXp.toLocaleString()} XP
                             </div>
                           </div>
@@ -2521,53 +2558,58 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
                   {/* Card 4: Top Most Wanted Dub #1 Mini Spotlight (5 cols) */}
                   {topDubRequest && (
-                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3">
+                    <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 flex flex-col justify-between gap-3">
                       <div className="flex items-center justify-between">
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-extrabold text-amber-300">
-                          #1 MOST WANTED DUB
+                        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-500">
+                          #1 Most Wanted Dub
                         </span>
                         <button
                           type="button"
                           onClick={() => setActiveHubTab('requests')}
-                          className="text-[11px] font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                          className="text-[11.5px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
                         >
-                          See all requests →
+                          See all →
                         </button>
                       </div>
 
-                      <div className="space-y-1">
-                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] truncate">
-                          {topDubRequest.animeTitle}
-                        </h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
-                            {topDubRequest.targetLanguage} Dub
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                            {topDubRequest.preferredPlatform}
-                          </span>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <AnimePosterThumb
+                          catalogList={catalogList}
+                          title={topDubRequest.animeTitle}
+                          size="md"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] truncate">
+                            {topDubRequest.animeTitle}
+                          </h3>
+                          <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                            <span className="font-semibold text-[var(--accent-primary)]">
+                              {topDubRequest.targetLanguage} Dub
+                            </span>{' '}
+                            · {topDubRequest.preferredPlatform}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenProfile(topDubRequest.requestedByHandle)}
+                            className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] block cursor-pointer"
+                          >
+                            by @{topDubRequest.requestedByHandle}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProfile(topDubRequest.requestedByHandle)}
-                          className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-hover)] block cursor-pointer"
-                        >
-                          Requested by @{topDubRequest.requestedByHandle}
-                        </button>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => handleToggleRequestUpvote(topDubRequest.id)}
-                        className={`w-full h-8 rounded-xl border text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`w-full h-8.5 rounded-full text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                           topDubRequest.upvoted
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                            : 'bg-[var(--bg-surface)]/85 text-[var(--text-primary)] hover:bg-[var(--accent-primary)]/15 hover:text-[var(--accent-primary)]'
                         }`}
                       >
                         <ArrowBigUp className="w-4 h-4" />
                         <span>
-                          {topDubRequest.upvoted ? 'Upvoted' : 'Upvote Request'} •{' '}
+                          {topDubRequest.upvoted ? 'Upvoted' : 'Upvote Request'} ·{' '}
                           {topDubRequest.upvotes.toLocaleString()}
                         </span>
                       </button>
@@ -2577,44 +2619,32 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
 
-            {/* TAB 2: FEED (Threads, Dub Intel, Tier Lists, Recommend Me) */}
+            {/* TAB 2: FEED (Editorial X/Threads Stream — Edge-to-Edge Chips + Hairline Dividers + Bottom-Right FAB) */}
             {activeHubTab === 'feed' && (
-              <div data-testid="hub-feed-view" className="space-y-3.5">
-                {/* Filter Pills + "+ New Post" Button on a Single Row */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    {FEED_FILTERS.map((f) => {
-                      const active = feedFilter === f.id;
-                      return (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => setFeedFilter(f.id)}
-                          className={`h-8 px-3 rounded-full text-[12px] font-bold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
-                            active
-                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {f.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="hub-new-post-btn"
-                    onClick={() => setIsNewPostModalOpen(true)}
-                    className="h-8 px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New Post</span>
-                  </button>
+              <div data-testid="hub-feed-view" className="pb-20">
+                {/* Edge-to-Edge Filter Chips (Zero Overlap / Zero Clipping) */}
+                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/55 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {FEED_FILTERS.map((f) => {
+                    const active = feedFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setFeedFilter(f.id)}
+                        className={`h-7.5 px-3 rounded-full text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                          active
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                            : 'bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Feed Post Cards */}
-                <div className="space-y-3">
+                {/* Editorial X/Threads Feed Rows (Full-Width Hairline Divided) */}
+                <div className="divide-y divide-[var(--border-subtle)]/60">
                   {filteredFeedPosts.map((post) => {
                     const rankStyle = getRankBadgeColors(post.authorRank);
                     const isSpoilerHidden = post.isSpoiler && !revealedPostSpoilers[post.id];
@@ -2624,43 +2654,48 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       <article
                         key={post.id}
                         data-testid="hub-feed-post-card"
-                        className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-3"
+                        className="px-4 py-4 space-y-2.5 hover:bg-[var(--bg-elevated)]/20 transition-colors"
                       >
-                        {/* Author Header (Clickable @handle + Rank + Squad + Category Badge) */}
+                        {/* Clean 2-Line Author Metadata */}
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <button
                               type="button"
                               onClick={() => handleOpenProfile(post.authorHandle)}
-                              className={`w-9 h-9 rounded-full ring-2 ${rankStyle.ring} bg-[var(--bg-surface)] flex items-center justify-center text-[11px] font-extrabold text-[var(--accent-hover)] shrink-0 cursor-pointer`}
+                              className={`w-9 h-9 rounded-full p-[1.5px] bg-gradient-to-tr ${rankStyle.storyRing} shrink-0 cursor-pointer`}
                             >
-                              {post.authorName.slice(0, 2).toUpperCase()}
+                              <span className="w-full h-full rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[11px] font-extrabold text-[var(--text-primary)]">
+                                {post.authorName.slice(0, 2).toUpperCase()}
+                              </span>
                             </button>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap leading-tight">
                                 <button
                                   type="button"
                                   onClick={() => handleOpenProfile(post.authorHandle)}
-                                  className="text-[13px] font-extrabold text-[var(--text-primary)] hover:text-[var(--accent-hover)] truncate cursor-pointer"
+                                  className="text-[13.5px] font-extrabold text-[var(--text-primary)] hover:text-[var(--accent-primary)] truncate cursor-pointer"
                                 >
                                   @{post.authorHandle}
                                 </button>
                                 <span
-                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${rankStyle.bg} ${rankStyle.text} ${rankStyle.border}`}
+                                  className={`text-[10.5px] font-bold ${rankStyle.text}`}
                                 >
                                   {post.authorRank}
                                 </span>
-                                <span className="text-[11px] text-[var(--text-secondary)]">
-                                  • {post.timestamp}
+                                <span className="text-[11.5px] text-[var(--text-secondary)]">
+                                  · {post.timestamp}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                {post.authorSquad} • {post.authorFlair}
+                              <div className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                                {post.authorSquad} · {post.authorFlair}
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-0.5 sm:gap-1.5 shrink-0">
+                            <span className="text-[11px] font-semibold text-[var(--accent-primary)] whitespace-nowrap">
+                              {post.category}
+                            </span>
                             {post.intelStatus && (
                               user?.isAdmin ? (
                                 <select
@@ -2672,7 +2707,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                       e.target.value as 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
                                     )
                                   }
-                                  className="px-2 py-0.5 rounded-full text-[10px] font-extrabold border bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--accent-primary)]/40 cursor-pointer focus:outline-none"
+                                  className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--accent-primary)]/40 cursor-pointer focus:outline-none"
                                 >
                                   <option value="RUMOR">RUMOR</option>
                                   <option value="LIKELY">LIKELY</option>
@@ -2680,251 +2715,255 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                 </select>
                               ) : (
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                  className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold whitespace-nowrap ${
                                     post.intelStatus === 'OFFICIAL VERIFIED'
-                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                      ? 'bg-emerald-500/12 text-emerald-500'
                                       : post.intelStatus === 'LIKELY'
-                                        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-                                        : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                        ? 'bg-sky-500/12 text-sky-500'
+                                        : 'bg-amber-500/12 text-amber-500'
                                   }`}
                                 >
                                   {post.intelStatus}
                                 </span>
                               )
                             )}
-                            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
-                              {post.category}
-                            </span>
                           </div>
                         </div>
 
-                        {/* Title & Body (with Optional Spoiler Blur Overlay) */}
-                        <div className="space-y-1.5">
-                          <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] leading-snug">
-                            {post.title}
-                          </h3>
+                        {/* Title & Body (with Optional Spoiler Tap-to-Reveal) */}
+                        <div className="pl-0 sm:pl-[46px] space-y-2">
+                          <div className="space-y-1">
+                            <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
+                              {post.title}
+                            </h3>
 
-                          {isSpoilerHidden ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevealedPostSpoilers((prev) => ({ ...prev, [post.id]: true }))
-                              }
-                              className="w-full p-3 rounded-xl bg-[var(--bg-surface)] border border-amber-500/35 text-left flex items-center justify-between gap-2 cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2 text-[12px] font-bold text-amber-300">
-                                <EyeOff className="w-4 h-4 shrink-0" />
-                                <span>Spoiler Tagged — Tap to reveal discussion</span>
-                              </div>
-                              <Eye className="w-4 h-4 text-[var(--text-secondary)]" />
-                            </button>
-                          ) : (
-                            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                              {post.body}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Optional Attached Mini Anime Card */}
-                        {post.attachedAnime && (
-                          <div
-                            onClick={() => {
-                              const found = catalogList.find(
-                                (a) =>
-                                  String(a.id) === String(post.attachedAnime?.id) ||
-                                  a.title?.toLowerCase() ===
-                                    post.attachedAnime?.title.toLowerCase()
-                              );
-                              if (found && onSelectAnime) onSelectAnime(found);
-                            }}
-                            className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] flex items-center justify-between gap-3 cursor-pointer transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-9 h-12 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                                <Film className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="text-[13px] font-bold text-[var(--text-primary)] truncate">
-                                  {post.attachedAnime.title}
-                                </div>
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] font-bold text-[var(--accent-hover)]">
-                                    {post.attachedAnime.language}
-                                  </span>
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] text-[var(--text-secondary)]">
-                                    {post.attachedAnime.platform}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                          </div>
-                        )}
-
-                        {/* Optional Visual S / A / B / C Tier List Preview */}
-                        {post.tierList && (
-                          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden divide-y divide-[var(--border-subtle)]">
-                            {(
-                              [
-                                { tier: 'S', color: '#F43F5E', items: post.tierList.S },
-                                { tier: 'A', color: '#F59E0B', items: post.tierList.A },
-                                { tier: 'B', color: '#10B981', items: post.tierList.B },
-                                { tier: 'C', color: '#38BDF8', items: post.tierList.C },
-                              ] as const
-                            ).map((row) => (
-                              <div key={row.tier} className="flex items-stretch">
-                                <div
-                                  className="w-10 shrink-0 flex items-center justify-center text-[13px] font-black text-white"
-                                  style={{ backgroundColor: row.color }}
-                                >
-                                  {row.tier}
-                                </div>
-                                <div className="p-2 flex flex-wrap gap-1.5 items-center">
-                                  {row.items.map((item) => (
-                                    <span
-                                      key={item}
-                                      className="px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)]"
-                                    >
-                                      {item}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* Post Action Bar: Upvote, Comments, Emoji Reactions, Share */}
-                        <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => handleTogglePostUpvote(post.id)}
-                              className={`h-7 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                post.upvoted
-                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                  : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
-                              }`}
-                            >
-                              <ArrowBigUp className="w-3.5 h-3.5" />
-                              <span className="tabular-nums">{post.upvotes}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedCommentsPostId((prev) =>
-                                  prev === post.id ? null : post.id
-                                )
-                              }
-                              className="h-7 px-2.5 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>{post.comments.length}</span>
-                            </button>
-
-                            {(['🔥', '❤️', '😂'] as const).map((emoji) => {
-                              const entry = post.reactions[emoji] || { count: 0, reacted: false };
-                              return (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() => handleTogglePostReaction(post.id, emoji)}
-                                  className={`h-7 px-2 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                                    entry.reacted
-                                      ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--accent-hover)]'
-                                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  <span>{emoji}</span>
-                                  <span className="tabular-nums text-[10px]">
-                                    {entry.count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
-                            }
-                            className="h-7 px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Share2 className="w-3 h-3" />
-                            <span>Share</span>
-                          </button>
-                        </div>
-
-                        {/* Expandable Inline Comments & "Recommend Me" Best Pick 🏆 Bounty */}
-                        {isCommentsOpen && (
-                          <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
-                            {post.comments.map((c) => (
-                              <div
-                                key={c.id}
-                                className={`p-2.5 rounded-xl border text-[12px] space-y-1 ${
-                                  c.isBestPick
-                                    ? 'bg-amber-500/10 border-amber-500/40'
-                                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenProfile(c.authorHandle)}
-                                      className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
-                                    >
-                                      @{c.authorHandle}
-                                    </button>
-                                    <span className="text-[10px] text-[var(--text-secondary)]">
-                                      • {c.timestamp}
-                                    </span>
-                                  </div>
-
-                                  {post.category === 'Recommend Me' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleBestPick(post.id, c.id)}
-                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
-                                        c.isBestPick
-                                          ? 'bg-amber-400 text-slate-950'
-                                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-amber-300 border border-[var(--border-subtle)]'
-                                      }`}
-                                    >
-                                      <Trophy className="w-3 h-3" />
-                                      <span>{c.isBestPick ? 'Best Pick 🏆 (+25 XP)' : 'Award Best Pick'}</span>
-                                    </button>
-                                  )}
-                                </div>
-                                <p className="text-[var(--text-primary)] leading-relaxed">{c.text}</p>
-                              </div>
-                            ))}
-
-                            <div className="flex items-center gap-2 pt-1">
-                              <input
-                                type="text"
-                                value={commentDrafts[post.id] || ''}
-                                onChange={(e) =>
-                                  setCommentDrafts((prev) => ({
-                                    ...prev,
-                                    [post.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder={`Reply as @${ownProfile.handle}...`}
-                                className="flex-1 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                              />
+                            {isSpoilerHidden ? (
                               <button
                                 type="button"
-                                onClick={() => handleAddFeedComment(post.id)}
-                                className="h-8 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold cursor-pointer shrink-0"
+                                onClick={() =>
+                                  setRevealedPostSpoilers((prev) => ({ ...prev, [post.id]: true }))
+                                }
+                                className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-amber-500/30 text-left flex items-center justify-between gap-2 cursor-pointer"
                               >
-                                Reply
+                                <div className="flex items-center gap-2 text-[12px] font-semibold text-amber-500">
+                                  <EyeOff className="w-4 h-4 shrink-0" />
+                                  <span>Spoiler Tagged — Tap to reveal discussion</span>
+                                </div>
+                                <Eye className="w-4 h-4 text-[var(--text-secondary)]" />
                               </button>
-                            </div>
+                            ) : (
+                              <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                                {post.body}
+                              </p>
+                            )}
                           </div>
-                        )}
+
+                          {/* Optional Attached Mini Anime Card with Real Poster Cover */}
+                          {post.attachedAnime && (
+                            <div
+                              onClick={() => {
+                                const found = catalogList.find(
+                                  (a) =>
+                                    String(a.id) === String(post.attachedAnime?.id) ||
+                                    a.title?.toLowerCase() ===
+                                      post.attachedAnime?.title.toLowerCase()
+                                );
+                                if (found && onSelectAnime) onSelectAnime(found);
+                              }}
+                              className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/55 border border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <AnimePosterThumb
+                                  catalogList={catalogList}
+                                  id={post.attachedAnime.id}
+                                  title={post.attachedAnime.title}
+                                  size="md"
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+                                    {post.attachedAnime.title}
+                                  </div>
+                                  <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+                                    <span className="font-semibold text-[var(--accent-primary)]">
+                                      {post.attachedAnime.language}
+                                    </span>{' '}
+                                    · {post.attachedAnime.platform}
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                            </div>
+                          )}
+
+                          {/* Optional Visual S / A / B / C Tier List Preview */}
+                          {post.tierList && (
+                            <div className="rounded-xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/55 overflow-hidden divide-y divide-[var(--border-subtle)]/50">
+                              {(
+                                [
+                                  { tier: 'S', color: '#F43F5E', items: post.tierList.S },
+                                  { tier: 'A', color: '#F59E0B', items: post.tierList.A },
+                                  { tier: 'B', color: '#10B981', items: post.tierList.B },
+                                  { tier: 'C', color: '#38BDF8', items: post.tierList.C },
+                                ] as const
+                              ).map((row) => (
+                                <div key={row.tier} className="flex items-stretch">
+                                  <div
+                                    className="w-9 shrink-0 flex items-center justify-center text-[12px] font-black text-white"
+                                    style={{ backgroundColor: row.color }}
+                                  >
+                                    {row.tier}
+                                  </div>
+                                  <div className="p-2 flex flex-wrap gap-1.5 items-center">
+                                    {row.items.map((item) => (
+                                      <span
+                                        key={item}
+                                        className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)]/85 text-[11.5px] font-semibold text-[var(--text-primary)]"
+                                      >
+                                        {item}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Minimal Ghost-Style Action Bar */}
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1 sm:gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePostUpvote(post.id)}
+                                className={`h-8 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                  post.upvoted
+                                    ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
+                                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <ArrowBigUp className="w-4 h-4" />
+                                <span className="tabular-nums">{post.upvotes}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedCommentsPostId((prev) =>
+                                    prev === post.id ? null : post.id
+                                  )
+                                }
+                                className={`h-8 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                  isCommentsOpen
+                                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span className="tabular-nums">{post.comments.length}</span>
+                              </button>
+
+                              {(['🔥', '❤️', '😂'] as const).map((emoji) => {
+                                const entry = post.reactions[emoji] || { count: 0, reacted: false };
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => handleTogglePostReaction(post.id, emoji)}
+                                    className={`h-8 px-2 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                      entry.reacted
+                                        ? 'bg-[var(--accent-primary)]/12 text-[var(--accent-primary)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70'
+                                    }`}
+                                  >
+                                    <span>{emoji}</span>
+                                    <span className="tabular-nums text-[11px]">
+                                      {entry.count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              aria-label={`Share post by @${post.authorHandle}`}
+                              onClick={() =>
+                                onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
+                              }
+                              className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Expandable Inline Comments & "Recommend Me" Best Pick 🏆 Bounty */}
+                          {isCommentsOpen && (
+                            <div className="pt-2.5 border-t border-[var(--border-subtle)]/50 space-y-2">
+                              {post.comments.map((c) => (
+                                <div
+                                  key={c.id}
+                                  className={`p-2.5 rounded-xl text-[12.5px] space-y-1 ${
+                                    c.isBestPick
+                                      ? 'bg-amber-500/10 border border-amber-500/35'
+                                      : 'bg-[var(--bg-elevated)]/45'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenProfile(c.authorHandle)}
+                                        className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                                      >
+                                        @{c.authorHandle}
+                                      </button>
+                                      <span className="text-[10.5px] text-[var(--text-secondary)]">
+                                        · {c.timestamp}
+                                      </span>
+                                    </div>
+
+                                    {post.category === 'Recommend Me' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleBestPick(post.id, c.id)}
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                          c.isBestPick
+                                            ? 'bg-amber-400 text-slate-950'
+                                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-amber-500'
+                                        }`}
+                                      >
+                                        <Trophy className="w-3 h-3" />
+                                        <span>{c.isBestPick ? 'Best Pick (+25 XP)' : 'Best Pick'}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="text-[var(--text-primary)] leading-relaxed">{c.text}</p>
+                                </div>
+                              ))}
+
+                              <div className="flex items-center gap-2 pt-1">
+                                <input
+                                  type="text"
+                                  value={commentDrafts[post.id] || ''}
+                                  onChange={(e) =>
+                                    setCommentDrafts((prev) => ({
+                                      ...prev,
+                                      [post.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={`Reply as @${ownProfile.handle}...`}
+                                  className="flex-1 h-8.5 px-3.5 rounded-full bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)]/60 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddFeedComment(post.id)}
+                                  className="h-8.5 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11.5px] font-bold cursor-pointer shrink-0"
+                                >
+                                  Reply
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </article>
                     );
                   })}
@@ -2932,28 +2971,106 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
 
-            {/* TAB 3: ARENA (Dub Battles, Polls, Regional Squads, Voice Cast & Dialogues — NO TRIVIA) */}
+            {/* TAB 3: ARENA (Compact 2×2 Squads, Animated Polls & Editorial Quote Dialogues) */}
             {activeHubTab === 'arena' && (
-              <div data-testid="hub-arena-view" className="space-y-5">
-                {/* Section 1: Dub Battles & Live Polls */}
+              <div data-testid="hub-arena-view" className="p-4 space-y-6 pb-8">
+                {/* Section 1: Compact 2×2 Regional Squads Faction Grid */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Crown className="w-4 h-4 text-amber-500" />
+                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        Regional Squads
+                      </h2>
+                    </div>
+                    <span className="text-[11.5px] text-[var(--text-secondary)]">
+                      Active:{' '}
+                      <strong className="text-[var(--accent-primary)]">{ownProfile.squadName}</strong>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {squads.map((sq, idx) => {
+                      const joined = ownProfile.squadId === sq.id;
+                      return (
+                        <div
+                          key={sq.id}
+                          style={{
+                            backgroundImage: `linear-gradient(145deg, ${sq.accentColor}1A 0%, transparent 65%)`,
+                          }}
+                          className={`rounded-2xl p-3 border flex flex-col justify-between gap-2.5 transition-all ${
+                            joined
+                              ? 'bg-[var(--bg-elevated)]/70 border-[var(--accent-primary)]/60 shadow-xs'
+                              : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="text-[11px] font-black tracking-tight"
+                                style={{ color: sq.accentColor }}
+                              >
+                                #{idx + 1}
+                              </span>
+                              {idx === 0 && (
+                                <Crown className="w-3.5 h-3.5 text-amber-500" />
+                              )}
+                            </div>
+                            <h3 className="text-[14px] font-extrabold text-[var(--text-primary)] leading-tight truncate">
+                              {sq.name}
+                            </h3>
+                            <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                              <span className="font-bold text-[var(--text-primary)]">
+                                {sq.monthlyXp.toLocaleString()} XP
+                              </span>{' '}
+                              · {sq.membersCount.toLocaleString()}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid={`join-squad-${sq.language.toLowerCase()}`}
+                            onClick={() => handleJoinSquad(sq.id, sq.name, sq.flairLabel)}
+                            className={`self-start h-7 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                              joined
+                                ? 'bg-emerald-500/14 text-emerald-500'
+                                : 'bg-[var(--bg-surface)]/90 text-[var(--text-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-on-primary)]'
+                            }`}
+                          >
+                            {joined ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Active</span>
+                              </>
+                            ) : (
+                              <span>Join</span>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section 2: Dub Battles & Live Polls */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Swords className="w-4 h-4 text-[var(--accent-primary)]" />
                       <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        Dub Battles &amp; Live Polls
+                        Dub Battles &amp; Polls
                       </h2>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="hidden sm:inline text-[11px] text-[var(--text-secondary)]">
-                        1-tap live D1 voting (+5 XP)
+                        1-tap live voting (+5 XP)
                       </span>
                       {user?.isAdmin && (
                         <button
                           type="button"
                           data-testid="admin-create-poll-btn"
                           onClick={() => setIsAdminPollModalOpen(true)}
-                          className="h-7 px-2.5 rounded-lg bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-3 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>New Poll</span>
@@ -2968,17 +3085,17 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       return (
                         <div
                           key={poll.id}
-                          className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 space-y-2.5"
+                          className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-2.5"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
-                              {poll.category} • {poll.languageTag}
+                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                              {poll.category} · {poll.languageTag}
                             </span>
-                            <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                            <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
                               {poll.totalVotes.toLocaleString()} votes
                             </span>
                           </div>
-                          <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                          <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] leading-snug">
                             {poll.title}
                           </h3>
                           <div className="space-y-1.5">
@@ -2993,14 +3110,20 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                   key={opt.id}
                                   type="button"
                                   onClick={() => handleVotePoll(poll.id, opt.id)}
-                                  className={`relative w-full p-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                  className={`relative w-full px-3 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
                                     isVoted
-                                      ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]'
-                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent-primary)]/40'
+                                      ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]/85 shadow-[0_0_0_1px_var(--accent-primary)]'
+                                      : isLeading
+                                        ? 'border-[var(--accent-primary)]/40 bg-[var(--bg-surface)]/70 shadow-[0_0_14px_rgba(124,92,255,0.1)]'
+                                        : 'border-[var(--border-subtle)]/55 bg-[var(--bg-surface)]/55 hover:border-[var(--accent-primary)]/40'
                                   }`}
                                 >
                                   <div
-                                    className="absolute inset-y-0 left-0 bg-[var(--accent-primary)]/15 transition-all duration-300"
+                                    className={`absolute inset-y-0 left-0 transition-all duration-500 ${
+                                      isLeading
+                                        ? 'bg-[var(--accent-primary)]/18'
+                                        : 'bg-[var(--accent-primary)]/10'
+                                    }`}
                                     style={{ width: `${pct}%` }}
                                   />
                                   <div className="relative flex items-center justify-between gap-2 text-[12px]">
@@ -3008,8 +3131,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                       <div className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                                         <span className="truncate">{opt.label}</span>
                                         {isLeading && (
-                                          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-extrabold shrink-0">
-                                            LEADING
+                                          <span className="text-[9.5px] font-extrabold text-amber-500 uppercase tracking-wider shrink-0">
+                                            Leading
                                           </span>
                                         )}
                                       </div>
@@ -3017,7 +3140,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                         {opt.subtitle}
                                       </div>
                                     </div>
-                                    <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
+                                    <span className="font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
                                       {pct}%
                                     </span>
                                   </div>
@@ -3031,155 +3154,87 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   </div>
                 </div>
 
-                {/* Section 2: Regional Squads & Monthly Faction Wars */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <Crown className="w-4 h-4 text-amber-400" />
-                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        Regional Squads &amp; Faction Wars
-                      </h2>
-                    </div>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      Your Squad:{' '}
-                      <strong className="text-[var(--accent-hover)]">{ownProfile.squadName}</strong>
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    {squads.map((sq, idx) => {
-                      const joined = ownProfile.squadId === sq.id;
-                      return (
-                        <div
-                          key={sq.id}
-                          className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-3 ${
-                            joined
-                              ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] shadow-sm'
-                              : 'bg-[var(--bg-elevated)]/70 border-[var(--border-subtle)]'
-                          }`}
-                        >
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <span
-                                className="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
-                                style={{
-                                  backgroundColor: `${sq.accentColor}22`,
-                                  color: sq.accentColor,
-                                }}
-                              >
-                                Rank #{idx + 1}
-                              </span>
-                              {idx === 0 && (
-                                <Crown className="w-4 h-4 text-amber-400" />
-                              )}
-                            </div>
-                            <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                              {sq.name}
-                            </h3>
-                            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                              {sq.motto}
-                            </p>
-                            <div className="pt-1 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                              <span>{sq.membersCount.toLocaleString()} members</span>
-                              <span className="font-bold text-[var(--text-primary)] tabular-nums">
-                                {sq.monthlyXp.toLocaleString()} XP
-                              </span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            data-testid={`join-squad-${sq.language.toLowerCase()}`}
-                            onClick={() => handleJoinSquad(sq.id, sq.name, sq.flairLabel)}
-                            className={`w-full h-8 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                              joined
-                                ? 'bg-emerald-500/15 text-[#34D399] border border-emerald-500/35'
-                                : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:bg-[var(--accent-hover)]'
-                            }`}
-                          >
-                            {joined ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Active Squad</span>
-                              </>
-                            ) : (
-                              <span>Join Squad</span>
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Section 3: Voice Artist Spotlight & Dream Fan-Cast + Iconic Dub Dialogues Wall */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Section 3: Voice Artist Dream Fan-Cast & Editorial Iconic Dub Dialogues */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                   {/* Dream Fan-Cast Voting (6 cols) */}
                   <div className="lg:col-span-6 space-y-2.5">
                     <div className="flex items-center gap-1.5">
                       <Mic className="w-4 h-4 text-[var(--accent-primary)]" />
                       <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        Voice Artist Dream Fan-Cast
+                        Dream Fan-Cast
                       </h2>
                     </div>
 
-                    {dreamCasts.map((dc) => (
-                      <div
-                        key={dc.id}
-                        className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-2.5"
-                      >
-                        <div>
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-hover)]">
-                            {dc.targetLanguage}
-                          </span>
-                          <h3 className="text-[14px] font-extrabold text-[var(--text-primary)]">
-                            Who should voice {dc.characterName}?
-                          </h3>
-                          <p className="text-[11px] text-[var(--text-secondary)]">
-                            {dc.animeTitle}
-                          </p>
-                        </div>
+                    {dreamCasts.map((dc) => {
+                      const totalCastVotes = dc.options.reduce((sum, c) => sum + c.votes, 0) || 1;
+                      const maxCastVotes = Math.max(...dc.options.map((c) => c.votes), 1);
+                      return (
+                        <div
+                          key={dc.id}
+                          className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-2.5"
+                        >
+                          <div>
+                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                              {dc.targetLanguage} · {dc.animeTitle}
+                            </span>
+                            <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] mt-0.5">
+                              Who should voice {dc.characterName}?
+                            </h3>
+                          </div>
 
-                        <div className="space-y-1.5">
-                          {dc.options.map((cand) => {
-                            const isPicked = dc.votedActorId === cand.id;
-                            return (
-                              <button
-                                key={cand.id}
-                                type="button"
-                                onClick={() => handleVoteDreamCast(dc.id, cand.id)}
-                                className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between text-[12px] cursor-pointer ${
-                                  isPicked
-                                    ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]'
-                                    : 'bg-[var(--bg-surface)]/75 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="font-bold text-[var(--text-primary)] truncate">
-                                    {cand.actorName}
+                          <div className="space-y-1.5">
+                            {dc.options.map((cand) => {
+                              const isPicked = dc.votedActorId === cand.id;
+                              const isLeading = cand.votes === maxCastVotes;
+                              const pct = Math.round((cand.votes / totalCastVotes) * 100);
+                              return (
+                                <button
+                                  key={cand.id}
+                                  type="button"
+                                  onClick={() => handleVoteDreamCast(dc.id, cand.id)}
+                                  className={`relative w-full px-3 py-2 rounded-xl border text-left overflow-hidden flex items-center justify-between text-[12px] transition-all cursor-pointer ${
+                                    isPicked
+                                      ? 'bg-[var(--bg-surface)]/85 border-[var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]'
+                                      : isLeading
+                                        ? 'bg-[var(--bg-surface)]/70 border-[var(--accent-primary)]/35'
+                                        : 'bg-[var(--bg-surface)]/55 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/40'
+                                  }`}
+                                >
+                                  <div
+                                    className={`absolute inset-y-0 left-0 transition-all duration-500 ${
+                                      isLeading
+                                        ? 'bg-[var(--accent-primary)]/16'
+                                        : 'bg-[var(--accent-primary)]/8'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                  <div className="relative min-w-0 pr-2">
+                                    <div className="font-bold text-[var(--text-primary)] truncate">
+                                      {cand.actorName}
+                                    </div>
+                                    <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+                                      {cand.knownFor}
+                                    </div>
                                   </div>
-                                  <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                                    {cand.knownFor}
-                                  </div>
-                                </div>
-                                <span className="font-extrabold text-[var(--accent-hover)] tabular-nums shrink-0">
-                                  {cand.votes} votes
-                                </span>
-                              </button>
-                            );
-                          })}
+                                  <span className="relative font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
+                                    {pct}%
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
-                  {/* Iconic Dub Dialogues Wall (6 cols) */}
+                  {/* Iconic Dub Dialogues Wall — Editorial Left-Border Quote Cards (6 cols) */}
                   <div className="lg:col-span-6 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
                         <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                          Iconic Regional Dub Dialogues
+                          Iconic Dub Dialogues
                         </h2>
                       </div>
                       <button
@@ -3193,7 +3248,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                           }
                           setIsDialogueModalOpen(true);
                         }}
-                        className="h-7 px-2.5 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--accent-hover)] inline-flex items-center gap-1 cursor-pointer"
+                        className="h-7 px-3 rounded-full bg-[var(--bg-elevated)]/80 hover:bg-[var(--accent-primary)]/15 text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Share Quote</span>
@@ -3204,24 +3259,24 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       {dialogues.map((dlg) => (
                         <div
                           key={dlg.id}
-                          className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 space-y-2"
+                          className="border-l-2 border-[var(--accent-primary)] rounded-r-2xl bg-[var(--bg-elevated)]/45 pl-3.5 pr-3 py-3 space-y-1.5"
                         >
-                          <p className="text-[13px] font-bold italic text-[var(--text-primary)] leading-relaxed">
-                            {dlg.quoteNative}
+                          <p className="text-[13.5px] font-bold italic text-[var(--text-primary)] leading-relaxed">
+                            &ldquo;{dlg.quoteNative}&rdquo;
                           </p>
-                          <p className="text-[11px] text-[var(--text-secondary)]">
+                          <p className="text-[11.5px] text-[var(--text-secondary)]">
                             {dlg.quoteTranslit}
                           </p>
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <div className="text-[var(--text-secondary)]">
+                          <div className="pt-1 flex items-center justify-between gap-2 text-[11px]">
+                            <div className="text-[var(--text-secondary)] min-w-0 truncate">
                               <strong className="text-[var(--text-primary)]">
                                 {dlg.characterName}
                               </strong>{' '}
-                              • {dlg.animeTitle} ({dlg.language}) • by{' '}
+                              · {dlg.animeTitle} ({dlg.language}) ·{' '}
                               <button
                                 type="button"
                                 onClick={() => handleOpenProfile(dlg.submittedByHandle)}
-                                className="font-bold text-[var(--accent-hover)] hover:underline cursor-pointer"
+                                className="font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
                               >
                                 @{dlg.submittedByHandle}
                               </button>
@@ -3230,10 +3285,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleToggleDialogueUpvote(dlg.id)}
-                              className={`h-7 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                              className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
                                 dlg.upvoted
-                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                  : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                                  : 'bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                             >
                               <ArrowBigUp className="w-3.5 h-3.5" />
@@ -3248,84 +3303,80 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
 
-            {/* TAB 4: REQUESTS (Most Wanted Dubs Leaderboard) */}
+            {/* TAB 4: REQUESTS (Edge-to-Edge Chips + Crisp Leaderboard Rows + Bottom-Right FAB) */}
             {activeHubTab === 'requests' && (
-              <div data-testid="hub-requests-view" className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    {REQUEST_LANG_FILTERS.map((lang) => {
-                      const active = requestLangFilter === lang;
-                      return (
-                        <button
-                          key={lang}
-                          type="button"
-                          onClick={() => setRequestLangFilter(lang)}
-                          className={`h-8 px-3 rounded-full text-[12px] font-bold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
-                            active
-                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {lang}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="open-request-dub-modal-btn"
-                    onClick={() => setIsRequestModalOpen(true)}
-                    className="h-8 px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Request Dub</span>
-                  </button>
+              <div data-testid="hub-requests-view" className="pb-20">
+                {/* Edge-to-Edge Language Filter Chips (Zero Overlap / Zero Clipping) */}
+                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/55 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {REQUEST_LANG_FILTERS.map((lang) => {
+                    const active = requestLangFilter === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setRequestLangFilter(lang)}
+                        className={`h-7.5 px-3 rounded-full text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                          active
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                            : 'bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Ranked Leaderboard Cards */}
-                <div className="space-y-2.5">
+                {/* Crisp Hairline-Divided Leaderboard Rows */}
+                <div className="divide-y divide-[var(--border-subtle)]/60">
                   {filteredDubRequests.map((req, index) => (
                     <div
                       key={req.id}
                       data-testid="dub-request-card"
-                      className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 flex items-center justify-between gap-3"
+                      className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/20 transition-colors"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                        {/* Subtle Gold / Silver / Bronze Rank Badge */}
                         <div
-                          className={`w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-black shrink-0 ${
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-black tabular-nums shrink-0 ${
                             index === 0
-                              ? 'bg-amber-400 text-slate-950'
+                              ? 'bg-amber-400/20 text-amber-500 ring-1 ring-amber-400/45'
                               : index === 1
-                                ? 'bg-slate-300 text-slate-950'
+                                ? 'bg-slate-400/20 text-slate-400 ring-1 ring-slate-400/40'
                                 : index === 2
-                                  ? 'bg-amber-700 text-white'
-                                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                                  ? 'bg-orange-500/18 text-orange-500 ring-1 ring-orange-500/40'
+                                  : 'bg-[var(--bg-elevated)]/70 text-[var(--text-secondary)]'
                           }`}
                         >
                           #{index + 1}
                         </div>
 
-                        <div className="min-w-0">
+                        <AnimePosterThumb
+                          catalogList={catalogList}
+                          title={req.animeTitle}
+                          size="sm"
+                        />
+
+                        <div className="min-w-0 flex-1">
                           <h3 className="text-[14px] font-extrabold text-[var(--text-primary)] truncate">
                             {req.animeTitle}
                           </h3>
                           <p className="text-[12px] text-[var(--text-secondary)] line-clamp-1 mt-0.5">
                             {req.reason}
                           </p>
-                          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] mt-1 truncate">
+                            <span className="font-semibold text-[var(--accent-primary)] shrink-0">
                               {req.targetLanguage} Dub
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                              Target: {req.preferredPlatform}
-                            </span>
+                            <span>·</span>
+                            <span className="truncate">{req.preferredPlatform}</span>
+                            <span>·</span>
                             <button
                               type="button"
                               onClick={() => handleOpenProfile(req.requestedByHandle)}
-                              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-hover)] cursor-pointer"
+                              className="font-semibold hover:text-[var(--accent-primary)] truncate cursor-pointer"
                             >
-                              • by @{req.requestedByHandle}
+                              @{req.requestedByHandle}
                             </button>
                           </div>
                         </div>
@@ -3335,10 +3386,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         type="button"
                         data-testid="dub-request-upvote-btn"
                         onClick={() => handleToggleRequestUpvote(req.id)}
-                        className={`h-11 px-3.5 rounded-xl border text-[12px] font-extrabold flex flex-col items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                        className={`min-w-[54px] py-1.5 px-2.5 rounded-xl text-[11.5px] font-extrabold flex flex-col items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer ${
                           req.upvoted
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+                            : 'bg-[var(--bg-elevated)]/75 text-[var(--text-primary)] hover:bg-[var(--accent-primary)]/15 hover:text-[var(--accent-primary)]'
                         }`}
                       >
                         <ArrowBigUp className="w-4 h-4 -mb-0.5" />
@@ -3350,6 +3401,33 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {/* Native Bottom-Right Floating Action Button (FAB +) for Feed & Requests */}
+        {activeHubTab === 'feed' && (
+          <button
+            type="button"
+            data-testid="hub-new-post-btn"
+            aria-label="New Post"
+            title="Create a new post"
+            onClick={() => setIsNewPostModalOpen(true)}
+            className="absolute bottom-4 right-4 lg:bottom-6 lg:right-6 z-20 w-12 h-12 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-[0_8px_24px_rgba(124,92,255,0.42)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-6 h-6 stroke-[2.5]" />
+          </button>
+        )}
+
+        {activeHubTab === 'requests' && (
+          <button
+            type="button"
+            data-testid="open-request-dub-modal-btn"
+            aria-label="Request Dub"
+            title="Request an Indian dub"
+            onClick={() => setIsRequestModalOpen(true)}
+            className="absolute bottom-4 right-4 lg:bottom-6 lg:right-6 z-20 w-12 h-12 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-[0_8px_24px_rgba(124,92,255,0.42)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-6 h-6 stroke-[2.5]" />
+          </button>
         )}
       </div>
 

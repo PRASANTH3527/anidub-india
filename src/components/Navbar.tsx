@@ -231,7 +231,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
   const chatTab: NavTabConfig = {
     id: 'chat',
-    label: t('navigation:chat', 'Chat'),
+    label: t('navigation:chat', 'Hub'),
     iconName: 'chat',
     active: isChatActive,
     onClick: () => navigate('chat'),

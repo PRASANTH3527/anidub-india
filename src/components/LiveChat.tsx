@@ -10,6 +10,7 @@ import {
   Wifi,
   WifiOff,
   Hash,
+  Shield,
   ShieldCheck,
   EyeOff,
   Eye,
@@ -25,6 +26,8 @@ import {
   Users,
   Trash2,
 } from 'lucide-react';
+import { AnimePosterThumb } from './community/AnimePosterThumb';
+import { shouldGroupChatMessages } from '../utils/communityPosterMatch';
 import { getVerifiedClerkUsername } from '../utils/chatIdentity';
 import {
   ChatAnimeAttachment,
@@ -75,6 +78,7 @@ interface LiveChatProps {
   activeRoom?: string;
   onSelectRoom?: (roomId: string) => void;
   onSelectUserHandle?: (handle: string) => void;
+  headerLeftSlot?: React.ReactNode;
 }
 
 type ConnectionState = 'Connecting' | 'Connected' | 'Reconnecting' | 'Offline';
@@ -227,6 +231,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   activeRoom = 'Global',
   onSelectRoom,
   onSelectUserHandle,
+  headerLeftSlot,
 }) => {
   const { t } = useTranslation(['community', 'navigation']);
   const [isOpen, setIsOpen] = useState(embedded);
@@ -243,6 +248,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   const [isInfoDrawerOpen, setIsInfoDrawerOpen] = useState(false);
   const [activeMoreMenuId, setActiveMoreMenuId] = useState<string | null>(null);
   const [activeReactionPickerId, setActiveReactionPickerId] = useState<string | null>(null);
+  const [activeActionsMsgId, setActiveActionsMsgId] = useState<string | null>(null);
   const [messageReactions, setMessageReactions] = useState<
     Record<string, Record<string, { count: number; reacted: boolean }>>
   >({});
@@ -304,7 +310,13 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         id: item.id,
         title: item.title || item.name || 'Untitled Anime',
         year: item.releaseYear || item.release_year || item.year || undefined,
-        image: item.image || item.poster_url || item.posterUrl || undefined,
+        image:
+          item.cover_image ||
+          item.cover_url ||
+          item.image ||
+          item.poster_url ||
+          item.posterUrl ||
+          undefined,
         languages: langArray.slice(0, 4),
         slug: item.slug,
       };
@@ -951,24 +963,46 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     >
       {/* Main Chat Column */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        {/* 1. Compact Single-Row Room Header */}
-        <div className="px-3 py-2 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          {/* Left: # Room Name + Online Status Badge */}
+        {/* ROW 1: Ultra-Slim Controls Header (Segmented Mode Toggle on left + Compact Icon Actions on right) */}
+        <div className="px-3 py-1.5 bg-[var(--bg-surface)]/95 border-b border-[var(--border-subtle)]/60 flex items-center justify-between gap-2 shrink-0">
+          {/* Left: Embedded Mode Toggle Slot (Live Chat | Watch Parties) or Standalone Room Title */}
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-              <Hash className="w-4 h-4" />
-            </span>
-            <h1
-              data-testid="chat-active-room-heading"
-              className="text-[15px] font-bold text-[var(--text-primary)] leading-tight truncate"
-            >
-              {activeRoomDisplay}
-            </h1>
-            {connectionBadge()}
+            {headerLeftSlot ? (
+              <>
+                {headerLeftSlot}
+                <span
+                  data-testid="chat-active-room-heading"
+                  className="hidden lg:inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-secondary)] truncate pl-1"
+                >
+                  <Hash className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                  <span className="truncate text-[var(--text-primary)]">{activeRoomDisplay}</span>
+                  {connectionState === 'Connected' && (
+                    <span
+                      data-testid="chat-connection-state"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] shrink-0"
+                      title="Live"
+                    />
+                  )}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="w-7 h-7 rounded-lg bg-[var(--accent-primary)]/15 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                  <Hash className="w-4 h-4" />
+                </span>
+                <h1
+                  data-testid="chat-active-room-heading"
+                  className="text-[14px] font-bold text-[var(--text-primary)] leading-tight truncate"
+                >
+                  {activeRoomDisplay}
+                </h1>
+                {connectionBadge()}
+              </>
+            )}
           </div>
 
-          {/* Right: In-Chat Search (🔍) + Spoiler Shield Pill + Room Info Drawer (ⓘ) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Compact Icon-Only Actions (🔍 Search, Spoiler Shield Icon Toggle, ⓘ Room Info) */}
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -980,27 +1014,34 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               aria-label="Toggle in-chat search"
               aria-expanded={isSearchOpen}
               data-testid="chat-search-toggle"
-              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              title="Search messages"
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                 isSearchOpen || searchQuery
-                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/40'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4" />
             </button>
 
             <button
               type="button"
               onClick={handleToggleSpoilerShield}
-              aria-label="Toggle Spoiler Shield"
-              className={`h-[30px] px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              aria-label={spoilerShield ? 'Spoiler Shield ON — tap to disable' : 'Spoiler Shield OFF — tap to enable'}
+              aria-pressed={spoilerShield}
+              data-testid="chat-spoiler-shield-toggle"
+              title={spoilerShield ? 'Spoiler Shield: ON' : 'Spoiler Shield: OFF'}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer relative ${
                 spoilerShield
-                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/35'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {spoilerShield ? <EyeOff className="w-3 h-3 shrink-0" /> : <Eye className="w-3 h-3 shrink-0" />}
-              <span>{spoilerShield ? 'Spoiler ON' : 'Spoiler OFF'}</span>
+              {spoilerShield ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <Shield className="w-4 h-4 opacity-70" />
+              )}
             </button>
 
             <button
@@ -1009,13 +1050,14 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               aria-label="Toggle Room Info Drawer"
               aria-expanded={isInfoDrawerOpen}
               data-testid="chat-room-info-toggle"
-              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              title="Room info & members"
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                 isInfoDrawerOpen
-                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/40'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Info className="w-3.5 h-3.5" />
+              <Info className="w-4 h-4" />
             </button>
 
             {!embedded && (
@@ -1023,7 +1065,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Close live chat"
-                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center"
+                className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1035,7 +1077,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         {isSearchOpen && (
           <div
             data-testid="chat-search-bar"
-            className="px-3 py-1.5 bg-[var(--bg-elevated)]/90 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0"
+            className="px-3 py-1.5 bg-[var(--bg-elevated)]/70 border-b border-[var(--border-subtle)]/60 flex items-center gap-2 shrink-0"
           >
             <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
             <input
@@ -1046,11 +1088,11 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               placeholder={`Search messages in #${activeRoomDisplay}...`}
               aria-label="Filter messages in room"
               data-testid="chat-search-input"
-              className="flex-1 bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              className="flex-1 bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
             {searchQuery && (
               <span className="text-[10px] font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
-                {visibleMessages.length} matches
+                {visibleMessages.length}
               </span>
             )}
             <button
@@ -1067,12 +1109,12 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           </div>
         )}
 
-        {/* 2. Mobile Horizontal Scrollable Room Pill Strip (< lg) */}
+        {/* ROW 2: Slim Horizontal Scrollable Channel Chip Bar (< lg; desktop uses sleek sidebar) */}
         <div
           role="tablist"
           aria-label="Select chat room"
           data-testid="chat-room-pill-strip"
-          className="lg:hidden px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+          className="lg:hidden px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
         >
           {ROOM_TABS.map((room) => {
             const active = currentRoom === room.id;
@@ -1084,30 +1126,35 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleRoomChange(room.id)}
-                className={`h-[30px] px-3 rounded-full text-[12px] font-semibold whitespace-nowrap border inline-flex items-center gap-1 transition-all duration-150 shrink-0 cursor-pointer ${
+                className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1 transition-all duration-150 shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
-                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent-primary)]/16 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/35'
+                    : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span className={active ? 'opacity-90' : 'text-[var(--accent-primary)]'}>#</span>
+                <span className="opacity-75">#</span>
                 <span>{roomLabel}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full ml-0.5 shrink-0 bg-emerald-400 shadow-[0_0_6px_#34d399]"
+                  />
+                )}
               </button>
             );
           })}
         </div>
 
-        {/* 3. 1-Line Collapsible Pinned Strip */}
+        {/* Ultra-Thin Dismissible Pinned Rules Strip */}
         {showRulesNotice && (
           <div
             data-testid="chat-rules-notice"
-            className="px-3 py-1 bg-[var(--bg-elevated)]/65 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] shrink-0"
+            className="px-3 py-1 bg-[var(--bg-elevated)]/35 border-b border-[var(--border-subtle)]/45 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] shrink-0"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <Pin className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
-              <span className="truncate">
-                <strong className="font-semibold text-[var(--text-primary)]">Pinned:</strong>{' '}
-                Respectful regional discussion • Tag spoilers • No piracy links
+              <span className="truncate text-[11px]">
+                Respectful dub discussion · Tag spoilers · Official OTT links only
               </span>
             </div>
             <button
@@ -1115,9 +1162,9 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               onClick={() => setShowRulesNotice(false)}
               aria-label="Dismiss community guidelines"
               data-testid="dismiss-chat-rules"
-              className="w-6 h-6 rounded-full hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-5 h-5 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3 h-3" />
             </button>
           </div>
         )}
@@ -1135,22 +1182,26 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               type="button"
               onClick={() => setChatError(null)}
               aria-label="Dismiss chat error"
-              className="w-6 h-6 rounded-lg hover:bg-red-500/15 flex items-center justify-center shrink-0"
+              className="w-6 h-6 rounded-lg hover:bg-red-500/15 flex items-center justify-center shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* 4. Rich Anime Message Feed / Empty State */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-2">
+        {/* 4. Modern Telegram-Style Message Feed */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-1"
+          onClick={() => {
+            if (activeActionsMsgId) setActiveActionsMsgId(null);
+            if (activeMoreMenuId) setActiveMoreMenuId(null);
+            if (activeReactionPickerId) setActiveReactionPickerId(null);
+          }}
+        >
           {visibleMessages.length > 0 ? (
             visibleMessages.map((msg, idx) => {
               const prevMsg = idx > 0 ? visibleMessages[idx - 1] : null;
-              const isGroupedWithPrev =
-                Boolean(prevMsg) &&
-                prevMsg?.user === msg.user &&
-                prevMsg?.timestamp === msg.timestamp;
+              const isGroupedWithPrev = shouldGroupChatMessages(prevMsg, msg);
               const isSpoiler = isChatMessageSpoiler(msg);
               const rawDisplayText = isSpoiler ? stripSpoilerMarker(msg.text) : msg.text;
               const { replyUser: parsedReplyUser, cleanBody } = extractReplyPrefix(rawDisplayText);
@@ -1160,287 +1211,351 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               const roleBadge = msg.isAdmin
                 ? 'Admin'
                 : msg.isSelf
-                  ? 'You'
+                  ? null
                   : activeRoomConfig.shortTag;
               const msgReactionMap = messageReactions[msg.id] || {};
               const activeReactionEntries = Object.entries(msgReactionMap).filter(
                 ([, val]) => val.count > 0
               );
+              const isActionBarForced =
+                activeActionsMsgId === msg.id ||
+                activeMoreMenuId === msg.id ||
+                activeReactionPickerId === msg.id;
 
               return (
                 <div
                   key={msg.id}
                   data-testid="chat-message-bubble"
-                  className={`group flex items-start gap-2.5 ${
+                  className={`group relative flex items-end gap-2 ${
                     msg.isSelf ? 'flex-row-reverse' : 'flex-row'
-                  } ${isGroupedWithPrev ? 'mt-0.5' : 'mt-2'}`}
+                  } ${isGroupedWithPrev ? 'mt-0.5' : 'mt-3'}`}
                 >
-                  {/* Crisp Avatar (Hidden for consecutive grouped messages to keep layout sleek) */}
-                  {isGroupedWithPrev ? (
-                    <div className="w-8 shrink-0" aria-hidden="true" />
-                  ) : msg.avatar ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectUserHandle?.(msg.user)}
-                      aria-label={`Open @${msg.user} profile`}
-                      className="shrink-0 mt-0.5 cursor-pointer"
-                    >
-                      <img
-                        src={msg.avatar}
-                        alt={msg.user}
-                        referrerPolicy="no-referrer"
-                        className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] transition-colors"
-                      />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onSelectUserHandle?.(msg.user)}
-                      aria-label={`Open @${msg.user} profile`}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5 border cursor-pointer transition-colors hover:border-[var(--accent-primary)] ${
-                        msg.isSelf
-                          ? 'bg-[var(--accent-primary)]/20 text-[var(--accent-hover)] border-[var(--accent-primary)]/40'
-                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      {getInitials(msg.user)}
-                    </button>
+                  {/* Crisp Avatar (Only shown on the first message in a consecutive group) */}
+                  {!msg.isSelf && (
+                    isGroupedWithPrev ? (
+                      <div className="w-7 shrink-0" aria-hidden="true" />
+                    ) : msg.avatar ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectUserHandle?.(msg.user);
+                        }}
+                        aria-label={`Open @${msg.user} profile`}
+                        className="shrink-0 mb-0.5 cursor-pointer"
+                      >
+                        <img
+                          src={msg.avatar}
+                          alt={msg.user}
+                          referrerPolicy="no-referrer"
+                          className="w-7 h-7 rounded-full object-cover ring-1 ring-[var(--border-subtle)] hover:ring-[var(--accent-primary)] transition-all"
+                        />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectUserHandle?.(msg.user);
+                        }}
+                        aria-label={`Open @${msg.user} profile`}
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mb-0.5 bg-[var(--bg-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] hover:ring-[var(--accent-primary)] cursor-pointer transition-all"
+                      >
+                        {getInitials(msg.user)}
+                      </button>
+                    )
                   )}
 
-                  {/* Message Column (Bubble + Reactions Strip) */}
+                  {/* Message Column: Compact w-fit Bubble + Floating Action Pill + Reaction Strip */}
                   <div
-                    className={`max-w-[84%] sm:max-w-[76%] flex flex-col ${
+                    className={`relative max-w-[82%] sm:max-w-[72%] flex flex-col ${
                       msg.isSelf ? 'items-end' : 'items-start'
                     }`}
                   >
+                    {/* Author @handle + subtle role tag above/on first message of incoming group */}
+                    {!isGroupedWithPrev && !msg.isSelf && (
+                      <div className="flex items-center gap-1.5 px-1 mb-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectUserHandle?.(msg.user);
+                          }}
+                          className="text-[11.5px] font-bold text-[var(--accent-hover)] hover:underline truncate cursor-pointer"
+                        >
+                          {msg.user.startsWith('@') ? msg.user : `@${msg.user}`}
+                        </button>
+                        {roleBadge && (
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              msg.isAdmin
+                                ? 'text-amber-400'
+                                : 'text-[var(--text-secondary)]/80'
+                            }`}
+                          >
+                            · {roleBadge}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Floating Mini Reaction & Reply Bar (Hidden by default; revealed on tap or desktop hover) */}
                     <div
-                      className={`w-full rounded-2xl px-3.5 py-2 border transition-colors ${
-                        msg.isSelf
-                          ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/35 rounded-tr-sm'
-                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] rounded-tl-sm'
+                      onClick={(e) => e.stopPropagation()}
+                      data-testid="chat-floating-actions"
+                      className={`absolute -top-8 z-30 flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)]/80 shadow-lg transition-all duration-150 ${
+                        msg.isSelf ? 'right-0' : 'left-0'
+                      } ${
+                        isActionBarForced
+                          ? 'opacity-100 pointer-events-auto translate-y-0'
+                          : 'opacity-0 pointer-events-none translate-y-1 group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-y-0'
                       }`}
                     >
-                      {/* Top Author Header */}
-                      {!isGroupedWithPrev && (
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      {QUICK_REACTION_EMOJIS.slice(0, 3).map((emoji) => (
+                        <button
+                          key={`float_${emoji}`}
+                          type="button"
+                          aria-label={`React with ${emoji}`}
+                          onClick={() => {
+                            setActiveActionsMsgId(null);
+                            void handleToggleReaction(msg.id, emoji);
+                          }}
+                          className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[12px] transition-transform active:scale-90 cursor-pointer"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+
+                      <span className="w-px h-3.5 bg-[var(--border-subtle)]/70 mx-0.5" aria-hidden="true" />
+
+                      <button
+                        type="button"
+                        aria-label={`Reply to ${msg.user}`}
+                        title={`Reply to ${msg.user}`}
+                        onClick={() => {
+                          setActiveActionsMsgId(null);
+                          setReplyTarget({
+                            id: msg.numericId,
+                            user: msg.user,
+                            text: cleanText,
+                          });
+                          inputRef.current?.focus();
+                        }}
+                        className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Reply className="w-3 h-3" />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`React to ${msg.user}`}
+                        title="More reactions"
+                        onClick={() => {
+                          setActiveMoreMenuId(null);
+                          setActiveReactionPickerId((prev) => (prev === msg.id ? null : msg.id));
+                        }}
+                        className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Smile className="w-3 h-3" />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`More actions for ${msg.user} message`}
+                        onClick={() => {
+                          setActiveReactionPickerId(null);
+                          setActiveMoreMenuId((prev) => (prev === msg.id ? null : msg.id));
+                        }}
+                        className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <MoreVertical className="w-3 h-3" />
+                      </button>
+
+                      {/* Extended Reaction Popover */}
+                      {activeReactionPickerId === msg.id && (
+                        <div
+                          className={`absolute top-8 z-40 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl flex items-center gap-1 ${
+                            msg.isSelf ? 'right-0' : 'left-0'
+                          }`}
+                        >
+                          {QUICK_REACTION_EMOJIS.map((emoji) => (
                             <button
+                              key={emoji}
                               type="button"
-                              onClick={() => onSelectUserHandle?.(msg.user)}
-                              className="text-[13px] font-bold text-[var(--text-primary)] hover:text-[var(--accent-hover)] truncate cursor-pointer transition-colors"
+                              onClick={() => {
+                                setActiveActionsMsgId(null);
+                                void handleToggleReaction(msg.id, emoji);
+                              }}
+                              className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] cursor-pointer"
                             >
-                              {msg.user.startsWith('@') ? msg.user : `@${msg.user}`}
+                              {emoji}
                             </button>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-none ${
-                                msg.isAdmin
-                                  ? 'bg-amber-500/15 border-amber-500/35 text-[#F9C876]'
-                                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {roleBadge}
-                            </span>
-                            {isSpoiler && (
-                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-[#F9C876] leading-none">
-                                SPOILER
-                              </span>
-                            )}
-                            <span className="text-[10px] text-[var(--text-secondary)] tabular-nums">
-                              {msg.timestamp}
-                            </span>
-                          </div>
-
-                          {/* Interactive Action Bar: Reply (↩), Quick React (😊), More Menu (⋮) */}
-                          <div className="relative flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              aria-label={`Reply to ${msg.user}`}
-                              title={`Reply to ${msg.user}`}
-                              onClick={() =>
-                                setReplyTarget({
-                                  id: msg.numericId,
-                                  user: msg.user,
-                                  text: cleanText,
-                                })
-                              }
-                              className="w-6 h-6 rounded-md hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-hover)] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <Reply className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label={`React to ${msg.user}`}
-                              title="Add emoji reaction"
-                              onClick={() =>
-                                setActiveReactionPickerId((prev) =>
-                                  prev === msg.id ? null : msg.id
-                                )
-                              }
-                              className="w-6 h-6 rounded-md hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-hover)] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <Smile className="w-3.5 h-3.5" />
-                            </button>
-
-                            {!msg.isSelf && (
-                              <button
-                                type="button"
-                                aria-label={`Report User or Block User ${msg.user}`}
-                                title={`Report User / Block User ${msg.user}`}
-                                onClick={() => handleReportOrMute(msg.user)}
-                                className="w-6 h-6 rounded-md hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[#F87171] flex items-center justify-center transition-colors cursor-pointer"
-                              >
-                                <Flag className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              aria-label={`More actions for ${msg.user} message`}
-                              onClick={() =>
-                                setActiveMoreMenuId((prev) => (prev === msg.id ? null : msg.id))
-                              }
-                              className="w-6 h-6 rounded-md hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <MoreVertical className="w-3.5 h-3.5" />
-                            </button>
-
-                            {/* Quick Emoji Reaction Popover */}
-                            {activeReactionPickerId === msg.id && (
-                              <div className="absolute right-0 top-7 z-30 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-lg flex items-center gap-1">
-                                {QUICK_REACTION_EMOJIS.map((emoji) => (
-                                  <button
-                                    key={emoji}
-                                    type="button"
-                                    onClick={() => handleToggleReaction(msg.id, emoji)}
-                                    className="w-6 h-6 rounded-full hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] cursor-pointer"
-                                  >
-                                    {emoji}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-
-                            {/* More Menu (Copy Text / Report Message) */}
-                            {activeMoreMenuId === msg.id && (
-                              <div className="absolute right-0 top-7 z-30 w-36 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-lg p-1 text-[11px]">
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyMessage(cleanText)}
-                                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-elevated)] text-left flex items-center gap-2 text-[var(--text-primary)] cursor-pointer"
-                                >
-                                  <Copy className="w-3 h-3 text-[var(--text-secondary)]" />
-                                  <span>Copy text</span>
-                                </button>
-                                {!msg.isSelf && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReportOrMute(msg.user)}
-                                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 text-left flex items-center gap-2 text-[#F87171] cursor-pointer"
-                                  >
-                                    <Flag className="w-3 h-3" />
-                                    <span>Report message</span>
-                                  </button>
-                                )}
-                                {user?.isAdmin && (
-                                  <button
-                                    type="button"
-                                    data-testid="admin-delete-chat-msg"
-                                    onClick={() => handleAdminDeleteMessage(msg)}
-                                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-red-500/15 text-left flex items-center gap-2 text-[#F87171] font-semibold cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                    <span>Delete (Admin)</span>
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          ))}
                         </div>
                       )}
 
+                      {/* More Menu (Copy Text / Report Message / Admin Delete) */}
+                      {activeMoreMenuId === msg.id && (
+                        <div
+                          className={`absolute top-8 z-40 w-36 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1 text-[11px] ${
+                            msg.isSelf ? 'right-0' : 'left-0'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveActionsMsgId(null);
+                              void handleCopyMessage(cleanText);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-elevated)] text-left flex items-center gap-2 text-[var(--text-primary)] cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3 text-[var(--text-secondary)]" />
+                            <span>Copy text</span>
+                          </button>
+                          {!msg.isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveActionsMsgId(null);
+                                handleReportOrMute(msg.user);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 text-left flex items-center gap-2 text-[#F87171] cursor-pointer"
+                            >
+                              <Flag className="w-3 h-3" />
+                              <span>Report / Mute</span>
+                            </button>
+                          )}
+                          {user?.isAdmin && (
+                            <button
+                              type="button"
+                              data-testid="admin-delete-chat-msg"
+                              onClick={() => {
+                                setActiveActionsMsgId(null);
+                                void handleAdminDeleteMessage(msg);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-red-500/15 text-left flex items-center gap-2 text-[#F87171] font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete (Admin)</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Telegram-Style Compact Organic Bubble (w-fit, subtle bottom-right timestamp) */}
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveMoreMenuId(null);
+                        setActiveReactionPickerId(null);
+                        setActiveActionsMsgId((prev) => (prev === msg.id ? null : msg.id));
+                      }}
+                      className={`w-fit max-w-full px-3 py-1.5 transition-colors cursor-pointer ${
+                        msg.isSelf
+                          ? `bg-[var(--accent-primary)]/18 text-[var(--text-primary)] ring-1 ring-[var(--accent-primary)]/30 ${
+                              isGroupedWithPrev
+                                ? 'rounded-[18px] rounded-tr-[6px]'
+                                : 'rounded-[18px] rounded-br-[6px]'
+                            }`
+                          : `bg-[var(--bg-elevated)]/90 text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)]/65 ${
+                              isGroupedWithPrev
+                                ? 'rounded-[18px] rounded-tl-[6px]'
+                                : 'rounded-[18px] rounded-bl-[6px]'
+                            }`
+                      }`}
+                    >
                       {/* Quoted Reply Strip Inside Bubble */}
                       {effectiveReplyUser && (
-                        <div className="mb-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] truncate flex items-center gap-1">
-                          <Reply className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
+                        <div className="mb-1 pl-2 py-0.5 border-l-2 border-[var(--accent-primary)] text-[11px] text-[var(--text-secondary)] truncate max-w-[240px]">
                           <span className="font-bold text-[var(--accent-hover)]">
                             @{effectiveReplyUser}
                           </span>
                           {msg.replyToText ? (
-                            <span className="truncate">: {msg.replyToText}</span>
+                            <span className="ml-1 opacity-85">{msg.replyToText}</span>
                           ) : null}
                         </div>
                       )}
 
-                      {/* Message Text with Spoiler Blur Card */}
+                      {/* Spoiler Tag Inline Kicker */}
+                      {isSpoiler && (
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-400 mb-0.5">
+                          Spoiler
+                        </div>
+                      )}
+
+                      {/* Message Text + Compact Bottom-Right Timestamp */}
                       {cleanText && (
                         isBlurred ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              setRevealedSpoilers((prev) => ({ ...prev, [msg.id]: true }))
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRevealedSpoilers((prev) => ({ ...prev, [msg.id]: true }));
+                            }}
                             aria-label="Spoiler — Tap to reveal"
                             data-testid="chat-spoiler-blur-card"
-                            className="group relative w-full text-left rounded-xl py-1.5 px-2.5 bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] cursor-pointer"
+                            className="relative text-left rounded-xl py-1 px-2 bg-[var(--bg-surface)]/75 cursor-pointer"
                           >
-                            <p className="text-[13px] text-[var(--text-primary)] leading-relaxed break-words blur-[5px] select-none">
+                            <p className="text-[13.5px] text-[var(--text-primary)] leading-snug break-words blur-[5px] select-none">
                               {cleanText}
                             </p>
-                            <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 text-[11px] font-bold text-[var(--accent-hover)]">
+                            <span className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-bold text-[var(--accent-primary)]">
                               <Eye className="w-3 h-3" />
-                              <span>Spoiler — Tap to reveal</span>
+                              <span>Tap to reveal spoiler</span>
                             </span>
                           </button>
                         ) : (
-                          <p className="text-[13.5px] text-[var(--text-primary)] leading-relaxed break-words">
-                            {cleanText}
-                          </p>
+                          <div className="flex flex-wrap items-end gap-x-2 gap-y-0.5">
+                            <p className="text-[13.5px] text-[var(--text-primary)] leading-[1.4] break-words">
+                              {cleanText}
+                            </p>
+                            {!msg.animeAttachment && (
+                              <span className="ml-auto text-[9.5px] text-[var(--text-secondary)]/75 tabular-nums leading-none pb-[1px] select-none shrink-0">
+                                {msg.timestamp}
+                              </span>
+                            )}
+                          </div>
                         )
                       )}
 
-                      {/* Attached Mini Anime Share Card */}
+                      {/* Attached Mini Anime Share Card with Real Catalog Poster Thumbnail */}
                       {msg.animeAttachment && (
                         <div
                           data-testid="chat-message-anime-card"
-                          onClick={() => handleOpenAttachedAnime(msg.animeAttachment!)}
-                          className="mt-2 p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenAttachedAnime(msg.animeAttachment!);
+                          }}
+                          className="mt-1.5 p-2 rounded-xl bg-[var(--bg-surface)]/90 ring-1 ring-[var(--border-subtle)]/70 hover:ring-[var(--accent-primary)]/50 flex items-center gap-2.5 transition-all cursor-pointer min-w-[215px]"
                         >
-                          {msg.animeAttachment.image ? (
-                            <img
-                              src={msg.animeAttachment.image}
-                              alt={msg.animeAttachment.title}
-                              referrerPolicy="no-referrer"
-                              className="w-10 h-14 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
-                            />
-                          ) : (
-                            <div className="w-10 h-14 rounded-lg bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                              <Film className="w-4 h-4" />
-                            </div>
-                          )}
+                          <AnimePosterThumb
+                            catalogList={catalogList}
+                            animeId={msg.animeAttachment.id}
+                            slug={msg.animeAttachment.slug}
+                            title={msg.animeAttachment.title}
+                            image={msg.animeAttachment.image}
+                            size="sm"
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="text-[12px] font-bold text-[var(--text-primary)] truncate">
                               {msg.animeAttachment.title}
                             </div>
-                            <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                              {msg.animeAttachment.year ? `${msg.animeAttachment.year} • ` : ''}
-                              Official India Dub
+                            <div className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                              {msg.animeAttachment.year ? `${msg.animeAttachment.year} · ` : ''}
+                              {(msg.animeAttachment.languages || []).slice(0, 2).join(', ') ||
+                                'Indian Dub'}
                             </div>
-                            {msg.animeAttachment.languages &&
-                              msg.animeAttachment.languages.length > 0 && (
-                                <div className="mt-1 flex flex-wrap gap-1">
-                                  {msg.animeAttachment.languages.slice(0, 3).map((lang) => (
-                                    <span
-                                      key={lang}
-                                      className="px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/12 text-[9px] font-bold text-[var(--accent-hover)] leading-none"
-                                    >
-                                      {lang}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
                           </div>
                           <ExternalLink className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                        </div>
+                      )}
+
+                      {msg.animeAttachment && (
+                        <div className="mt-1 flex justify-end">
+                          <span className="text-[9.5px] text-[var(--text-secondary)]/75 tabular-nums leading-none">
+                            {msg.timestamp}
+                          </span>
                         </div>
                       )}
 
@@ -1453,15 +1568,18 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                       )}
 
                       {msg.deliveryState === 'failed' && (
-                        <div className="mt-2 pt-1.5 border-t border-red-500/20 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-[#F87171] flex items-center gap-1">
-                            <AlertCircle className="w-3.5 h-3.5" />
+                        <div className="mt-1.5 pt-1 border-t border-red-500/20 flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-semibold text-[#F87171] flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" />
                             <span>{t('community:failedToSend', 'Failed to send')}</span>
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleRetryMessage(msg)}
-                            className="px-2.5 py-0.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[#F87171] border border-red-500/30 text-[11px] font-bold cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRetryMessage(msg);
+                            }}
+                            className="px-2 py-0.5 rounded-full bg-red-500/15 hover:bg-red-500/25 text-[#F87171] text-[10.5px] font-bold cursor-pointer"
                           >
                             {t('community:retry', 'Retry')}
                           </button>
@@ -1469,38 +1587,30 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                       )}
                     </div>
 
-                    {/* Quick Emoji Reaction Pills Strip Under Bubble */}
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      {activeReactionEntries.map(([emoji, data]) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          data-testid="chat-reaction-pill"
-                          onClick={() => handleToggleReaction(msg.id, emoji)}
-                          className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                            data.reacted
-                              ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--accent-hover)]'
-                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          <span>{emoji}</span>
-                          <span className="tabular-nums">{data.count}</span>
-                        </button>
-                      ))}
-                      {QUICK_REACTION_EMOJIS.slice(0, 3).map((emoji) =>
-                        !msgReactionMap[emoji] ? (
+                    {/* Active Emoji Reactions Strip (Only rendered when reactions exist) */}
+                    {activeReactionEntries.length > 0 && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {activeReactionEntries.map(([emoji, data]) => (
                           <button
-                            key={`quick_${emoji}`}
+                            key={emoji}
                             type="button"
-                            onClick={() => handleToggleReaction(msg.id, emoji)}
-                            aria-label={`React with ${emoji}`}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] transition-opacity cursor-pointer"
+                            data-testid="chat-reaction-pill"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleReaction(msg.id, emoji);
+                            }}
+                            className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                              data.reacted
+                                ? 'bg-[var(--accent-primary)]/18 text-[var(--accent-hover)] ring-1 ring-[var(--accent-primary)]/35'
+                                : 'bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)]/60'
+                            }`}
                           >
-                            {emoji}
+                            <span>{emoji}</span>
+                            <span className="tabular-nums text-[10px]">{data.count}</span>
                           </button>
-                        ) : null
-                      )}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1589,18 +1699,27 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                     setAnimeSearchQuery('');
                     inputRef.current?.focus();
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/12 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/10 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
+                  <AnimePosterThumb
+                    catalogList={catalogList}
+                    animeId={item.id}
+                    slug={item.slug}
+                    title={item.title}
+                    image={item.image}
+                    size="sm"
+                    className="!w-8 !h-11"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="text-[12px] font-bold text-[var(--text-primary)] truncate">
                       {item.title}
                     </div>
                     <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                      {item.year ? `${item.year} • ` : ''}
+                      {item.year ? `${item.year} · ` : ''}
                       {(item.languages || []).join(', ') || 'Indian Dub'}
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md bg-[var(--accent-primary)]/15 text-[10px] font-bold text-[var(--accent-hover)] shrink-0">
+                  <span className="text-[11px] font-bold text-[var(--accent-primary)] shrink-0">
                     Attach
                   </span>
                 </button>
@@ -1721,71 +1840,71 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           </div>
         )}
 
-        {/* 5. Advanced Pinned Composer Bar (🎬 Anime Share + 👁️ Spoiler + 😊 Emoji + Input + Send) */}
+        {/* 5. Telegram-Style Floating Pill Pinned Composer */}
         <form
           onSubmit={handleSendMessage}
           data-testid="chat-pinned-composer"
-          className="px-2.5 py-2 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center gap-1.5 shrink-0"
+          className="px-3 py-2 bg-[var(--bg-surface)]/90 backdrop-blur-md border-t border-[var(--border-subtle)]/50 shrink-0"
         >
-          {/* 🎬 Anime Mention / Card Attach Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsAnimePickerOpen((prev) => !prev);
-              setIsEmojiBarOpen(false);
-            }}
-            aria-label="Attach Anime Share Card"
-            aria-expanded={isAnimePickerOpen}
-            title="Attach Anime Share Card"
-            data-testid="chat-anime-attach-toggle"
-            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-              isAnimePickerOpen || attachedAnime
-                ? 'bg-[var(--accent-primary)]/20 text-[var(--accent-hover)] border-[var(--accent-primary)]/45'
-                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <Film className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 pl-1.5 pr-1 py-1 rounded-full bg-[var(--bg-elevated)]/85 backdrop-blur-md border border-[var(--border-subtle)]/75 focus-within:border-[var(--accent-primary)]/60 transition-colors shadow-sm">
+            {/* 🎬 Anime Attach Icon */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsAnimePickerOpen((prev) => !prev);
+                setIsEmojiBarOpen(false);
+              }}
+              aria-label="Attach Anime Share Card"
+              aria-expanded={isAnimePickerOpen}
+              title="Attach Anime Share Card"
+              data-testid="chat-anime-attach-toggle"
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isAnimePickerOpen || attachedAnime
+                  ? 'bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Film className="w-4 h-4" />
+            </button>
 
-          {/* 👁️ Spoiler Toggle Button */}
-          <button
-            type="button"
-            onClick={() => setIsSpoilerDraft((prev) => !prev)}
-            aria-label="Toggle spoiler tag for message"
-            aria-pressed={isSpoilerDraft}
-            title={isSpoilerDraft ? 'Spoiler mode ON' : 'Mark message as spoiler'}
-            data-testid="chat-spoiler-tag-toggle"
-            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-              isSpoilerDraft
-                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
-                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <EyeOff className="w-4 h-4" />
-          </button>
+            {/* 👁️ Spoiler Tag Icon */}
+            <button
+              type="button"
+              onClick={() => setIsSpoilerDraft((prev) => !prev)}
+              aria-label="Toggle spoiler tag for message"
+              aria-pressed={isSpoilerDraft}
+              title={isSpoilerDraft ? 'Spoiler mode ON' : 'Mark message as spoiler'}
+              data-testid="chat-spoiler-tag-toggle"
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isSpoilerDraft
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <EyeOff className="w-4 h-4" />
+            </button>
 
-          {/* 😊 Quick Emoji Bar Toggle Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsEmojiBarOpen((prev) => !prev);
-              setIsAnimePickerOpen(false);
-            }}
-            aria-label="Toggle quick emoji bar"
-            aria-expanded={isEmojiBarOpen}
-            title="Quick anime emojis"
-            data-testid="chat-emoji-bar-toggle"
-            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-              isEmojiBarOpen
-                ? 'bg-[var(--accent-primary)]/20 text-[var(--accent-hover)] border-[var(--accent-primary)]/45'
-                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <Smile className="w-4 h-4" />
-          </button>
+            {/* 😊 Quick Emoji Bar Icon */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsEmojiBarOpen((prev) => !prev);
+                setIsAnimePickerOpen(false);
+              }}
+              aria-label="Toggle quick emoji bar"
+              aria-expanded={isEmojiBarOpen}
+              title="Quick anime emojis"
+              data-testid="chat-emoji-bar-toggle"
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isEmojiBarOpen
+                  ? 'bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Smile className="w-4 h-4" />
+            </button>
 
-          {/* Center Message Input Pill */}
-          <div className="relative flex-1 min-w-0 flex items-center">
+            {/* Clean Borderless Input inside Floating Pill */}
             <input
               ref={inputRef}
               type="text"
@@ -1798,25 +1917,25 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               }
               aria-label="Chat message input"
               data-testid="chat-message-input"
-              className="w-full h-[38px] pl-3.5 pr-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
+              className="flex-1 min-w-0 h-8 px-2 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
-          </div>
 
-          {/* Right Glowing Send Button */}
-          <button
-            type="submit"
-            disabled={!inputText.trim() && !attachedAnime && Boolean(user)}
-            onClick={() => {
-              if (!user && !inputText.trim() && !attachedAnime) {
-                onOpenAuth();
-              }
-            }}
-            aria-label={t('community:send', 'Send')}
-            data-testid="chat-send-button"
-            className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(124,92,255,0.35)] transition-colors cursor-pointer"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+            {/* Crisp Send Button */}
+            <button
+              type="submit"
+              disabled={!inputText.trim() && !attachedAnime && Boolean(user)}
+              onClick={() => {
+                if (!user && !inputText.trim() && !attachedAnime) {
+                  onOpenAuth();
+                }
+              }}
+              aria-label={t('community:send', 'Send')}
+              data-testid="chat-send-button"
+              className="w-8 h-8 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </form>
       </div>
 

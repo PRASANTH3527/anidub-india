@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Mic, MicOff, Settings, RefreshCw, AlertCircle, Chrome, Globe, Info } from 'lucide-react';
+import { Mic, MicOff, Settings, RefreshCw, AlertCircle, Info } from 'lucide-react';
 
 export interface MicPermissionBottomSheetProps {
   isOpen: boolean;
@@ -13,13 +13,12 @@ export const MicPermissionBottomSheet: React.FC<MicPermissionBottomSheetProps> =
   isOpen,
   isPermanentlyBlocked,
   onClose,
-  onAllow
+  onAllow,
 }) => {
   return (
     <AnimatePresence>
       {isOpen && (
         <>
-          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -28,79 +27,80 @@ export const MicPermissionBottomSheet: React.FC<MicPermissionBottomSheetProps> =
             className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm"
           />
 
-          {/* Bottom Sheet */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Microphone permission"
+            data-testid="mic-permission-sheet"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed bottom-0 left-0 right-0 z-[101] bg-[#0d111c] border-t border-white/10 rounded-t-[32px] p-6 sm:p-8 shadow-[0_-20px_40px_rgba(0,0,0,0.4)] font-sans text-neutral-100 max-w-2xl mx-auto"
+            transition={{ type: 'spring', damping: 25, stiffness: 220 }}
+            className="fixed bottom-0 left-0 right-0 z-[101] bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] rounded-t-3xl p-6 sm:p-8 shadow-2xl text-[var(--text-primary)] max-w-2xl mx-auto"
           >
-            {/* Handle Bar */}
-            <div className="w-12 h-1.5 bg-white/20 rounded-full mx-auto mb-6" />
+            <div className="w-12 h-1.5 bg-[var(--border-subtle)] rounded-full mx-auto mb-5" />
 
-            <div className="flex flex-col items-center text-center space-y-4 mb-8">
-              <div className={`w-16 h-16 rounded-3xl flex items-center justify-center shadow-lg ${
-                isPermanentlyBlocked 
-                  ? 'bg-red-500/10 border border-red-500/30 text-red-500' 
-                  : 'bg-purple-500/10 border border-purple-500/30 text-purple-400'
-              }`}>
-                {isPermanentlyBlocked ? <MicOff size={32} /> : <Mic size={32} />}
+            <div className="flex flex-col items-center text-center space-y-3.5 mb-6">
+              <div
+                className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${
+                  isPermanentlyBlocked
+                    ? 'bg-red-500/10 border-red-500/35 text-red-500'
+                    : 'bg-[var(--accent-primary)]/12 border-[var(--accent-primary)]/35 text-[var(--accent-primary)]'
+                }`}
+              >
+                {isPermanentlyBlocked ? <MicOff size={28} /> : <Mic size={28} />}
               </div>
-              <div className="space-y-2 px-4">
-                <h2 className="text-xl font-black text-white tracking-tight">
-                  {isPermanentlyBlocked ? 'Permission Blocked' : 'Voice Search Experience'}
+              <div className="space-y-1.5 px-2">
+                <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
+                  {isPermanentlyBlocked ? 'Microphone Access Blocked' : 'Enable Voice Search'}
                 </h2>
-                <p className="text-sm text-neutral-400 leading-relaxed max-w-sm">
-                  {isPermanentlyBlocked 
-                    ? "To use voice search, tap the lock icon in the browser's URL bar, go to Permissions, and allow Microphone access."
-                    : 'To search for your favorite anime using your voice, we need permission to use your microphone.'}
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-sm">
+                  {isPermanentlyBlocked
+                    ? "To search anime by voice, open your browser's site permissions in the address bar and allow Microphone access."
+                    : 'Allow microphone access to speak anime titles and filter the catalog immediately.'}
                 </p>
               </div>
             </div>
 
             {isPermanentlyBlocked ? (
-              /* Visual Helper for blocked state */
-              <div className="space-y-3 mb-8">
-                <div className="flex items-start gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/5 items-center">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400 shrink-0">
-                    <Settings size={20} />
-                  </div>
-                  <div className="text-xs leading-relaxed text-neutral-300 font-medium">
-                    Settings usually stay active after you refresh the page.
-                  </div>
+              <div className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] mb-6">
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent-primary)]/12 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                  <Settings size={18} />
                 </div>
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)] font-medium">
+                  Once you enable Microphone access in browser settings, tap Retry below.
+                </p>
               </div>
             ) : (
-              /* Simple info for first-time / retry state */
-              <div className="flex items-start gap-3 p-4 rounded-2xl bg-purple-500/5 border border-purple-500/10 mb-8">
-                <Info size={18} className="text-purple-400 shrink-0 mt-0.5" />
-                <p className="text-xs text-neutral-400 leading-relaxed">
-                  We only listen when you tap the microphone. Audio is processed directly in your browser and never stored on our servers.
+              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] mb-6">
+                <Info size={18} className="text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  We only listen when you tap the microphone. Speech is processed by your browser and never stored on our servers.
                 </p>
               </div>
             )}
 
-            {/* Action Footer */}
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row gap-3">
               <button
+                type="button"
                 onClick={onClose}
-                className="flex-1 px-6 py-4 rounded-2xl bg-white/5 hover:bg-white/10 text-sm font-bold text-neutral-300 transition-all cursor-pointer border border-white/10 order-2 sm:order-1"
+                className="flex-1 min-h-[44px] px-5 py-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer border border-[var(--border-subtle)] order-2 sm:order-1"
               >
                 Maybe Later
               </button>
               <button
+                type="button"
                 onClick={onAllow}
-                className="flex-1 px-6 py-4 rounded-2xl bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white text-sm font-bold shadow-lg shadow-purple-900/40 transition-all flex items-center justify-center gap-2 cursor-pointer order-1 sm:order-2 active:scale-95"
+                className="flex-1 min-h-[44px] px-5 py-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-sm font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer order-1 sm:order-2"
               >
-                {isPermanentlyBlocked ? <RefreshCw size={18} /> : <Mic size={18} />}
-                <span>{isPermanentlyBlocked ? 'I have updated settings' : 'Allow / Retry'}</span>
+                {isPermanentlyBlocked ? <RefreshCw size={17} /> : <Mic size={17} />}
+                <span>{isPermanentlyBlocked ? 'Retry Voice Search' : 'Allow & Listen'}</span>
               </button>
             </div>
 
-            <div className="mt-6 flex items-center gap-2 justify-center text-[10px] text-neutral-500 font-medium">
+            <div className="mt-5 flex items-center gap-1.5 justify-center text-[11px] text-[var(--text-secondary)] font-medium">
               <AlertCircle size={12} />
-              <span>Permission prompts are handled by your browser securely.</span>
+              <span>Microphone permissions are managed securely by your browser.</span>
             </div>
           </motion.div>
         </>
