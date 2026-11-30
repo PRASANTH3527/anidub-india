@@ -40,15 +40,24 @@ CREATE TABLE IF NOT EXISTS community_dialogue_votes (
 
 CREATE TABLE IF NOT EXISTS chat_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT NOT NULL DEFAULT 'Global',
-  author_id TEXT NOT NULL DEFAULT '',
-  content TEXT NOT NULL DEFAULT '',
-  reply_to_id INTEGER,
-  attached_anime_id TEXT,
-  is_spoiler INTEGER DEFAULT 0,
-  reactions_json TEXT DEFAULT '{}',
+  user TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+  rating REAL,
+  language TEXT,
+  isReview INTEGER DEFAULT 0,
+  clerk_user_id TEXT,
+  avatar TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
+
+ALTER TABLE chat_messages ADD COLUMN room_id TEXT NOT NULL DEFAULT 'Global';
+ALTER TABLE chat_messages ADD COLUMN author_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE chat_messages ADD COLUMN content TEXT NOT NULL DEFAULT '';
+ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER;
+ALTER TABLE chat_messages ADD COLUMN attached_anime_id TEXT;
+ALTER TABLE chat_messages ADD COLUMN is_spoiler INTEGER DEFAULT 0;
+ALTER TABLE chat_messages ADD COLUMN reactions_json TEXT DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS watch_parties (
   id TEXT PRIMARY KEY,
