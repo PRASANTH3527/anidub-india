@@ -1,5 +1,11 @@
 import { normalizeLanguageName, isExcludedLanguage } from './languages';
-import { getLanguageSlug, type SeoMetaPayload } from './seoMeta';
+import {
+  applySeoMetaWithHtmlRewriter,
+  buildDefaultSeoMeta,
+  getLanguageSlug,
+  type HTMLRewriterConstructorLike,
+  type SeoMetaPayload,
+} from './seoMeta';
 import { parsePlatformList } from './dataNormalization';
 import { FREE_LEGAL_PLATFORM_PATTERNS } from './ottHub';
 
@@ -452,3 +458,82 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
     return (Number(b.popularity) || 0) - (Number(a.popularity) || 0);
   });
 }
+
+export interface D1DubHubDbLike {
+  prepare: (sql: string) => {
+    all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }>;
+  };
+}
+
+/**
+ * Edge HTMLRewriter SEO injector for /dubs/:lang, /ott/:platform, /ott/:platform/:lang,
+ * and /free-dubbed-anime. Queries live published D1 catalog count when DB is available
+ * to enrich meta descriptions and JSON-LD CollectionPage metadata.
+ */
+export async function resolveDubHubSeoResponse(params: {
+  request: Request;
+  db?: D1DubHubDbLike | null;
+  baseHtmlResponse: Response;
+  RewriterCtor?: HTMLRewriterConstructorLike;
+}): Promise<Response> {
+  const { request, db, baseHtmlResponse, RewriterCtor } = params;
+  const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
+  if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+    return baseHtmlResponse;
+  }
+
+  const reqUrl = new URL(request.url);
+  const origin = reqUrl.origin;
+  const hub = parseDubHubPath(reqUrl.pathname);
+
+  if (!hub) {
+    return applySeoMetaWithHtmlRewriter(
+      baseHtmlResponse,
+      buildDefaultSeoMeta(origin),
+      RewriterCtor
+    );
+  }
+
+  let matchedCount: number | null = null;
+  if (db && typeof db.prepare === 'function') {
+    try {
+      const res = await db
+        .prepare(
+          "SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE (is_published = 1 OR is_published = true) AND (status IS NULL OR status != 'pending')"
+        )
+        .all<Record<string, unknown>>();
+      if (Array.isArray(res?.results)) {
+        matchedCount = filterCatalogForDubHub(res.results, hub).length;
+      }
+    } catch {
+      matchedCount = null;
+    }
+  }
+
+  const baseMeta = buildDubHubSeoMeta(hub, origin);
+  if (matchedCount !== null && matchedCount > 0) {
+    const countPrefix = `${matchedCount}+ verified titles — `;
+    const enrichedDescription = `${countPrefix}${baseMeta.description}`.slice(0, 220);
+    let enrichedJsonLd = baseMeta.jsonLd;
+    try {
+      const parsedLd = baseMeta.jsonLd ? JSON.parse(baseMeta.jsonLd) : {};
+      parsedLd.description = enrichedDescription;
+      parsedLd.numberOfItems = matchedCount;
+      enrichedJsonLd = JSON.stringify(parsedLd);
+    } catch {
+      // keep base jsonLd
+    }
+    return applySeoMetaWithHtmlRewriter(
+      baseHtmlResponse,
+      {
+        ...baseMeta,
+        description: enrichedDescription,
+        jsonLd: enrichedJsonLd,
+      },
+      RewriterCtor
+    );
+  }
+
+  return applySeoMetaWithHtmlRewriter(baseHtmlResponse, baseMeta, RewriterCtor);
+}
+

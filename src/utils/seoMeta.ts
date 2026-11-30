@@ -987,6 +987,57 @@ export function buildDynamicSitemapXml(
   pushEntry(`${origin}/tierlist`, 'weekly', '0.7');
   pushEntry(`${origin}/chat`, 'daily', '0.6');
 
+  // Dedicated SEO Hub Pages (Free Dubs, Language Hubs, and OTT + Language Hubs)
+  pushEntry(`${origin}/free-dubbed-anime`, 'daily', '0.9');
+
+  const seoHubLanguages = ['tamil', 'hindi', 'telugu', 'malayalam', 'bengali', 'kannada'] as const;
+  for (const langSlug of seoHubLanguages) {
+    pushEntry(
+      `${origin}/dubs/${langSlug}`,
+      ['tamil', 'hindi', 'telugu'].includes(langSlug) ? 'daily' : 'weekly',
+      ['tamil', 'hindi', 'telugu'].includes(langSlug) ? '0.9' : '0.8'
+    );
+  }
+
+  const seoHubPlatforms = [
+    'crunchyroll',
+    'jiohotstar',
+    'netflix',
+    'prime-video',
+    'anime-times',
+    'muse-india',
+    'sony-yay',
+  ] as const;
+  for (const platformSlug of seoHubPlatforms) {
+    pushEntry(`${origin}/ott/${platformSlug}`, 'daily', '0.8');
+  }
+
+  const featuredOttLangHubs = [
+    '/ott/crunchyroll/tamil',
+    '/ott/crunchyroll/hindi',
+    '/ott/crunchyroll/telugu',
+    '/ott/crunchyroll/malayalam',
+    '/ott/jiohotstar/hindi',
+    '/ott/jiohotstar/tamil',
+    '/ott/jiohotstar/telugu',
+    '/ott/netflix/hindi',
+    '/ott/netflix/tamil',
+    '/ott/prime-video/hindi',
+    '/ott/prime-video/tamil',
+    '/ott/anime-times/tamil',
+    '/ott/anime-times/hindi',
+    '/ott/muse-india/hindi',
+    '/ott/muse-india/tamil',
+    '/ott/sony-yay/tamil',
+    '/ott/sony-yay/hindi',
+    '/ott/sony-yay/telugu',
+    '/ott/sony-yay/malayalam',
+    '/ott/sony-yay/bengali',
+  ] as const;
+  for (const hubPath of featuredOttLangHubs) {
+    pushEntry(`${origin}${hubPath}`, 'daily', '0.8');
+  }
+
   // Regional Indian language SEO landing pages
   for (const lang of FEATURED_SEO_LANGUAGES) {
     const slug = getLanguageSlug(lang);

@@ -23,10 +23,8 @@ import {
   Copy,
   ExternalLink,
   Users,
+  Trash2,
 } from 'lucide-react';
-import { useAuth } from '@clerk/clerk-react';
-import { cloudflareApi } from '../services/cloudflareApi';
-import { getCloudflareWsUrl } from '../config/cloudflare';
 import { getVerifiedClerkUsername } from '../utils/chatIdentity';
 import {
   ChatAnimeAttachment,
@@ -36,16 +34,29 @@ import {
   parseChatAnimeAttachment,
   stripSpoilerMarker,
 } from '../utils/chatModeration';
+import {
+  CommunityApiError,
+  adminDeleteChatMessage,
+  fetchChatMessages,
+  sendChatMessage,
+  toggleChatMessageReaction,
+  type ApiChatMessagePayload,
+} from '../services/communityApi';
 import { useTranslation } from 'react-i18next';
 
 interface Message {
   id: string;
+  numericId?: number;
   user: string;
+  authorId?: string;
+  authorRank?: string;
   avatar?: string;
   text: string;
   timestamp: string;
   isSelf?: boolean;
   isAdmin?: boolean;
+  isSpoilerFlag?: boolean;
+  replyToId?: number | null;
   replyToUser?: string;
   replyToText?: string;
   animeAttachment?: ChatAnimeAttachment | null;
@@ -59,6 +70,7 @@ interface LiveChatProps {
   onSelectAnime?: (anime: any) => void;
   onOpenAuth: () => void;
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
+  onXpEarned?: (xpDelta: number) => void;
   embedded?: boolean;
   activeRoom?: string;
   onSelectRoom?: (roomId: string) => void;
@@ -210,12 +222,12 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   onSelectAnime,
   onOpenAuth,
   onShowToast,
+  onXpEarned,
   embedded = false,
   activeRoom = 'Global',
   onSelectRoom,
   onSelectUserHandle,
 }) => {
-  const { getToken } = useAuth();
   const { t } = useTranslation(['community', 'navigation']);
   const [isOpen, setIsOpen] = useState(embedded);
   const [internalRoom, setInternalRoom] = useState<string>(activeRoom);
@@ -238,7 +250,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   const [showRulesNotice, setShowRulesNotice] = useState<boolean>(true);
   const [connectionState, setConnectionState] = useState<ConnectionState>('Connecting');
   const [chatError, setChatError] = useState<string | null>(null);
-  const [replyTarget, setReplyTarget] = useState<{ user: string; text: string } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{ id?: number; user: string; text: string } | null>(null);
   const [mutedUsers, setMutedUsers] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('anidub_muted_chat_users') || '[]');
@@ -256,7 +268,8 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const lastCursorIdRef = useRef<number>(0);
+  const lastPollRoomRef = useRef<string>('');
 
   const currentRoom = onSelectRoom ? activeRoom : internalRoom;
   const handleRoomChange = (roomId: string) => {
@@ -323,7 +336,16 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     }
   };
 
-  const handleToggleReaction = (messageId: string, emoji: string) => {
+  const handleToggleReaction = async (messageId: string, emoji: string) => {
+    setActiveReactionPickerId(null);
+    if (!user) {
+      onShowToast?.('Please sign in to react to chat messages.', 'info');
+      onOpenAuth();
+      return;
+    }
+
+    const previousMsgMap = messageReactions[messageId] || {};
+    // Optimistic toggle
     setMessageReactions((prev) => {
       const msgMap = { ...(prev[messageId] || {}) };
       const current = msgMap[emoji] || { count: 0, reacted: false };
@@ -339,7 +361,48 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       }
       return { ...prev, [messageId]: msgMap };
     });
-    setActiveReactionPickerId(null);
+
+    const numericId = Number(messageId);
+    if (!Number.isInteger(numericId) || numericId <= 0) return;
+
+    try {
+      const res = await toggleChatMessageReaction(numericId, emoji);
+      if (res?.reactions) {
+        setMessageReactions((prev) => ({
+          ...prev,
+          [messageId]: res.reactions,
+        }));
+      }
+    } catch (err) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        onOpenAuth();
+      }
+      // Revert optimistic state on backend failure
+      setMessageReactions((prev) => ({
+        ...prev,
+        [messageId]: previousMsgMap,
+      }));
+    }
+  };
+
+  const handleAdminDeleteMessage = async (msg: Message) => {
+    setActiveMoreMenuId(null);
+    if (!user?.isAdmin) return;
+    const numericId = msg.numericId || Number(msg.id);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      return;
+    }
+    try {
+      await adminDeleteChatMessage(numericId);
+      setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      onShowToast?.('Message removed by moderator.', 'success');
+    } catch (err) {
+      onShowToast?.(
+        err instanceof Error ? err.message : 'Failed to delete chat message.',
+        'error'
+      );
+    }
   };
 
   const handleCopyMessage = async (text: string) => {
@@ -388,153 +451,163 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     }
   }, [isSearchOpen]);
 
+  const mapApiChatMessage = (m: ApiChatMessagePayload): Message => {
+    const rawMsgText = String(m.content || '');
+    const { text: withoutAttachment, attachment: parsedAttachment } =
+      parseChatAnimeAttachment(rawMsgText);
+    const resolvedAttachment: ChatAnimeAttachment | null = m.attachedAnime
+      ? {
+          id: m.attachedAnime.id,
+          title: m.attachedAnime.title,
+          year: m.attachedAnime.year,
+          languages: m.attachedAnime.languages,
+          image: m.attachedAnime.image,
+          slug: m.attachedAnime.slug,
+        }
+      : parsedAttachment;
+    const normalizedText =
+      m.isSpoiler && !isChatMessageSpoiler({ text: withoutAttachment })
+        ? formatSpoilerChatMessage(withoutAttachment, true)
+        : withoutAttachment;
+
+    return {
+      id: String(m.id),
+      numericId: Number(m.id),
+      user: m.authorHandle || m.authorName || 'anidub_fan',
+      authorId: m.authorId,
+      authorRank: m.authorRank,
+      avatar: m.authorAvatar || undefined,
+      text: normalizedText,
+      animeAttachment: resolvedAttachment,
+      isSpoilerFlag: Boolean(m.isSpoiler),
+      replyToId: m.replyToId,
+      replyToUser: m.replyTo?.authorHandle,
+      replyToText: m.replyTo?.content,
+      timestamp: new Date(m.createdAt || Date.now()).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      isSelf: Boolean(
+        user &&
+          ((user.id && m.authorId && user.id === m.authorId) ||
+            (m.authorHandle || '').toLowerCase() === verifiedUsername.toLowerCase())
+      ),
+      deliveryState: 'sent',
+      room: m.roomId || currentRoom,
+    };
+  };
+
+  // Free-Tier Cloudflare D1 Cursor Polling (every 4.5s ONLY while visible & !document.hidden)
   useEffect(() => {
     if (!isOpen && !embedded) return;
 
     let isMounted = true;
-    const fetchMessages = async (isInitial = false) => {
+    let inFlight = false;
+
+    // Reset cursor and messages cleanly when switching rooms
+    if (lastPollRoomRef.current !== currentRoom) {
+      lastPollRoomRef.current = currentRoom;
+      lastCursorIdRef.current = 0;
+      setMessages([]);
+      setChatError(null);
+    }
+
+    const pollRoomMessages = async (isInitial = false) => {
+      if (!isMounted || inFlight) return;
+      if (!isInitial && typeof document !== 'undefined' && document.hidden) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (isMounted) setConnectionState('Offline');
         return;
       }
+
+      inFlight = true;
       if (isInitial && isMounted) {
         setConnectionState('Connecting');
       }
+
       try {
-        const cfMessages = await cloudflareApi.getChatMessages();
+        const afterId = isInitial ? 0 : lastCursorIdRef.current;
+        const res = await fetchChatMessages(currentRoom, {
+          afterId: afterId > 0 ? afterId : undefined,
+          limit: 50,
+        });
         if (!isMounted) return;
         setConnectionState('Connected');
-        if (Array.isArray(cfMessages)) {
-          const formatted: Message[] = cfMessages.map((m: any) => {
-            const rawMsgText = m.message || m.text || '';
-            const { text: withoutAttachment, attachment } =
-              parseChatAnimeAttachment(rawMsgText);
-            return {
-              id: String(m.id),
-              user: m.user_name || m.user || 'AnimeFan',
-              avatar: m.user_avatar || undefined,
-              text: withoutAttachment,
-              animeAttachment: attachment,
-              timestamp: new Date(m.created_at || Date.now()).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              }),
-              isSelf: Boolean(user && (m.user_name || m.user) === verifiedUsername),
-              deliveryState: 'sent',
-              room: m.room || undefined,
-            };
+        setChatError(null);
+
+        const incomingList = Array.isArray(res?.messages) ? res.messages : [];
+        if (typeof res?.lastId === 'number' && res.lastId > lastCursorIdRef.current) {
+          lastCursorIdRef.current = res.lastId;
+        }
+
+        if (incomingList.length > 0) {
+          const mapped = incomingList.map(mapApiChatMessage);
+          const maxId = mapped.reduce(
+            (acc, item) => Math.max(acc, item.numericId || 0),
+            lastCursorIdRef.current
+          );
+          lastCursorIdRef.current = maxId;
+
+          setMessageReactions((prev) => {
+            const next = { ...prev };
+            for (const raw of incomingList) {
+              if (raw.reactions && Object.keys(raw.reactions).length > 0) {
+                next[String(raw.id)] = raw.reactions;
+              }
+            }
+            return next;
           });
+
           setMessages((prev) => {
-            const seen = new Set(formatted.map((f) => f.id));
-            const pendingOrFailed = prev.filter((p) => p.deliveryState !== 'sent' && !seen.has(p.id));
-            return [...formatted, ...pendingOrFailed];
+            if (isInitial) {
+              const seen = new Set(mapped.map((m) => m.id));
+              const pending = prev.filter((p) => p.deliveryState !== 'sent' && !seen.has(p.id));
+              return [...mapped, ...pending];
+            }
+            const existingMap = new Map(prev.map((m) => [m.id, m]));
+            for (const item of mapped) {
+              existingMap.set(item.id, item);
+            }
+            return Array.from(existingMap.values());
           });
+        } else if (isInitial) {
+          setMessages([]);
         }
       } catch {
         if (isMounted) {
           setConnectionState((prev) => (prev === 'Connected' ? 'Reconnecting' : 'Offline'));
         }
+      } finally {
+        inFlight = false;
       }
     };
 
-    fetchMessages(true);
-    const interval = setInterval(() => fetchMessages(false), 12000);
+    pollRoomMessages(true);
 
-    let ws: WebSocket | null = null;
-    if (typeof WebSocket !== 'undefined') {
-      try {
-        const wsUrl = getCloudflareWsUrl('/ws');
-        ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
+    // Lightweight 4.5s cursor poll (pauses automatically when document.hidden is true)
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void pollRoomMessages(false);
+    }, 4500);
 
-        ws.onopen = async () => {
-          if (!isMounted) return;
-          setConnectionState('Connected');
-          setChatError(null);
-          if (user) {
-            try {
-              const token = await getToken();
-              if (token && ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(
-                  JSON.stringify({
-                    type: 'auth',
-                    token,
-                    username: verifiedUsername,
-                  })
-                );
-              }
-            } catch {
-              // Token handshake best-effort
-            }
-          }
-        };
-
-        ws.onmessage = (event) => {
-          if (!isMounted) return;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.type === 'error') {
-              const errorText = data.error || data.message || 'Unable to send chat message.';
-              setChatError(errorText);
-              onShowToast?.(errorText, 'error');
-              return;
-            }
-            if (data.type === 'message' || (data.text && data.user)) {
-              const incomingId = String(data.id || Date.now());
-              const rawIncomingText = data.text || data.message || '';
-              const { text: withoutAttachment, attachment } =
-                parseChatAnimeAttachment(rawIncomingText);
-              const incoming: Message = {
-                id: incomingId,
-                user: data.user || data.username || 'AnimeFan',
-                text: withoutAttachment,
-                animeAttachment: attachment,
-                timestamp: new Date(data.timestamp || Date.now()).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }),
-                isSelf: Boolean(user && (data.user || data.username) === verifiedUsername),
-                deliveryState: 'sent',
-                room: data.room || currentRoom,
-              };
-              setMessages((prev) => {
-                const exists = prev.some((m) => m.id === incomingId);
-                if (exists) {
-                  return prev.map((m) => (m.id === incomingId ? { ...m, deliveryState: 'sent' } : m));
-                }
-                return [...prev, incoming];
-              });
-            }
-          } catch {
-            // Ignore malformed socket frames
-          }
-        };
-
-        ws.onerror = () => {
-          if (isMounted) setConnectionState((prev) => (prev === 'Connected' ? 'Reconnecting' : prev));
-        };
-
-        ws.onclose = () => {
-          if (wsRef.current === ws) wsRef.current = null;
-        };
-      } catch {
-        // Fallback silently to REST polling
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void pollRoomMessages(false);
       }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
     return () => {
       isMounted = false;
       clearInterval(interval);
-      if (ws) {
-        try {
-          ws.close();
-        } catch {
-          // ignore
-        }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
-      if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [isOpen, embedded, user, verifiedUsername, getToken, currentRoom]);
+  }, [isOpen, embedded, user?.id, verifiedUsername, currentRoom]);
 
   useEffect(() => {
     if ((isOpen || embedded) && messagesEndRef.current) {
@@ -542,35 +615,61 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     }
   }, [messages.length, isOpen, embedded]);
 
-  const sendPayload = async (tempId: string, rawText: string) => {
+  const sendPayload = async (
+    tempId: string,
+    contentToSend: string,
+    meta?: {
+      replyToId?: number | null;
+      attachedAnimeId?: string | number | null;
+      isSpoiler?: boolean;
+    }
+  ) => {
     if (!user) return;
     setChatError(null);
     try {
-      const token = await getToken();
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            id: tempId,
-            type: 'message',
-            user: verifiedUsername,
-            username: verifiedUsername,
-            text: rawText,
-            token: token || undefined,
-            room: currentRoom,
-          })
+      const res = await sendChatMessage(currentRoom, {
+        content: contentToSend,
+        reply_to_id: meta?.replyToId ?? null,
+        attached_anime_id: meta?.attachedAnimeId ?? null,
+        is_spoiler: Boolean(meta?.isSpoiler),
+      });
+
+      const authoritative = res?.message;
+      if (authoritative) {
+        const mapped = mapApiChatMessage(authoritative);
+        if (mapped.numericId && mapped.numericId > lastCursorIdRef.current) {
+          lastCursorIdRef.current = mapped.numericId;
+        }
+        setMessages((prev) => {
+          const withoutDuplicate = prev.filter((m) => m.id !== mapped.id);
+          return withoutDuplicate.map((m) =>
+            m.id === tempId
+              ? {
+                  ...mapped,
+                  animeAttachment: mapped.animeAttachment || m.animeAttachment,
+                  replyToUser: mapped.replyToUser || m.replyToUser,
+                  replyToText: mapped.replyToText || m.replyToText,
+                  deliveryState: 'sent',
+                }
+              : m
+          );
+        });
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, deliveryState: 'sent' } : m))
         );
       }
-      await cloudflareApi.sendChatMessage({
-        id: tempId,
-        user_name: verifiedUsername,
-        user_avatar: user.avatar || '',
-        message: rawText,
-      });
-      setMessages((prev) =>
-        prev.map((m) => (m.id === tempId ? { ...m, deliveryState: 'sent' } : m))
-      );
+
       setConnectionState('Connected');
+      if (res?.xpAwarded && res.xpAwarded > 0) {
+        onXpEarned?.(res.xpAwarded);
+      }
     } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        onOpenAuth();
+        return;
+      }
       const errorText = err?.message || 'Failed to send message. Tap Retry.';
       setChatError(errorText);
       setMessages((prev) =>
@@ -590,25 +689,33 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       return;
     }
 
-    const tempId = Date.now().toString();
+    const tempId = `tmp_${Date.now()}`;
     const textContent = inputText.trim() || (attachedAnime ? `Check out ${attachedAnime.title}!` : '');
-    const baseText = replyTarget
-      ? `@${replyTarget.user}: ${textContent}`
-      : textContent;
-    const spoilerFormatted = formatSpoilerChatMessage(baseText, isSpoilerDraft);
-    const wireText = formatChatAnimeAttachment(spoilerFormatted, attachedAnime);
+    const currentReply = replyTarget;
+    const currentAttachment = attachedAnime;
+    const currentSpoiler = isSpoilerDraft;
+
+    const baseText =
+      currentReply && !currentReply.id ? `@${currentReply.user}: ${textContent}` : textContent;
+    const spoilerFormatted = formatSpoilerChatMessage(baseText, currentSpoiler);
+    const wireText = currentAttachment
+      ? formatChatAnimeAttachment(spoilerFormatted, currentAttachment)
+      : spoilerFormatted;
 
     const optimisticMsg: Message = {
       id: tempId,
       user: verifiedUsername,
+      authorId: user.id,
       avatar: user.avatar,
       text: spoilerFormatted,
-      animeAttachment: attachedAnime,
+      animeAttachment: currentAttachment,
+      isSpoilerFlag: currentSpoiler,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isSelf: true,
       isAdmin: user.isAdmin,
-      replyToUser: replyTarget?.user,
-      replyToText: replyTarget?.text,
+      replyToId: currentReply?.id ?? null,
+      replyToUser: currentReply?.user,
+      replyToText: currentReply?.text,
       deliveryState: 'sending',
       room: currentRoom,
     };
@@ -621,7 +728,11 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     setIsEmojiBarOpen(false);
     setReplyTarget(null);
 
-    await sendPayload(tempId, wireText);
+    await sendPayload(tempId, wireText, {
+      replyToId: currentReply?.id ?? null,
+      attachedAnimeId: currentAttachment?.id ?? null,
+      isSpoiler: currentSpoiler,
+    });
   };
 
   const handleRetryMessage = async (msg: Message) => {
@@ -629,7 +740,11 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       prev.map((m) => (m.id === msg.id ? { ...m, deliveryState: 'sending' } : m))
     );
     const wireText = formatChatAnimeAttachment(msg.text, msg.animeAttachment);
-    await sendPayload(msg.id, wireText);
+    await sendPayload(msg.id, wireText, {
+      replyToId: msg.replyToId ?? null,
+      attachedAnimeId: msg.animeAttachment?.id ?? null,
+      isSpoiler: Boolean(msg.isSpoilerFlag || isChatMessageSpoiler({ text: msg.text })),
+    });
   };
 
   const handleReportOrMute = (targetUser: string) => {
@@ -1141,7 +1256,13 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                               type="button"
                               aria-label={`Reply to ${msg.user}`}
                               title={`Reply to ${msg.user}`}
-                              onClick={() => setReplyTarget({ user: msg.user, text: cleanText })}
+                              onClick={() =>
+                                setReplyTarget({
+                                  id: msg.numericId,
+                                  user: msg.user,
+                                  text: cleanText,
+                                })
+                              }
                               className="w-6 h-6 rounded-md hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-hover)] flex items-center justify-center transition-colors cursor-pointer"
                             >
                               <Reply className="w-3.5 h-3.5" />
@@ -1219,6 +1340,17 @@ export const LiveChat: React.FC<LiveChatProps> = ({
                                   >
                                     <Flag className="w-3 h-3" />
                                     <span>Report message</span>
+                                  </button>
+                                )}
+                                {user?.isAdmin && (
+                                  <button
+                                    type="button"
+                                    data-testid="admin-delete-chat-msg"
+                                    onClick={() => handleAdminDeleteMessage(msg)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg hover:bg-red-500/15 text-left flex items-center gap-2 text-[#F87171] font-semibold cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Delete (Admin)</span>
                                   </button>
                                 )}
                               </div>

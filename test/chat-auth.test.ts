@@ -427,14 +427,14 @@ test('/api/chat POST and /ws enforce Clerk JWT auth and reject impersonation wit
   assert.equal(explicitPayloadJson.message.clerk_user_id, 'user_subdomain_202');
 });
 
-test('LiveChat.tsx and AnimeDetailPage.tsx enforce Clerk verified username and handle WebSocket error events', () => {
+test('LiveChat.tsx and AnimeDetailPage.tsx enforce Clerk verified username and handle errors cleanly', () => {
   const liveChatCode = fs.readFileSync(path.join(process.cwd(), 'src/components/LiveChat.tsx'), 'utf-8');
-  assert.ok(liveChatCode.includes("import { useAuth } from '@clerk/clerk-react';"));
-  assert.ok(liveChatCode.includes('const token = await getToken();'));
+  assert.ok(liveChatCode.includes('fetchChatMessages'));
+  assert.ok(liveChatCode.includes('sendChatMessage'));
+  assert.ok(liveChatCode.includes('document.hidden'));
   assert.ok(liveChatCode.includes('getVerifiedClerkUsername(user)'));
-  assert.ok(liveChatCode.includes("data.type === 'error'"));
   assert.ok(liveChatCode.includes('setChatError(errorText)'));
-  assert.ok(liveChatCode.includes('username: verifiedUsername'));
+  assert.equal(liveChatCode.includes('new WebSocket('), false, 'LiveChat must use Free-Tier D1 cursor polling, not paid WebSockets');
 
   const detailPageCode = fs.readFileSync(path.join(process.cwd(), 'src/components/AnimeDetailPage.tsx'), 'utf-8');
   assert.ok(detailPageCode.includes('getVerifiedClerkUsername(user)'));

@@ -28,6 +28,9 @@ import {
   Edit3,
   Film,
   Send,
+  RotateCcw,
+  Power,
+  Lock,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
@@ -60,22 +63,39 @@ import { isAuthorizedClerkAdmin } from '../utils/auth';
 import {
   CommunityApiError,
   awardBestPickComment,
+  createAdminCommunityPoll,
+  createCommunityDialogue,
   createCommunityPost,
   createDubRequest,
   createPostComment,
+  createWatchParty,
+  fetchChatMessages,
+  fetchCommunityDialogues,
+  fetchCommunityPolls,
   fetchCommunityPosts,
+  fetchCommunityPulse,
   fetchDubRequests,
   fetchMyProfile,
   fetchPostComments,
+  fetchSquadLeaderboard,
+  fetchWatchParties,
   mapApiCommentToFeedComment,
   mapApiDubRequestToItem,
   mapApiPostToFeedPost,
   mapApiProfileToCommunityProfile,
   mapCategoryToPostType,
+  sendChatMessage,
+  syncWatchParty,
   toggleCommunityPostVote,
+  toggleDialogueUpvote,
   toggleDubRequestUpvote,
   updateAdminIntelStatus,
   updateMyProfile,
+  voteCommunityPoll,
+  type ApiDialoguePayload,
+  type ApiPollPayload,
+  type ApiPulseTopCreator,
+  type ApiWatchPartyPayload,
 } from '../services/communityApi';
 
 export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'requests' | 'rooms';
@@ -324,6 +344,22 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [squads, setSquads] = useState(REGIONAL_SQUADS_LIST);
   const [dreamCasts, setDreamCasts] = useState<DreamCastCard[]>(INITIAL_DREAM_CAST_CARDS);
   const [dialogues, setDialogues] = useState<IconicDialogueCard[]>(INITIAL_ICONIC_DIALOGUES);
+  const [pulseTopCreators, setPulseTopCreators] = useState<ApiPulseTopCreator[]>([]);
+
+  // Admin Create Poll Modal State
+  const [isAdminPollModalOpen, setIsAdminPollModalOpen] = useState(false);
+  const [adminPollQuestion, setAdminPollQuestion] = useState('');
+  const [adminPollCategory, setAdminPollCategory] = useState<'dub_battle' | 'dream_cast'>('dub_battle');
+  const [adminPollOptionsText, setAdminPollOptionsText] = useState(
+    'Solo Leveling\nDemon Slayer\nJujutsu Kaisen'
+  );
+  const [adminPollFeatured, setAdminPollFeatured] = useState(true);
+
+  // Share Iconic Dialogue Modal State
+  const [isDialogueModalOpen, setIsDialogueModalOpen] = useState(false);
+  const [dialogueAnimeTitle, setDialogueAnimeTitle] = useState('');
+  const [dialogueLanguage, setDialogueLanguage] = useState('Tamil');
+  const [dialogueQuoteDraft, setDialogueQuoteDraft] = useState('');
 
   // Requests Tab State
   const [dubRequests, setDubRequests] = useState<DubRequestItem[]>(() => {
@@ -406,8 +442,109 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     };
   }, [expandedCommentsPostId]);
 
+  // Phase 2 Live D1 Mappers
+  const mapApiPollToArenaPoll = (p: ApiPollPayload): ArenaPoll => ({
+    id: p.id,
+    title: p.question,
+    category: p.category === 'dream_cast' ? 'Dream Cast' : 'Dub Battle',
+    languageTag: p.question.toLowerCase().includes('hindi')
+      ? 'Hindi'
+      : p.question.toLowerCase().includes('telugu')
+      ? 'Telugu'
+      : p.question.toLowerCase().includes('malayalam')
+      ? 'Malayalam'
+      : 'Tamil / All',
+    totalVotes: p.totalVotes,
+    votedOptionId:
+      p.votedOptionIndex !== null && p.votedOptionIndex !== undefined
+        ? p.options[p.votedOptionIndex]?.id
+        : undefined,
+    options: p.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      subtitle: `${o.votes.toLocaleString()} vote${o.votes === 1 ? '' : 's'}`,
+      votes: o.votes,
+    })),
+  });
+
+  const mapApiPollToDreamCast = (p: ApiPollPayload): DreamCastCard => ({
+    id: p.id,
+    characterName: p.question,
+    animeTitle: 'Community Voice Fan-Cast',
+    targetLanguage: p.question.toLowerCase().includes('hindi')
+      ? 'Hindi Dub'
+      : p.question.toLowerCase().includes('telugu')
+      ? 'Telugu Dub'
+      : 'Tamil Dub',
+    votedActorId:
+      p.votedOptionIndex !== null && p.votedOptionIndex !== undefined
+        ? p.options[p.votedOptionIndex]?.id
+        : undefined,
+    options: p.options.map((o) => ({
+      id: o.id,
+      actorName: o.label,
+      knownFor: `${o.percentage}% community vote`,
+      votes: o.votes,
+    })),
+  });
+
+  const mapApiDialogueToCard = (d: ApiDialoguePayload): IconicDialogueCard => ({
+    id: d.id,
+    animeTitle: d.animeTitle,
+    characterName: d.authorName || `@${d.authorHandle}`,
+    language: d.language,
+    platform: 'Official India OTT',
+    quoteNative: `"${d.quoteText}"`,
+    quoteTranslit: `Shared by @${d.authorHandle} • ${d.language} Dub`,
+    submittedByHandle: d.authorHandle,
+    upvotes: d.upvotesCount,
+    upvoted: d.hasUpvoted,
+  });
+
+  type ExtendedWatchPartyRoom = Omit<WatchPartyRoom, 'status'> & {
+    status: 'LIVE SYNC' | 'STARTING SOON' | 'PAUSED';
+    hostId?: string;
+    isPlaying?: boolean;
+    stateUpdatedAt?: string;
+    chatRoomId?: string;
+    isLiveD1?: boolean;
+  };
+
+  const mapApiWatchPartyToRoom = (
+    wp: ApiWatchPartyPayload,
+    existingMessages?: WatchPartyRoom['messages']
+  ): ExtendedWatchPartyRoom => ({
+    id: wp.id,
+    hostId: wp.hostId,
+    title: `${wp.animeTitle} — ${wp.ottPlatform} Sync`,
+    animeTitle: wp.animeTitle,
+    episodeLabel: wp.episodeLabel,
+    language: 'India Dub',
+    platform: wp.ottPlatform,
+    watchUrl: wp.watchUrl,
+    hostHandle: wp.hostHandle,
+    status: wp.isPlaying ? 'LIVE SYNC' : 'PAUSED',
+    viewersCount: 1,
+    elapsedSeconds: wp.currentSeconds,
+    durationSeconds: 1440,
+    isPlaying: wp.isPlaying,
+    stateUpdatedAt: wp.stateUpdatedAt,
+    chatRoomId: wp.chatRoomId,
+    isLiveD1: true,
+    messages: existingMessages || [],
+  });
+
+  const applyXpBoost = (delta: number) => {
+    if (!delta || delta <= 0) return;
+    setOwnProfile((prev) => {
+      const next = { ...prev, xp: (prev.xp || 0) + delta };
+      saveOwnCommunityProfile(next, user);
+      return next;
+    });
+  };
+
   // Watch Parties State (inside Rooms tab)
-  const [watchParties, setWatchParties] = useState<WatchPartyRoom[]>(INITIAL_WATCH_PARTIES);
+  const [watchParties, setWatchParties] = useState<ExtendedWatchPartyRoom[]>(INITIAL_WATCH_PARTIES);
   const [selectedPartyId, setSelectedPartyId] = useState<string>(INITIAL_WATCH_PARTIES[0].id);
   const [isPartyPlaying, setIsPartyPlaying] = useState<boolean>(true);
   const [partyReactions, setPartyReactions] = useState<{ '🔥': number; '😱': number; '😭': number; '👏': number }>({
@@ -422,8 +559,193 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [hostEpisodeLabel, setHostEpisodeLabel] = useState('Season 1 • Episode 1');
   const [hostLanguage, setHostLanguage] = useState('Tamil');
   const [hostPlatform, setHostPlatform] = useState('Crunchyroll');
+  const partyChatCursorRef = React.useRef<Record<string, number>>({});
 
-  // Sync watch party playback clock when playing
+  // Hydrate Phase 2 D1 Data: Pulse, Polls, Squads, Dialogues, Watch Parties
+  useEffect(() => {
+    let active = true;
+
+    fetchCommunityPulse()
+      .then((res) => {
+        if (!active || !res) return;
+        if (Array.isArray(res.topCreators) && res.topCreators.length > 0) {
+          setPulseTopCreators(res.topCreators);
+        }
+        if (Array.isArray(res.squads) && res.squads.length > 0) {
+          setSquads(
+            res.squads.map((sq) => ({
+              id: sq.id as SquadId,
+              name: sq.name,
+              shortScript: sq.shortScript,
+              language: sq.language,
+              flairLabel: sq.flairLabel,
+              accentColor: sq.accentColor,
+              motto: sq.motto,
+              membersCount: sq.membersCount,
+              monthlyXp: sq.monthlyXp,
+            }))
+          );
+        }
+      })
+      .catch(() => {
+        // Keep seeded fallback when running without D1
+      });
+
+    fetchCommunityPolls()
+      .then((res) => {
+        if (!active || !Array.isArray(res?.polls) || res.polls.length === 0) return;
+        const battlePolls = res.polls
+          .filter((p) => p.category !== 'dream_cast' && p.category !== 'voice_cast')
+          .map(mapApiPollToArenaPoll);
+        const dreamCastPolls = res.polls
+          .filter((p) => p.category === 'dream_cast' || p.category === 'voice_cast')
+          .map(mapApiPollToDreamCast);
+        if (battlePolls.length > 0) {
+          setArenaPolls(battlePolls);
+        }
+        if (dreamCastPolls.length > 0) {
+          setDreamCasts((prev) => {
+            const liveIds = new Set(dreamCastPolls.map((d) => d.id));
+            const seededTail = prev.filter((d) => !liveIds.has(d.id) && d.id.startsWith('dc_'));
+            return [...dreamCastPolls, ...seededTail];
+          });
+        }
+      })
+      .catch(() => {
+        // Keep seeded polls fallback
+      });
+
+    fetchCommunityDialogues()
+      .then((res) => {
+        if (!active || !Array.isArray(res?.dialogues) || res.dialogues.length === 0) return;
+        const liveMapped = res.dialogues.map(mapApiDialogueToCard);
+        const liveIds = new Set(liveMapped.map((d) => d.id));
+        setDialogues((prev) => {
+          const seededTail = prev.filter((d) => !liveIds.has(d.id) && d.id.startsWith('dlg_'));
+          return [...liveMapped, ...seededTail];
+        });
+      })
+      .catch(() => {
+        // Keep seeded dialogues fallback
+      });
+
+    fetchWatchParties()
+      .then((res) => {
+        if (!active || !Array.isArray(res?.watchParties) || res.watchParties.length === 0) return;
+        setWatchParties((prev) => {
+          const prevById = new Map(prev.map((p) => [p.id, p]));
+          const liveRooms = res.watchParties.map((wp) =>
+            mapApiWatchPartyToRoom(wp, prevById.get(wp.id)?.messages)
+          );
+          return liveRooms;
+        });
+        setSelectedPartyId((current) =>
+          res.watchParties.some((wp) => wp.id === current) ? current : res.watchParties[0].id
+        );
+        setIsPartyPlaying(Boolean(res.watchParties[0]?.isPlaying));
+      })
+      .catch(() => {
+        // Keep seeded watch parties fallback
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  // Free-Tier Watch Party & Companion Chat Cursor Polling (ONLY while viewing Watch Parties tab & !document.hidden)
+  useEffect(() => {
+    const isViewingParties = activeHubTab === 'rooms' && roomsMode === 'watchparty';
+    if (!isViewingParties) return;
+
+    let active = true;
+
+    const syncPartiesAndChat = async () => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      try {
+        const res = await fetchWatchParties();
+        if (active && Array.isArray(res?.watchParties) && res.watchParties.length > 0) {
+          setWatchParties((prev) => {
+            const prevById = new Map(prev.map((p) => [p.id, p]));
+            return res.watchParties.map((wp) =>
+              mapApiWatchPartyToRoom(wp, prevById.get(wp.id)?.messages)
+            );
+          });
+          const activeParty = res.watchParties.find((wp) => wp.id === selectedPartyId) || res.watchParties[0];
+          if (activeParty) {
+            setIsPartyPlaying(Boolean(activeParty.isPlaying));
+          }
+        }
+      } catch {
+        // Ignore transient offline error
+      }
+
+      // Cursor poll companion chat for active live D1 party
+      if (selectedPartyId && !/^wp_[1-3]$/.test(selectedPartyId)) {
+        const chatRoomId = `party:${selectedPartyId}`;
+        const afterId = partyChatCursorRef.current[chatRoomId] || 0;
+        try {
+          const chatRes = await fetchChatMessages(chatRoomId, {
+            afterId: afterId > 0 ? afterId : undefined,
+            limit: 40,
+          });
+          if (active && Array.isArray(chatRes?.messages) && chatRes.messages.length > 0) {
+            if (typeof chatRes.lastId === 'number' && chatRes.lastId > afterId) {
+              partyChatCursorRef.current[chatRoomId] = chatRes.lastId;
+            }
+            const formatted = chatRes.messages.map((m) => ({
+              id: String(m.id),
+              handle: m.authorHandle || m.authorName || 'fan',
+              text: m.content,
+              timestamp: new Date(m.createdAt || Date.now()).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            }));
+            setWatchParties((prev) =>
+              prev.map((wp) => {
+                if (wp.id !== selectedPartyId) return wp;
+                const existing = new Map(wp.messages.map((msg) => [msg.id, msg]));
+                for (const item of formatted) {
+                  existing.set(item.id, item);
+                }
+                return { ...wp, messages: Array.from(existing.values()) };
+              })
+            );
+          }
+        } catch {
+          // Ignore transient chat poll error
+        }
+      }
+    };
+
+    void syncPartiesAndChat();
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void syncPartiesAndChat();
+    }, 5000);
+
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void syncPartiesAndChat();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [activeHubTab, roomsMode, selectedPartyId]);
+
+  // Sync watch party playback clock locally every second when playing
   useEffect(() => {
     if (!isPartyPlaying) return;
     const interval = setInterval(() => {
@@ -442,8 +764,19 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     setSelectedProfileHandle(handle);
   };
 
-  // Vote on Arena / Pulse Poll
-  const handleVotePoll = (pollId: string, optionId: string) => {
+  // Vote on Arena / Pulse Poll (Live D1 + Optimistic UI + +5 XP on first vote)
+  const handleVotePoll = async (pollId: string, optionId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to vote in Community Arena polls.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const targetPoll = arenaPolls.find((p) => p.id === pollId);
+    const optionIndex = targetPoll ? targetPoll.options.findIndex((o) => o.id === optionId) : -1;
+    if (optionIndex < 0) return;
+
+    const prevPolls = arenaPolls;
     setArenaPolls((prev) =>
       prev.map((poll) => {
         if (poll.id !== pollId) return poll;
@@ -462,10 +795,215 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         };
       })
     );
-    onShowToast?.('Vote recorded in Arena!', 'success');
+
+    if (/^poll_[1-3]$/.test(pollId)) {
+      onShowToast?.('Vote recorded in Arena!', 'success');
+      return;
+    }
+
+    try {
+      const res = await voteCommunityPoll(pollId, optionIndex);
+      if (res?.poll) {
+        const mapped = mapApiPollToArenaPoll(res.poll);
+        setArenaPolls((prev) => prev.map((p) => (p.id === pollId ? mapped : p)));
+      }
+      if (res?.xpAwarded && res.xpAwarded > 0) {
+        applyXpBoost(res.xpAwarded);
+        onShowToast?.(`Vote locked in! (+${res.xpAwarded} XP)`, 'success');
+      } else {
+        onShowToast?.('Vote updated in Arena!', 'success');
+      }
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setArenaPolls(prevPolls);
+        onShowToast?.('Sign in to vote in Arena polls.', 'info');
+        onOpenAuth?.();
+      } else {
+        onShowToast?.('Vote recorded in Arena!', 'success');
+      }
+    }
   };
 
-  // Join Regional Squad (Updates User Profile Flair & Persists to D1 when signed in)
+  // Vote on Dream Fan-Cast Poll (Live D1 if poll-backed)
+  const handleVoteDreamCast = async (cardId: string, optionId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to vote in Voice Fan-Cast polls.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const card = dreamCasts.find((d) => d.id === cardId);
+    const optionIndex = card ? card.options.findIndex((o) => o.id === optionId) : -1;
+    if (optionIndex < 0) return;
+
+    const prevCasts = dreamCasts;
+    setDreamCasts((prev) =>
+      prev.map((item) => {
+        if (item.id !== cardId || item.votedActorId === optionId) return item;
+        return {
+          ...item,
+          votedActorId: optionId,
+          options: item.options.map((c) => {
+            if (c.id === optionId) return { ...c, votes: c.votes + 1 };
+            if (c.id === item.votedActorId) return { ...c, votes: Math.max(0, c.votes - 1) };
+            return c;
+          }),
+        };
+      })
+    );
+
+    if (/^dc_/.test(cardId)) {
+      onShowToast?.('Fan-Cast vote recorded!', 'success');
+      return;
+    }
+
+    try {
+      const res = await voteCommunityPoll(cardId, optionIndex);
+      if (res?.poll) {
+        const mapped = mapApiPollToDreamCast(res.poll);
+        setDreamCasts((prev) => prev.map((d) => (d.id === cardId ? mapped : d)));
+      }
+      if (res?.xpAwarded && res.xpAwarded > 0) {
+        applyXpBoost(res.xpAwarded);
+        onShowToast?.(`Fan-Cast vote locked! (+${res.xpAwarded} XP)`, 'success');
+      }
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setDreamCasts(prevCasts);
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  // Admin-Only Create Poll
+  const handleCreateAdminPoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.isAdmin) return;
+    const question = adminPollQuestion.trim();
+    const options = adminPollOptionsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    if (question.length < 5 || options.length < 2) {
+      onShowToast?.('Enter a question and at least 2 options (one per line).', 'error');
+      return;
+    }
+    try {
+      const res = await createAdminCommunityPoll({
+        question,
+        category: adminPollCategory,
+        options,
+        is_featured: adminPollFeatured,
+      });
+      if (res?.poll) {
+        if (res.poll.category === 'dream_cast') {
+          setDreamCasts((prev) => [mapApiPollToDreamCast(res.poll), ...prev]);
+        } else {
+          setArenaPolls((prev) => [mapApiPollToArenaPoll(res.poll), ...prev]);
+        }
+      }
+      setAdminPollQuestion('');
+      setIsAdminPollModalOpen(false);
+      onShowToast?.('New Arena Poll published to D1!', 'success');
+    } catch (err: any) {
+      onShowToast?.(err?.message || 'Failed to publish poll.', 'error');
+    }
+  };
+
+  // Iconic Dub Dialogues: Create + Upvote
+  const handleToggleDialogueUpvote = async (dialogueId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to upvote iconic dub dialogues.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+    const prevDialogues = dialogues;
+    setDialogues((prev) =>
+      prev.map((d) =>
+        d.id === dialogueId
+          ? {
+              ...d,
+              upvoted: !d.upvoted,
+              upvotes: d.upvoted ? Math.max(0, d.upvotes - 1) : d.upvotes + 1,
+            }
+          : d
+      )
+    );
+    if (/^dlg_[1-3]$/.test(dialogueId)) return;
+
+    try {
+      const res = await toggleDialogueUpvote(dialogueId);
+      setDialogues((prev) =>
+        prev.map((d) =>
+          d.id === dialogueId
+            ? { ...d, upvoted: res.hasUpvoted, upvotes: res.upvotesCount }
+            : d
+        )
+      );
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setDialogues(prevDialogues);
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleSubmitDialogue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.id) {
+      onShowToast?.('Sign in to share an iconic dub dialogue.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+    const animeClean = dialogueAnimeTitle.trim();
+    const quoteClean = dialogueQuoteDraft.trim();
+    if (!animeClean || quoteClean.length < 4) {
+      onShowToast?.('Enter both anime title and dialogue quote.', 'error');
+      return;
+    }
+
+    const tempId = `local_dlg_${Date.now()}`;
+    const optimistic: IconicDialogueCard = {
+      id: tempId,
+      animeTitle: animeClean,
+      characterName: ownProfile.displayName,
+      language: dialogueLanguage,
+      platform: 'Official India OTT',
+      quoteNative: `"${quoteClean}"`,
+      quoteTranslit: `Shared by @${ownProfile.handle} • ${dialogueLanguage} Dub`,
+      submittedByHandle: ownProfile.handle,
+      upvotes: 1,
+      upvoted: true,
+    };
+    setDialogues((prev) => [optimistic, ...prev]);
+    setDialogueAnimeTitle('');
+    setDialogueQuoteDraft('');
+    setIsDialogueModalOpen(false);
+
+    try {
+      const res = await createCommunityDialogue({
+        anime_title: animeClean,
+        language: dialogueLanguage,
+        quote_text: quoteClean,
+      });
+      if (res?.dialogue) {
+        const liveCard = mapApiDialogueToCard(res.dialogue);
+        setDialogues((prev) => prev.map((d) => (d.id === tempId ? liveCard : d)));
+      }
+      if (res?.xpAwarded) applyXpBoost(res.xpAwarded);
+      onShowToast?.(`Dialogue shared! (+${res?.xpAwarded || 10} XP)`, 'success');
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setDialogues((prev) => prev.filter((d) => d.id !== tempId));
+        onOpenAuth?.();
+      } else {
+        onShowToast?.('Dialogue added to Iconic Wall!', 'success');
+      }
+    }
+  };
+
+  // Join Regional Squad (Updates User Profile Flair & Persists to D1 + refreshes Squad Leaderboard)
   const handleJoinSquad = async (squadId: SquadId, squadName: string, flairLabel: string) => {
     const updated = saveOwnCommunityProfile(
       {
@@ -482,11 +1020,29 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       )
     );
     if (user?.id) {
-      updateMyProfile({ squad_id: squadId, language_flair: flairLabel }).catch(() => {
+      try {
+        await updateMyProfile({ squad_id: squadId, language_flair: flairLabel });
+        const sqRes = await fetchSquadLeaderboard();
+        if (Array.isArray(sqRes?.squads) && sqRes.squads.length > 0) {
+          setSquads(
+            sqRes.squads.map((sq) => ({
+              id: sq.id as SquadId,
+              name: sq.name,
+              shortScript: sq.shortScript,
+              language: sq.language,
+              flairLabel: sq.flairLabel,
+              accentColor: sq.accentColor,
+              motto: sq.motto,
+              membersCount: sq.membersCount,
+              monthlyXp: sq.monthlyXp,
+            }))
+          );
+        }
+      } catch {
         // Silent fallback if D1 unavailable
-      });
+      }
     }
-    onShowToast?.(`Joined ${squadName}! Profile flair updated (+25 Squad XP)`, 'success');
+    onShowToast?.(`Joined ${squadName}! Profile flair updated`, 'success');
   };
 
   // Feed Interactions (Live D1 + Optimistic UI + Guest Sign-In Prompt)
@@ -946,20 +1502,97 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     }
   };
 
-  // Watch Party Companion Handlers
+  // Watch Party Companion Handlers (Live D1 + Host-Only Sync Control)
   const activeWatchParty =
     watchParties.find((wp) => wp.id === selectedPartyId) || watchParties[0];
 
+  const isCurrentUserPartyHost = useMemo(() => {
+    if (!activeWatchParty) return false;
+    if (!activeWatchParty.isLiveD1) return true; // Local preview rooms allow testing controls
+    if (user?.id && activeWatchParty.hostId) {
+      return activeWatchParty.hostId === user.id;
+    }
+    return activeWatchParty.hostHandle.toLowerCase() === ownProfile.handle.toLowerCase();
+  }, [activeWatchParty, user?.id, ownProfile.handle]);
+
   const formatTimer = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
+    const safe = Math.max(0, Math.floor(secs || 0));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const handleSendPartyComment = (e: React.FormEvent) => {
+  const handleHostSyncUpdate = async (patch: {
+    playbackSeconds?: number;
+    isPlaying?: boolean;
+    isActive?: boolean;
+  }) => {
+    if (!activeWatchParty) return;
+    if (activeWatchParty.isLiveD1 && !isCurrentUserPartyHost) {
+      onShowToast?.('Only the Watch Party host can control playback sync.', 'info');
+      return;
+    }
+
+    const nextSeconds =
+      patch.playbackSeconds !== undefined
+        ? Math.max(0, Math.min(activeWatchParty.durationSeconds, patch.playbackSeconds))
+        : activeWatchParty.elapsedSeconds;
+    const nextPlaying = patch.isPlaying !== undefined ? patch.isPlaying : isPartyPlaying;
+
+    setIsPartyPlaying(nextPlaying);
+    if (patch.isActive === false) {
+      setWatchParties((prev) => {
+        const remaining = prev.filter((wp) => wp.id !== activeWatchParty.id);
+        return remaining.length > 0 ? remaining : INITIAL_WATCH_PARTIES;
+      });
+    } else {
+      setWatchParties((prev) =>
+        prev.map((wp) =>
+          wp.id === activeWatchParty.id
+            ? {
+                ...wp,
+                elapsedSeconds: nextSeconds,
+                isPlaying: nextPlaying,
+                status: nextPlaying ? 'LIVE SYNC' : 'PAUSED',
+              }
+            : wp
+        )
+      );
+    }
+
+    if (!activeWatchParty.isLiveD1) return;
+
+    try {
+      await syncWatchParty(activeWatchParty.id, {
+        playback_seconds: nextSeconds,
+        is_playing: nextPlaying,
+        is_active: patch.isActive,
+      });
+      if (patch.isActive === false) {
+        onShowToast?.('Watch Party ended.', 'info');
+      }
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 403) {
+        onShowToast?.('Forbidden: Only the room host can sync playback.', 'error');
+      } else if (err instanceof CommunityApiError && err.status === 401) {
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleSendPartyComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!partyCommentDraft.trim() || !activeWatchParty) return;
     const text = partyCommentDraft.trim();
+
+    if (activeWatchParty.isLiveD1 && !user?.id) {
+      onShowToast?.('Sign in to chat inside Watch Party rooms.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const tempId = `wpm_${Date.now()}`;
+    const timestampLabel = formatTimer(activeWatchParty.elapsedSeconds);
     setWatchParties((prev) =>
       prev.map((wp) =>
         wp.id === activeWatchParty.id
@@ -968,10 +1601,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               messages: [
                 ...wp.messages,
                 {
-                  id: `wpm_${Date.now()}`,
+                  id: tempId,
                   handle: ownProfile.handle,
                   text,
-                  timestamp: formatTimer(wp.elapsedSeconds),
+                  timestamp: timestampLabel,
                 },
               ],
             }
@@ -979,38 +1612,122 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       )
     );
     setPartyCommentDraft('');
+
+    if (!activeWatchParty.isLiveD1) return;
+
+    try {
+      const chatRoomId = activeWatchParty.chatRoomId || `party:${activeWatchParty.id}`;
+      const res = await sendChatMessage(chatRoomId, {
+        content: `[${timestampLabel}] ${text}`,
+      });
+      if (res?.message) {
+        if (res.message.id > (partyChatCursorRef.current[chatRoomId] || 0)) {
+          partyChatCursorRef.current[chatRoomId] = res.message.id;
+        }
+        setWatchParties((prev) =>
+          prev.map((wp) =>
+            wp.id === activeWatchParty.id
+              ? {
+                  ...wp,
+                  messages: wp.messages.map((m) =>
+                    m.id === tempId
+                      ? {
+                          id: String(res.message.id),
+                          handle: res.message.authorHandle || ownProfile.handle,
+                          text: res.message.content,
+                          timestamp: timestampLabel,
+                        }
+                      : m
+                  ),
+                }
+              : wp
+          )
+        );
+      }
+      if (res?.xpAwarded) applyXpBoost(res.xpAwarded);
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        onOpenAuth?.();
+      } else if (err instanceof CommunityApiError && err.status === 429) {
+        onShowToast?.(err.message, 'error');
+      }
+    }
   };
 
-  const handleCreateWatchParty = (e: React.FormEvent) => {
+  const handleCreateWatchParty = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hostAnimeTitle.trim()) return;
-    const newParty: WatchPartyRoom = {
-      id: `wp_${Date.now()}`,
-      title: `${hostAnimeTitle.trim()} — ${hostLanguage} Dub Sync`,
-      animeTitle: hostAnimeTitle.trim(),
-      episodeLabel: hostEpisodeLabel.trim() || 'Season 1 • Episode 1',
-      language: hostLanguage,
-      platform: hostPlatform,
-      watchUrl: 'https://www.crunchyroll.com',
-      hostHandle: ownProfile.handle,
-      status: 'LIVE SYNC',
-      viewersCount: 1,
-      elapsedSeconds: 0,
-      durationSeconds: 1440,
-      messages: [
-        {
-          id: `wpm_init_${Date.now()}`,
-          handle: ownProfile.handle,
-          text: `Welcome to the ${hostAnimeTitle.trim()} ${hostLanguage} Dub Sync room! Open ${hostPlatform} and press play together.`,
-          timestamp: '00:00',
-        },
-      ],
-    };
-    setWatchParties((prev) => [newParty, ...prev]);
-    setSelectedPartyId(newParty.id);
-    setHostAnimeTitle('');
-    setIsHostPartyModalOpen(false);
-    onShowToast?.('Companion Sync Room is LIVE!', 'success');
+    if (!user?.id) {
+      onShowToast?.('Sign in to host a Watch Party sync room.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const animeTitleClean = hostAnimeTitle.trim();
+    const epClean = hostEpisodeLabel.trim() || 'Season 1 • Episode 1';
+    const platformClean = hostPlatform;
+
+    try {
+      const res = await createWatchParty({
+        anime_title: animeTitleClean,
+        episode_label: epClean,
+        ott_platform: platformClean,
+      });
+      if (res?.watchParty) {
+        const liveRoom = mapApiWatchPartyToRoom(res.watchParty, [
+          {
+            id: `wpm_init_${Date.now()}`,
+            handle: res.watchParty.hostHandle || ownProfile.handle,
+            text: `Welcome to the ${animeTitleClean} ${hostLanguage} Dub Sync room! Open ${platformClean} and press play together.`,
+            timestamp: '00:00',
+          },
+        ]);
+        liveRoom.language = hostLanguage;
+        setWatchParties((prev) => [liveRoom, ...prev.filter((p) => p.id !== liveRoom.id)]);
+        setSelectedPartyId(liveRoom.id);
+        setIsPartyPlaying(true);
+      }
+      setHostAnimeTitle('');
+      setIsHostPartyModalOpen(false);
+      onShowToast?.('Companion Sync Room is LIVE in D1!', 'success');
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        onOpenAuth?.();
+        return;
+      }
+      // Graceful local fallback when offline/without D1
+      const fallbackParty: ExtendedWatchPartyRoom = {
+        id: `wp_${Date.now()}`,
+        hostId: user.id,
+        title: `${animeTitleClean} — ${hostLanguage} Dub Sync`,
+        animeTitle: animeTitleClean,
+        episodeLabel: epClean,
+        language: hostLanguage,
+        platform: platformClean,
+        watchUrl: 'https://www.crunchyroll.com',
+        hostHandle: ownProfile.handle,
+        status: 'LIVE SYNC',
+        viewersCount: 1,
+        elapsedSeconds: 0,
+        durationSeconds: 1440,
+        isPlaying: true,
+        isLiveD1: false,
+        messages: [
+          {
+            id: `wpm_init_${Date.now()}`,
+            handle: ownProfile.handle,
+            text: `Welcome to the ${animeTitleClean} ${hostLanguage} Dub Sync room! Open ${platformClean} and press play together.`,
+            timestamp: '00:00',
+          },
+        ],
+      };
+      setWatchParties((prev) => [fallbackParty, ...prev]);
+      setSelectedPartyId(fallbackParty.id);
+      setIsPartyPlaying(true);
+      setHostAnimeTitle('');
+      setIsHostPartyModalOpen(false);
+      onShowToast?.('Companion Sync Room is LIVE!', 'success');
+    }
   };
 
   const filteredFeedPosts = useMemo(() => {
@@ -1028,10 +1745,33 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     [squads]
   );
 
-  const seededCreatorsList = useMemo(
-    () => Object.values(SEEDED_COMMUNITY_PROFILES),
-    []
-  );
+  const seededCreatorsList = useMemo(() => {
+    if (pulseTopCreators.length > 0) {
+      return pulseTopCreators
+        .filter((c) => c.handle.toLowerCase() !== ownProfile.handle.toLowerCase())
+        .map((c) => ({
+          handle: c.handle,
+          displayName: c.displayName,
+          avatar: c.avatarUrl,
+          bannerTheme: 'neon' as const,
+          bio: '',
+          languageFlair: c.languageFlair,
+          squadId: (c.squadId || 'tamil-shinobi') as SquadId,
+          squadName: c.languageFlair,
+          rankTier: c.rankTier as RankTier,
+          xp: c.xp,
+          xpNextTier: c.xpNextTier,
+          streakDays: c.streakDays,
+          followersCount: 0,
+          followingCount: 0,
+          isFollowing: false,
+          joinedDate: '',
+          favoriteDubs: [],
+          badges: [],
+        }));
+    }
+    return Object.values(SEEDED_COMMUNITY_PROFILES);
+  }, [pulseTopCreators, ownProfile.handle]);
 
   const topDubRequest = dubRequests[0];
   const featuredPoll = arenaPolls[0];
@@ -1265,6 +2005,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     onSelectAnime={onSelectAnime}
                     onOpenAuth={onOpenAuth}
                     onShowToast={onShowToast}
+                    onXpEarned={applyXpBoost}
                     embedded={true}
                     activeRoom={selectedRoom}
                     onSelectRoom={setSelectedRoom}
@@ -1363,23 +2104,80 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       </a>
                     </div>
 
-                    {/* Synced Playback Timer + Play/Pause Sync Bar */}
+                    {/* Synced Playback Timer + Host-Only Sync Controls */}
                     <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            data-testid="watch-party-play-toggle"
-                            onClick={() => setIsPartyPlaying((p) => !p)}
-                            className="w-8 h-8 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
-                            aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
-                          >
-                            {isPartyPlaying ? (
-                              <Pause className="w-4 h-4" />
-                            ) : (
-                              <Play className="w-4 h-4" />
-                            )}
-                          </button>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {isCurrentUserPartyHost ? (
+                            <>
+                              <button
+                                type="button"
+                                data-testid="watch-party-play-toggle"
+                                onClick={() =>
+                                  handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
+                                }
+                                className="w-8 h-8 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
+                                aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
+                              >
+                                {isPartyPlaying ? (
+                                  <Pause className="w-4 h-4" />
+                                ) : (
+                                  <Play className="w-4 h-4" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleHostSyncUpdate({
+                                    playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
+                                  })
+                                }
+                                className="h-7 px-2 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                title="Rewind 15 seconds"
+                              >
+                                -15s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleHostSyncUpdate({
+                                    playbackSeconds: activeWatchParty.elapsedSeconds + 15,
+                                  })
+                                }
+                                className="h-7 px-2 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                title="Forward 15 seconds"
+                              >
+                                +15s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
+                                }
+                                aria-label="Reset sync timer"
+                                title="Reset to 00:00"
+                                className="w-7 h-7 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                              {activeWatchParty.isLiveD1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleHostSyncUpdate({ isActive: false })}
+                                  className="h-7 px-2 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/30 text-[10px] font-bold text-[#F87171] inline-flex items-center gap-1 cursor-pointer"
+                                  title="End Watch Party"
+                                >
+                                  <Power className="w-3 h-3" />
+                                  <span>End</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <span className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                              <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                              <span>Synced to @{activeWatchParty.hostHandle}</span>
+                            </span>
+                          )}
                           <div>
                             <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
                               {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
@@ -2139,16 +2937,29 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <div data-testid="hub-arena-view" className="space-y-5">
                 {/* Section 1: Dub Battles & Live Polls */}
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Swords className="w-4 h-4 text-[var(--accent-primary)]" />
                       <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
                         Dub Battles &amp; Live Polls
                       </h2>
                     </div>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      1-tap instant community results
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="hidden sm:inline text-[11px] text-[var(--text-secondary)]">
+                        1-tap live D1 voting (+5 XP)
+                      </span>
+                      {user?.isAdmin && (
+                        <button
+                          type="button"
+                          data-testid="admin-create-poll-btn"
+                          onClick={() => setIsAdminPollModalOpen(true)}
+                          className="h-7 px-2.5 rounded-lg bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New Poll</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -2336,23 +3147,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                               <button
                                 key={cand.id}
                                 type="button"
-                                onClick={() =>
-                                  setDreamCasts((prev) =>
-                                    prev.map((item) =>
-                                      item.id === dc.id
-                                        ? {
-                                            ...item,
-                                            votedActorId: cand.id,
-                                            options: item.options.map((c) =>
-                                              c.id === cand.id
-                                                ? { ...c, votes: c.votes + 1 }
-                                                : c
-                                            ),
-                                          }
-                                        : item
-                                    )
-                                  )
-                                }
+                                onClick={() => handleVoteDreamCast(dc.id, cand.id)}
                                 className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between text-[12px] cursor-pointer ${
                                   isPicked
                                     ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]'
@@ -2380,11 +3175,29 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
                   {/* Iconic Dub Dialogues Wall (6 cols) */}
                   <div className="lg:col-span-6 space-y-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        Iconic Regional Dub Dialogues
-                      </h2>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
+                        <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                          Iconic Regional Dub Dialogues
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="share-dialogue-btn"
+                        onClick={() => {
+                          if (!user?.id) {
+                            onShowToast?.('Sign in to share an iconic dub dialogue.', 'info');
+                            onOpenAuth?.();
+                            return;
+                          }
+                          setIsDialogueModalOpen(true);
+                        }}
+                        className="h-7 px-2.5 rounded-lg bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--accent-hover)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Share Quote</span>
+                      </button>
                     </div>
 
                     <div className="space-y-2.5">
@@ -2416,19 +3229,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
                             <button
                               type="button"
-                              onClick={() =>
-                                setDialogues((prev) =>
-                                  prev.map((d) =>
-                                    d.id === dlg.id
-                                      ? {
-                                          ...d,
-                                          upvoted: !d.upvoted,
-                                          upvotes: d.upvoted ? d.upvotes - 1 : d.upvotes + 1,
-                                        }
-                                      : d
-                                  )
-                                )
-                              }
+                              onClick={() => handleToggleDialogueUpvote(dlg.id)}
                               className={`h-7 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
                                 dlg.upvoted
                                   ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
@@ -3010,6 +3811,191 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
               >
                 Start Sync Room
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Share Iconic Dub Dialogue Modal */}
+      {isDialogueModalOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => setIsDialogueModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSubmitDialogue}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                Share Iconic Dub Dialogue (+10 XP)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsDialogueModalOpen(false)}
+                aria-label="Close dialogue modal"
+                className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Anime Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={dialogueAnimeTitle}
+                  onChange={(e) => setDialogueAnimeTitle(e.target.value)}
+                  placeholder="e.g., Solo Leveling, Demon Slayer"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Dub Language
+                </label>
+                <select
+                  value={dialogueLanguage}
+                  onChange={(e) => setDialogueLanguage(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                >
+                  <option value="Tamil">Tamil</option>
+                  <option value="Hindi">Hindi</option>
+                  <option value="Telugu">Telugu</option>
+                  <option value="Malayalam">Malayalam</option>
+                  <option value="Bengali">Bengali</option>
+                  <option value="Kannada">Kannada</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Memorable Dub Line
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={dialogueQuoteDraft}
+                  onChange={(e) => setDialogueQuoteDraft(e.target.value)}
+                  placeholder="Write the iconic regional dubbed line..."
+                  className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] resize-none"
+                />
+              </div>
+            </div>
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDialogueModalOpen(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                Post Quote
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin-Only Create Arena Poll Modal */}
+      {isAdminPollModalOpen && user?.isAdmin && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => setIsAdminPollModalOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateAdminPoll}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-[14px] font-extrabold text-[var(--text-primary)]">
+                Create Arena Poll (Admin)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsAdminPollModalOpen(false)}
+                aria-label="Close admin poll modal"
+                className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Poll Question
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={adminPollQuestion}
+                  onChange={(e) => setAdminPollQuestion(e.target.value)}
+                  placeholder="e.g., Best Tamil Dub Action Scene of 2026?"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={adminPollCategory}
+                    onChange={(e) =>
+                      setAdminPollCategory(e.target.value as 'dub_battle' | 'dream_cast')
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                  >
+                    <option value="dub_battle">Dub Battle</option>
+                    <option value="dream_cast">Dream Voice Cast</option>
+                  </select>
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={adminPollFeatured}
+                      onChange={(e) => setAdminPollFeatured(e.target.checked)}
+                    />
+                    <span>Feature in Pulse</span>
+                  </label>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                  Options (one per line, 2–6 options)
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={adminPollOptionsText}
+                  onChange={(e) => setAdminPollOptionsText(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] resize-none"
+                />
+              </div>
+            </div>
+            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAdminPollModalOpen(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+              >
+                Publish Poll
               </button>
             </div>
           </form>

@@ -529,3 +529,305 @@ export async function toggleDubRequestUpvote(requestId: string): Promise<{
     requireAuth: true,
   });
 }
+
+// ============================================================================
+// Phase 2: Community Arena (Pulse, Polls, Squads, Iconic Dialogues)
+// ============================================================================
+
+export interface ApiPollOptionPayload {
+  index: number;
+  id: string;
+  label: string;
+  votes: number;
+  percentage: number;
+}
+
+export interface ApiPollPayload {
+  id: string;
+  question: string;
+  category: string;
+  isFeatured: boolean;
+  endsAt: string | null;
+  createdAt: string;
+  totalVotes: number;
+  votedOptionIndex: number | null;
+  options: ApiPollOptionPayload[];
+}
+
+export interface ApiSquadPayload {
+  id: string;
+  name: string;
+  shortScript: string;
+  language: string;
+  flairLabel: string;
+  accentColor: string;
+  motto: string;
+  totalXp: number;
+  monthlyXp: number;
+  membersCount: number;
+}
+
+export interface ApiPulseTopCreator {
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  xp: number;
+  rankTier: string;
+  xpNextTier: number;
+  squadId: string;
+  languageFlair: string;
+  streakDays: number;
+}
+
+export interface ApiPulseResponse {
+  featuredPoll: ApiPollPayload | null;
+  squads: ApiSquadPayload[];
+  topDubRequest: {
+    id: string;
+    animeTitle: string;
+    targetLanguage: string;
+    preferredOtt: string;
+    requestedByHandle: string;
+    reason: string;
+    upvotesCount: number;
+  } | null;
+  topCreators: ApiPulseTopCreator[];
+}
+
+export interface ApiDialoguePayload {
+  id: string;
+  authorId: string;
+  authorHandle: string;
+  authorName: string;
+  animeTitle: string;
+  animeId: string | null;
+  language: string;
+  quoteText: string;
+  upvotesCount: number;
+  hasUpvoted: boolean;
+  createdAt: string;
+}
+
+export interface ApiChatReactionSummary {
+  count: number;
+  reacted: boolean;
+}
+
+export interface ApiChatMessagePayload {
+  id: number;
+  roomId: string;
+  authorId: string;
+  authorHandle: string;
+  authorName: string;
+  authorAvatar?: string;
+  authorSquadId: string;
+  authorXp: number;
+  authorRank: string;
+  content: string;
+  replyToId: number | null;
+  replyTo: { id: number; authorHandle: string; content: string } | null;
+  attachedAnimeId: string | null;
+  attachedAnime: {
+    id: string | number;
+    title: string;
+    year?: number;
+    languages?: string[];
+    image?: string;
+    slug?: string;
+  } | null;
+  isSpoiler: boolean;
+  reactions: Record<string, ApiChatReactionSummary>;
+  createdAt: string;
+}
+
+export interface ApiWatchPartyPayload {
+  id: string;
+  hostId: string;
+  hostHandle: string;
+  hostName: string;
+  animeTitle: string;
+  animeId: string | null;
+  episodeLabel: string;
+  ottPlatform: string;
+  watchUrl: string;
+  playbackSeconds: number;
+  currentSeconds: number;
+  isPlaying: boolean;
+  stateUpdatedAt: string;
+  isActive: boolean;
+  chatRoomId: string;
+  createdAt: string;
+}
+
+export async function fetchCommunityPulse(): Promise<ApiPulseResponse> {
+  return requestJson('/api/community/pulse', { method: 'GET' });
+}
+
+export async function fetchCommunityPolls(): Promise<{ polls: ApiPollPayload[] }> {
+  return requestJson('/api/community/polls', { method: 'GET' });
+}
+
+export async function voteCommunityPoll(
+  pollId: string,
+  optionIndex: number
+): Promise<{ ok: boolean; xpAwarded: number; poll: ApiPollPayload }> {
+  return requestJson(`/api/community/polls/${encodeURIComponent(pollId)}/vote`, {
+    method: 'POST',
+    body: { option_index: optionIndex },
+    requireAuth: true,
+  });
+}
+
+export async function createAdminCommunityPoll(payload: {
+  question: string;
+  category?: 'dub_battle' | 'dream_cast' | 'voice_cast' | 'community_poll';
+  options: string[];
+  is_featured?: boolean;
+  ends_at?: string | null;
+}): Promise<{ ok: boolean; poll: ApiPollPayload }> {
+  return requestJson('/api/admin/community/polls', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function fetchSquadLeaderboard(): Promise<{ squads: ApiSquadPayload[] }> {
+  return requestJson('/api/community/squads', { method: 'GET' });
+}
+
+export async function fetchCommunityDialogues(): Promise<{ dialogues: ApiDialoguePayload[] }> {
+  return requestJson('/api/community/dialogues', { method: 'GET' });
+}
+
+export async function createCommunityDialogue(payload: {
+  anime_title: string;
+  anime_id?: string | number | null;
+  language: string;
+  quote_text: string;
+}): Promise<{ ok: boolean; xpAwarded: number; dialogue: ApiDialoguePayload }> {
+  return requestJson('/api/community/dialogues', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function toggleDialogueUpvote(dialogueId: string): Promise<{
+  ok: boolean;
+  dialogueId: string;
+  hasUpvoted: boolean;
+  upvotesCount: number;
+}> {
+  return requestJson(`/api/community/dialogues/${encodeURIComponent(dialogueId)}/vote`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+// ============================================================================
+// Phase 2: Free-Tier D1 Live Chat (Cursor Polling + Reactions + Admin Delete)
+// ============================================================================
+
+export async function fetchChatMessages(
+  roomId: string,
+  options?: { afterId?: number; limit?: number }
+): Promise<{ roomId: string; messages: ApiChatMessagePayload[]; lastId: number }> {
+  const qs = new URLSearchParams();
+  if (options?.afterId && options.afterId > 0) qs.set('after_id', String(options.afterId));
+  if (options?.limit && options.limit > 0) qs.set('limit', String(options.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}${suffix}`, {
+    method: 'GET',
+  });
+}
+
+export async function sendChatMessage(
+  roomId: string,
+  payload: {
+    content: string;
+    reply_to_id?: number | null;
+    attached_anime_id?: string | number | null;
+    is_spoiler?: boolean;
+  }
+): Promise<{ ok: boolean; xpAwarded: number; message: ApiChatMessagePayload }> {
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}`, {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function toggleChatMessageReaction(
+  messageId: number | string,
+  emoji: string
+): Promise<{
+  ok: boolean;
+  messageId: number;
+  emoji: string;
+  reacted: boolean;
+  reactions: Record<string, ApiChatReactionSummary>;
+}> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}/react`, {
+    method: 'POST',
+    body: { emoji },
+    requireAuth: true,
+  });
+}
+
+export async function adminDeleteChatMessage(
+  messageId: number | string
+): Promise<{ ok: boolean; deletedId: number }> {
+  return requestJson(`/api/admin/community/chat/messages/${encodeURIComponent(String(messageId))}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+// ============================================================================
+// Phase 2: Legal Watch Party Companion Rooms (Host-Only Sync)
+// ============================================================================
+
+export async function fetchWatchParties(): Promise<{ watchParties: ApiWatchPartyPayload[] }> {
+  return requestJson('/api/community/watch-parties', { method: 'GET' });
+}
+
+export async function createWatchParty(payload: {
+  anime_title: string;
+  anime_id?: string | number | null;
+  episode_label: string;
+  ott_platform: string;
+}): Promise<{ ok: boolean; watchParty: ApiWatchPartyPayload }> {
+  return requestJson('/api/community/watch-parties', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function syncWatchParty(
+  partyId: string,
+  payload: {
+    playback_seconds?: number;
+    is_playing?: boolean;
+    is_active?: boolean;
+  }
+): Promise<{
+  ok: boolean;
+  watchParty: {
+    id: string;
+    hostId: string;
+    playbackSeconds: number;
+    currentSeconds: number;
+    isPlaying: boolean;
+    stateUpdatedAt: string;
+    isActive: boolean;
+  };
+}> {
+  return requestJson(`/api/community/watch-parties/${encodeURIComponent(partyId)}/sync`, {
+    method: 'PATCH',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
