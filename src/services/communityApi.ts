@@ -8,6 +8,7 @@ import type {
   FeedComment,
   FeedPost,
   FeedPostCategory,
+  ProfileAnimeCollection,
   ProfileReviewCard,
   ProfileTierListCard,
   RankTier,
@@ -36,10 +37,32 @@ export interface ApiProfilePayload {
   xpNextTier: number;
   streakDays: number;
   favoriteAnimeIds: string[];
+  isPrivate?: boolean;
+  isVerifiedCreator?: boolean;
+  watchingNowAnimeId?: string | null;
+  watchingNowLabel?: string | null;
+  watchingNow?: {
+    animeId: string;
+    title: string;
+    slug?: string;
+    language?: string;
+    platform?: string;
+    label: string;
+  } | null;
+  pinnedPostIds?: string[];
+  animeCollections?: ProfileAnimeCollection[];
   followersCount: number;
   followingCount: number;
   postsCount: number;
   isFollowing?: boolean;
+  isRequested?: boolean;
+  followStatus?: 'none' | 'following' | 'requested';
+  followsViewer?: boolean;
+  isBlocked?: boolean;
+  isBlockedByViewer?: boolean;
+  isMuted?: boolean;
+  canViewContent?: boolean;
+  mutualFollowers?: { count: number; handles: string[] };
   favoriteDubs?: Array<{
     id: number | string;
     title: string;
@@ -63,6 +86,7 @@ export interface ApiFeedPostPayload {
   authorRank: RankTier;
   authorSquad: string;
   authorFlair: string;
+  authorIsVerified?: boolean;
   postType: 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me';
   category: FeedPostCategory;
   title: string;
@@ -83,6 +107,9 @@ export interface ApiFeedPostPayload {
   upvotesCount: number;
   commentsCount: number;
   hasUpvoted: boolean;
+  isSaved?: boolean;
+  isPinned?: boolean;
+  reactions?: Record<string, { count: number; reacted: boolean }>;
   createdAt: string;
 }
 
@@ -95,6 +122,7 @@ export interface ApiCommentPayload {
   authorName: string;
   authorFlair: string;
   authorAvatar?: string;
+  authorIsVerified?: boolean;
   content: string;
   recommendedAnimeId?: string | null;
   isBestPick: boolean;
@@ -229,11 +257,12 @@ export function mapApiProfileToCommunityProfile(
     handle: api.handle,
     displayName: api.displayName,
     avatar: api.avatar || fallback?.avatar,
+    coverTheme: api.coverTheme || fallback?.coverTheme || 'neon',
     coverGradient:
       api.coverGradient ||
       fallback?.coverGradient ||
       'from-[#7C5CFF]/45 via-[#6366F1]/25 to-[#0F172A]',
-    bio: api.bio || fallback?.bio || '',
+    bio: api.bio ?? fallback?.bio ?? '',
     rankTier: api.rankTier || 'Genin',
     xp: Number(api.xp || 0),
     xpNextTier: Number(api.xpNextTier || 800),
@@ -244,8 +273,25 @@ export function mapApiProfileToCommunityProfile(
     followersCount: Number(api.followersCount || 0),
     followingCount: Number(api.followingCount || 0),
     postsCount: Number(api.postsCount || 0),
-    isVerifiedCreator: true,
-    isFollowing: api.isFollowing,
+    isPrivate: Boolean(api.isPrivate),
+    isVerifiedCreator: Boolean(api.isVerifiedCreator),
+    isFollowing: Boolean(api.isFollowing),
+    isRequested: Boolean(api.isRequested),
+    followStatus:
+      api.followStatus ||
+      (api.isFollowing ? 'following' : api.isRequested ? 'requested' : 'none'),
+    followsViewer: Boolean(api.followsViewer),
+    isBlocked: Boolean(api.isBlocked),
+    isBlockedByViewer: Boolean(api.isBlockedByViewer),
+    isMuted: Boolean(api.isMuted),
+    canViewContent: api.canViewContent ?? true,
+    mutualFollowers: api.mutualFollowers || { count: 0, handles: [] },
+    watchingNowAnimeId: api.watchingNowAnimeId || null,
+    watchingNowLabel: api.watchingNowLabel || null,
+    watchingNow: api.watchingNow || null,
+    pinnedPostIds: api.pinnedPostIds || [],
+    animeCollections: api.animeCollections || [],
+    favoriteAnimeIds: api.favoriteAnimeIds || [],
     dubsWatched: api.libraryStats?.dubsWatched,
     episodesTracked: api.libraryStats?.episodesTracked,
     primaryLanguage: api.libraryStats?.primaryLanguage,
@@ -259,13 +305,34 @@ export function mapApiPostToFeedPost(
   api: ApiFeedPostPayload,
   comments: FeedComment[] = []
 ): FeedPost {
+  const defaultReactions: Record<string, { count: number; reacted: boolean }> = {
+    '🔥': { count: 0, reacted: false },
+    '❤️': { count: 0, reacted: false },
+    '💯': { count: 0, reacted: false },
+    '😂': { count: 0, reacted: false },
+  };
+  const mergedReactions = { ...defaultReactions };
+  if (api.reactions && typeof api.reactions === 'object') {
+    for (const [emoji, summary] of Object.entries(api.reactions)) {
+      if (summary && typeof summary === 'object') {
+        mergedReactions[emoji] = {
+          count: Math.max(0, Number(summary.count || 0)),
+          reacted: Boolean(summary.reacted),
+        };
+      }
+    }
+  }
+
   return {
     id: api.id,
+    authorId: api.authorId,
     authorHandle: api.authorHandle,
     authorName: api.authorName,
+    authorAvatar: api.authorAvatar,
     authorRank: api.authorRank,
     authorSquad: api.authorSquad,
     authorFlair: api.authorFlair,
+    authorIsVerified: Boolean(api.authorIsVerified),
     timestamp: formatRelativeTime(api.createdAt),
     category: api.category,
     title: api.title || api.content.slice(0, 80),
@@ -276,11 +343,10 @@ export function mapApiPostToFeedPost(
     tierList: api.tierList || undefined,
     upvotes: api.upvotesCount,
     upvoted: api.hasUpvoted,
-    reactions: {
-      '🔥': { count: Math.max(0, Math.floor(api.upvotesCount / 2)), reacted: false },
-      '❤️': { count: 0, reacted: false },
-      '😂': { count: 0, reacted: false },
-    },
+    isSaved: Boolean(api.isSaved),
+    isPinned: Boolean(api.isPinned),
+    reactions: mergedReactions,
+    commentsCount: Number(api.commentsCount || comments.length || 0),
     comments,
   };
 }
@@ -291,6 +357,8 @@ export function mapApiCommentToFeedComment(api: ApiCommentPayload): FeedComment 
     authorHandle: api.authorHandle,
     authorName: api.authorName,
     authorFlair: api.authorFlair,
+    authorAvatar: api.authorAvatar,
+    authorIsVerified: Boolean(api.authorIsVerified),
     text: api.content,
     timestamp: formatRelativeTime(api.createdAt),
     isBestPick: api.isBestPick,
@@ -361,10 +429,15 @@ export async function updateMyProfile(payload: {
   cover_theme?: string;
   favorite_anime_ids?: string[];
   avatar_url?: string;
+  is_private?: boolean;
+  watching_now_anime_id?: string | null;
+  watching_now_label?: string | null;
+  pinned_post_ids?: string[];
+  anime_collections?: ProfileAnimeCollection[];
 }): Promise<{ ok: boolean; profile: ApiProfilePayload }> {
   return requestJson('/api/profiles/me', {
     method: 'PUT',
-    body: payload,
+    body: payload as Record<string, unknown>,
     requireAuth: true,
   });
 }
@@ -382,7 +455,9 @@ export async function fetchPublicProfile(handle: string): Promise<{
 export async function toggleFollowProfile(handle: string): Promise<{
   ok: boolean;
   handle: string;
+  status?: 'none' | 'following' | 'requested';
   isFollowing: boolean;
+  isRequested?: boolean;
   followersCount: number;
   followingCount: number;
 }> {
@@ -397,13 +472,23 @@ export async function toggleFollowProfile(handle: string): Promise<{
 // Community Feed & Comments APIs
 // ============================================================================
 
+export type CommunityFeedMode = 'for_you' | 'following' | 'trending' | 'dub_updates' | 'my_language';
+
 export async function fetchCommunityPosts(params?: {
+  feed?: CommunityFeedMode;
   type?: 'all' | 'hot_take' | 'dub_intel' | 'tier_list' | 'recommend_me';
+  language?: string;
   limit?: number;
   offset?: number;
-}): Promise<{ posts: ApiFeedPostPayload[] }> {
+}): Promise<{
+  posts: ApiFeedPostPayload[];
+  feed?: string;
+  followingCount?: number;
+}> {
   const qs = new URLSearchParams();
+  if (params?.feed) qs.set('feed', params.feed);
   if (params?.type) qs.set('type', params.type);
+  if (params?.language) qs.set('language', params.language);
   if (params?.limit) qs.set('limit', String(params.limit));
   if (params?.offset) qs.set('offset', String(params.offset));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -1219,6 +1304,307 @@ export async function syncWatchParty(
   return requestJson(`/api/community/watch-parties/${encodeURIComponent(partyId)}/sync`, {
     method: 'PATCH',
     body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+// ============================================================================
+// Phase A: Full Instagram-Level Social Graph, Reactions, Bookmarks & Discovery
+// ============================================================================
+
+export interface ApiSocialFollowResult {
+  ok: boolean;
+  handle: string;
+  status: 'none' | 'following' | 'requested';
+  isFollowing: boolean;
+  isRequested: boolean;
+  followersCount: number;
+  followingCount: number;
+}
+
+export async function followUserByHandle(handle: string): Promise<ApiSocialFollowResult> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/follow/${clean}`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function unfollowUserByHandle(handle: string): Promise<ApiSocialFollowResult> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/follow/${clean}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export async function removeFollowerByHandle(handle: string): Promise<{
+  ok: boolean;
+  removedHandle: string;
+  followersCount: number;
+  followingCount: number;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/followers/${clean}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export interface ApiFollowRequestItem {
+  requesterId: string;
+  handle: string;
+  displayName: string;
+  avatar?: string;
+  squadId: string;
+  languageFlair: string;
+  isVerifiedCreator: boolean;
+  status: string;
+  createdAt: string;
+}
+
+export async function fetchFollowRequests(): Promise<{
+  ok: boolean;
+  requests: ApiFollowRequestItem[];
+  count: number;
+}> {
+  return requestJson('/api/social/follow-requests', {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function acceptFollowRequest(requesterIdOrHandle: string): Promise<{
+  ok: boolean;
+  requesterId: string;
+  handle: string;
+  status: string;
+  followersCount: number;
+  followingCount: number;
+}> {
+  return requestJson(
+    `/api/social/follow-requests/${encodeURIComponent(requesterIdOrHandle)}/accept`,
+    {
+      method: 'POST',
+      requireAuth: true,
+    }
+  );
+}
+
+export async function declineFollowRequest(requesterIdOrHandle: string): Promise<{
+  ok: boolean;
+  requesterId: string;
+  handle: string;
+  status: string;
+  followersCount: number;
+  followingCount: number;
+}> {
+  return requestJson(
+    `/api/social/follow-requests/${encodeURIComponent(requesterIdOrHandle)}/decline`,
+    {
+      method: 'POST',
+      requireAuth: true,
+    }
+  );
+}
+
+export interface ApiFollowListItem {
+  clerkUserId: string;
+  handle: string;
+  displayName: string;
+  avatar?: string;
+  squadId: string;
+  languageFlair: string;
+  rankTier: RankTier;
+  isVerifiedCreator: boolean;
+  isPrivate: boolean;
+  followsViewer: boolean;
+  viewerFollows: boolean;
+  isRequested: boolean;
+  isSelf: boolean;
+}
+
+export async function fetchProfileFollowers(
+  handle: string,
+  params?: { q?: string; limit?: number; offset?: number }
+): Promise<{
+  ok: boolean;
+  handle: string;
+  listType: 'followers';
+  users: ApiFollowListItem[];
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/social/profiles/${clean}/followers${suffix}`, { method: 'GET' });
+}
+
+export async function fetchProfileFollowing(
+  handle: string,
+  params?: { q?: string; limit?: number; offset?: number }
+): Promise<{
+  ok: boolean;
+  handle: string;
+  listType: 'following';
+  users: ApiFollowListItem[];
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/social/profiles/${clean}/following${suffix}`, { method: 'GET' });
+}
+
+export type DiscoverPeopleFilter = 'for_you' | 'similar_taste' | 'same_language' | 'new_members';
+
+export interface ApiDiscoverUserItem {
+  clerkUserId: string;
+  handle: string;
+  displayName: string;
+  avatar?: string;
+  bio: string;
+  squadId: SquadId;
+  squadName: string;
+  languageFlair: string;
+  primaryLanguage: string;
+  rankTier: RankTier;
+  xp: number;
+  isVerifiedCreator: boolean;
+  isPrivate: boolean;
+  followersCount: number;
+  followingCount: number;
+  followsViewer: boolean;
+  viewerFollows: boolean;
+  isRequested: boolean;
+  mutualFollowersCount: number;
+  mutualFollowerHandles: string[];
+  tasteMatchPct: number | null;
+  createdAt?: string | null;
+}
+
+export async function fetchSocialDiscover(params?: {
+  q?: string;
+  filter?: DiscoverPeopleFilter;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  filter: string;
+  query: string;
+  users: ApiDiscoverUserItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.filter) qs.set('filter', params.filter);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/social/discover${suffix}`, { method: 'GET' });
+}
+
+export async function muteUserByHandle(handle: string): Promise<{
+  ok: boolean;
+  handle: string;
+  mutedUserId: string;
+  isMuted: boolean;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/mute/${clean}`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function unmuteUserByHandle(handle: string): Promise<{
+  ok: boolean;
+  handle: string;
+  mutedUserId: string;
+  isMuted: boolean;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/mute/${clean}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export async function toggleAdminVerifyProfile(
+  handle: string,
+  isVerifiedCreator?: boolean
+): Promise<{
+  ok: boolean;
+  handle: string;
+  isVerifiedCreator: boolean;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/admin/profiles/${clean}/verify`, {
+    method: 'PATCH',
+    body: isVerifiedCreator !== undefined ? { is_verified_creator: isVerifiedCreator } : {},
+    requireAuth: true,
+  });
+}
+
+export async function togglePinMyPost(postId: string): Promise<{
+  ok: boolean;
+  postId: string;
+  isPinned: boolean;
+  pinnedPostIds: string[];
+}> {
+  return requestJson(`/api/profiles/me/pin-post/${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+  });
+}
+
+export async function toggleCommunityPostReaction(
+  postId: string,
+  emoji: string
+): Promise<{
+  ok: boolean;
+  postId: string;
+  emoji: string;
+  reacted: boolean;
+  reactions: Record<string, { count: number; reacted: boolean }>;
+}> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/react`, {
+    method: 'POST',
+    body: { emoji },
+    requireAuth: true,
+  });
+}
+
+export async function saveCommunityPost(postId: string): Promise<{
+  ok: boolean;
+  postId: string;
+  isSaved: boolean;
+}> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/save`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function unsaveCommunityPost(postId: string): Promise<{
+  ok: boolean;
+  postId: string;
+  isSaved: boolean;
+}> {
+  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/save`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export async function fetchSavedCommunityPosts(): Promise<{
+  ok: boolean;
+  posts: ApiFeedPostPayload[];
+  count: number;
+}> {
+  return requestJson('/api/community/posts/saved', {
+    method: 'GET',
     requireAuth: true,
   });
 }

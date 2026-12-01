@@ -23,6 +23,7 @@ import { handleCommunityPhase1Routes } from '../../src/server/routes/communityPh
 import { handleCommunityPhase2Routes } from '../../src/server/routes/communityPhase2Routes';
 import { handleChatReliabilityRoutes } from './community/chatReliabilityRoutes';
 import { handleChatExclusiveRoutes } from './community/chatExclusiveRoutes';
+import { handleSocialGraphRoutes } from './social/socialGraphRoutes';
 import { handleUserRoutes } from '../../src/server/routes/userRoutes';
 import { handleAnimeRoutes } from '../../src/server/routes/animeRoutes';
 import { handleAnimeDetailsV2Routes } from '../../src/server/routes/animeDetailsV2Routes';
@@ -34,6 +35,7 @@ const ROUTE_HANDLERS = [
   handleAdminOpsProRoutes,
   handleChatExclusiveRoutes,
   handleChatReliabilityRoutes,
+  handleSocialGraphRoutes,
   handleCommunityPhase1Routes,
   handleCommunityPhase2Routes,
   handleAdminRoutes,

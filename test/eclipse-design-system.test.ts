@@ -75,7 +75,8 @@ test('Eclipse 3: Reusable Button/IconButton system, single-row flagship header, 
   assert.ok(navbarCode.includes('AniDubLogo'), 'Navbar must keep the AniDub India logo');
   assert.ok(navbarCode.includes('h-[56px] lg:h-[64px]'), 'Top header must be 56px mobile and 64px desktop');
   assert.equal(navbarCode.includes('data-testid="direct-feature-bar"'), false, 'Second sub-header row must be completely removed');
-  assert.ok(navbarCode.includes('data-testid="navbar-search-shortcut"'), 'Navbar must render a 44x44px Search shortcut icon on the right');
+  assert.equal(navbarCode.includes('data-testid="navbar-search-shortcut"'), false, 'Top-bar Search shortcut icon must be removed');
+  assert.ok(navbarCode.includes('data-testid="navbar-appearance-trigger"'), 'Navbar must render a 44x44px Appearance/Theme switcher icon on the right');
   assert.ok(navbarCode.includes('data-testid="navbar-tools-trigger"'), 'Navbar must render a 44x44px Tools trigger button on the right');
   assert.ok(navbarCode.includes('LayoutGrid'), 'Tools trigger must use clean 4-squares LayoutGrid icon');
   assert.ok(navbarCode.includes('grid-cols-5'), 'Mobile bottom navigation bar must display 5 evenly spaced tabs');

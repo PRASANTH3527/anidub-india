@@ -214,7 +214,7 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
     }
   }
 
-  // Additive column safety for databases that already ran legacy migration 0010
+  // Additive column safety for databases that already ran legacy migration 0010 & Phase A 0016
   const safeAlterStatements = [
     `${ALTER_TBL} dub_requests ADD COLUMN target_language TEXT DEFAULT 'Tamil'`,
     `${ALTER_TBL} dub_requests ADD COLUMN preferred_ott TEXT DEFAULT 'Crunchyroll'`,
@@ -223,6 +223,12 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
     `${ALTER_TBL} dub_requests ADD COLUMN upvotes_count INTEGER DEFAULT 1`,
     `${ALTER_TBL} dub_requests ADD COLUMN status TEXT DEFAULT 'OPEN'`,
     `${ALTER_TBL} dub_request_votes ADD COLUMN user_id TEXT DEFAULT ''`,
+    `${ALTER_TBL} user_profiles ADD COLUMN is_private INTEGER DEFAULT 0`,
+    `${ALTER_TBL} user_profiles ADD COLUMN is_verified_creator INTEGER DEFAULT 0`,
+    `${ALTER_TBL} user_profiles ADD COLUMN watching_now_anime_id TEXT`,
+    `${ALTER_TBL} user_profiles ADD COLUMN watching_now_label TEXT`,
+    `${ALTER_TBL} user_profiles ADD COLUMN pinned_post_ids TEXT DEFAULT '[]'`,
+    `${ALTER_TBL} user_profiles ADD COLUMN anime_collections_json TEXT DEFAULT '[]'`,
   ];
 
   for (const alterSql of safeAlterStatements) {
@@ -230,6 +236,49 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
       await db.prepare(alterSql).run();
     } catch {
       // Column already exists — safe to ignore
+    }
+  }
+
+  const phaseADdl = [
+    `${CREATE_TBL} follow_requests (
+      requester_id TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      status TEXT DEFAULT 'PENDING',
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (requester_id, target_id)
+    )`,
+    `${CREATE_TBL} user_mutes (
+      muter_id TEXT NOT NULL,
+      muted_user_id TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (muter_id, muted_user_id)
+    )`,
+    `${CREATE_TBL} saved_posts (
+      user_id TEXT NOT NULL,
+      post_id TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, post_id)
+    )`,
+    `${CREATE_TBL} community_post_reactions (
+      post_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      emoji TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (post_id, user_id, emoji)
+    )`,
+    `${CREATE_TBL} user_blocks (
+      blocker_id TEXT NOT NULL,
+      blocked_user_id TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (blocker_id, blocked_user_id)
+    )`,
+  ];
+
+  for (const sql of phaseADdl) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // Safe fallback
     }
   }
 
@@ -258,8 +307,251 @@ interface UserProfileRow {
   xp?: number | null;
   streak_days?: number | null;
   favorite_anime_ids?: string | null;
+  is_private?: number | null;
+  is_verified_creator?: number | null;
+  watching_now_anime_id?: string | null;
+  watching_now_label?: string | null;
+  pinned_post_ids?: string | null;
+  anime_collections_json?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface ProfileAnimeCollection {
+  id: string;
+  title: string;
+  description?: string;
+  language?: string;
+  animeIds: string[];
+  items?: Array<{
+    id: number | string;
+    title: string;
+    year: number;
+    language: string;
+    platform: string;
+    slug?: string;
+    coverUrl?: string;
+  }>;
+}
+
+function safeParseAnimeCollections(raw?: string | null): ProfileAnimeCollection[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .slice(0, 8)
+      .map((item: any, idx: number) => ({
+        id: sanitizeSafeText(item?.id || `col_${idx + 1}`, 40),
+        title: sanitizeSafeText(item?.title || 'Anime Collection', 80),
+        description: sanitizeSafeText(item?.description || '', 200),
+        language: sanitizeSafeText(item?.language || 'Multi-Audio', 30),
+        animeIds: Array.isArray(item?.animeIds)
+          ? item.animeIds
+              .map((a: any) => sanitizeSafeText(a, 40))
+              .filter(Boolean)
+              .slice(0, 12)
+          : [],
+      }))
+      .filter((c) => Boolean(c.title));
+  } catch {
+    return [];
+  }
+}
+
+async function hydrateWatchingNowAnime(
+  db: D1DatabaseLike,
+  animeId?: string | null,
+  customLabel?: string | null
+): Promise<{
+  animeId: string;
+  title: string;
+  slug?: string;
+  language?: string;
+  platform?: string;
+  label: string;
+} | null> {
+  const cleanId = sanitizeSafeText(animeId, 40);
+  const cleanLabel = sanitizeSafeText(customLabel, 80);
+  if (!cleanId && !cleanLabel) return null;
+
+  if (cleanId) {
+    try {
+      const row = await db
+        .prepare(
+          `SELECT id, title, slug, languages, streamPlatform FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+        )
+        .bind(cleanId)
+        .first<Record<string, any>>();
+      if (row) {
+        const lang = String(row.languages || 'Tamil')
+          .split(',')[0]
+          .trim();
+        return {
+          animeId: String(row.id),
+          title: String(row.title),
+          slug: row.slug ? String(row.slug) : undefined,
+          language: lang || 'Tamil',
+          platform: String(row.streamPlatform || 'Crunchyroll'),
+          label: cleanLabel || `Watching in ${lang || 'Tamil'} Dub`,
+        };
+      }
+    } catch {
+      // ignore if anime table unavailable
+    }
+  }
+
+  return {
+    animeId: cleanId || '',
+    title: cleanLabel || `Anime #${cleanId}`,
+    label: cleanLabel || 'Watching Now',
+  };
+}
+
+async function hydrateAnimeCollections(
+  db: D1DatabaseLike,
+  collections: ProfileAnimeCollection[]
+): Promise<ProfileAnimeCollection[]> {
+  if (collections.length === 0) return [];
+  const hydrated: ProfileAnimeCollection[] = [];
+  for (const col of collections) {
+    const items = await hydrateFavoriteAnime(db, col.animeIds);
+    hydrated.push({
+      ...col,
+      items,
+    });
+  }
+  return hydrated;
+}
+
+async function checkBlockBetweenUsers(
+  db: D1DatabaseLike,
+  userA?: string | null,
+  userB?: string | null
+): Promise<{ blocked: boolean; blockedByViewer: boolean; blockedByTarget: boolean }> {
+  if (!userA || !userB || userA === userB) {
+    return { blocked: false, blockedByViewer: false, blockedByTarget: false };
+  }
+  try {
+    const res = await db
+      .prepare(
+        `SELECT blocker_id, blocked_user_id
+         FROM user_blocks
+         WHERE (blocker_id = ? AND blocked_user_id = ?)
+            OR (blocker_id = ? AND blocked_user_id = ?)`
+      )
+      .bind(userA, userB, userB, userA)
+      .all<{ blocker_id: string; blocked_user_id: string }>();
+
+    const rows = res?.results || [];
+    const blockedByViewer = rows.some(
+      (r) => r.blocker_id === userA && r.blocked_user_id === userB
+    );
+    const blockedByTarget = rows.some(
+      (r) => r.blocker_id === userB && r.blocked_user_id === userA
+    );
+    return {
+      blocked: blockedByViewer || blockedByTarget,
+      blockedByViewer,
+      blockedByTarget,
+    };
+  } catch {
+    return { blocked: false, blockedByViewer: false, blockedByTarget: false };
+  }
+}
+
+async function getViewerExcludedAuthorSet(
+  db: D1DatabaseLike,
+  viewerId?: string | null
+): Promise<Set<string>> {
+  const excluded = new Set<string>();
+  if (!viewerId) return excluded;
+  try {
+    const blockRes = await db
+      .prepare(
+        `SELECT blocker_id, blocked_user_id FROM user_blocks WHERE blocker_id = ? OR blocked_user_id = ?`
+      )
+      .bind(viewerId, viewerId)
+      .all<{ blocker_id: string; blocked_user_id: string }>();
+    for (const r of blockRes?.results || []) {
+      if (r.blocker_id && r.blocker_id !== viewerId) excluded.add(String(r.blocker_id));
+      if (r.blocked_user_id && r.blocked_user_id !== viewerId) excluded.add(String(r.blocked_user_id));
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const muteRes = await db
+      .prepare(`SELECT muted_user_id FROM user_mutes WHERE muter_id = ?`)
+      .bind(viewerId)
+      .all<{ muted_user_id: string }>();
+    for (const r of muteRes?.results || []) {
+      if (r.muted_user_id) excluded.add(String(r.muted_user_id));
+    }
+  } catch {
+    // ignore
+  }
+  return excluded;
+}
+
+async function hydratePostsSocialState(
+  db: D1DatabaseLike,
+  postIds: string[],
+  viewerUserId?: string | null
+): Promise<{
+  reactionsByPostId: Map<string, Record<string, { count: number; reacted: boolean }>>;
+  savedPostIds: Set<string>;
+}> {
+  const reactionsByPostId = new Map<
+    string,
+    Record<string, { count: number; reacted: boolean }>
+  >();
+  const savedPostIds = new Set<string>();
+  const uniqueIds = Array.from(new Set(postIds.filter(Boolean))).slice(0, 60);
+  if (uniqueIds.length === 0) return { reactionsByPostId, savedPostIds };
+
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+
+  try {
+    const reactRes = await db
+      .prepare(
+        `SELECT post_id, user_id, emoji FROM community_post_reactions WHERE post_id IN (${placeholders})`
+      )
+      .bind(...uniqueIds)
+      .all<{ post_id: string; user_id: string; emoji: string }>();
+
+    for (const r of reactRes?.results || []) {
+      const pId = String(r.post_id);
+      const emoji = String(r.emoji);
+      if (!reactionsByPostId.has(pId)) reactionsByPostId.set(pId, {});
+      const postMap = reactionsByPostId.get(pId)!;
+      if (!postMap[emoji]) postMap[emoji] = { count: 0, reacted: false };
+      postMap[emoji].count += 1;
+      if (viewerUserId && r.user_id === viewerUserId) {
+        postMap[emoji].reacted = true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (viewerUserId) {
+    try {
+      const savedRes = await db
+        .prepare(
+          `SELECT post_id FROM saved_posts WHERE user_id = ? AND post_id IN (${placeholders})`
+        )
+        .bind(viewerUserId, ...uniqueIds)
+        .all<{ post_id: string }>();
+      for (const s of savedRes?.results || []) {
+        if (s.post_id) savedPostIds.add(String(s.post_id));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { reactionsByPostId, savedPostIds };
 }
 
 function buildSeedHandleCandidate(session: VerifiedClerkSession): string {
@@ -379,6 +671,10 @@ async function ensureUserProfile(
       xp: 100,
       streak_days: 1,
       favorite_anime_ids: '[]',
+      is_private: 0,
+      is_verified_creator: 0,
+      pinned_post_ids: '[]',
+      anime_collections_json: '[]',
       created_at: nowIso,
       updated_at: nowIso,
     }
@@ -600,6 +896,23 @@ function serializeProfile(
   counts: { followersCount: number; followingCount: number; postsCount: number },
   extras?: {
     isFollowing?: boolean;
+    isRequested?: boolean;
+    followStatus?: 'none' | 'following' | 'requested';
+    followsViewer?: boolean;
+    isBlocked?: boolean;
+    isBlockedByViewer?: boolean;
+    isMuted?: boolean;
+    canViewContent?: boolean;
+    mutualFollowers?: { count: number; handles: string[] };
+    watchingNow?: {
+      animeId: string;
+      title: string;
+      slug?: string;
+      language?: string;
+      platform?: string;
+      label: string;
+    } | null;
+    animeCollections?: ProfileAnimeCollection[];
     favoriteDubs?: Array<{
       id: number | string;
       title: string;
@@ -625,6 +938,12 @@ function serializeProfile(
     : 'neon';
   const xp = Math.max(0, Number(row.xp || 0));
   const { rankTier, xpNextTier } = computeRankFromXp(xp);
+  const isPrivate = Number(row.is_private || 0) === 1;
+  const isVerifiedCreator = Number(row.is_verified_creator || 0) === 1;
+  const isFollowing = Boolean(extras?.isFollowing);
+  const isRequested = Boolean(extras?.isRequested);
+  const followStatus =
+    extras?.followStatus || (isFollowing ? 'following' : isRequested ? 'requested' : 'none');
 
   return {
     clerkUserId: row.clerk_user_id,
@@ -642,10 +961,26 @@ function serializeProfile(
     xpNextTier,
     streakDays: Math.max(1, Number(row.streak_days || 1)),
     favoriteAnimeIds: safeParseJsonArray(row.favorite_anime_ids),
+    isPrivate,
+    isVerifiedCreator,
+    watchingNowAnimeId: row.watching_now_anime_id ? String(row.watching_now_anime_id) : null,
+    watchingNowLabel: row.watching_now_label ? String(row.watching_now_label) : null,
+    watchingNow: extras?.watchingNow ?? null,
+    pinnedPostIds: safeParseJsonArray(row.pinned_post_ids).slice(0, 3),
+    animeCollections:
+      extras?.animeCollections ?? safeParseAnimeCollections(row.anime_collections_json),
     followersCount: counts.followersCount,
     followingCount: counts.followingCount,
     postsCount: counts.postsCount,
-    isFollowing: extras?.isFollowing ?? false,
+    isFollowing,
+    isRequested,
+    followStatus,
+    followsViewer: Boolean(extras?.followsViewer),
+    isBlocked: Boolean(extras?.isBlocked),
+    isBlockedByViewer: Boolean(extras?.isBlockedByViewer),
+    isMuted: Boolean(extras?.isMuted),
+    canViewContent: extras?.canViewContent ?? true,
+    mutualFollowers: extras?.mutualFollowers ?? { count: 0, handles: [] },
     favoriteDubs: extras?.favoriteDubs ?? [],
     libraryStats: extras?.libraryStats,
     createdAt: row.created_at || null,
@@ -672,7 +1007,15 @@ function mapIntelStatusForClient(raw?: string | null): 'RUMOR' | 'LIKELY' | 'OFF
   return 'RUMOR';
 }
 
-function serializePostRow(row: Record<string, any>, upvotedPostIds: Set<string>) {
+function serializePostRow(
+  row: Record<string, any>,
+  upvotedPostIds: Set<string>,
+  extras?: {
+    reactions?: Record<string, { count: number; reacted: boolean }>;
+    isSaved?: boolean;
+    isPinned?: boolean;
+  }
+) {
   const xp = Number(row.author_xp || 0);
   const { rankTier } = computeRankFromXp(xp);
   const squadId = String(row.author_squad_id || 'tamil-shinobi');
@@ -688,6 +1031,7 @@ function serializePostRow(row: Record<string, any>, upvotedPostIds: Set<string>)
     authorRank: rankTier,
     authorSquad: squadMeta.name,
     authorFlair: String(row.author_language_flair || squadMeta.flair),
+    authorIsVerified: Number(row.author_is_verified_creator || 0) === 1,
     postType,
     category: mapPostTypeToCategory(postType),
     title: String(row.title || ''),
@@ -710,6 +1054,9 @@ function serializePostRow(row: Record<string, any>, upvotedPostIds: Set<string>)
     upvotesCount: Number(row.upvotes_count || 0),
     commentsCount: Number(row.comments_count || 0),
     hasUpvoted: upvotedPostIds.has(String(row.id)),
+    isSaved: Boolean(extras?.isSaved),
+    isPinned: Boolean(extras?.isPinned),
+    reactions: extras?.reactions || {},
     createdAt: row.created_at || new Date().toISOString(),
   };
 }
@@ -723,12 +1070,15 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
   ): Promise<Response | null> {
     const { request, env, url, path, method, jsonResponse } = ctx;
 
-    const isProfileRoute = path === '/api/profiles/me' ||
+    const isProfileRoute =
+      path === '/api/profiles/me' ||
       path === '/api/profiles/check-handle' ||
-      path.startsWith('/api/profiles/');
+      (path.startsWith('/api/profiles/') && !path.startsWith('/api/profiles/me/pin-post/'));
     const isCommunityRoute =
       path === '/api/community/posts' ||
-      path.startsWith('/api/community/posts/') ||
+      (path.startsWith('/api/community/posts/') &&
+        path !== '/api/community/posts/saved' &&
+        !/^\/api\/community\/posts\/[^/]+\/(react|save)$/.test(path)) ||
       path.startsWith('/api/community/comments/') ||
       path === '/api/community/dub-requests' ||
       path.startsWith('/api/community/dub-requests/');
@@ -814,9 +1164,12 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         const profileRow = await ensureUserProfile(db, session);
         const counts = await fetchProfileCounts(db, profileRow.clerk_user_id);
         const favoriteIds = safeParseJsonArray(profileRow.favorite_anime_ids);
-        const [favoriteDubs, libraryStats] = await Promise.all([
+        const parsedCollections = safeParseAnimeCollections(profileRow.anime_collections_json);
+        const [favoriteDubs, libraryStats, watchingNow, animeCollections] = await Promise.all([
           hydrateFavoriteAnime(db, favoriteIds, profileRow.clerk_user_id),
           fetchLibraryStats(db, profileRow.clerk_user_id, String(profileRow.language_flair || '')),
+          hydrateWatchingNowAnime(db, profileRow.watching_now_anime_id, profileRow.watching_now_label),
+          hydrateAnimeCollections(db, parsedCollections),
         ]);
 
         return jsonResponse(
@@ -825,6 +1178,8 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
               isFollowing: false,
               favoriteDubs,
               libraryStats,
+              watchingNow,
+              animeCollections,
             }),
             libraryStats,
           },
@@ -936,6 +1291,45 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           ? sanitizeSafeUrl(body.avatar_url ?? body.avatarUrl)
           : currentRow.avatar_url || null;
 
+      const nextIsPrivate =
+        body.is_private !== undefined || body.isPrivate !== undefined
+          ? Boolean(body.is_private ?? body.isPrivate)
+            ? 1
+            : 0
+          : Number(currentRow.is_private || 0);
+
+      const nextWatchingNowAnimeId =
+        body.watching_now_anime_id !== undefined || body.watchingNowAnimeId !== undefined
+          ? sanitizeSafeText(body.watching_now_anime_id ?? body.watchingNowAnimeId, 40) || null
+          : currentRow.watching_now_anime_id || null;
+
+      const nextWatchingNowLabel =
+        body.watching_now_label !== undefined || body.watchingNowLabel !== undefined
+          ? sanitizeSafeText(body.watching_now_label ?? body.watchingNowLabel, 80) || null
+          : currentRow.watching_now_label || null;
+
+      let nextPinnedPostIdsJson = String(currentRow.pinned_post_ids || '[]');
+      const incomingPinned = body.pinned_post_ids ?? body.pinnedPostIds;
+      if (Array.isArray(incomingPinned)) {
+        const cleanedPinned = incomingPinned
+          .map((item) => sanitizeSafeText(item, 60))
+          .filter(Boolean)
+          .slice(0, 3);
+        nextPinnedPostIdsJson = JSON.stringify(cleanedPinned);
+      }
+
+      let nextCollectionsJson = String(currentRow.anime_collections_json || '[]');
+      const incomingCollections = body.anime_collections ?? body.animeCollections ?? body.anime_collections_json;
+      if (incomingCollections !== undefined) {
+        if (typeof incomingCollections === 'string') {
+          nextCollectionsJson = JSON.stringify(safeParseAnimeCollections(incomingCollections));
+        } else if (Array.isArray(incomingCollections)) {
+          nextCollectionsJson = JSON.stringify(
+            safeParseAnimeCollections(JSON.stringify(incomingCollections))
+          );
+        }
+      }
+
       const nowIso = new Date().toISOString();
 
       try {
@@ -943,7 +1337,9 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           .prepare(
             `UPDATE user_profiles
              SET handle = ?, display_name = ?, avatar_url = ?, cover_theme = ?,
-                 bio = ?, language_flair = ?, squad_id = ?, favorite_anime_ids = ?, updated_at = ?
+                 bio = ?, language_flair = ?, squad_id = ?, favorite_anime_ids = ?,
+                 is_private = ?, watching_now_anime_id = ?, watching_now_label = ?,
+                 pinned_post_ids = ?, anime_collections_json = ?, updated_at = ?
              WHERE clerk_user_id = ?`
           )
           .bind(
@@ -955,10 +1351,45 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
             nextLanguageFlair,
             nextSquadId,
             nextFavoriteIdsJson,
+            nextIsPrivate,
+            nextWatchingNowAnimeId,
+            nextWatchingNowLabel,
+            nextPinnedPostIdsJson,
+            nextCollectionsJson,
             nowIso,
             session.userId
           )
           .run();
+
+        // If switching from private (1) to public (0), automatically approve pending follow requests
+        if (Number(currentRow.is_private || 0) === 1 && nextIsPrivate === 0) {
+          try {
+            const pendingReqs = await db
+              .prepare(
+                `SELECT requester_id FROM follow_requests WHERE target_id = ? AND status = 'PENDING'`
+              )
+              .bind(session.userId)
+              .all<{ requester_id: string }>();
+            for (const req of pendingReqs?.results || []) {
+              if (req.requester_id) {
+                await runAtomicBatch(db, [
+                  db
+                    .prepare(
+                      `INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)`
+                    )
+                    .bind(req.requester_id, session.userId, nowIso),
+                  db
+                    .prepare(
+                      `UPDATE follow_requests SET status = 'ACCEPTED' WHERE requester_id = ? AND target_id = ?`
+                    )
+                    .bind(req.requester_id, session.userId),
+                ]);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
 
         const updatedRow = await db
           .prepare(`SELECT * FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
@@ -966,12 +1397,19 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           .first<UserProfileRow>();
 
         const counts = await fetchProfileCounts(db, session.userId);
-        const favoriteDubs = await hydrateFavoriteAnime(
-          db,
-          safeParseJsonArray(updatedRow?.favorite_anime_ids),
-          session.userId
+        const parsedCollections = safeParseAnimeCollections(
+          updatedRow?.anime_collections_json ?? nextCollectionsJson
         );
-        const libraryStats = await fetchLibraryStats(db, session.userId, nextLanguageFlair);
+        const [favoriteDubs, libraryStats, watchingNow, animeCollections] = await Promise.all([
+          hydrateFavoriteAnime(
+            db,
+            safeParseJsonArray(updatedRow?.favorite_anime_ids),
+            session.userId
+          ),
+          fetchLibraryStats(db, session.userId, nextLanguageFlair),
+          hydrateWatchingNowAnime(db, nextWatchingNowAnimeId, nextWatchingNowLabel),
+          hydrateAnimeCollections(db, parsedCollections),
+        ]);
 
         return jsonResponse(
           {
@@ -980,6 +1418,8 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
               isFollowing: false,
               favoriteDubs,
               libraryStats,
+              watchingNow,
+              animeCollections,
             }),
           },
           200,
@@ -1005,7 +1445,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       }
     }
 
-    // POST /api/profiles/:handle/follow (Clerk Auth required)
+    // POST /api/profiles/:handle/follow (Clerk Auth required — enforces blocks & private account requests)
     const followMatch = path.match(/^\/api\/profiles\/([^/]+)\/follow$/);
     if (followMatch && method === 'POST') {
       const session = await resolveAuth(request, env);
@@ -1043,6 +1483,20 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         );
       }
 
+      const blockStatus = await checkBlockBetweenUsers(
+        db,
+        session.userId,
+        targetProfile.clerk_user_id
+      );
+      if (blockStatus.blocked) {
+        return jsonResponse(
+          { error: 'Unable to follow this user due to block settings.' },
+          403,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
       const existingFollow = await db
         .prepare(
           `SELECT follower_id FROM user_follows WHERE follower_id = ? AND following_id = ? LIMIT 1`
@@ -1050,16 +1504,45 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         .bind(session.userId, targetProfile.clerk_user_id)
         .first<{ follower_id?: string }>();
 
+      const existingRequest = await db
+        .prepare(
+          `SELECT status FROM follow_requests WHERE requester_id = ? AND target_id = ? AND status = 'PENDING' LIMIT 1`
+        )
+        .bind(session.userId, targetProfile.clerk_user_id)
+        .first<{ status?: string }>()
+        .catch(() => null);
+
       const nowIso = new Date().toISOString();
       let isFollowing = false;
+      let isRequested = false;
+      let status: 'none' | 'following' | 'requested' = 'none';
 
-      if (existingFollow) {
+      if (existingFollow || existingRequest) {
         await runAtomicBatch(db, [
           db
             .prepare(`DELETE FROM user_follows WHERE follower_id = ? AND following_id = ?`)
             .bind(session.userId, targetProfile.clerk_user_id),
+          db
+            .prepare(`DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?`)
+            .bind(session.userId, targetProfile.clerk_user_id),
         ]);
         isFollowing = false;
+        isRequested = false;
+        status = 'none';
+      } else if (Number(targetProfile.is_private || 0) === 1) {
+        await runAtomicBatch(db, [
+          db
+            .prepare(`DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?`)
+            .bind(session.userId, targetProfile.clerk_user_id),
+          db
+            .prepare(
+              `INSERT INTO follow_requests (requester_id, target_id, status, created_at) VALUES (?, ?, 'PENDING', ?)`
+            )
+            .bind(session.userId, targetProfile.clerk_user_id, nowIso),
+        ]);
+        isFollowing = false;
+        isRequested = true;
+        status = 'requested';
       } else {
         await runAtomicBatch(db, [
           db
@@ -1069,6 +1552,8 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
             .bind(session.userId, targetProfile.clerk_user_id, nowIso),
         ]);
         isFollowing = true;
+        isRequested = false;
+        status = 'following';
       }
 
       const counts = await fetchProfileCounts(db, targetProfile.clerk_user_id);
@@ -1077,7 +1562,9 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         {
           ok: true,
           handle: targetProfile.handle,
+          status,
           isFollowing,
+          isRequested,
           followersCount: counts.followersCount,
           followingCount: counts.followingCount,
         },
@@ -1087,7 +1574,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       );
     }
 
-    // GET /api/profiles/:handle (Public, optional auth for isFollowing)
+    // GET /api/profiles/:handle (Public, optional auth for isFollowing/mutualFollowers/blocks)
     const publicProfileMatch = path.match(/^\/api\/profiles\/([^/]+)$/);
     if (publicProfileMatch && method === 'GET') {
       const targetHandle = normalizeHandle(decodeURIComponent(publicProfileMatch[1]));
@@ -1101,28 +1588,141 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         .first<UserProfileRow>();
 
       if (!targetProfile) {
-        return jsonResponse({ error: `Profile @${targetHandle} not found.` }, 404, request);
+        return jsonResponse(
+          { error: `Profile @${targetHandle} not found.`, notFound: true },
+          404,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
       }
 
       const viewerSession = await resolveAuth(request, env).catch(() => null);
+      const viewerId =
+        viewerSession?.authenticated && viewerSession.userId ? viewerSession.userId : null;
+      const targetUserId = targetProfile.clerk_user_id;
+      const isOwner = Boolean(viewerId && viewerId === targetUserId);
+
       let isFollowing = false;
-      if (viewerSession?.authenticated && viewerSession.userId) {
-        const followRow = await db
-          .prepare(
-            `SELECT follower_id FROM user_follows WHERE follower_id = ? AND following_id = ? LIMIT 1`
-          )
-          .bind(viewerSession.userId, targetProfile.clerk_user_id)
-          .first<{ follower_id?: string }>();
+      let isRequested = false;
+      let followsViewer = false;
+      let isBlocked = false;
+      let isBlockedByViewer = false;
+      let isMuted = false;
+      const mutualFollowers: { count: number; handles: string[] } = { count: 0, handles: [] };
+
+      if (viewerId && !isOwner) {
+        const [followRow, reqRow, reverseFollowRow, blockStatus, muteRow] = await Promise.all([
+          db
+            .prepare(
+              `SELECT follower_id FROM user_follows WHERE follower_id = ? AND following_id = ? LIMIT 1`
+            )
+            .bind(viewerId, targetUserId)
+            .first<{ follower_id?: string }>(),
+          db
+            .prepare(
+              `SELECT status FROM follow_requests WHERE requester_id = ? AND target_id = ? AND status = 'PENDING' LIMIT 1`
+            )
+            .bind(viewerId, targetUserId)
+            .first<{ status?: string }>()
+            .catch(() => null),
+          db
+            .prepare(
+              `SELECT follower_id FROM user_follows WHERE follower_id = ? AND following_id = ? LIMIT 1`
+            )
+            .bind(targetUserId, viewerId)
+            .first<{ follower_id?: string }>(),
+          checkBlockBetweenUsers(db, viewerId, targetUserId),
+          db
+            .prepare(
+              `SELECT muted_user_id FROM user_mutes WHERE muter_id = ? AND muted_user_id = ? LIMIT 1`
+            )
+            .bind(viewerId, targetUserId)
+            .first<{ muted_user_id?: string }>()
+            .catch(() => null),
+        ]);
+
         isFollowing = Boolean(followRow);
+        isRequested = Boolean(reqRow);
+        followsViewer = Boolean(reverseFollowRow);
+        isBlocked = blockStatus.blocked;
+        isBlockedByViewer = blockStatus.blockedByViewer;
+        isMuted = Boolean(muteRow);
+
+        // Compute mutual followers (people viewer follows who also follow target)
+        try {
+          const mutualRes = await db
+            .prepare(
+              `SELECT u.handle
+               FROM user_follows f1
+               JOIN user_follows f2 ON f1.following_id = f2.follower_id
+               JOIN user_profiles u ON u.clerk_user_id = f1.following_id
+               WHERE f1.follower_id = ? AND f2.following_id = ?
+               ORDER BY f2.created_at DESC
+               LIMIT 20`
+            )
+            .bind(viewerId, targetUserId)
+            .all<{ handle: string }>();
+          const mRows = mutualRes?.results || [];
+          mutualFollowers.count = mRows.length;
+          mutualFollowers.handles = mRows
+            .slice(0, 3)
+            .map((r) => String(r.handle || ''))
+            .filter(Boolean);
+        } catch {
+          // ignore
+        }
       }
 
-      const [counts, favoriteDubs] = await Promise.all([
-        fetchProfileCounts(db, targetProfile.clerk_user_id),
+      const isPrivate = Number(targetProfile.is_private || 0) === 1;
+      const canViewContent = !isBlocked && (!isPrivate || isOwner || isFollowing);
+
+      const counts = await fetchProfileCounts(db, targetUserId);
+
+      if (!canViewContent) {
+        const restrictedProfile = serializeProfile(targetProfile, counts, {
+          isFollowing,
+          isRequested,
+          followStatus: isFollowing ? 'following' : isRequested ? 'requested' : 'none',
+          followsViewer,
+          isBlocked,
+          isBlockedByViewer,
+          isMuted,
+          canViewContent: false,
+          mutualFollowers,
+          favoriteDubs: [],
+          animeCollections: [],
+          watchingNow: null,
+        });
+        return jsonResponse(
+          {
+            profile: {
+              ...restrictedProfile,
+              tierLists: [],
+              reviews: [],
+            },
+            posts: [],
+            tierLists: [],
+            reviews: [],
+          },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const parsedCollections = safeParseAnimeCollections(targetProfile.anime_collections_json);
+      const [favoriteDubs, watchingNow, animeCollections] = await Promise.all([
         hydrateFavoriteAnime(
           db,
           safeParseJsonArray(targetProfile.favorite_anime_ids),
-          targetProfile.clerk_user_id
+          targetUserId
         ),
+        hydrateWatchingNowAnime(
+          db,
+          targetProfile.watching_now_anime_id,
+          targetProfile.watching_now_label
+        ),
+        hydrateAnimeCollections(db, parsedCollections),
       ]);
 
       // Fetch user's posts
@@ -1130,21 +1730,45 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         .prepare(
           `SELECT p.*, u.handle as author_handle, u.display_name as author_display_name,
                   u.avatar_url as author_avatar_url, u.squad_id as author_squad_id,
-                  u.language_flair as author_language_flair, u.xp as author_xp
+                  u.language_flair as author_language_flair, u.xp as author_xp,
+                  u.is_verified_creator as author_is_verified_creator
            FROM community_posts p
            JOIN user_profiles u ON p.author_id = u.clerk_user_id
            WHERE p.author_id = ?
            ORDER BY p.created_at DESC
            LIMIT 30`
         )
-        .bind(targetProfile.clerk_user_id)
+        .bind(targetUserId)
         .all<Record<string, any>>();
 
+      const rawPostRows = postsRes?.results || [];
+      for (const row of rawPostRows) {
+        const aId = row.anime_id ? String(row.anime_id) : '';
+        if (!aId) continue;
+        try {
+          const aRow = await db
+            .prepare(
+              `SELECT id, title, slug, releaseYear, languages, streamPlatform FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+            )
+            .bind(aId)
+            .first<Record<string, any>>();
+          if (aRow) {
+            row.anime_title = aRow.title;
+            row.anime_slug = aRow.slug;
+            row.anime_year = aRow.releaseYear;
+            row.anime_languages = aRow.languages;
+            row.anime_platform = aRow.streamPlatform;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       const upvotedIds = new Set<string>();
-      if (viewerSession?.authenticated && viewerSession.userId) {
+      if (viewerId) {
         const votesRes = await db
           .prepare(`SELECT post_id FROM community_post_votes WHERE user_id = ?`)
-          .bind(viewerSession.userId)
+          .bind(viewerId)
           .all<{ post_id?: string }>()
           .catch(() => ({ results: [] }));
         for (const v of votesRes?.results || []) {
@@ -1152,7 +1776,28 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         }
       }
 
-      const allPosts = (postsRes?.results || []).map((r) => serializePostRow(r, upvotedIds));
+      const pinnedSet = new Set(safeParseJsonArray(targetProfile.pinned_post_ids).slice(0, 3));
+      const postIds = rawPostRows.map((r) => String(r.id));
+      const { reactionsByPostId, savedPostIds } = await hydratePostsSocialState(
+        db,
+        postIds,
+        viewerId
+      );
+
+      const allPosts = rawPostRows
+        .map((r) => {
+          const pId = String(r.id);
+          return serializePostRow(r, upvotedIds, {
+            reactions: reactionsByPostId.get(pId) || {},
+            isSaved: savedPostIds.has(pId),
+            isPinned: pinnedSet.has(pId),
+          });
+        })
+        .sort((a, b) => {
+          if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+          return 0;
+        });
+
       const tierLists = allPosts
         .filter((p) => p.postType === 'tier_list' && p.tierList)
         .map((p) => ({
@@ -1163,28 +1808,62 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           tiers: p.tierList!,
         }));
 
-      // Fetch user's dub reviews if dub_reviews table exists
+      // Fetch user's dub reviews aligned with real 003_anime_details_v2.sql schema
+      // (`dub_language`, `overall_score`, `review_text`), with automatic PRAGMA fallback
+      // if an older test fixture uses (`language`, `rating`, `comment`).
       let reviews: Array<Record<string, unknown>> = [];
       try {
+        const pragmaRes = await db
+          .prepare(`PRAGMA table_info(dub_reviews)`)
+          .all<{ name?: string }>()
+          .catch(() => ({ results: [] }));
+        const colNames = new Set(
+          (pragmaRes?.results || []).map((c) => String(c.name || '').toLowerCase())
+        );
+
+        const langCol = colNames.has('dub_language')
+          ? 'dr.dub_language'
+          : colNames.has('language')
+            ? 'dr.language'
+            : `'Tamil'`;
+        const scoreCol = colNames.has('overall_score')
+          ? 'dr.overall_score'
+          : colNames.has('rating')
+            ? 'dr.rating'
+            : '5';
+        const textCol = colNames.has('review_text')
+          ? 'dr.review_text'
+          : colNames.has('comment')
+            ? 'dr.comment'
+            : `''`;
+
         const revRes = await db
           .prepare(
-            `SELECT dr.id, dr.anime_id, dr.language, dr.rating, dr.comment, dr.created_at,
-                    a.title as anime_title, a.streamPlatform as platform
+            `SELECT dr.id,
+                    dr.anime_id,
+                    ${langCol} as resolved_language,
+                    ${scoreCol} as resolved_score,
+                    ${textCol} as resolved_text,
+                    dr.created_at,
+                    a.title as anime_title,
+                    a.streamPlatform as platform
              FROM dub_reviews dr
              LEFT JOIN anime a ON dr.anime_id = a.id
              WHERE dr.user_id = ? AND (dr.status IS NULL OR dr.status = 'published')
              ORDER BY dr.created_at DESC
              LIMIT 20`
           )
-          .bind(targetProfile.clerk_user_id)
+          .bind(targetUserId)
           .all<Record<string, any>>();
+
         reviews = (revRes?.results || []).map((r) => ({
           id: String(r.id),
+          animeId: r.anime_id ? String(r.anime_id) : undefined,
           animeTitle: String(r.anime_title || `Anime #${r.anime_id}`),
-          language: String(r.language || 'Tamil'),
+          language: String(r.resolved_language || 'Tamil'),
           platform: String(r.platform || 'Crunchyroll'),
-          rating: Number(r.rating || 5),
-          comment: String(r.comment || ''),
+          rating: Number(r.resolved_score || 5),
+          comment: String(r.resolved_text || ''),
           timestamp: r.created_at || 'Recently',
         }));
       } catch {
@@ -1194,7 +1873,20 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       return jsonResponse(
         {
           profile: {
-            ...serializeProfile(targetProfile, counts, { isFollowing, favoriteDubs }),
+            ...serializeProfile(targetProfile, counts, {
+              isFollowing,
+              isRequested,
+              followStatus: isFollowing ? 'following' : isRequested ? 'requested' : 'none',
+              followsViewer,
+              isBlocked,
+              isBlockedByViewer,
+              isMuted,
+              canViewContent: true,
+              mutualFollowers,
+              watchingNow,
+              animeCollections,
+              favoriteDubs,
+            }),
             tierLists,
             reviews,
           },
@@ -1212,13 +1904,68 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
     // 2. COMMUNITY FEED & COMMENTS ENDPOINTS (/api/community/*)
     // =========================================================================
 
-    // GET /api/community/posts?type=all&limit=30&offset=0
+    // GET /api/community/posts?feed=for_you|following|trending|dub_updates|my_language&type=all&limit=30&offset=0
     if (path === '/api/community/posts' && method === 'GET') {
+      const rawFeed = (url.searchParams.get('feed') || 'for_you').toLowerCase().trim();
       const rawType = (url.searchParams.get('type') || 'all').toLowerCase().trim();
+      const rawLanguage = (url.searchParams.get('language') || '').trim().toLowerCase();
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 30) || 30));
       const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
 
       const viewerSession = await resolveAuth(request, env).catch(() => null);
+      const viewerId =
+        viewerSession?.authenticated && viewerSession.userId ? viewerSession.userId : null;
+
+      // If feed=following and user is not signed in, return empty following feed cleanly
+      if (rawFeed === 'following' && !viewerId) {
+        return jsonResponse(
+          {
+            posts: [],
+            feed: 'following',
+            followingCount: 0,
+            pagination: { limit, offset, count: 0 },
+          },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const [excludedAuthorIds, followingRes, viewerProfile] = await Promise.all([
+        getViewerExcludedAuthorSet(db, viewerId),
+        viewerId
+          ? db
+              .prepare(`SELECT following_id FROM user_follows WHERE follower_id = ?`)
+              .bind(viewerId)
+              .all<{ following_id: string }>()
+              .catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as { following_id: string }[] }),
+        viewerId
+          ? db
+              .prepare(`SELECT squad_id, language_flair, favorite_anime_ids FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+              .bind(viewerId)
+              .first<Record<string, any>>()
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const viewerFollowingIds = new Set<string>(
+        (followingRes?.results || []).map((r) => String(r.following_id || '')).filter(Boolean)
+      );
+
+      if (rawFeed === 'following' && viewerFollowingIds.size === 0) {
+        return jsonResponse(
+          {
+            posts: [],
+            feed: 'following',
+            followingCount: 0,
+            pagination: { limit, offset, count: 0 },
+          },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
 
       const baseQuery = `
         SELECT p.*,
@@ -1227,23 +1974,34 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
                u.avatar_url as author_avatar_url,
                u.squad_id as author_squad_id,
                u.language_flair as author_language_flair,
-               u.xp as author_xp
+               u.xp as author_xp,
+               u.is_private as author_is_private,
+               u.is_verified_creator as author_is_verified_creator
         FROM community_posts p
         LEFT JOIN user_profiles u ON p.author_id = u.clerk_user_id
       `;
 
+      let effectiveType = rawType;
+      if (rawFeed === 'dub_updates') {
+        effectiveType = 'dub_intel';
+      }
+
+      const orderClause =
+        rawFeed === 'trending'
+          ? `ORDER BY (COALESCE(p.upvotes_count, 0) * 2 + COALESCE(p.comments_count, 0) * 3) DESC, p.created_at DESC`
+          : `ORDER BY p.created_at DESC`;
+
       let rows: Record<string, any>[] = [];
       try {
-        if (rawType !== 'all' && VALID_POST_TYPES.has(rawType)) {
+        if (effectiveType !== 'all' && VALID_POST_TYPES.has(effectiveType)) {
           const res = await db
-            .prepare(`${baseQuery} WHERE p.post_type = ? ORDER BY p.created_at DESC LIMIT ? OFFSET ?`)
-            .bind(rawType, limit, offset)
+            .prepare(`${baseQuery} WHERE p.post_type = ? ${orderClause} LIMIT 120`)
+            .bind(effectiveType)
             .all<Record<string, any>>();
           rows = res?.results || [];
         } else {
           const res = await db
-            .prepare(`${baseQuery} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`)
-            .bind(limit, offset)
+            .prepare(`${baseQuery} ${orderClause} LIMIT 120`)
             .all<Record<string, any>>();
           rows = res?.results || [];
         }
@@ -1256,9 +2014,41 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         );
       }
 
+      // Filter out blocked/muted authors, private authors whom viewer doesn't follow, and apply feed filter
+      const filteredRows = rows.filter((row) => {
+        const authorId = String(row.author_id || '');
+        if (excludedAuthorIds.has(authorId)) return false;
+
+        // Enforce private profile post visibility
+        const isAuthorPrivate = Number(row.author_is_private || 0) === 1;
+        if (isAuthorPrivate && authorId !== viewerId && !viewerFollowingIds.has(authorId)) {
+          return false;
+        }
+
+        if (rawFeed === 'following') {
+          return viewerFollowingIds.has(authorId);
+        }
+
+        if (rawFeed === 'my_language') {
+          const targetLang =
+            rawLanguage ||
+            String(viewerProfile?.language_flair || '')
+              .toLowerCase()
+              .match(/(tamil|hindi|telugu|malayalam|bengali|kannada)/)?.[1] ||
+            'tamil';
+          const authorFlair = String(row.author_language_flair || '').toLowerCase();
+          const authorSquad = String(row.author_squad_id || '').toLowerCase();
+          return authorFlair.includes(targetLang) || authorSquad.includes(targetLang);
+        }
+
+        return true;
+      });
+
+      const paginatedRows = filteredRows.slice(offset, offset + limit);
+
       // Enrich attached anime summaries when anime_id is present
       const animeCache = new Map<string, Record<string, any>>();
-      for (const row of rows) {
+      for (const row of paginatedRows) {
         const aId = row.anime_id ? String(row.anime_id) : '';
         if (!aId) continue;
         if (!animeCache.has(aId)) {
@@ -1285,10 +2075,10 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       }
 
       const upvotedPostIds = new Set<string>();
-      if (viewerSession?.authenticated && viewerSession.userId) {
+      if (viewerId) {
         const votesRes = await db
           .prepare(`SELECT post_id FROM community_post_votes WHERE user_id = ?`)
-          .bind(viewerSession.userId)
+          .bind(viewerId)
           .all<{ post_id?: string }>()
           .catch(() => ({ results: [] }));
         for (const v of votesRes?.results || []) {
@@ -1296,11 +2086,26 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         }
       }
 
-      const posts = rows.map((r) => serializePostRow(r, upvotedPostIds));
+      const postIds = paginatedRows.map((r) => String(r.id));
+      const { reactionsByPostId, savedPostIds } = await hydratePostsSocialState(
+        db,
+        postIds,
+        viewerId
+      );
+
+      const posts = paginatedRows.map((r) => {
+        const pId = String(r.id);
+        return serializePostRow(r, upvotedPostIds, {
+          reactions: reactionsByPostId.get(pId) || {},
+          isSaved: savedPostIds.has(pId),
+        });
+      });
 
       return jsonResponse(
         {
           posts,
+          feed: rawFeed,
+          followingCount: viewerFollowingIds.size,
           pagination: { limit, offset, count: posts.length },
         },
         200,
@@ -1423,6 +2228,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           author_squad_id: profileRow.squad_id,
           author_language_flair: profileRow.language_flair,
           author_xp: Number(profileRow.xp || 0) + 10,
+          author_is_verified_creator: Number(profileRow.is_verified_creator || 0),
           post_type: postType,
           title,
           content,
@@ -1464,12 +2270,23 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
 
       const postId = decodeURIComponent(postVoteMatch[1]);
       const post = await db
-        .prepare(`SELECT id, upvotes_count FROM community_posts WHERE id = ? LIMIT 1`)
+        .prepare(`SELECT id, author_id, upvotes_count FROM community_posts WHERE id = ? LIMIT 1`)
         .bind(postId)
-        .first<{ id: string; upvotes_count?: number }>();
+        .first<{ id: string; author_id?: string; upvotes_count?: number }>();
 
       if (!post) {
         return jsonResponse({ error: 'Post not found.' }, 404, request);
+      }
+
+      if (post.author_id) {
+        const blockStatus = await checkBlockBetweenUsers(db, session.userId, post.author_id);
+        if (blockStatus.blocked) {
+          return jsonResponse(
+            { error: 'Cannot interact with this post due to block settings.' },
+            403,
+            request
+          );
+        }
       }
 
       const existingVote = await db
@@ -1532,10 +2349,16 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
     const postCommentsMatch = path.match(/^\/api\/community\/posts\/([^/]+)\/comments$/);
     if (postCommentsMatch && method === 'GET') {
       const postId = decodeURIComponent(postCommentsMatch[1]);
+      const viewerSession = await resolveAuth(request, env).catch(() => null);
+      const viewerId =
+        viewerSession?.authenticated && viewerSession.userId ? viewerSession.userId : null;
+      const excludedAuthors = await getViewerExcludedAuthorSet(db, viewerId);
+
       const res = await db
         .prepare(
           `SELECT c.*, u.handle as author_handle, u.display_name as author_display_name,
-                  u.language_flair as author_language_flair, u.avatar_url as author_avatar_url
+                  u.language_flair as author_language_flair, u.avatar_url as author_avatar_url,
+                  u.is_verified_creator as author_is_verified_creator
            FROM community_comments c
            LEFT JOIN user_profiles u ON c.author_id = u.clerk_user_id
            WHERE c.post_id = ?
@@ -1544,25 +2367,28 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         .bind(postId)
         .all<Record<string, any>>();
 
-      const comments = (res?.results || []).map((c) => ({
-        id: String(c.id),
-        postId: String(c.post_id),
-        parentCommentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
-        authorId: String(c.author_id),
-        authorHandle: String(c.author_handle || 'anidub_fan'),
-        authorName: String(c.author_display_name || 'AniDub Fan'),
-        authorFlair: String(c.author_language_flair || 'Tamil Dub OG'),
-        authorAvatar: c.author_avatar_url || undefined,
-        content: String(c.content || ''),
-        recommendedAnimeId: c.recommended_anime_id ? String(c.recommended_anime_id) : null,
-        isBestPick: Number(c.is_best_pick || 0) === 1,
-        createdAt: c.created_at || new Date().toISOString(),
-      }));
+      const comments = (res?.results || [])
+        .filter((c) => !excludedAuthors.has(String(c.author_id || '')))
+        .map((c) => ({
+          id: String(c.id),
+          postId: String(c.post_id),
+          parentCommentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+          authorId: String(c.author_id),
+          authorHandle: String(c.author_handle || 'anidub_fan'),
+          authorName: String(c.author_display_name || 'AniDub Fan'),
+          authorFlair: String(c.author_language_flair || 'Tamil Dub OG'),
+          authorAvatar: c.author_avatar_url || undefined,
+          authorIsVerified: Number(c.author_is_verified_creator || 0) === 1,
+          content: String(c.content || ''),
+          recommendedAnimeId: c.recommended_anime_id ? String(c.recommended_anime_id) : null,
+          isBestPick: Number(c.is_best_pick || 0) === 1,
+          createdAt: c.created_at || new Date().toISOString(),
+        }));
 
       return jsonResponse({ comments }, 200, request, { 'Cache-Control': 'no-store' });
     }
 
-    // POST /api/community/posts/:id/comments (Clerk Auth required — awards +5 XP)
+    // POST /api/community/posts/:id/comments (Clerk Auth required — awards +5 XP & enforces user_blocks)
     if (postCommentsMatch && method === 'POST') {
       const session = await resolveAuth(request, env);
       if (!session.authenticated || !session.userId) {
@@ -1576,12 +2402,49 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
 
       const postId = decodeURIComponent(postCommentsMatch[1]);
       const post = await db
-        .prepare(`SELECT id FROM community_posts WHERE id = ? LIMIT 1`)
+        .prepare(
+          `SELECT p.id, p.author_id, u.is_private as author_is_private
+           FROM community_posts p
+           LEFT JOIN user_profiles u ON p.author_id = u.clerk_user_id
+           WHERE p.id = ? LIMIT 1`
+        )
         .bind(postId)
-        .first<{ id: string }>();
+        .first<{ id: string; author_id?: string; author_is_private?: number }>();
 
       if (!post) {
         return jsonResponse({ error: 'Post not found.' }, 404, request);
+      }
+
+      if (post.author_id) {
+        const blockStatus = await checkBlockBetweenUsers(db, session.userId, post.author_id);
+        if (blockStatus.blocked) {
+          return jsonResponse(
+            { error: 'Unable to comment on this post due to block settings.' },
+            403,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        if (
+          Number(post.author_is_private || 0) === 1 &&
+          post.author_id !== session.userId
+        ) {
+          const fRow = await db
+            .prepare(
+              `SELECT follower_id FROM user_follows WHERE follower_id = ? AND following_id = ? LIMIT 1`
+            )
+            .bind(session.userId, post.author_id)
+            .first<{ follower_id?: string }>();
+          if (!fRow) {
+            return jsonResponse(
+              { error: 'Only approved followers can comment on a private account post.' },
+              403,
+              request,
+              { 'Cache-Control': 'no-store' }
+            );
+          }
+        }
       }
 
       let body: Record<string, unknown>;
@@ -1650,6 +2513,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
             authorName: profileRow.display_name,
             authorFlair: profileRow.language_flair || 'Tamil Dub OG',
             authorAvatar: profileRow.avatar_url || undefined,
+            authorIsVerified: Number(profileRow.is_verified_creator || 0) === 1,
             content,
             recommendedAnimeId,
             isBestPick: false,

@@ -945,6 +945,40 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
           .bind(session.userId, resolvedTargetId, nowIso)
           .run();
 
+        // Atomically sever follow relationships and pending follow requests in both directions
+        try {
+          await runAtomicBatch(db, [
+            db
+              .prepare(
+                `DELETE FROM user_follows
+                 WHERE (follower_id = ? AND following_id = ?)
+                    OR (follower_id = ? AND following_id = ?)`
+              )
+              .bind(session.userId, resolvedTargetId, resolvedTargetId, session.userId),
+            db
+              .prepare(
+                `DELETE FROM follow_requests
+                 WHERE (requester_id = ? AND target_id = ?)
+                    OR (requester_id = ? AND target_id = ?)`
+              )
+              .bind(session.userId, resolvedTargetId, resolvedTargetId, session.userId),
+          ]);
+        } catch {
+          // follow_requests table may not exist yet if social graph schema hasn't run; still delete from user_follows
+          try {
+            await db
+              .prepare(
+                `DELETE FROM user_follows
+                 WHERE (follower_id = ? AND following_id = ?)
+                    OR (follower_id = ? AND following_id = ?)`
+              )
+              .bind(session.userId, resolvedTargetId, resolvedTargetId, session.userId)
+              .run();
+          } catch {
+            // ignore
+          }
+        }
+
         return jsonResponse(
           {
             ok: true,

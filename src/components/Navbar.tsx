@@ -17,7 +17,6 @@ import {
   type NavTabIconName,
   type FeatureBarIconName,
 } from './IconRegistry';
-import { IconButton } from './ui/Button';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import { DesktopLanguagePopover } from './i18n/LanguageSelector';
@@ -112,20 +111,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     setIsToolsOpen(false);
     setActiveTab(tab);
     if (setFeedView && feed) setFeedView(feed);
-  };
-
-  const handleSearchShortcut = () => {
-    setIsToolsOpen(false);
-    navigate('explore', 'library');
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      window.setTimeout(() => {
-        const searchInput = document.querySelector<HTMLInputElement>(
-          'input[type="search"], input[placeholder*="Search"]'
-        );
-        searchInput?.focus();
-      }, 120);
-    }
   };
 
   // Escape dismiss, outside-click dismiss (desktop), scroll lock & focus trap (mobile bottom sheet)
@@ -372,29 +357,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </div>
 
-          {/* RIGHT: Search + Desktop Language Globe + Palette (Appearance) + Tools Menu Trigger */}
+          {/* RIGHT: Desktop Language Globe + Palette (Appearance) + Tools Menu Trigger */}
           <div ref={toolsContainerRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <IconButton
-              variant="secondary"
-              active={isExploreActive}
-              onClick={handleSearchShortcut}
-              aria-label={t('navigation:searchAnime', 'Search Anime')}
-              title={t('navigation:searchAnime', 'Search Anime')}
-              data-testid="navbar-search-shortcut"
-              icon={
-                <SignatureNavIcon
-                  name="search"
-                  active={isExploreActive}
-                  size={24}
-                  className={`w-5 h-5 ${
-                    isExploreActive
-                      ? 'text-[var(--accent-primary)]'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                />
-              }
-            />
-
             {/* Desktop Searchable Language Globe Popover (1024px+ only; mobile lives in Tools Sheet & Profile) */}
             <DesktopLanguagePopover onOpen={() => setIsToolsOpen(false)} />
 

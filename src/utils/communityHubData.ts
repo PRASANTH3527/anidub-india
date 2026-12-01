@@ -38,10 +38,29 @@ export interface ProfileReviewCard {
   timestamp: string;
 }
 
+export interface ProfileAnimeCollection {
+  id: string;
+  title: string;
+  description?: string;
+  language?: string;
+  animeIds: string[];
+  items?: Array<{
+    id: number | string;
+    title: string;
+    year: number;
+    language: string;
+    platform: string;
+    slug?: string;
+    coverUrl?: string;
+  }>;
+}
+
 export interface CommunityProfile {
+  clerkUserId?: string;
   handle: string; // without leading '@'
   displayName: string;
   avatar?: string;
+  coverTheme?: string;
   coverGradient: string;
   bio: string;
   rankTier: RankTier;
@@ -54,7 +73,30 @@ export interface CommunityProfile {
   followersCount: number;
   followingCount: number;
   postsCount: number;
+  isPrivate?: boolean;
   isVerifiedCreator?: boolean;
+  isFollowing?: boolean;
+  isRequested?: boolean;
+  followStatus?: 'none' | 'following' | 'requested';
+  followsViewer?: boolean;
+  isBlocked?: boolean;
+  isBlockedByViewer?: boolean;
+  isMuted?: boolean;
+  canViewContent?: boolean;
+  mutualFollowers?: { count: number; handles: string[] };
+  watchingNowAnimeId?: string | null;
+  watchingNowLabel?: string | null;
+  watchingNow?: {
+    animeId: string;
+    title: string;
+    slug?: string;
+    language?: string;
+    platform?: string;
+    label: string;
+  } | null;
+  pinnedPostIds?: string[];
+  animeCollections?: ProfileAnimeCollection[];
+  favoriteAnimeIds?: string[];
   favoriteDubs: FavoriteDubItem[];
   tierLists: ProfileTierListCard[];
   reviews: ProfileReviewCard[];
@@ -73,6 +115,8 @@ export interface FeedComment {
   authorHandle: string;
   authorName: string;
   authorFlair: string;
+  authorAvatar?: string;
+  authorIsVerified?: boolean;
   text: string;
   timestamp: string;
   attachedAnime?: {
@@ -86,11 +130,14 @@ export interface FeedComment {
 
 export interface FeedPost {
   id: string;
+  authorId?: string;
   authorHandle: string;
   authorName: string;
+  authorAvatar?: string;
   authorRank: RankTier;
   authorSquad: string;
   authorFlair: string;
+  authorIsVerified?: boolean;
   timestamp: string;
   category: FeedPostCategory;
   title: string;
@@ -113,7 +160,10 @@ export interface FeedPost {
   };
   upvotes: number;
   upvoted?: boolean;
+  isSaved?: boolean;
+  isPinned?: boolean;
   reactions: Record<string, { count: number; reacted: boolean }>;
+  commentsCount?: number;
   comments: FeedComment[];
 }
 
@@ -595,10 +645,11 @@ export function getOwnCommunityProfile(
     squadId: squadObj.id,
     squadName: squadObj.name,
     languageFlair: saved.languageFlair || squadObj.flairLabel,
-    followersCount: saved.followersCount ?? 318,
-    followingCount: saved.followingCount ?? 46,
-    postsCount: saved.postsCount ?? 12,
-    isVerifiedCreator: true,
+    followersCount: saved.followersCount ?? 0,
+    followingCount: saved.followingCount ?? 0,
+    postsCount: saved.postsCount ?? 0,
+    isVerifiedCreator: Boolean(saved.isVerifiedCreator),
+    isPrivate: Boolean(saved.isPrivate),
     favoriteDubs: saved.favoriteDubs || [
       { id: 1, title: 'Solo Leveling', year: 2024, language: 'Tamil', platform: 'Crunchyroll', slug: 'solo-leveling' },
       { id: 2, title: 'Demon Slayer', year: 2019, language: 'Tamil', platform: 'Crunchyroll', slug: 'demon-slayer-kimetsu-no-yaiba' },
@@ -692,12 +743,13 @@ export function resolveCommunityProfileByHandle(
     squadId: 'tamil-shinobi',
     squadName: 'Tamil Shinobi',
     languageFlair: 'Tamil Dub OG',
-    followersCount: 124,
-    followingCount: 68,
-    postsCount: 5,
-    favoriteDubs: own.favoriteDubs.slice(0, 5),
-    tierLists: own.tierLists,
-    reviews: own.reviews,
+    followersCount: 0,
+    followingCount: 0,
+    postsCount: 0,
+    isVerifiedCreator: false,
+    favoriteDubs: [],
+    tierLists: [],
+    reviews: [],
   };
 }
 
