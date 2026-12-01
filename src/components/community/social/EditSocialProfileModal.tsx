@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import {
   REGIONAL_SQUADS_LIST,
-  validateAndCheckHandle,
+  validateUserHandle,
   sanitizeHandleInput,
   type CommunityProfile,
   type ProfileAnimeCollection,
@@ -142,7 +142,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
     }
   }, [isOpen, profile]);
 
-  const localValidation = validateAndCheckHandle(handleInput, profile.handle);
+  const localValidation = validateUserHandle(handleInput, profile.handle);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -250,7 +250,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
         squadId: squadInput,
         squadName: squadObj.name,
         languageFlair: squadObj.flairLabel,
-        bannerTheme: coverThemeInput as CommunityProfile['bannerTheme'],
+        coverTheme: coverThemeInput as CommunityProfile['coverTheme'],
         isPrivate: isPrivateInput,
         watchingNow: watchingNowAnimeId
           ? {

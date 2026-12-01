@@ -31,6 +31,7 @@ import {
   RotateCcw,
   Power,
   Lock,
+  Bookmark,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
@@ -47,20 +48,17 @@ import {
   WatchPartyRoom,
   SquadId,
   RankTier,
-  SEEDED_COMMUNITY_PROFILES,
   REGIONAL_SQUADS_LIST,
-  INITIAL_FEED_POSTS,
-  INITIAL_ARENA_POLLS,
-  INITIAL_DREAM_CAST_CARDS,
-  INITIAL_ICONIC_DIALOGUES,
-  INITIAL_DUB_REQUESTS,
-  INITIAL_WATCH_PARTIES,
   getOwnCommunityProfile,
   saveOwnCommunityProfile,
 } from '../utils/communityHubData';
-import { PublicProfileModal, EditHandleModal } from './community/PublicProfileModal';
+import { SocialProfilePage } from './community/social/SocialProfilePage';
+import { DiscoverPeopleView } from './community/social/DiscoverPeopleView';
+import {
+  EditSocialProfileModal,
+  type CatalogAnimeChoice,
+} from './community/social/EditSocialProfileModal';
 import { AnimePosterThumb } from './community/AnimePosterThumb';
-import { splitCountdownParts } from '../utils/communityPosterMatch';
 import { isAuthorizedClerkAdmin } from '../utils/auth';
 import {
   CommunityApiError,
@@ -86,11 +84,14 @@ import {
   mapApiPostToFeedPost,
   mapApiProfileToCommunityProfile,
   mapCategoryToPostType,
+  saveCommunityPost,
   sendChatMessage,
   syncWatchParty,
+  toggleCommunityPostReaction,
   toggleCommunityPostVote,
   toggleDialogueUpvote,
   toggleDubRequestUpvote,
+  unsaveCommunityPost,
   updateAdminIntelStatus,
   updateMyProfile,
   voteCommunityPoll,
@@ -98,6 +99,7 @@ import {
   type ApiPollPayload,
   type ApiPulseTopCreator,
   type ApiWatchPartyPayload,
+  type CommunityFeedMode,
 } from '../services/communityApi';
 
 export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'requests' | 'rooms';
@@ -170,6 +172,13 @@ const HUB_NAV_TABS: { id: CommunityHubTab; label: string; badge?: string }[] = [
   { id: 'arena', label: 'Arena' },
   { id: 'requests', label: 'Requests' },
   { id: 'rooms', label: 'Rooms', badge: 'LIVE' },
+];
+
+const FEED_MODE_TABS: { id: CommunityFeedMode; label: string }[] = [
+  { id: 'for_you', label: 'For You' },
+  { id: 'following', label: 'Following' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'dub_updates', label: 'Dub Updates' },
 ];
 
 const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
@@ -278,6 +287,22 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     initialProfileHandle
   );
   const [isEditHandleOpen, setIsEditHandleOpen] = useState(false);
+  const [isDiscoverOpen, setIsDiscoverOpen] = useState(false);
+
+  const catalogChoices = useMemo<CatalogAnimeChoice[]>(() => {
+    return (Array.isArray(catalogList) ? catalogList : []).slice(0, 80).map((item: any) => ({
+      id: String(item.id || item.slug || item.title),
+      title: String(item.title || 'Unknown Anime'),
+      slug: item.slug,
+      year: Number(item.releaseYear || item.year || 2024),
+      languages: Array.isArray(item.languages)
+        ? item.languages
+        : typeof item.languages === 'string'
+          ? item.languages.split(',').map((s: string) => s.trim())
+          : [],
+      platform: item.streamPlatform || item.platform || 'Official OTT',
+    }));
+  }, [catalogList]);
 
   // Hydrate own profile from D1 (/api/profiles/me) when signed in
   useEffect(() => {
@@ -301,12 +326,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   }, [user]);
 
   useEffect(() => {
-    if (initialProfileHandle) {
-      setSelectedProfileHandle(initialProfileHandle);
-    }
+    setSelectedProfileHandle(initialProfileHandle || null);
   }, [initialProfileHandle]);
 
   // Feed Tab State (Live D1 data only — no synthetic seeded demo posts)
+  const [feedMode, setFeedMode] = useState<CommunityFeedMode>('for_you');
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedFilter, setFeedFilter] = useState<'All' | FeedPostCategory>('All');
   const [revealedPostSpoilers, setRevealedPostSpoilers] = useState<Record<string, boolean>>({});
@@ -363,7 +387,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [reqReasonDraft, setReqReasonDraft] = useState('');
 
   const reloadFeedAndRequests = React.useCallback(() => {
-    fetchCommunityPosts({ type: 'all', limit: 30, offset: 0 })
+    fetchCommunityPosts({ type: 'all', feed: feedMode, limit: 30, offset: 0 })
       .then((res) => {
         if (!Array.isArray(res?.posts)) return;
         setFeedPosts(res.posts.map((p) => mapApiPostToFeedPost(p)));
@@ -384,7 +408,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       .catch(() => {
         // Honest empty state shown if offline
       });
-  }, []);
+  }, [feedMode]);
 
   // Hydrate live Community Feed & Dub Requests from Cloudflare D1
   useEffect(() => {
@@ -720,7 +744,19 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   }, [isPartyPlaying, selectedPartyId]);
 
   const handleOpenProfile = (handle: string) => {
-    setSelectedProfileHandle(handle);
+    const clean = handle.replace(/^@+/, '').trim().toLowerCase();
+    if (!clean) return;
+    setSelectedProfileHandle(clean);
+    if (typeof window !== 'undefined' && window.location.pathname !== `/u/${clean}`) {
+      window.history.pushState(null, '', `/u/${clean}`);
+    }
+  };
+
+  const handleCloseProfile = () => {
+    setSelectedProfileHandle(null);
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/u/')) {
+      window.history.pushState(null, '', '/chat');
+    }
   };
 
   // Vote on Arena / Pulse Poll (Live D1 + Optimistic UI + +5 XP on first vote)
@@ -1051,7 +1087,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     }
   };
 
-  const handleTogglePostReaction = (postId: string, emoji: string) => {
+  const handleTogglePostReaction = async (postId: string, emoji: string) => {
+    const prevPosts = feedPosts;
     setFeedPosts((prev) =>
       prev.map((post) => {
         if (post.id !== postId) return post;
@@ -1069,6 +1106,77 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         };
       })
     );
+
+    if (!user?.id || /^post_[1-4]$/.test(postId) || postId.startsWith('local_post_')) return;
+
+    try {
+      const res = await toggleCommunityPostReaction(postId, emoji);
+      if (res?.reactions) {
+        setFeedPosts((prev) =>
+          prev.map((post) =>
+            post.id === postId
+              ? {
+                  ...post,
+                  reactions: {
+                    ...post.reactions,
+                    ...res.reactions,
+                  },
+                }
+              : post
+          )
+        );
+      }
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 401) {
+        setFeedPosts(prevPosts);
+        onShowToast?.('Sign in to react to community posts.', 'info');
+        onOpenAuth?.();
+      }
+    }
+  };
+
+  const handleToggleSavePost = async (postId: string) => {
+    if (!user?.id) {
+      onShowToast?.('Sign in to bookmark posts to your Saved collection.', 'info');
+      onOpenAuth?.();
+      return;
+    }
+
+    const target = feedPosts.find((p) => p.id === postId);
+    if (!target) return;
+    const prevSaved = Boolean(target.isSaved);
+    const nextSaved = !prevSaved;
+
+    setFeedPosts((prev) =>
+      prev.map((post) => (post.id === postId ? { ...post, isSaved: nextSaved } : post))
+    );
+
+    if (/^post_[1-4]$/.test(postId) || postId.startsWith('local_post_')) {
+      onShowToast?.(
+        nextSaved ? 'Saved to your Bookmarks' : 'Removed from Bookmarks',
+        'info'
+      );
+      return;
+    }
+
+    try {
+      if (nextSaved) {
+        await saveCommunityPost(postId);
+        onShowToast?.('Saved to your Bookmarks', 'success');
+      } else {
+        await unsaveCommunityPost(postId);
+        onShowToast?.('Removed from Bookmarks', 'info');
+      }
+    } catch (err: any) {
+      setFeedPosts((prev) =>
+        prev.map((post) => (post.id === postId ? { ...post, isSaved: prevSaved } : post))
+      );
+      if (err instanceof CommunityApiError && err.status === 401) {
+        onOpenAuth?.();
+      } else {
+        onShowToast?.(err?.message || 'Could not update bookmark.', 'error');
+      }
+    }
   };
 
   const handleAddFeedComment = async (postId: string) => {
@@ -1781,7 +1889,18 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             Community
           </h1>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="hub-discover-people-btn"
+              onClick={() => setIsDiscoverOpen(true)}
+              className="h-8 px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              title="Discover anime fans & regional dub creators"
+            >
+              <Users className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden sm:inline">Discover</span>
+            </button>
+
             <button
               type="button"
               data-testid="hub-own-handle-pill"
@@ -2210,13 +2329,24 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                       Community Profiles
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditHandleOpen(true)}
-                      className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline shrink-0 cursor-pointer"
-                    >
-                      Edit @{ownProfile.handle}
-                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="pulse-discover-people-btn"
+                        onClick={() => setIsDiscoverOpen(true)}
+                        className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Users className="w-3 h-3" />
+                        <span>Discover People</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditHandleOpen(true)}
+                        className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                      >
+                        Edit @{ownProfile.handle}
+                      </button>
+                    </div>
                   </div>
                   <div className="px-4 flex items-center gap-3.5 overflow-x-auto no-scrollbar pb-0.5">
                     {[ownProfile, ...liveCreatorsList].map((creator) => {
@@ -2533,9 +2663,45 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
 
-            {/* TAB 2: FEED (Editorial Stream — Edge-to-Edge Chips + Honest Empty State + Bottom-Right FAB) */}
+            {/* TAB 2: FEED (Editorial Stream — Feed Mode Switcher + Category Chips + Honest Empty States + Bottom-Right FAB) */}
             {activeHubTab === 'feed' && (
               <div data-testid="hub-feed-view" className="pb-20">
+                {/* Instagram / X-Style Feed Mode Switcher (For You | Following | Trending | Dub Updates) */}
+                <div
+                  role="tablist"
+                  aria-label="Feed stream modes"
+                  data-testid="hub-feed-mode-tabs"
+                  className="px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/55 flex items-center justify-between sm:justify-start sm:gap-5 overflow-x-auto no-scrollbar"
+                >
+                  {FEED_MODE_TABS.map((mode) => {
+                    const active = feedMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        data-testid={`feed-mode-${mode.id}`}
+                        onClick={() => setFeedMode(mode.id)}
+                        className={`relative h-9.5 px-2 sm:px-1 text-[12.5px] whitespace-nowrap inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                          active
+                            ? 'font-extrabold text-[var(--text-primary)]'
+                            : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span>{mode.label}</span>
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 inset-x-1 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Category Filter Chips */}
                 <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/55 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {FEED_FILTERS.map((f) => {
                     const active = feedFilter === f.id;
@@ -2557,39 +2723,76 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 </div>
 
                 {filteredFeedPosts.length === 0 ? (
-                  <div
-                    data-testid="hub-feed-empty-state"
-                    className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
-                  >
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                      <MessageCircle className="w-5 h-5" />
+                  feedMode === 'following' ? (
+                    <div
+                      data-testid="hub-following-feed-empty-state"
+                      className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                        <Users className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1 max-w-md">
+                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                          Follow anime fans &amp; creators to build your Following feed
+                        </h3>
+                        <p className="text-[12.5px] text-[var(--text-secondary)]">
+                          Posts from people you follow appear here in chronological order. Discover regional dub fans who share your language and anime taste.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap justify-center">
+                        <button
+                          type="button"
+                          data-testid="following-empty-discover-btn"
+                          onClick={() => setIsDiscoverOpen(true)}
+                          className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Users className="w-4 h-4" />
+                          <span>Discover People</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFeedMode('for_you')}
+                          className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Browse For You
+                        </button>
+                      </div>
                     </div>
-                    <div className="space-y-1 max-w-md">
-                      <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        No Community Posts Yet
-                      </h3>
-                      <p className="text-[12.5px] text-[var(--text-secondary)]">
-                        Share a regional dub review, verified Dub Intel update, S-tier ranking, or recommendation request with the community.
-                      </p>
+                  ) : (
+                    <div
+                      data-testid="hub-feed-empty-state"
+                      className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                        <MessageCircle className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1 max-w-md">
+                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                          No Community Posts Yet
+                        </h3>
+                        <p className="text-[12.5px] text-[var(--text-secondary)]">
+                          Share a regional dub review, verified Dub Intel update, S-tier ranking, or recommendation request with the community.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsNewPostModalOpen(true)}
+                          className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Start the first discussion</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={reloadFeedAndRequests}
+                          className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsNewPostModalOpen(true)}
-                        className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Start the first discussion</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={reloadFeedAndRequests}
-                        className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  </div>
+                  )
                 ) : (
                   <div className="divide-y divide-[var(--border-subtle)]/60">
                     {filteredFeedPosts.map((post) => {
@@ -2623,6 +2826,12 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                   >
                                     @{post.authorHandle}
                                   </button>
+                                  {post.authorIsVerified && (
+                                    <CheckCircle2
+                                      className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                                      aria-label="Verified Creator"
+                                    />
+                                  )}
                                   <span
                                     className={`text-[10.5px] font-bold ${rankStyle.text}`}
                                   >
@@ -2825,16 +3034,37 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                 })}
                               </div>
 
-                              <button
-                                type="button"
-                                aria-label={`Share post by @${post.authorHandle}`}
-                                onClick={() =>
-                                  onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
-                                }
-                                className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                              >
-                                <Share2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  data-testid={`save-post-btn-${post.id}`}
+                                  aria-label={
+                                    post.isSaved ? 'Remove post from Bookmarks' : 'Save post to Bookmarks'
+                                  }
+                                  title={post.isSaved ? 'Saved in Bookmarks' : 'Save post'}
+                                  onClick={() => handleToggleSavePost(post.id)}
+                                  className={`w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                    post.isSaved
+                                      ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
+                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <Bookmark
+                                    className={`w-3.5 h-3.5 ${post.isSaved ? 'fill-current' : ''}`}
+                                  />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  aria-label={`Share post by @${post.authorHandle}`}
+                                  onClick={() =>
+                                    onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
+                                  }
+                                  className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Share2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
 
                             {isCommentsOpen && (
@@ -3441,40 +3671,84 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         )}
       </div>
 
-      {/* Modal 1: Instagram-Style Public @handle User Profile Modal */}
+      {/* Modal 1: Redesigned Phase A Social Profile Page (/u/:handle) */}
       {selectedProfileHandle && (
-        <PublicProfileModal
-          handle={selectedProfileHandle}
-          currentUser={user}
-          feedPosts={feedPosts}
-          catalogList={catalogList}
-          onClose={() => setSelectedProfileHandle(null)}
-          onOpenEditProfile={() => {
-            setSelectedProfileHandle(null);
-            setIsEditHandleOpen(true);
+        <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]/95 backdrop-blur-md overflow-y-auto p-0 sm:p-4 text-[var(--text-primary)]">
+          <div className="max-w-[820px] mx-auto">
+            <SocialProfilePage
+              targetHandle={selectedProfileHandle}
+              ownProfile={ownProfile}
+              currentUser={user}
+              catalogChoices={catalogChoices}
+              onClose={handleCloseProfile}
+              onSelectProfile={(handle) => handleOpenProfile(handle)}
+              onOpenDiscoverPeople={() => {
+                handleCloseProfile();
+                setIsDiscoverOpen(true);
+              }}
+              onOwnProfileUpdated={(updated) => {
+                setOwnProfile(updated);
+                saveOwnCommunityProfile(updated, user);
+              }}
+              onSelectAnime={(animeTitleOrSlug) => {
+                handleCloseProfile();
+                if (!onSelectAnime) return;
+                const found = catalogList.find(
+                  (a) =>
+                    String(a.id) === String(animeTitleOrSlug) ||
+                    String(a.slug || '').toLowerCase() === animeTitleOrSlug.toLowerCase() ||
+                    String(a.title || '').toLowerCase() === animeTitleOrSlug.toLowerCase()
+                );
+                if (found) {
+                  onSelectAnime(found);
+                } else {
+                  onSelectAnime({ title: animeTitleOrSlug });
+                }
+              }}
+              onRequireSignIn={onOpenAuth}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Edit Own Social Profile & @handle Modal */}
+      {isEditHandleOpen && (
+        <EditSocialProfileModal
+          isOpen={isEditHandleOpen}
+          profile={ownProfile}
+          catalogChoices={catalogChoices}
+          onClose={() => setIsEditHandleOpen(false)}
+          onSaved={(updated) => {
+            const saved = saveOwnCommunityProfile(updated, user);
+            setOwnProfile(saved);
+            onShowToast?.(`Saved @${saved.handle} community profile!`, 'success');
           }}
-          onOpenChatRoom={() => {
-            setSelectedProfileHandle(null);
-            setActiveHubTab('rooms');
-            setRoomsMode('chat');
-          }}
-          onSelectAnime={(anime) => {
-            setSelectedProfileHandle(null);
-            if (onSelectAnime) onSelectAnime(anime);
-          }}
-          onOpenAuth={onOpenAuth}
-          onShowToast={onShowToast}
         />
       )}
 
-      {/* Modal 2: Edit Own @handle & Profile Modal */}
-      {isEditHandleOpen && (
-        <EditHandleModal
-          currentUser={user}
-          onClose={() => setIsEditHandleOpen(false)}
-          onSaved={(updated) => setOwnProfile(updated)}
-          onShowToast={onShowToast}
-        />
+      {/* Modal 2B: Discover People Directory Modal */}
+      {isDiscoverOpen && (
+        <div
+          data-testid="discover-people-modal"
+          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 text-[var(--text-primary)]"
+          onClick={() => setIsDiscoverOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-[680px] max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <DiscoverPeopleView
+              isModal
+              isAuthenticated={Boolean(user?.id)}
+              onRequireSignIn={onOpenAuth}
+              onSelectProfile={(handle) => {
+                setIsDiscoverOpen(false);
+                handleOpenProfile(handle);
+              }}
+              onClose={() => setIsDiscoverOpen(false)}
+            />
+          </div>
+        </div>
       )}
 
       {/* Modal 3: "+ New Post" Feed Creation Modal */}

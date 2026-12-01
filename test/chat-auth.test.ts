@@ -617,10 +617,13 @@ test('validateUserHandle and resolveCommunityProfileByHandle enforce ^[a-z0-9_]{
   assert.equal(seeded.handle, 'hindi_hashira');
   assert.equal(seeded.rankTier, 'Dub Legend');
 
-  // Resolve dynamic unknown handle cleanly
+  // Resolve dynamic unknown handle cleanly with zero fabricated counts or verified badges
   const dynamic = resolveCommunityProfileByHandle('new_otaku_fan');
   assert.equal(dynamic.handle, 'new_otaku_fan');
-  assert.ok(dynamic.favoriteDubs.length > 0);
+  assert.equal(dynamic.followersCount, 0);
+  assert.equal(dynamic.followingCount, 0);
+  assert.equal(dynamic.isVerifiedCreator, false);
+  assert.ok(Array.isArray(dynamic.favoriteDubs));
 });
 
 

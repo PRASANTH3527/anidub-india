@@ -150,7 +150,7 @@ export function computeTasteMatchPercentage(
 
 /**
  * Runtime additive schema verification for Phase A Social Graph tables & columns.
- * Uses PRAGMA table_info(user_profiles) and CREATE TABLE IF NOT EXISTS so both
+ * Uses PRAGMA table_info(user_profiles) and safe table creation so both
  * fresh and pre-existing production D1 databases upgrade cleanly with zero errors.
  */
 export async function ensureSocialGraphSchema(db: D1DatabaseLike): Promise<void> {
