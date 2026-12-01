@@ -613,6 +613,20 @@ export interface ApiChatReactionSummary {
   reacted: boolean;
 }
 
+export interface ApiDubRadarCardPayload {
+  type: 'dub_radar_update';
+  animeId: string;
+  animeTitle: string;
+  seasonLabel: string;
+  language: string;
+  previousEps: number;
+  currentEps: number;
+  totalEps: number | null;
+  platform: string;
+  poster?: string;
+  slug?: string;
+}
+
 export interface ApiChatMessagePayload {
   id: number;
   roomId: string;
@@ -624,18 +638,37 @@ export interface ApiChatMessagePayload {
   authorXp: number;
   authorRank: string;
   content: string;
+  clientMsgId?: string | null;
   replyToId: number | null;
-  replyTo: { id: number; authorHandle: string; content: string } | null;
+  replyTo: { id: number; authorHandle: string; content: string; isDeleted?: boolean } | null;
+  threadRootId?: number | null;
   attachedAnimeId: string | null;
   attachedAnime: {
     id: string | number;
     title: string;
     year?: number;
     languages?: string[];
+    platform?: string;
+    genres?: string[];
     image?: string;
     slug?: string;
   } | null;
   isSpoiler: boolean;
+  spoilerAnimeId?: string | null;
+  spoilerSeason?: number | null;
+  spoilerEpisode?: number | null;
+  isPinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedAt?: string | null;
+  mentions?: string[];
+  cardPayload?: ApiDubRadarCardPayload | Record<string, any> | null;
+  isSaved?: boolean;
+  savedAt?: string | null;
+  isDeleted?: boolean;
+  editedAt?: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  updatedAt?: string;
   reactions: Record<string, ApiChatReactionSummary>;
   createdAt: string;
 }
@@ -726,15 +759,24 @@ export async function toggleDialogueUpvote(dialogueId: string): Promise<{
 }
 
 // ============================================================================
-// Phase 2: Free-Tier D1 Live Chat (Cursor Polling + Reactions + Admin Delete)
+// Phase 2 + Chat 3.0 Step 2 & Step 3: Free-Tier D1 Live Chat
 // ============================================================================
 
 export async function fetchChatMessages(
   roomId: string,
-  options?: { afterId?: number; limit?: number }
-): Promise<{ roomId: string; messages: ApiChatMessagePayload[]; lastId: number }> {
+  options?: { afterId?: number; beforeId?: number; updatedSince?: string; limit?: number }
+): Promise<{
+  roomId: string;
+  messages: ApiChatMessagePayload[];
+  updatedMessages?: ApiChatMessagePayload[];
+  hasMoreOlder?: boolean;
+  lastId: number;
+  serverTime?: string;
+}> {
   const qs = new URLSearchParams();
   if (options?.afterId && options.afterId > 0) qs.set('after_id', String(options.afterId));
+  if (options?.beforeId && options.beforeId > 0) qs.set('before_id', String(options.beforeId));
+  if (options?.updatedSince) qs.set('updated_since', options.updatedSince);
   if (options?.limit && options.limit > 0) qs.set('limit', String(options.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}${suffix}`, {
@@ -746,14 +788,39 @@ export async function sendChatMessage(
   roomId: string,
   payload: {
     content: string;
+    client_msg_id?: string | null;
     reply_to_id?: number | null;
+    thread_root_id?: number | null;
     attached_anime_id?: string | number | null;
     is_spoiler?: boolean;
+    spoiler_anime_id?: string | number | null;
+    spoiler_season?: number | null;
+    spoiler_episode?: number | null;
   }
-): Promise<{ ok: boolean; xpAwarded: number; message: ApiChatMessagePayload }> {
+): Promise<{ ok: boolean; deduplicated?: boolean; xpAwarded: number; message: ApiChatMessagePayload }> {
   return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}`, {
     method: 'POST',
     body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function editChatMessage(
+  messageId: number | string,
+  content: string
+): Promise<{ ok: boolean; message: ApiChatMessagePayload }> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}`, {
+    method: 'PATCH',
+    body: { content },
+    requireAuth: true,
+  });
+}
+
+export async function deleteChatMessage(
+  messageId: number | string
+): Promise<{ ok: boolean; deletedId: number; message: ApiChatMessagePayload }> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}`, {
+    method: 'DELETE',
     requireAuth: true,
   });
 }
@@ -778,9 +845,334 @@ export async function toggleChatMessageReaction(
 export async function adminDeleteChatMessage(
   messageId: number | string
 ): Promise<{ ok: boolean; deletedId: number }> {
-  return requestJson(`/api/admin/community/chat/messages/${encodeURIComponent(String(messageId))}`, {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}`, {
     method: 'DELETE',
     requireAuth: true,
+  });
+}
+
+export interface ApiRoomReadSummary {
+  roomId: string;
+  unreadCount: number;
+  lastReadMessageId: number;
+  isMuted: boolean;
+}
+
+export async function fetchChatUnreadSummary(): Promise<{
+  ok: boolean;
+  rooms: Record<string, ApiRoomReadSummary>;
+  totalUnread: number;
+}> {
+  return requestJson('/api/community/chat/unread', {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function markChatRoomRead(
+  roomId: string,
+  lastReadMessageId?: number
+): Promise<{ ok: boolean; roomId: string; lastReadMessageId: number; isMuted: boolean }> {
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}/read`, {
+    method: 'POST',
+    body: lastReadMessageId ? { last_read_message_id: lastReadMessageId } : {},
+    requireAuth: true,
+  });
+}
+
+export async function toggleChatRoomMute(
+  roomId: string,
+  isMuted?: boolean
+): Promise<{ ok: boolean; roomId: string; isMuted: boolean }> {
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}/mute`, {
+    method: 'PATCH',
+    body: isMuted !== undefined ? { is_muted: isMuted } : {},
+    requireAuth: true,
+  });
+}
+
+export interface ApiBlockedUserItem {
+  blockedUserId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  createdAt: string;
+}
+
+export async function fetchBlockedUsers(): Promise<{ ok: boolean; blocks: ApiBlockedUserItem[] }> {
+  return requestJson('/api/community/blocks', {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function blockCommunityUser(
+  targetUserIdOrHandle: string
+): Promise<{ ok: boolean; blockedUserId: string; handle: string }> {
+  return requestJson(`/api/community/blocks/${encodeURIComponent(targetUserIdOrHandle)}`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function unblockCommunityUser(
+  targetUserIdOrHandle: string
+): Promise<{ ok: boolean; unblockedUserId: string }> {
+  return requestJson(`/api/community/blocks/${encodeURIComponent(targetUserIdOrHandle)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export async function searchRoomChatMessages(
+  roomId: string,
+  query: string,
+  limit = 30
+): Promise<{ ok: boolean; roomId: string; query: string; messages: ApiChatMessagePayload[] }> {
+  const qs = new URLSearchParams({ q: query, limit: String(limit) });
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}/search?${qs.toString()}`, {
+    method: 'GET',
+  });
+}
+
+export type ChatReportReason = 'spam' | 'spoilers' | 'piracy' | 'harassment' | 'off_topic';
+
+export async function reportChatMessage(
+  messageId: number | string,
+  payload: { reason: ChatReportReason; details?: string }
+): Promise<{
+  ok: boolean;
+  report: {
+    id: string;
+    messageId: number;
+    roomId: string;
+    reporterId: string;
+    reportedUserId: string;
+    reason: ChatReportReason;
+    details: string | null;
+    status: string;
+    createdAt: string;
+  };
+}> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}/report`, {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export interface ApiAdminChatReportItem {
+  id: string;
+  messageId: number;
+  roomId: string;
+  reporterId: string;
+  reporterHandle: string;
+  reporterName: string;
+  reportedUserId: string;
+  reportedHandle: string;
+  reportedName: string;
+  reason: string;
+  details: string | null;
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED';
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  messageContent: string;
+  messageCreatedAt: string | null;
+  messageDeletedAt: string | null;
+  isMessageDeleted: boolean;
+}
+
+export async function fetchAdminChatReports(
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED' | 'ALL' = 'OPEN'
+): Promise<{
+  ok: boolean;
+  status: string;
+  openCount: number;
+  reports: ApiAdminChatReportItem[];
+}> {
+  const qs = new URLSearchParams({ status });
+  return requestJson(`/api/admin/community/chat/reports?${qs.toString()}`, {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function resolveAdminChatReport(
+  reportId: string,
+  action: 'DISMISS' | 'DELETE_MESSAGE'
+): Promise<{
+  ok: boolean;
+  reportId: string;
+  action: string;
+  status: 'DISMISSED' | 'RESOLVED';
+  messageId: number;
+  resolvedAt: string;
+}> {
+  return requestJson(`/api/admin/community/chat/reports/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH',
+    body: { action },
+    requireAuth: true,
+  });
+}
+
+// ============================================================================
+// Step 3: AniDub India Exclusive Chat Features
+// ============================================================================
+
+export async function publishAdminDubRadarUpdate(payload: {
+  anime_id: string | number;
+  anime_title: string;
+  season_label?: string;
+  language: string;
+  previous_eps: number;
+  current_eps: number;
+  total_eps?: number | null;
+  platform: string;
+  note?: string;
+}): Promise<{ ok: boolean; message: ApiChatMessagePayload }> {
+  return requestJson('/api/admin/community/dub-radar', {
+    method: 'POST',
+    body: payload as Record<string, unknown>,
+    requireAuth: true,
+  });
+}
+
+export async function translateChatMessage(
+  messageId: number | string,
+  targetLang: string
+): Promise<{
+  ok: boolean;
+  messageId: number;
+  targetLang: string;
+  targetLangLabel: string;
+  translated_text: string;
+  translatedText: string;
+  cached: boolean;
+  fallback?: boolean;
+}> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}/translate`, {
+    method: 'POST',
+    body: { target_lang: targetLang },
+    requireAuth: true,
+  });
+}
+
+export interface ApiAnimeDiscussionThread {
+  animeId: string;
+  roomId: string;
+  title: string;
+  slug?: string;
+  year?: number;
+  languages: string[];
+  platform?: string;
+  poster?: string;
+  messageCount: number;
+  lastMessageAt: string | null;
+  createdAt?: string;
+}
+
+export async function fetchAnimeDiscussionThreads(params?: {
+  limit?: number;
+  q?: string;
+}): Promise<{
+  ok: boolean;
+  threads: ApiAnimeDiscussionThread[];
+  catalogMatches?: ApiAnimeDiscussionThread[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.q) qs.set('q', params.q);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/community/anime-threads${suffix}`, { method: 'GET' });
+}
+
+export async function ensureAnimeDiscussionThread(
+  animeId: string | number
+): Promise<{ ok: boolean; thread: ApiAnimeDiscussionThread }> {
+  return requestJson(`/api/community/anime-threads/${encodeURIComponent(String(animeId))}/ensure`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchChatThreadReplies(
+  roomId: string,
+  rootMessageId: number | string
+): Promise<{
+  ok: boolean;
+  roomId: string;
+  rootId: number;
+  rootMessage: ApiChatMessagePayload | null;
+  replies: ApiChatMessagePayload[];
+}> {
+  return requestJson(
+    `/api/community/chat/${encodeURIComponent(roomId)}/threads/${encodeURIComponent(String(rootMessageId))}`,
+    { method: 'GET' }
+  );
+}
+
+export async function togglePinChatMessage(
+  messageId: number | string,
+  isPinned?: boolean
+): Promise<{ ok: boolean; messageId: number; isPinned: boolean; message: ApiChatMessagePayload }> {
+  return requestJson(`/api/admin/community/chat/messages/${encodeURIComponent(String(messageId))}/pin`, {
+    method: 'PATCH',
+    body: isPinned !== undefined ? { is_pinned: isPinned } : {},
+    requireAuth: true,
+  });
+}
+
+export async function fetchPinnedRoomMessages(
+  roomId: string
+): Promise<{ ok: boolean; roomId: string; messages: ApiChatMessagePayload[] }> {
+  return requestJson(`/api/community/chat/${encodeURIComponent(roomId)}/pinned`, {
+    method: 'GET',
+  });
+}
+
+export async function fetchSavedChatMessages(): Promise<{
+  ok: boolean;
+  messages: ApiChatMessagePayload[];
+}> {
+  return requestJson('/api/community/chat/saved', {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function saveChatMessage(
+  messageId: number | string
+): Promise<{ ok: boolean; messageId: number; isSaved: boolean; savedAt: string }> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}/save`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function unsaveChatMessage(
+  messageId: number | string
+): Promise<{ ok: boolean; messageId: number; isSaved: boolean }> {
+  return requestJson(`/api/community/chat/messages/${encodeURIComponent(String(messageId))}/save`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export interface ApiMentionUserSuggestion {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  squadId: string;
+  xp: number;
+}
+
+export async function searchCommunityMentions(
+  q: string
+): Promise<{ ok: boolean; users: ApiMentionUserSuggestion[] }> {
+  const qs = new URLSearchParams({ q });
+  return requestJson(`/api/community/mentions/search?${qs.toString()}`, {
+    method: 'GET',
   });
 }
 

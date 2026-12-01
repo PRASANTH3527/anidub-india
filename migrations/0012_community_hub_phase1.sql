@@ -61,22 +61,31 @@ CREATE TABLE IF NOT EXISTS community_comments (
 CREATE TABLE IF NOT EXISTS dub_requests (
   id TEXT PRIMARY KEY,
   anime_title TEXT NOT NULL,
+  normalized_title TEXT DEFAULT '',
   anime_id TEXT,
-  target_language TEXT NOT NULL,
-  preferred_ott TEXT,
-  requester_id TEXT NOT NULL,
-  reason TEXT DEFAULT '',
-  upvotes_count INTEGER DEFAULT 1,
-  status TEXT DEFAULT 'OPEN',
-  created_at TEXT DEFAULT (datetime('now'))
+  language TEXT DEFAULT '',
+  vote_count INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
 );
+
+ALTER TABLE dub_requests ADD COLUMN target_language TEXT NOT NULL DEFAULT '';
+ALTER TABLE dub_requests ADD COLUMN preferred_ott TEXT;
+ALTER TABLE dub_requests ADD COLUMN requester_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE dub_requests ADD COLUMN reason TEXT DEFAULT '';
+ALTER TABLE dub_requests ADD COLUMN upvotes_count INTEGER DEFAULT 1;
+ALTER TABLE dub_requests ADD COLUMN status TEXT DEFAULT 'OPEN';
 
 CREATE TABLE IF NOT EXISTS dub_request_votes (
   request_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  created_at TEXT DEFAULT (datetime('now')),
-  PRIMARY KEY (request_id, user_id)
+  voter_hash TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
 );
+
+ALTER TABLE dub_request_votes ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dub_request_votes_req_user
+  ON dub_request_votes(request_id, user_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_profiles_handle_lower
   ON user_profiles(LOWER(handle));

@@ -1,8 +1,23 @@
 import { ChatAnimeAttachment } from '../../../utils/chatModeration';
 
+export interface DubRadarCardPayload {
+  type: 'dub_radar_update';
+  animeId: string;
+  animeTitle: string;
+  seasonLabel: string;
+  language: string;
+  previousEps: number;
+  currentEps: number;
+  totalEps: number | null;
+  platform: string;
+  poster?: string;
+  slug?: string;
+}
+
 export interface ChatMessageItem {
   id: string;
   numericId?: number;
+  clientMsgId?: string | null;
   user: string;
   authorId?: string;
   authorRank?: string;
@@ -10,13 +25,30 @@ export interface ChatMessageItem {
   text: string;
   timestamp: string;
   createdAtIso?: string;
+  updatedAt?: string;
+  editedAt?: string | null;
+  isDeleted?: boolean;
   dateLabel?: string;
   isSelf?: boolean;
   isAdmin?: boolean;
   isSpoilerFlag?: boolean;
+  spoilerAnimeId?: string | null;
+  spoilerSeason?: number | null;
+  spoilerEpisode?: number | null;
+  isPinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedAt?: string | null;
+  threadRootId?: number | null;
+  mentions?: string[];
+  cardPayload?: DubRadarCardPayload | null;
+  isSaved?: boolean;
+  translatedText?: string | null;
+  translatedLangLabel?: string | null;
+  showOriginalTranslation?: boolean;
   replyToId?: number | null;
   replyToUser?: string;
   replyToText?: string;
+  replyToIsDeleted?: boolean;
   animeAttachment?: ChatAnimeAttachment | null;
   deliveryState?: 'sending' | 'sent' | 'failed';
   room?: string;
@@ -24,7 +56,7 @@ export interface ChatMessageItem {
 
 export type ChatConnectionState = 'Connecting' | 'Connected' | 'Reconnecting' | 'Offline';
 
-export type RoomSectionId = 'official' | 'regional' | 'events';
+export type RoomSectionId = 'official' | 'regional' | 'anime' | 'events';
 
 export interface ChatRoomConfig {
   /**
@@ -45,10 +77,12 @@ export interface ChatRoomConfig {
   pinnedNotice: string;
   readOnlyForNonAdmin?: boolean;
   isWatchPartyLink?: boolean;
+  animeId?: string;
+  posterUrl?: string;
 }
 
 export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
-  // OFFICIAL CHANNELS
+  // OFFICIAL CHANNELS (Read-only for non-admins)
   {
     id: 'Announcements',
     slug: 'announcements',
@@ -58,7 +92,7 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     shortTag: 'Official',
     badgeText: '📢',
     description: 'Official AniDub India platform announcements, feature releases & community milestones.',
-    pinnedNotice: 'Read-only official broadcast channel • Verified admins post platform updates here.',
+    pinnedNotice: 'Read-only official broadcast channel • Only verified AniDub editors can publish here.',
     readOnlyForNonAdmin: true,
   },
   {
@@ -67,10 +101,11 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'official',
     key: 'community:rooms.dubRadar',
     fallback: 'Dub Radar',
-    shortTag: 'Dub Scout',
+    shortTag: 'Dub Radar',
     badgeText: '📡',
-    description: 'Verified regional dub release alerts, simuldub drops & OTT streaming updates across India.',
-    pinnedNotice: 'Share verified regional dub drops • Include official OTT platform & language tag.',
+    description: 'Official verified regional dub release alerts, simuldub episode drops & OTT streaming updates across India.',
+    pinnedNotice: 'Official Dub Radar feed • Only verified AniDub editors can publish here.',
+    readOnlyForNonAdmin: true,
   },
 
   // REGIONAL COMMUNITIES (Preserve exact D1 room IDs so saved messages remain visible)
@@ -201,14 +236,44 @@ export const ROOM_STARTER_TOPICS: Record<string, string[]> = {
 export const QUICK_REACTION_EMOJIS = ['🔥', '❤️', '😂', '😮', '👍'] as const;
 export const COMPOSER_EMOJIS = ['🔥', '❤️', '😂', '😮', '👍', '✨', '🙌', '💯', '🎬', '⚡'] as const;
 
+export const CHAT_REPORT_REASON_OPTIONS = [
+  { id: 'spam', label: 'Spam or promotional flooding' },
+  { id: 'spoilers', label: 'Untagged anime spoiler' },
+  { id: 'piracy', label: 'Piracy or unofficial streaming link' },
+  { id: 'harassment', label: 'Harassment or toxic behavior' },
+  { id: 'off_topic', label: 'Off-topic or disruptive content' },
+] as const;
+
 /**
- * Normalizes any caller room identifier (e.g. 'general', 'Global', 'tamil', 'Tamil', 'dub-radar')
+ * Normalizes any caller room identifier (e.g. 'general', 'Global', 'tamil', 'Tamil', 'dub-radar', 'anime:12')
  * to the canonical D1 room ID used by the backend so saved messages remain visible.
  */
-export function resolveCanonicalRoomConfig(roomIdOrSlug?: string | null): ChatRoomConfig {
+export function resolveCanonicalRoomConfig(
+  roomIdOrSlug?: string | null,
+  animeMetadata?: { title?: string; poster?: string; languages?: string[] }
+): ChatRoomConfig {
   const raw = String(roomIdOrSlug || '').trim();
   if (!raw) return CHAT_DIRECTORY_ROOMS[2]; // Global (#General)
   const lower = raw.toLowerCase();
+
+  if (lower.startsWith('anime:')) {
+    const animeId = raw.slice(6).trim();
+    const title = animeMetadata?.title || `Anime #${animeId}`;
+    return {
+      id: `anime:${animeId}`,
+      slug: `anime:${animeId}`,
+      section: 'anime',
+      key: `community:rooms.anime.${animeId}`,
+      fallback: title,
+      shortTag: 'Anime Thread',
+      badgeText: '🎬',
+      description: `Dedicated episode & regional dub discussion thread for ${title}.`,
+      pinnedNotice: 'Tag episode spoilers with the Episode Spoiler Shield so fellow fans can watch spoiler-free.',
+      animeId,
+      posterUrl: animeMetadata?.poster,
+    };
+  }
+
   const matched = CHAT_DIRECTORY_ROOMS.find(
     (r) =>
       r.id.toLowerCase() === lower ||

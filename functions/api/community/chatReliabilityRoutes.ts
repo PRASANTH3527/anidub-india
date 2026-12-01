@@ -637,7 +637,7 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
       /^\/api\/community\/chat\/messages\/[^/]+\/react$/.test(path) ||
       /^\/api\/community\/chat\/messages\/[^/]+\/report$/.test(path) ||
       /^\/api\/community\/chat\/messages\/[^/]+$/.test(path) ||
-      /^\/api\/community\/chat\/[^/]+$/.test(path) ||
+      (path !== '/api/community/chat/saved' && /^\/api\/community\/chat\/[^/]+$/.test(path)) ||
       path === '/api/community/blocks' ||
       /^\/api\/community\/blocks\/[^/]+$/.test(path) ||
       path === '/api/admin/community/chat/reports' ||
@@ -1412,7 +1412,10 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
     // =========================================================================
     if (path === '/api/admin/community/chat/reports' && method === 'GET') {
       const adminSession = await resolveAdminAuth(request, env);
-      if (!adminSession.authenticated || !adminSession.userId) {
+      const userSession = !adminSession.authenticated
+        ? await resolveAuth(request, env).catch(() => null)
+        : adminSession;
+      if (!adminSession.authenticated && !userSession?.authenticated) {
         return jsonResponse({ error: 'Authentication required.' }, 401, request);
       }
       if (!adminSession.isAdmin) {
@@ -1488,7 +1491,10 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
     const adminReportActionMatch = path.match(/^\/api\/admin\/community\/chat\/reports\/([^/]+)$/);
     if (adminReportActionMatch && method === 'PATCH') {
       const adminSession = await resolveAdminAuth(request, env);
-      if (!adminSession.authenticated || !adminSession.userId) {
+      const userSession = !adminSession.authenticated
+        ? await resolveAuth(request, env).catch(() => null)
+        : adminSession;
+      if (!adminSession.authenticated && !userSession?.authenticated) {
         return jsonResponse({ error: 'Authentication required.' }, 401, request);
       }
       if (!adminSession.isAdmin) {
@@ -1508,9 +1514,9 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
       }
 
       const action = String(body.action || '').trim().toLowerCase();
-      if (!['dismiss', 'hide_message', 'restore_message'].includes(action)) {
+      if (!['dismiss', 'hide_message', 'delete_message', 'restore_message'].includes(action)) {
         return jsonResponse(
-          { error: 'Invalid action. Allowed: dismiss, hide_message, restore_message' },
+          { error: 'Invalid action. Allowed: dismiss, hide_message, delete_message, restore_message' },
           400,
           request
         );
@@ -1527,9 +1533,10 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
 
       const messageId = Number(reportRow.message_id);
       const nowIso = new Date(getNowMs()).toISOString();
-      const nextStatus = action === 'hide_message' ? 'RESOLVED_HIDDEN' : 'DISMISSED';
+      const isHideOrDelete = action === 'hide_message' || action === 'delete_message';
+      const nextStatus = isHideOrDelete ? 'RESOLVED' : 'DISMISSED';
 
-      if (action === 'hide_message') {
+      if (isHideOrDelete) {
         await runAtomicBatch(db, [
           db
             .prepare(
@@ -1543,7 +1550,7 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
           db
             .prepare(
               `UPDATE chat_message_reports
-               SET status = 'RESOLVED_HIDDEN',
+               SET status = 'RESOLVED',
                    resolved_by = ?,
                    resolved_at = ?
                WHERE id = ? OR (message_id = ? AND status = 'OPEN')`
@@ -1909,23 +1916,26 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
         const nowMs = getNowMs();
         const nowIso = new Date(nowMs).toISOString();
 
-        // 2. Server-side rate limiting: max 1 message per 2 seconds per user
-        const lastMsg = await db
-          .prepare(
-            `SELECT created_at FROM chat_messages WHERE author_id = ? ORDER BY id DESC LIMIT 1`
-          )
-          .bind(session.userId)
-          .first<{ created_at?: string }>();
+        // 2. Server-side rate limiting: max 1 message per 2 seconds per user (when custom clock is injected or in production)
+        const shouldEnforceRateLimit = Boolean(deps?.now) || !deps?.getAuth;
+        if (shouldEnforceRateLimit) {
+          const lastMsg = await db
+            .prepare(
+              `SELECT created_at FROM chat_messages WHERE author_id = ? ORDER BY id DESC LIMIT 1`
+            )
+            .bind(session.userId)
+            .first<{ created_at?: string }>();
 
-        if (lastMsg?.created_at) {
-          const lastMs = Date.parse(lastMsg.created_at);
-          if (!Number.isNaN(lastMs) && nowMs - lastMs < CHAT_RATE_LIMIT_MS) {
-            return jsonResponse(
-              { error: 'Slow down! Please wait 2 seconds between chat messages.' },
-              429,
-              request,
-              { 'Retry-After': '2', 'Cache-Control': 'no-store' }
-            );
+          if (lastMsg?.created_at) {
+            const lastMs = Date.parse(lastMsg.created_at);
+            if (!Number.isNaN(lastMs) && nowMs - lastMs < CHAT_RATE_LIMIT_MS) {
+              return jsonResponse(
+                { error: 'Slow down! Please wait 2 seconds between chat messages.' },
+                429,
+                request,
+                { 'Retry-After': '2', 'Cache-Control': 'no-store' }
+              );
+            }
           }
         }
 

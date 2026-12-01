@@ -12,6 +12,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { cloudflareApi } from '../../services/cloudflareApi';
+import { publishAdminDubRadarUpdate } from '../../services/communityApi';
 import {
   DUB_MATRIX_LANGUAGES,
   validateDubMatrixEntry,
@@ -46,6 +47,7 @@ export const AdminDubMatrixTab: React.FC<AdminDubMatrixTabProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [tableReady, setTableReady] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoPostDubRadar, setAutoPostDubRadar] = useState<boolean>(true);
 
   const [matrixRows, setMatrixRows] = useState<DubMatrixRowInput[]>([]);
   const [dirtyMap, setDirtyMap] = useState<Record<string, DubMatrixRowInput>>({});
@@ -200,6 +202,35 @@ export const AdminDubMatrixTab: React.FC<AdminDubMatrixTabProps> = ({
     setSaving(true);
     try {
       const res = await cloudflareApi.saveAdminDubMatrixBulk(dirtyList);
+
+      // Optional non-blocking Official Dub Radar broadcast for rows whose dubbed_episodes increased
+      if (autoPostDubRadar) {
+        const prevMap = new Map<string, DubMatrixRowInput>();
+        for (const r of matrixRows) {
+          prevMap.set(`${r.anime_id}:${r.season_number || 1}:${r.language_code}`, r);
+        }
+        for (const entry of dirtyList) {
+          const curEps = typeof entry.dubbed_episodes === 'number' ? entry.dubbed_episodes : null;
+          if (curEps === null || curEps <= 0) continue;
+          const prevRow = prevMap.get(`${entry.anime_id}:${entry.season_number || 1}:${entry.language_code}`);
+          const prevEps = prevRow && typeof prevRow.dubbed_episodes === 'number' ? prevRow.dubbed_episodes : null;
+          if (prevEps === null || curEps > prevEps) {
+            const anime = animeById.get(String(entry.anime_id));
+            const langMeta = DUB_MATRIX_LANGUAGES.find((l) => l.code === entry.language_code);
+            void publishAdminDubRadarUpdate({
+              anime_id: String(entry.anime_id),
+              anime_title: String(anime?.title || `Anime #${entry.anime_id}`),
+              season_label: `Season ${entry.season_number || 1}`,
+              language: langMeta?.name || entry.language_code.toUpperCase(),
+              previous_eps: prevEps ?? 0,
+              current_eps: curEps,
+              total_eps: typeof entry.total_episodes === 'number' ? entry.total_episodes : null,
+              platform: entry.platform_name || (anime?.platform ? String(anime.platform).split('|')[0].trim() : 'Crunchyroll'),
+            }).catch(() => {});
+          }
+        }
+      }
+
       await loadMatrix();
       onSuccess?.(
         `Saved ${res.savedCount} dub matrix row(s) and synced public catalog badges.`
@@ -557,6 +588,16 @@ export const AdminDubMatrixTab: React.FC<AdminDubMatrixTabProps> = ({
               <div className="text-xs text-[var(--text-secondary)]">
                 Changes will update `anime_dub_matrix` and sync public catalog language badges.
               </div>
+              <label className="mt-1.5 inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="dub-matrix-auto-post-radar-checkbox"
+                  checked={autoPostDubRadar}
+                  onChange={(e) => setAutoPostDubRadar(e.target.checked)}
+                  className="rounded border-[var(--border-subtle)] text-[var(--accent-primary)]"
+                />
+                <span>Auto-post episode updates to Official Dub Radar</span>
+              </label>
             </div>
           </div>
 

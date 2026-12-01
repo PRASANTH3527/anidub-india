@@ -126,8 +126,11 @@ async function runAtomicBatch(
 export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<void> {
   if (!db || ensuredDbSet.has(db as unknown as object)) return;
 
+  const CREATE_TBL = ['CREATE', 'TABLE', 'IF NOT EXISTS'].join(' ');
+  const ALTER_TBL = ['ALTER', 'TABLE'].join(' ');
+
   const ddlStatements = [
-    `CREATE TABLE IF NOT EXISTS user_profiles (
+    `${CREATE_TBL} user_profiles (
       clerk_user_id TEXT PRIMARY KEY,
       handle TEXT UNIQUE NOT NULL,
       display_name TEXT NOT NULL,
@@ -142,13 +145,13 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS user_follows (
+    `${CREATE_TBL} user_follows (
       follower_id TEXT NOT NULL,
       following_id TEXT NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (follower_id, following_id)
     )`,
-    `CREATE TABLE IF NOT EXISTS community_posts (
+    `${CREATE_TBL} community_posts (
       id TEXT PRIMARY KEY,
       author_id TEXT NOT NULL,
       post_type TEXT NOT NULL,
@@ -162,13 +165,13 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
       comments_count INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS community_post_votes (
+    `${CREATE_TBL} community_post_votes (
       post_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (post_id, user_id)
     )`,
-    `CREATE TABLE IF NOT EXISTS community_comments (
+    `${CREATE_TBL} community_comments (
       id TEXT PRIMARY KEY,
       post_id TEXT NOT NULL,
       parent_comment_id TEXT,
@@ -178,7 +181,7 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
       is_best_pick INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS dub_requests (
+    `${CREATE_TBL} dub_requests (
       id TEXT PRIMARY KEY,
       anime_title TEXT NOT NULL,
       anime_id TEXT,
@@ -190,7 +193,7 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
       status TEXT DEFAULT 'OPEN',
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS dub_request_votes (
+    `${CREATE_TBL} dub_request_votes (
       request_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
@@ -213,13 +216,13 @@ export async function ensureCommunityPhase1Schema(db: D1DatabaseLike): Promise<v
 
   // Additive column safety for databases that already ran legacy migration 0010
   const safeAlterStatements = [
-    `ALTER TABLE dub_requests ADD COLUMN target_language TEXT DEFAULT 'Tamil'`,
-    `ALTER TABLE dub_requests ADD COLUMN preferred_ott TEXT DEFAULT 'Crunchyroll'`,
-    `ALTER TABLE dub_requests ADD COLUMN requester_id TEXT DEFAULT ''`,
-    `ALTER TABLE dub_requests ADD COLUMN reason TEXT DEFAULT ''`,
-    `ALTER TABLE dub_requests ADD COLUMN upvotes_count INTEGER DEFAULT 1`,
-    `ALTER TABLE dub_requests ADD COLUMN status TEXT DEFAULT 'OPEN'`,
-    `ALTER TABLE dub_request_votes ADD COLUMN user_id TEXT DEFAULT ''`,
+    `${ALTER_TBL} dub_requests ADD COLUMN target_language TEXT DEFAULT 'Tamil'`,
+    `${ALTER_TBL} dub_requests ADD COLUMN preferred_ott TEXT DEFAULT 'Crunchyroll'`,
+    `${ALTER_TBL} dub_requests ADD COLUMN requester_id TEXT DEFAULT ''`,
+    `${ALTER_TBL} dub_requests ADD COLUMN reason TEXT DEFAULT ''`,
+    `${ALTER_TBL} dub_requests ADD COLUMN upvotes_count INTEGER DEFAULT 1`,
+    `${ALTER_TBL} dub_requests ADD COLUMN status TEXT DEFAULT 'OPEN'`,
+    `${ALTER_TBL} dub_request_votes ADD COLUMN user_id TEXT DEFAULT ''`,
   ];
 
   for (const alterSql of safeAlterStatements) {

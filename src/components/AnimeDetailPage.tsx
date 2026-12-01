@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X, Star, Tv, Calendar, Heart, CheckCircle, Play, ExternalLink,
   Share2, Bell, BellOff, Edit, ThumbsUp, AlertTriangle, Plus,
-  Minus, Flag, ArrowLeft, ShieldCheck, Globe,
+  Minus, Flag, ArrowLeft, ShieldCheck, Globe, MessageSquare,
   ChevronDown, ChevronUp, Languages, RotateCcw, CheckCheck, Trash2, Compass
 } from 'lucide-react';
 import {
@@ -1248,6 +1248,23 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           <span className="truncate">Report</span>
         </button>
       </div>
+
+      {/* Subtle Discuss in Community button */}
+      <button
+        type="button"
+        data-testid={
+          isDesktopSidebar
+            ? 'anime-detail-discuss-community-btn'
+            : 'anime-detail-discuss-community-btn-mobile'
+        }
+        onClick={() => {
+          window.location.href = `/chat?room=${encodeURIComponent(`anime:${anime.id}`)}`;
+        }}
+        className="w-full min-h-[38px] px-3 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-colors duration-180 cursor-pointer"
+      >
+        <MessageSquare className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+        <span className="truncate">Discuss in Community</span>
+      </button>
 
       {isDesktopSidebar && (
         <div className="pt-1">

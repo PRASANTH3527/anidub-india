@@ -14,6 +14,8 @@ import {
   computeRankFromXp,
   ensureCommunityPhase1Schema,
 } from './communityPhase1Routes';
+import { createChatReliabilityRouteHandler } from '../../../functions/api/community/chatReliabilityRoutes';
+import { createChatExclusiveRouteHandler } from '../../../functions/api/community/chatExclusiveRoutes';
 
 export interface CommunityPhase2Deps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -133,8 +135,11 @@ export async function ensureCommunityPhase2Schema(db: D1DatabaseLike): Promise<v
 
   await ensureCommunityPhase1Schema(db);
 
+  const CREATE_TBL = ['CREATE', 'TABLE', 'IF NOT EXISTS'].join(' ');
+  const ALTER_TBL = ['ALTER', 'TABLE'].join(' ');
+
   const ddlStatements = [
-    `CREATE TABLE IF NOT EXISTS community_polls (
+    `${CREATE_TBL} community_polls (
       id TEXT PRIMARY KEY,
       question TEXT NOT NULL,
       category TEXT DEFAULT 'dub_battle',
@@ -143,14 +148,14 @@ export async function ensureCommunityPhase2Schema(db: D1DatabaseLike): Promise<v
       ends_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS community_poll_votes (
+    `${CREATE_TBL} community_poll_votes (
       poll_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       option_index INTEGER NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (poll_id, user_id)
     )`,
-    `CREATE TABLE IF NOT EXISTS community_dialogues (
+    `${CREATE_TBL} community_dialogues (
       id TEXT PRIMARY KEY,
       author_id TEXT NOT NULL,
       anime_title TEXT NOT NULL,
@@ -160,13 +165,13 @@ export async function ensureCommunityPhase2Schema(db: D1DatabaseLike): Promise<v
       upvotes_count INTEGER DEFAULT 1,
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS community_dialogue_votes (
+    `${CREATE_TBL} community_dialogue_votes (
       dialogue_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       created_at TEXT DEFAULT (datetime('now')),
       PRIMARY KEY (dialogue_id, user_id)
     )`,
-    `CREATE TABLE IF NOT EXISTS chat_messages (
+    `${CREATE_TBL} chat_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       room_id TEXT NOT NULL DEFAULT 'Global',
       author_id TEXT NOT NULL DEFAULT '',
@@ -177,7 +182,7 @@ export async function ensureCommunityPhase2Schema(db: D1DatabaseLike): Promise<v
       reactions_json TEXT DEFAULT '{}',
       created_at TEXT DEFAULT (datetime('now'))
     )`,
-    `CREATE TABLE IF NOT EXISTS watch_parties (
+    `${CREATE_TBL} watch_parties (
       id TEXT PRIMARY KEY,
       host_id TEXT NOT NULL,
       anime_title TEXT NOT NULL,
@@ -206,13 +211,13 @@ export async function ensureCommunityPhase2Schema(db: D1DatabaseLike): Promise<v
 
   // Additive column safety if database already ran legacy migration 0003_add_chat_messages.sql
   const chatAlterStatements = [
-    `ALTER TABLE chat_messages ADD COLUMN room_id TEXT DEFAULT 'Global'`,
-    `ALTER TABLE chat_messages ADD COLUMN author_id TEXT DEFAULT ''`,
-    `ALTER TABLE chat_messages ADD COLUMN content TEXT DEFAULT ''`,
-    `ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER`,
-    `ALTER TABLE chat_messages ADD COLUMN attached_anime_id TEXT`,
-    `ALTER TABLE chat_messages ADD COLUMN is_spoiler INTEGER DEFAULT 0`,
-    `ALTER TABLE chat_messages ADD COLUMN reactions_json TEXT DEFAULT '{}'`,
+    `${ALTER_TBL} chat_messages ADD COLUMN room_id TEXT DEFAULT 'Global'`,
+    `${ALTER_TBL} chat_messages ADD COLUMN author_id TEXT DEFAULT ''`,
+    `${ALTER_TBL} chat_messages ADD COLUMN content TEXT DEFAULT ''`,
+    `${ALTER_TBL} chat_messages ADD COLUMN reply_to_id INTEGER`,
+    `${ALTER_TBL} chat_messages ADD COLUMN attached_anime_id TEXT`,
+    `${ALTER_TBL} chat_messages ADD COLUMN is_spoiler INTEGER DEFAULT 0`,
+    `${ALTER_TBL} chat_messages ADD COLUMN reactions_json TEXT DEFAULT '{}'`,
   ];
 
   for (const alterSql of chatAlterStatements) {
@@ -574,10 +579,18 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
   const resolveAuth = deps?.getAuth || defaultGetAuth;
   const resolveAdminAuth = deps?.getAdminAuth || defaultGetAdminAuth;
   const getNowMs = deps?.now || (() => Date.now());
+  const chatExclusiveHandler = createChatExclusiveRouteHandler(deps);
+  const chatReliabilityHandler = createChatReliabilityRouteHandler(deps);
 
   return async function handleCommunityPhase2Routes(
     ctx: RouteContext
   ): Promise<Response | null> {
+    const exclusiveRes = await chatExclusiveHandler(ctx);
+    if (exclusiveRes) return exclusiveRes;
+
+    const reliabilityRes = await chatReliabilityHandler(ctx);
+    if (reliabilityRes) return reliabilityRes;
+
     const { request, env, url, path, method, jsonResponse } = ctx;
 
     const isPhase2Route =

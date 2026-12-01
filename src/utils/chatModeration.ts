@@ -107,6 +107,7 @@ export interface ChatAnimeAttachment {
   poster?: string;
   languages?: string[];
   Language?: string;
+  genres?: string[];
   platform?: string;
   status?: string;
   slug?: string;

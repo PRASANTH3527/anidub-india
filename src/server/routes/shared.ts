@@ -210,7 +210,11 @@ export function buildJsonResponse(
   });
 }
 
-export function createJsonResponder(defaultRequest: Request, env: CloudflareEnv): JsonResponder {
+export function createJsonResponder(
+  defaultRequest?: Request | Record<string, string>,
+  env?: CloudflareEnv
+): JsonResponder {
+  const reqObj = defaultRequest instanceof Request ? defaultRequest : undefined;
   return (data, status = 200, reqArg, extraHeaders) =>
-    buildJsonResponse(data, status, reqArg ?? defaultRequest, extraHeaders, env);
+    buildJsonResponse(data, status, reqArg ?? reqObj, extraHeaders, env);
 }

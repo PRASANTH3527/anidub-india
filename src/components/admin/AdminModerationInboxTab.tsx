@@ -14,6 +14,11 @@ import {
   findPotentialCatalogDuplicates,
   REJECTION_REASON_PRESETS,
 } from '../../utils/adminPhase35Polish';
+import {
+  fetchAdminChatReports,
+  resolveAdminChatReport,
+  type ApiAdminChatReportItem,
+} from '../../services/communityApi';
 import type { AdminFeedbackItem, FeedbackStatus } from './types';
 
 export interface AdminModerationInboxTabProps {
@@ -105,6 +110,34 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   const [rejectTarget, setRejectTarget] = useState<any | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>(REJECTION_REASON_PRESETS[0]);
   const [moderatorNote, setModeratorNote] = useState<string>('');
+  const [chatReports, setChatReports] = useState<ApiAdminChatReportItem[]>([]);
+  const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAdminChatReports('OPEN')
+      .then((res) => {
+        if (active && Array.isArray(res.reports)) {
+          setChatReports(res.reports);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleResolveChatReport = async (reportId: string, action: 'DISMISS' | 'DELETE_MESSAGE') => {
+    setResolvingReportId(reportId);
+    try {
+      await resolveAdminChatReport(reportId, action);
+      setChatReports((prev) => prev.filter((r) => String(r.id) !== String(reportId)));
+    } catch {
+      // ignore
+    } finally {
+      setResolvingReportId(null);
+    }
+  };
 
   useEffect(() => {
     const validIds = new Set(pendingItems.map((item) => String(item.id)));
@@ -513,6 +546,75 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Community Chat Message Reports Queue */}
+      {chatReports.length > 0 && (
+        <div
+          data-testid="admin-chat-reports-section"
+          className="p-5 sm:p-6 rounded-3xl bg-[#0b101d] border border-red-500/25 space-y-3 shadow-xl"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-red-400" />
+                Community Chat Message Reports ({chatReports.length})
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Flagged room messages awaiting moderator dismissal or soft-delete.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {chatReports.map((rep) => (
+              <div
+                key={rep.id}
+                data-testid={`admin-chat-report-${rep.id}`}
+                className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="px-2 py-0.5 rounded-md bg-red-500/20 text-red-300 font-extrabold uppercase">
+                      {rep.reason}
+                    </span>
+                    <span className="text-slate-400 font-bold">
+                      Room #{rep.roomId || 'general'} • Msg #{rep.messageId}
+                    </span>
+                    <span className="text-slate-500">
+                      Author: @{rep.reportedHandle || rep.reportedUserId || 'member'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-white font-medium break-words">
+                    “{rep.messageContent || '(Message content unavailable)'}”
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={resolvingReportId === String(rep.id)}
+                    onClick={() => handleResolveChatReport(String(rep.id), 'DISMISS')}
+                    data-testid={`admin-chat-report-dismiss-${rep.id}`}
+                    className="min-h-[38px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-300 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resolvingReportId === String(rep.id)}
+                    onClick={() => handleResolveChatReport(String(rep.id), 'DELETE_MESSAGE')}
+                    data-testid={`admin-chat-report-delete-${rep.id}`}
+                    className="min-h-[38px] px-3 rounded-xl bg-red-600/90 hover:bg-red-500 text-xs font-extrabold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Message</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

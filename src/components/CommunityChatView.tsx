@@ -249,11 +249,26 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
   const onOpenAuth = onOpenAuthProp || (() => openSignIn?.());
 
+  const initialUrlRoom = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room')?.trim();
+      return roomParam || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Core Hub Navigation State
-  const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(initialHubTab);
+  const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(
+    initialUrlRoom ? 'rooms' : initialHubTab
+  );
   const [roomsMode, setRoomsMode] = useState<'chat' | 'watchparty'>('chat');
-  const [selectedRoom, setSelectedRoom] = useState<string>('Global');
-  const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(false);
+  const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'Global');
+  const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(
+    Boolean(initialUrlRoom)
+  );
 
   // Own Profile & Public @handle Modal State
   const [ownProfile, setOwnProfile] = useState<CommunityProfile>(() =>

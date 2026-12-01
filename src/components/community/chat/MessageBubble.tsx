@@ -1,14 +1,27 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Film, RefreshCw, AlertCircle, MoreHorizontal } from 'lucide-react';
+import {
+  RefreshCw,
+  AlertCircle,
+  MoreHorizontal,
+  Radio,
+  Pin,
+  Bookmark,
+  Languages,
+  MessageSquare,
+  ExternalLink,
+  ArrowRight,
+} from 'lucide-react';
 import { Anime } from '../../../types';
-import { AnimePosterThumb } from '../AnimePosterThumb';
 import { findMatchingCatalogAnime } from '../../../utils/communityPosterMatch';
 import {
   ChatMessageItem,
+  DubRadarCardPayload,
   extractReplyPrefix,
   getInitials,
 } from './chatTypes';
 import { MessageActions } from './MessageActions';
+import { AnimeAttachment } from './AnimeAttachment';
+import { SpoilerGuard } from './SpoilerGuard';
 
 interface MessageBubbleProps {
   message: ChatMessageItem;
@@ -20,8 +33,16 @@ interface MessageBubbleProps {
   onRevealSpoiler: (msgId: string) => void;
   reactions: Record<string, string[]>;
   currentUsername: string;
+  currentUserId?: string | null;
   onToggleReaction: (msgId: string, emoji: string) => void;
   onReply: (msg: ChatMessageItem) => void;
+  onOpenThread?: (msg: ChatMessageItem) => void;
+  threadReplyCount?: number;
+  onTranslateMessage?: (msg: ChatMessageItem) => void;
+  onToggleSaveMessage?: (msg: ChatMessageItem) => void;
+  onTogglePinMessage?: (msg: ChatMessageItem) => void;
+  onEditMessage?: (msg: ChatMessageItem) => void;
+  onDeleteMessage?: (msg: ChatMessageItem) => void;
   onCopyText: (msg: ChatMessageItem) => void;
   onReportUser: (msg: ChatMessageItem) => void;
   onBlockUser: (msg: ChatMessageItem) => void;
@@ -30,6 +51,34 @@ interface MessageBubbleProps {
   onOpenUserProfile?: (username: string) => void;
   onSelectAnime?: (anime: Anime) => void;
   animeCatalog: Anime[];
+}
+
+function renderTextWithMentions(
+  text: string,
+  onOpenUserProfile?: (username: string) => void
+): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(/(@[a-zA-Z0-9_.-]{2,24})/g);
+  return parts.map((part, idx) => {
+    if (/^@[a-zA-Z0-9_.-]{2,24}$/.test(part)) {
+      const handle = part.slice(1);
+      return (
+        <button
+          key={`${part}-${idx}`}
+          type="button"
+          data-testid="chat-mention-link"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenUserProfile?.(handle);
+          }}
+          className="font-bold text-[var(--accent-primary)] hover:underline px-0.5 rounded bg-[var(--accent-primary)]/10"
+        >
+          {part}
+        </button>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -42,8 +91,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onRevealSpoiler,
   reactions,
   currentUsername,
+  currentUserId,
   onToggleReaction,
   onReply,
+  onOpenThread,
+  threadReplyCount = 0,
+  onTranslateMessage,
+  onToggleSaveMessage,
+  onTogglePinMessage,
+  onEditMessage,
+  onDeleteMessage,
   onCopyText,
   onReportUser,
   onBlockUser,
@@ -54,32 +111,49 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   animeCatalog,
 }) => {
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [showTranslated, setShowTranslated] = useState(true);
 
   const { replyUser: prefixReplyUser, cleanBody } = extractReplyPrefix(message.text);
   const effectiveReplyUser = message.replyToUser || prefixReplyUser;
   const effectiveReplyText = message.replyToText;
   const displayBody = message.replyToUser ? message.text : cleanBody;
 
-  const isBlurredSpoiler =
-    Boolean(message.isSpoilerFlag) && spoilerShieldEnabled && !isSpoilerRevealed;
-
   const reactionEntries = Object.entries(reactions || {}).filter(
     ([, users]) => Array.isArray(users) && users.length > 0
   );
 
-  const handleOpenAnimeAttachment = () => {
-    if (!message.animeAttachment || !onSelectAnime) return;
+  const dubRadarCard: DubRadarCardPayload | null =
+    message.cardPayload && message.cardPayload.type === 'dub_radar_update'
+      ? (message.cardPayload as DubRadarCardPayload)
+      : null;
+
+  const spoilerAnimeTitle = message.spoilerAnimeId
+    ? findMatchingCatalogAnime(animeCatalog, { animeId: message.spoilerAnimeId })?.title ||
+      null
+    : null;
+
+  const handleOpenDubRadarAnime = () => {
+    if (!dubRadarCard || !onSelectAnime) return;
     const matched = findMatchingCatalogAnime(animeCatalog, {
-      animeId: message.animeAttachment.animeId,
-      title: message.animeAttachment.title,
+      animeId: dubRadarCard.animeId,
+      title: dubRadarCard.animeTitle,
     });
     if (matched) {
       onSelectAnime(matched);
+    } else {
+      onSelectAnime({
+        id: Number(dubRadarCard.animeId) || 0,
+        title: dubRadarCard.animeTitle,
+        poster: dubRadarCard.poster || '',
+        languages: [dubRadarCard.language],
+        platform: dubRadarCard.platform,
+      } as unknown as Anime);
     }
   };
 
   return (
     <div
+      id={`chat-msg-${message.numericId || message.id}`}
       data-testid="chat-message-bubble"
       className={`group/msg flex flex-col ${
         isSelf ? 'items-end' : 'items-start'
@@ -90,7 +164,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           isSelf ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        {/* Left Avatar Column for Incoming Messages (32-36px, shown only on 1st message of group) */}
+        {/* Left Avatar Column for Incoming Messages */}
         {!isSelf && (
           <div className="w-8 sm:w-9 shrink-0 flex flex-col items-center">
             {!isGroupedWithPrev ? (
@@ -116,10 +190,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
 
-        {/* Message Bubble (w-fit max-w-[82%] on mobile, 16px rounded corners) */}
+        {/* Message Bubble */}
         <div
           onContextMenu={(e) => {
-            if (window.innerWidth < 1024) {
+            if (window.innerWidth < 1024 && !message.isDeleted) {
               e.preventDefault();
               setIsMobileSheetOpen(true);
             }
@@ -149,105 +223,242 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   Mod
                 </span>
               )}
+              {message.isPinned && (
+                <span
+                  data-testid="chat-pinned-badge"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-amber-500/15 text-amber-400"
+                >
+                  <Pin className="w-2.5 h-2.5" />
+                  Pinned
+                </span>
+              )}
+              {message.isSaved && (
+                <span
+                  data-testid="chat-saved-badge"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+                >
+                  <Bookmark className="w-2.5 h-2.5" />
+                  Saved
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Self Pinned / Saved Indicator */}
+          {isSelf && (message.isPinned || message.isSaved) && (
+            <div className="flex items-center justify-end gap-1.5 mb-1">
+              {message.isPinned && (
+                <span
+                  data-testid="chat-pinned-badge"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-amber-500/15 text-amber-400"
+                >
+                  <Pin className="w-2.5 h-2.5" />
+                  Pinned
+                </span>
+              )}
+              {message.isSaved && (
+                <span
+                  data-testid="chat-saved-badge"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+                >
+                  <Bookmark className="w-2.5 h-2.5" />
+                  Saved
+                </span>
+              )}
             </div>
           )}
 
           {/* Quoted Reply Context Bar */}
-          {effectiveReplyUser && (
+          {effectiveReplyUser && !message.isDeleted && (
             <div className="mb-1.5 pl-2.5 pr-2 py-1 rounded-lg bg-[var(--bg-surface)]/75 border-l-2 border-[var(--accent-primary)] text-[11.5px]">
               <span className="font-bold text-[var(--accent-primary)] block truncate">
                 @{effectiveReplyUser}
               </span>
               {effectiveReplyText && (
-                <span className="text-[var(--text-muted)] line-clamp-1">
+                <span
+                  className={`text-[var(--text-muted)] line-clamp-1 ${
+                    message.replyToIsDeleted ? 'italic' : ''
+                  }`}
+                >
                   {effectiveReplyText}
                 </span>
               )}
             </div>
           )}
 
-          {/* Attached Anime Card with Real Poster */}
-          {message.animeAttachment && (
+          {/* Official Structured Dub Radar Update Card */}
+          {dubRadarCard && !message.isDeleted && (
             <div
-              data-testid="chat-message-anime-card"
-              onClick={handleOpenAnimeAttachment}
-              role={onSelectAnime ? 'button' : undefined}
-              tabIndex={onSelectAnime ? 0 : undefined}
-              className={`mb-2 p-2 rounded-xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] flex items-center gap-2.5 max-w-[280px] ${
-                onSelectAnime ? 'cursor-pointer hover:border-[var(--accent-primary)]/50' : ''
-              }`}
+              data-testid="chat-dub-radar-card"
+              className="mb-2 p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/35 space-y-2.5 w-full max-w-[320px]"
             >
-              <AnimePosterThumb
-                catalog={animeCatalog}
-                animeId={message.animeAttachment.animeId}
-                title={message.animeAttachment.title}
-                posterUrl={message.animeAttachment.poster}
-                className="w-10 h-14 rounded-lg shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
-                  <Film className="w-3 h-3 shrink-0" />
-                  <span>Anime Card</span>
-                </div>
-                <p className="text-[12.5px] font-bold text-[var(--text-primary)] truncate mt-0.5">
-                  {message.animeAttachment.title}
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] text-[10px] font-extrabold uppercase tracking-wider">
+                  <Radio className="w-3 h-3" />
+                  Official Dub Radar
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
+                  {dubRadarCard.language} Dub
+                </span>
+              </div>
+
+              <div>
+                <p className="text-[13.5px] font-bold text-[var(--text-primary)] leading-snug">
+                  {dubRadarCard.animeTitle}
                 </p>
-                {(message.animeAttachment.Language || message.animeAttachment.platform) && (
-                  <p className="text-[11px] text-[var(--text-muted)] truncate">
-                    {[message.animeAttachment.Language, message.animeAttachment.platform]
-                      .filter(Boolean)
-                      .join(' • ')}
-                  </p>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  {dubRadarCard.seasonLabel} • Streaming on {dubRadarCard.platform}
+                </p>
+              </div>
+
+              {/* Episode Progress Shift */}
+              <div className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+                <div className="flex items-center justify-between text-[11.5px] font-bold">
+                  <span className="text-[var(--text-muted)]">
+                    {dubRadarCard.previousEps}
+                    {dubRadarCard.totalEps ? ` / ${dubRadarCard.totalEps}` : ' eps'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <span className="text-emerald-400">
+                    {dubRadarCard.currentEps}
+                    {dubRadarCard.totalEps ? ` / ${dubRadarCard.totalEps}` : ' eps'}
+                  </span>
+                </div>
+                {dubRadarCard.totalEps && dubRadarCard.totalEps > 0 && (
+                  <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round((dubRadarCard.currentEps / dubRadarCard.totalEps) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
                 )}
+              </div>
+
+              {onSelectAnime && (
+                <button
+                  type="button"
+                  data-testid="chat-dub-radar-view-btn"
+                  onClick={handleOpenDubRadarAnime}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 text-[var(--accent-primary)] text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>View Anime Details</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Rich Attached Anime Card (when not a Dub Radar card) */}
+          {message.animeAttachment && !dubRadarCard && !message.isDeleted && (
+            <AnimeAttachment
+              attachment={message.animeAttachment}
+              animeCatalog={animeCatalog}
+              onSelectAnime={onSelectAnime}
+            />
+          )}
+
+          {/* Soft-Deleted Message Mask OR Episode-Based Smart Spoiler Guard */}
+          {message.isDeleted ? (
+            <div
+              data-testid="chat-deleted-message-mask"
+              className="text-[13.5px] italic text-[var(--text-muted)] flex items-center justify-between gap-3"
+            >
+              <span>This message was deleted</span>
+              <time className="text-[10.5px] not-italic text-[var(--text-muted)]">
+                {message.timestamp}
+              </time>
+            </div>
+          ) : (
+            <SpoilerGuard
+              messageId={message.id}
+              isSpoiler={message.isSpoilerFlag}
+              spoilerAnimeId={message.spoilerAnimeId}
+              spoilerAnimeTitle={spoilerAnimeTitle}
+              spoilerSeason={message.spoilerSeason}
+              spoilerEpisode={message.spoilerEpisode}
+              spoilerShieldEnabled={spoilerShieldEnabled}
+              isManuallyRevealed={isSpoilerRevealed}
+              onReveal={onRevealSpoiler}
+              userId={currentUserId}
+            >
+              <div className="text-[15px] leading-[1.42] text-[var(--text-primary)] break-words whitespace-pre-wrap">
+                <span>
+                  {renderTextWithMentions(displayBody, onOpenUserProfile)}
+                </span>
+                {/* Inline Timestamp, (edited) badge & Mobile Action Trigger */}
+                <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 select-none">
+                  {message.editedAt && (
+                    <span
+                      data-testid="chat-edited-badge"
+                      className="text-[10px] italic text-[var(--text-muted)]"
+                    >
+                      (edited)
+                    </span>
+                  )}
+                  <time className="text-[11px] text-[var(--text-muted)] leading-none">
+                    {message.timestamp}
+                  </time>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsMobileSheetOpen(true);
+                    }}
+                    aria-label={`Message options for ${message.user}`}
+                    className="lg:hidden w-5 h-5 -mr-1 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <MoreHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              </div>
+            </SpoilerGuard>
+          )}
+
+          {/* On-Demand Cached Translation Output */}
+          {message.translatedText && !message.isDeleted && (
+            <div
+              data-testid="chat-message-translation"
+              className="mt-2 pt-1.5 border-t border-[var(--border-subtle)]/70 text-[13px]"
+            >
+              {showTranslated && (
+                <p className="text-[var(--text-primary)] whitespace-pre-wrap break-words mb-1">
+                  {message.translatedText}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-primary)]">
+                  <Languages className="w-3 h-3" />
+                  Translated to {message.translatedLangLabel || 'Indian Language'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowTranslated((prev) => !prev)}
+                  className="underline hover:text-[var(--text-primary)]"
+                >
+                  {showTranslated ? 'Hide translation' : 'Show translation'}
+                </button>
               </div>
             </div>
           )}
 
-          {/* Message Content or Spoiler Blur Card */}
-          {isBlurredSpoiler ? (
+          {/* Thread Replies Link */}
+          {onOpenThread && threadReplyCount > 0 && !message.isDeleted && (
             <button
               type="button"
-              data-testid="chat-spoiler-blur-card"
-              onClick={() => onRevealSpoiler(message.id)}
-              className="my-0.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-2 text-left hover:border-[var(--accent-primary)]/40 transition-colors"
+              data-testid="chat-open-thread-count-btn"
+              onClick={() => onOpenThread(message)}
+              className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-primary)] hover:underline"
             >
-              <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
-              <div>
-                <span className="text-[12px] font-bold text-[var(--text-primary)] block">
-                  Spoiler Hidden
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  Tap to reveal spoiler message
-                </span>
-              </div>
-            </button>
-          ) : (
-            <div className="text-[15px] leading-[1.42] text-[var(--text-primary)] break-words whitespace-pre-wrap">
-              {message.isSpoilerFlag && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 mr-1.5 rounded text-[10px] font-bold uppercase bg-amber-500/15 text-amber-400 align-middle">
-                  <Eye className="w-2.5 h-2.5" />
-                  Spoiler
-                </span>
-              )}
-              <span>{displayBody}</span>
-              {/* Inline Timestamp & Mobile Action Trigger tucked at bottom-right */}
-              <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 select-none">
-                <time className="text-[11px] text-[var(--text-muted)] leading-none">
-                  {message.timestamp}
-                </time>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsMobileSheetOpen(true);
-                  }}
-                  aria-label={`Message options for ${message.user}`}
-                  className="lg:hidden w-5 h-5 -mr-1 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <MoreHorizontal className="w-3.5 h-3.5" />
-                </button>
+              <MessageSquare className="w-3 h-3" />
+              <span>
+                {threadReplyCount} {threadReplyCount === 1 ? 'thread reply' : 'thread replies'}
               </span>
-            </div>
+            </button>
           )}
 
           {/* Delivery Status Feedback ('Sending…' / 'Failed to send') */}
@@ -286,6 +497,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           onCloseMobileSheet={() => setIsMobileSheetOpen(false)}
           onToggleReaction={onToggleReaction}
           onReply={onReply}
+          onOpenThread={onOpenThread}
+          onTranslateMessage={onTranslateMessage}
+          onToggleSaveMessage={onToggleSaveMessage}
+          onTogglePinMessage={onTogglePinMessage}
+          onEditMessage={onEditMessage}
+          onDeleteMessage={onDeleteMessage}
           onCopyText={onCopyText}
           onReportUser={onReportUser}
           onBlockUser={onBlockUser}
@@ -294,7 +511,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       </div>
 
       {/* Active Reaction Pills below Bubble */}
-      {reactionEntries.length > 0 && (
+      {reactionEntries.length > 0 && !message.isDeleted && (
         <div
           className={`flex flex-wrap items-center gap-1 mt-1 ${
             isSelf ? 'pr-1 justify-end' : 'pl-10 sm:pl-11 justify-start'

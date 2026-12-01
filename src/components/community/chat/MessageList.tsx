@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, MessageSquare, Sparkles } from 'lucide-react';
+import { ArrowDown, MessageSquare, Sparkles, Pin, X, History } from 'lucide-react';
 import { Anime } from '../../../types';
 import { shouldGroupChatMessages } from '../../../utils/chatModeration';
 import {
@@ -13,8 +13,14 @@ import { MessageBubble } from './MessageBubble';
 interface MessageListProps {
   room: ChatRoomConfig;
   messages: ChatMessageItem[];
+  pinnedMessages?: ChatMessageItem[];
+  onOpenPinnedDrawer?: () => void;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlderMessages?: () => void;
   searchQuery: string;
   currentUsername: string;
+  currentUserId?: string | null;
   isAdmin: boolean;
   spoilerShieldEnabled: boolean;
   revealedSpoilers: Record<string, boolean>;
@@ -22,6 +28,13 @@ interface MessageListProps {
   reactionsByMsg: Record<string, Record<string, string[]>>;
   onToggleReaction: (msgId: string, emoji: string) => void;
   onReply: (msg: ChatMessageItem) => void;
+  onOpenThread?: (msg: ChatMessageItem) => void;
+  threadReplyCounts?: Record<number, number>;
+  onTranslateMessage?: (msg: ChatMessageItem) => void;
+  onToggleSaveMessage?: (msg: ChatMessageItem) => void;
+  onTogglePinMessage?: (msg: ChatMessageItem) => void;
+  onEditMessage?: (msg: ChatMessageItem) => void;
+  onDeleteMessage?: (msg: ChatMessageItem) => void;
   onCopyText: (msg: ChatMessageItem) => void;
   onReportUser: (msg: ChatMessageItem) => void;
   onBlockUser: (msg: ChatMessageItem) => void;
@@ -36,8 +49,14 @@ interface MessageListProps {
 export const MessageList: React.FC<MessageListProps> = ({
   room,
   messages,
+  pinnedMessages = [],
+  onOpenPinnedDrawer,
+  hasMoreOlder = false,
+  isLoadingOlder = false,
+  onLoadOlderMessages,
   searchQuery,
   currentUsername,
+  currentUserId,
   isAdmin,
   spoilerShieldEnabled,
   revealedSpoilers,
@@ -45,6 +64,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   reactionsByMsg,
   onToggleReaction,
   onReply,
+  onOpenThread,
+  threadReplyCounts = {},
+  onTranslateMessage,
+  onToggleSaveMessage,
+  onTogglePinMessage,
+  onEditMessage,
+  onDeleteMessage,
   onCopyText,
   onReportUser,
   onBlockUser,
@@ -62,6 +88,12 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   const [showJumpPill, setShowJumpPill] = useState(false);
   const [unreadWhileScrolledCount, setUnreadWhileScrolledCount] = useState(0);
+  const [dismissedPinBannerId, setDismissedPinBannerId] = useState<string | null>(null);
+
+  const activePinnedBannerMsg =
+    pinnedMessages.find((p) => !p.isDeleted) ||
+    messages.filter((m) => m.isPinned && !m.isDeleted).slice(-1)[0] ||
+    null;
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     const el = scrollContainerRef.current;
@@ -100,6 +132,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     prevMessageCountRef.current = nextCount;
 
     if (roomChanged) {
+      setDismissedPinBannerId(null);
       scrollToBottom('auto');
       return;
     }
@@ -118,14 +151,75 @@ export const MessageList: React.FC<MessageListProps> = ({
   const starterTopics =
     ROOM_STARTER_TOPICS[room.id] || ROOM_STARTER_TOPICS.Global;
 
+  const handleJumpToPinnedMessage = (msg: ChatMessageItem) => {
+    const domEl = document.getElementById(`chat-msg-${msg.numericId || msg.id}`);
+    if (domEl) {
+      domEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    onOpenPinnedDrawer?.();
+  };
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-base)]/40">
+      {/* Compact Dismissible Pinned Message Indicator */}
+      {activePinnedBannerMsg &&
+        dismissedPinBannerId !== activePinnedBannerMsg.id && (
+          <div
+            data-testid="chat-pinned-message-banner"
+            className="shrink-0 px-3.5 py-2 bg-[var(--bg-elevated)]/90 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12px]"
+          >
+            <button
+              type="button"
+              onClick={() => handleJumpToPinnedMessage(activePinnedBannerMsg)}
+              className="min-w-0 flex-1 flex items-center gap-2 text-left hover:opacity-90"
+            >
+              <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-amber-400 mr-1.5">
+                  Pinned
+                </span>
+                <span className="font-bold text-[var(--accent-primary)] mr-1">
+                  @{activePinnedBannerMsg.user}:
+                </span>
+                <span className="text-[var(--text-secondary)] truncate">
+                  {activePinnedBannerMsg.text}
+                </span>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedPinBannerId(activePinnedBannerMsg.id)}
+              aria-label="Dismiss pinned message banner"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
         data-testid="chat-message-list"
         className="flex-1 overflow-y-auto px-3 sm:px-5 py-3 custom-scrollbar"
       >
+        {/* Older History Pagination Button */}
+        {hasMoreOlder && onLoadOlderMessages && !searchQuery && (
+          <div className="mb-3 flex justify-center">
+            <button
+              type="button"
+              data-testid="chat-load-older-btn"
+              onClick={onLoadOlderMessages}
+              disabled={isLoadingOlder}
+              className="px-3.5 py-1.5 rounded-full text-[11.5px] font-bold bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <History className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span>{isLoadingOlder ? 'Loading older messages…' : 'Load older messages'}</span>
+            </button>
+          </div>
+        )}
+
         {messages.length === 0 ? (
           <div
             data-testid="chat-empty-state"
@@ -163,7 +257,7 @@ export const MessageList: React.FC<MessageListProps> = ({
             )}
           </div>
         ) : (
-          <div className=" pb-2">
+          <div className="pb-2">
             {messages.map((msg, idx) => {
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
               const currentDateLabel =
@@ -194,6 +288,10 @@ export const MessageList: React.FC<MessageListProps> = ({
                 (Boolean(currentUsername) &&
                   msg.user.toLowerCase() === currentUsername.toLowerCase());
 
+              const threadReplyCount = msg.numericId
+                ? threadReplyCounts[msg.numericId] || 0
+                : 0;
+
               return (
                 <React.Fragment key={msg.id}>
                   {showDateDivider && (
@@ -217,8 +315,16 @@ export const MessageList: React.FC<MessageListProps> = ({
                     onRevealSpoiler={onRevealSpoiler}
                     reactions={reactionsByMsg[msg.id] || {}}
                     currentUsername={currentUsername}
+                    currentUserId={currentUserId}
                     onToggleReaction={onToggleReaction}
                     onReply={onReply}
+                    onOpenThread={onOpenThread}
+                    threadReplyCount={threadReplyCount}
+                    onTranslateMessage={onTranslateMessage}
+                    onToggleSaveMessage={onToggleSaveMessage}
+                    onTogglePinMessage={onTogglePinMessage}
+                    onEditMessage={onEditMessage}
+                    onDeleteMessage={onDeleteMessage}
                     onCopyText={onCopyText}
                     onReportUser={onReportUser}
                     onBlockUser={onBlockUser}
