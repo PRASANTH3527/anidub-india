@@ -54,7 +54,7 @@ const COVER_THEME_OPTIONS: Array<{
   {
     id: 'neon',
     label: 'Indigo Pulse',
-    gradient: 'from-[#7C5CFF]/45 via-[#6366F1]/25 to-[#0F172A]',
+    gradient: 'from-[var(--accent-primary)]/45 via-[var(--accent-primary)]/20 to-[var(--bg-surface)]',
   },
   {
     id: 'gold',
@@ -331,7 +331,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                   value={handleInput}
                   onChange={(e) => setHandleInput(sanitizeHandleInput(e.target.value))}
                   maxLength={20}
-                  className="w-full pl-7 pr-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm font-semibold text-primary focus:outline-none focus:border-[#7C5CFF]"
+                  className="w-full pl-7 pr-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm font-semibold text-primary focus:outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
               <p
@@ -356,7 +356,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                 onChange={(e) => setDisplayNameInput(e.target.value)}
                 maxLength={50}
                 placeholder="Your anime profile name"
-                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm font-semibold text-primary focus:outline-none focus:border-[#7C5CFF]"
+                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm font-semibold text-primary focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
           </div>
@@ -374,7 +374,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
               value={bioInput}
               onChange={(e) => setBioInput(e.target.value.slice(0, 280))}
               placeholder="Share your favorite Tamil, Hindi, Telugu & Malayalam anime dubs..."
-              className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm text-primary focus:outline-none focus:border-[#7C5CFF] resize-none"
+              className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs sm:text-sm text-primary focus:outline-none focus:border-[var(--accent-primary)] resize-none"
             />
           </div>
 
@@ -415,7 +415,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
           {/* Watching Now Status Picker */}
           <div className="p-3.5 rounded-xl border border-theme bg-main/40 space-y-2.5">
             <div className="flex items-center gap-1.5">
-              <Tv className="w-3.5 h-3.5 text-[#7C5CFF]" />
+              <Tv className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
                 Watching Now Badge
               </span>
@@ -424,7 +424,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
               <select
                 value={watchingNowAnimeId}
                 onChange={(e) => setWatchingNowAnimeId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs text-primary focus:outline-none focus:border-[#7C5CFF]"
+                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs text-primary focus:outline-none focus:border-[var(--accent-primary)]"
               >
                 <option value="">None (Hide Watching Now badge)</option>
                 {catalogChoices.map((anime) => (
@@ -438,7 +438,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                 value={watchingNowLabel}
                 onChange={(e) => setWatchingNowLabel(e.target.value.slice(0, 70))}
                 placeholder="e.g. Ep 12 in Tamil Dub 🔥"
-                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs text-primary placeholder:text-muted focus:outline-none focus:border-[#7C5CFF]"
+                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
           </div>
@@ -452,7 +452,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
               <select
                 value={squadInput}
                 onChange={(e) => setSquadInput(e.target.value as SquadId)}
-                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs font-semibold text-primary focus:outline-none focus:border-[#7C5CFF]"
+                className="w-full px-3 py-2 rounded-xl bg-main border border-theme text-xs font-semibold text-primary focus:outline-none focus:border-[var(--accent-primary)]"
               >
                 {REGIONAL_SQUADS_LIST.map((sq) => (
                   <option key={sq.id} value={sq.id}>
@@ -474,7 +474,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                     onClick={() => setCoverThemeInput(theme.id)}
                     className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
                       coverThemeInput === theme.id
-                        ? 'border-[#7C5CFF] bg-[#7C5CFF]/15 text-primary'
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-primary'
                         : 'border-theme bg-main text-secondary hover:text-primary'
                     }`}
                   >
@@ -503,11 +503,11 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                     onClick={() => toggleFavoriteAnime(idStr)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
                       isSelected
-                        ? 'border-[#7C5CFF] bg-[#7C5CFF]/20 text-primary'
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 text-primary'
                         : 'border-theme bg-surface text-secondary hover:text-primary'
                     }`}
                   >
-                    {isSelected && <Check className="w-3 h-3 text-[#7C5CFF]" />}
+                    {isSelected && <Check className="w-3 h-3 text-[var(--accent-primary)]" />}
                     <span>{anime.title}</span>
                   </button>
                 );
@@ -519,7 +519,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#7C5CFF]" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
                   Public Anime Collections ({collections.length})
                 </span>
@@ -528,7 +528,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddingCollection(true)}
-                  className="px-2.5 py-1 rounded-lg border border-theme bg-main text-xs font-bold text-primary hover:border-[#7C5CFF] transition-colors flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-lg border border-theme bg-main text-xs font-bold text-primary hover:border-[var(--accent-primary)] transition-colors flex items-center gap-1"
                 >
                   <Plus className="w-3 h-3" />
                   New List
@@ -569,7 +569,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
             )}
 
             {isAddingCollection && (
-              <div className="p-3 rounded-xl border border-[#7C5CFF]/40 bg-main/70 space-y-2.5">
+              <div className="p-3 rounded-xl border border-[var(--accent-primary)]/40 bg-main/70 space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="text"
@@ -614,7 +614,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                         }
                         className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
                           picked
-                            ? 'border-[#7C5CFF] bg-[#7C5CFF]/20 text-primary'
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 text-primary'
                             : 'border-theme bg-surface text-secondary'
                         }`}
                       >
@@ -634,7 +634,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={handleAddCollection}
-                    className="px-3 py-1 rounded-lg bg-[#7C5CFF] text-white text-xs font-bold"
+                    className="px-3 py-1 rounded-lg bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-xs font-bold"
                   >
                     Add Collection
                   </button>
@@ -683,7 +683,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                   data-testid={`dm-privacy-option-${opt.id}`}
                   className={`p-2.5 rounded-xl border text-left transition-all ${
                     dmPermission === opt.id
-                      ? 'border-[#7C5CFF] bg-[#7C5CFF]/15 text-primary'
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-primary'
                       : 'border-theme bg-surface text-secondary hover:text-primary'
                   }`}
                 >
@@ -709,7 +709,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
               disabled={
                 isSaving || !effectiveHandleValidation.valid || !effectiveHandleValidation.available
               }
-              className="px-5 py-2 rounded-xl bg-[#7C5CFF] hover:bg-[#6D4CE6] disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="px-5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               {isSaving ? (
                 <>

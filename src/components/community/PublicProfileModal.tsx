@@ -283,7 +283,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                 type="button"
                 onClick={() => setIsAnimeCardModalOpen(true)}
                 data-testid="public-profile-anime-card-btn"
-                className="h-8 px-2.5 sm:px-3 rounded-full bg-[#7C5CFF] hover:bg-[#6A48F5] border border-white/20 text-white text-[11.5px] sm:text-[12px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
+                className="h-8 px-2.5 sm:px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] border border-[var(--border-subtle)] text-[var(--accent-on-primary)] text-[11.5px] sm:text-[12px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="sm:hidden">Anime Card</span>

@@ -55,6 +55,17 @@
   --color-eclipse-rating: #F9C876;
   --color-eclipse-error: #F87171;
   --color-eclipse-danger: #F87171;
+  --color-canvas: var(--bg-canvas);
+  --color-main: var(--bg-elevated);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-theme: var(--border-subtle);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-on-primary: var(--accent-on-primary);
   --transition-duration-180: 180ms;
 }
 
@@ -154,6 +165,109 @@ body,
   .text-eclipse-nav-label {
     font-size: 12px;
   }
+}
+
+/* ==========================================================================
+   Community Hub 4.0 — Semantic Social Primitives, Contrast & Script Scale
+   ========================================================================== */
+.hub-surface-canvas {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.hub-surface-panel {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.hub-surface-elevated {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.hub-divider {
+  border-color: var(--border-subtle);
+}
+
+.hub-cta-primary {
+  background-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+  font-weight: 600;
+  transition: background-color 180ms ease, opacity 180ms ease;
+}
+
+.hub-cta-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.hub-cta-secondary {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  font-weight: 600;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.hub-cta-secondary:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+}
+
+.hub-touch-target {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Community Typography Scale (Indian Regional Script Safe — Never Clips Diacritics) */
+.hub-title-text {
+  font-size: 22px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+}
+
+.hub-section-heading {
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hub-room-name {
+  font-size: 16px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hub-body-text {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.hub-control-label {
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.hub-meta-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.hub-timestamp-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
 }
 
 /* Theme Utility Classes Mapped Dynamically to Semantic CSS Tokens */

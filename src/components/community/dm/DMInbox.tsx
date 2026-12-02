@@ -159,28 +159,28 @@ export const DMInbox: React.FC<DMInboxProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
       data-testid="dm-inbox-modal"
     >
-      <div className="w-full h-full sm:h-[86vh] sm:max-w-5xl bg-zinc-950 sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full h-full sm:h-[86vh] sm:max-w-5xl bg-surface text-primary sm:rounded-3xl border border-theme shadow-2xl overflow-hidden flex flex-col">
         {/* Top Modal Bar */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-white/10 bg-zinc-900/90">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-theme bg-[var(--bg-elevated)]/80">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-zinc-950 font-black">
+            <div className="w-9 h-9 rounded-2xl bg-[var(--accent-primary)] flex items-center justify-center text-[var(--accent-on-primary)] font-black">
               <MessageSquare className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-white tracking-tight">
+                <h2 className="text-base font-black text-primary tracking-tight">
                   Direct Messages
                 </h2>
                 {totalUnreadCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-orange-500 text-zinc-950 text-[11px] font-black">
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-black">
                     {totalUnreadCount} unread
                   </span>
                 )}
               </div>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-secondary">
                 1-to-1 Anime DMs • Message Requests & Safety Protection
               </p>
             </div>
@@ -192,9 +192,9 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                 type="button"
                 onClick={() => setShowNewDmForm((v) => !v)}
                 data-testid="dm-new-message-toggle"
-                className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-main hover:bg-[var(--bg-elevated)] border border-theme text-xs font-semibold text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5 text-orange-400" />
+                <UserPlus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 <span>New Message</span>
               </button>
             )}
@@ -202,7 +202,7 @@ export const DMInbox: React.FC<DMInboxProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Direct Messages"
-              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+              className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-main hover:bg-[var(--bg-elevated)] border border-theme text-secondary hover:text-primary transition-colors flex items-center justify-center cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -211,11 +211,11 @@ export const DMInbox: React.FC<DMInboxProps> = ({
 
         {!isAuthenticated ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <Lock className="w-10 h-10 text-orange-400 mb-3" />
-            <h3 className="text-lg font-bold text-white">
+            <Lock className="w-10 h-10 text-[var(--accent-primary)] mb-3" />
+            <h3 className="text-lg font-bold text-primary">
               Sign in to access Private Direct Messages
             </h3>
-            <p className="text-sm text-zinc-400 max-w-md mt-1 mb-5">
+            <p className="text-sm text-secondary max-w-md mt-1 mb-5">
               Connect 1-on-1 with fellow regional anime fans, share verified dub cards, and manage your message requests safely.
             </p>
             <button
@@ -224,7 +224,7 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                 onClose();
                 onRequireAuth?.();
               }}
-              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-zinc-950 font-bold text-sm"
+              className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-sm transition-colors cursor-pointer"
             >
               Sign In to Continue
             </button>
@@ -235,13 +235,13 @@ export const DMInbox: React.FC<DMInboxProps> = ({
             <div
               className={`${
                 selectedConv ? 'hidden md:flex' : 'flex'
-              } w-full md:w-88 lg:w-96 border-r border-white/10 flex-col bg-zinc-950`}
+              } w-full md:w-88 lg:w-96 border-r border-theme flex-col bg-surface`}
             >
               {/* New DM by @handle Form */}
               {showNewDmForm && (
                 <form
                   onSubmit={handleStartNewDm}
-                  className="p-3 bg-zinc-900/90 border-b border-white/10 flex items-center gap-2"
+                  className="p-3 bg-main/60 border-b border-theme flex items-center gap-2"
                 >
                   <input
                     type="text"
@@ -249,13 +249,13 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                     onChange={(e) => setNewHandleInput(e.target.value)}
                     placeholder="Enter @handle (e.g. arjun_tamil)"
                     data-testid="dm-start-handle-input"
-                    className="flex-1 bg-zinc-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                    className="flex-1 bg-main border border-theme rounded-xl px-3 py-2 text-xs text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)]"
                   />
                   <button
                     type="submit"
                     disabled={startingDm || !newHandleInput.trim()}
                     data-testid="dm-start-submit-btn"
-                    className="px-3 py-2 rounded-xl bg-orange-500 text-zinc-950 font-bold text-xs disabled:opacity-50"
+                    className="px-3 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-xs disabled:opacity-50 cursor-pointer"
                   >
                     {startingDm ? '...' : 'Chat'}
                   </button>
@@ -263,25 +263,25 @@ export const DMInbox: React.FC<DMInboxProps> = ({
               )}
 
               {/* Primary Inbox vs Requests Bucket Tabs */}
-              <div className="p-3 border-b border-white/10 space-y-2.5">
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-zinc-900 border border-white/5">
+              <div className="p-3 border-b border-theme space-y-2.5">
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-main border border-theme">
                   <button
                     type="button"
                     onClick={() => setBucket('inbox')}
                     data-testid="dm-tab-inbox"
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                       bucket === 'inbox'
-                        ? 'bg-orange-500 text-zinc-950 shadow'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+                        : 'text-secondary hover:text-primary'
                     }`}
                   >
                     <span>Primary Inbox</span>
                     {totalUnreadCount > 0 && (
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
                           bucket === 'inbox'
-                            ? 'bg-zinc-950 text-orange-400'
-                            : 'bg-orange-500/20 text-orange-300'
+                            ? 'bg-surface text-primary'
+                            : 'bg-[var(--accent-primary)]/20 text-[var(--accent-primary)]'
                         }`}
                       >
                         {totalUnreadCount}
@@ -292,19 +292,19 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                     type="button"
                     onClick={() => setBucket('requests')}
                     data-testid="dm-tab-requests"
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                       bucket === 'requests'
-                        ? 'bg-amber-500 text-zinc-950 shadow'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+                        : 'text-secondary hover:text-primary'
                     }`}
                   >
                     <span>Requests</span>
                     {pendingRequestsCount > 0 && (
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
                           bucket === 'requests'
-                            ? 'bg-zinc-950 text-amber-400'
-                            : 'bg-amber-500/20 text-amber-300'
+                            ? 'bg-surface text-primary'
+                            : 'bg-[var(--accent-primary)]/20 text-[var(--accent-primary)]'
                         }`}
                       >
                         {pendingRequestsCount}
@@ -315,24 +315,24 @@ export const DMInbox: React.FC<DMInboxProps> = ({
 
                 {/* Search Input */}
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search @handle or message..."
-                    className="w-full bg-zinc-900 border border-white/10 rounded-xl pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-orange-500/50"
+                    className="w-full bg-main border border-theme rounded-xl pl-8 pr-3 py-2 text-xs text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)]"
                   />
                 </div>
               </div>
 
               {error && (
-                <div className="px-3 py-2 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-200 flex items-center justify-between">
+                <div className="px-3 py-2 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-300 flex items-center justify-between">
                   <span>{error}</span>
                   <button
                     type="button"
                     onClick={() => setError(null)}
-                    className="text-rose-300 hover:text-white"
+                    className="text-rose-300 hover:text-primary"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -340,31 +340,31 @@ export const DMInbox: React.FC<DMInboxProps> = ({
               )}
 
               {/* Conversation Thread List */}
-              <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+              <div className="flex-1 overflow-y-auto divide-y divide-theme/60">
                 {loading && conversations.length === 0 ? (
-                  <div className="flex items-center justify-center py-12 text-zinc-400 gap-2 text-xs">
-                    <Loader2 className="w-4 h-4 animate-spin text-orange-400" />
+                  <div className="flex items-center justify-center py-12 text-secondary gap-2 text-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
                     <span>Loading threads...</span>
                   </div>
                 ) : conversations.length === 0 ? (
                   <div className="p-8 text-center">
                     {bucket === 'requests' ? (
                       <>
-                        <ShieldAlert className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-                        <p className="text-sm font-semibold text-zinc-300">
+                        <ShieldAlert className="w-8 h-8 text-muted mx-auto mb-2" />
+                        <p className="text-sm font-semibold text-primary">
                           No pending Message Requests
                         </p>
-                        <p className="text-xs text-zinc-500 mt-1">
+                        <p className="text-xs text-secondary mt-1">
                           Messages from people you don’t follow yet appear here first for your safety.
                         </p>
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-                        <p className="text-sm font-semibold text-zinc-300">
+                        <Sparkles className="w-8 h-8 text-muted mx-auto mb-2" />
+                        <p className="text-sm font-semibold text-primary">
                           Your Primary Inbox is empty
                         </p>
-                        <p className="text-xs text-zinc-500 mt-1">
+                        <p className="text-xs text-secondary mt-1">
                           Tap “New Message” or visit any fan’s profile to start a 1-on-1 chat.
                         </p>
                       </>
@@ -380,13 +380,13 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                         type="button"
                         onClick={() => setSelectedConv(conv)}
                         data-testid={`dm-thread-row-${other.handle}`}
-                        className={`w-full p-3.5 text-left flex items-center gap-3 transition-colors ${
+                        className={`w-full p-3.5 text-left flex items-center gap-3 transition-colors cursor-pointer ${
                           isSelected
-                            ? 'bg-orange-500/15 border-l-2 border-l-orange-500'
-                            : 'hover:bg-white/5'
+                            ? 'bg-[var(--accent-primary)]/12 border-l-2 border-l-[var(--accent-primary)]'
+                            : 'hover:bg-main/60'
                         }`}
                       >
-                        <div className="relative w-11 h-11 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center font-bold text-sm text-white overflow-hidden shrink-0 border border-white/10">
+                        <div className="relative w-11 h-11 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center font-bold text-sm text-primary overflow-hidden shrink-0">
                           {other.avatarUrl ? (
                             <img
                               src={other.avatarUrl}
@@ -402,7 +402,7 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1 min-w-0">
-                              <span className="font-bold text-sm text-white truncate">
+                              <span className="font-bold text-sm text-primary truncate">
                                 {other.displayName}
                               </span>
                               {other.isVerifiedCreator && (
@@ -410,7 +410,7 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                               )}
                             </div>
                             {conv.lastMessageAt && (
-                              <span className="text-[10px] text-zinc-500 shrink-0">
+                              <span className="text-[10px] text-muted shrink-0">
                                 {new Date(conv.lastMessageAt).toLocaleTimeString([], {
                                   hour: '2-digit',
                                   minute: '2-digit',
@@ -423,14 +423,14 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                             <p
                               className={`text-xs truncate ${
                                 conv.unreadCount > 0
-                                  ? 'text-white font-semibold'
-                                  : 'text-zinc-400'
+                                  ? 'text-primary font-semibold'
+                                  : 'text-secondary'
                               }`}
                             >
                               {conv.lastMessagePreview || `@${other.handle}`}
                             </p>
                             {conv.unreadCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-zinc-950 text-[10px] font-black shrink-0">
+                              <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-black shrink-0">
                                 {conv.unreadCount}
                               </span>
                             )}
@@ -447,7 +447,7 @@ export const DMInbox: React.FC<DMInboxProps> = ({
             <div
               className={`${
                 selectedConv ? 'flex' : 'hidden md:flex'
-              } flex-1 flex-col bg-zinc-950 min-w-0`}
+              } flex-1 flex-col bg-surface min-w-0`}
             >
               {selectedConv ? (
                 <DMConversation
@@ -480,13 +480,13 @@ export const DMInbox: React.FC<DMInboxProps> = ({
                 />
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                  <div className="w-14 h-14 rounded-3xl bg-white/5 border border-white/10 flex items-center justify-center text-orange-400 mb-3">
+                  <div className="w-14 h-14 rounded-3xl bg-main border border-theme flex items-center justify-center text-[var(--accent-primary)] mb-3">
                     <MessageSquare className="w-7 h-7" />
                   </div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 className="text-base font-bold text-primary">
                     Select a conversation
                   </h3>
-                  <p className="text-xs text-zinc-400 max-w-sm mt-1">
+                  <p className="text-xs text-secondary max-w-sm mt-1">
                     Choose a thread from your Primary Inbox or Message Requests, or click “New Message” to chat with any @handle.
                   </p>
                 </div>

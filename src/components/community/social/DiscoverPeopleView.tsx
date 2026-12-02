@@ -184,7 +184,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
           )}
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-[#7C5CFF] shrink-0" />
+              <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
               <h2 className="text-sm sm:text-base font-black text-primary truncate">
                 Discover Anime Fans & Creators
               </h2>
@@ -218,7 +218,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search people by @handle, display name, or language bio..."
-            className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-main border border-theme text-xs sm:text-sm text-primary placeholder:text-muted focus:outline-none focus:border-[#7C5CFF]"
+            className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-main border border-theme text-xs sm:text-sm text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)]"
           />
           {searchQuery && (
             <button
@@ -242,7 +242,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                 onClick={() => setActiveFilter(tab.id)}
                 className={`pb-2 text-xs font-bold whitespace-nowrap border-b-2 transition-colors ${
                   isActive
-                    ? 'border-[#7C5CFF] text-primary'
+                    ? 'border-[var(--accent-primary)] text-primary'
                     : 'border-transparent text-secondary hover:text-primary'
                 }`}
               >
@@ -257,7 +257,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
       <div className="p-3 sm:p-4">
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-12 gap-2 text-secondary">
-            <Loader2 className="w-6 h-6 animate-spin text-[#7C5CFF]" />
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
             <span className="text-xs font-medium">Searching community members...</span>
           </div>
         ) : users.length === 0 ? (
@@ -278,7 +278,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
               return (
                 <div
                   key={u.clerkUserId || u.handle}
-                  className="p-3.5 rounded-xl border border-theme bg-main/50 hover:border-[#7C5CFF]/40 transition-all flex flex-col justify-between gap-3"
+                  className="p-3.5 rounded-xl border border-theme bg-main/50 hover:border-[var(--accent-primary)]/40 transition-all flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start justify-between gap-2.5">
                     <button
@@ -286,7 +286,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                       onClick={() => onSelectProfile(u.handle)}
                       className="flex items-start gap-2.5 min-w-0 text-left flex-1 group"
                     >
-                      <div className="w-11 h-11 rounded-full bg-[#7C5CFF]/20 border border-[#7C5CFF]/40 flex items-center justify-center text-xs font-black text-primary shrink-0 overflow-hidden">
+                      <div className="w-11 h-11 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center text-xs font-black text-primary shrink-0 overflow-hidden">
                         {u.avatar ? (
                           <img
                             src={u.avatar}
@@ -299,12 +299,12 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1 flex-wrap">
-                          <span className="text-xs sm:text-sm font-bold text-primary group-hover:text-[#7C5CFF] transition-colors truncate">
+                          <span className="text-xs sm:text-sm font-bold text-primary group-hover:text-[var(--accent-primary)] transition-colors truncate">
                             {u.displayName}
                           </span>
                           {u.isVerifiedCreator && (
                             <CheckCircle2
-                              className="w-3.5 h-3.5 text-[#7C5CFF] shrink-0"
+                              className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
                               aria-label="Verified Creator"
                             />
                           )}
@@ -336,7 +336,7 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                           ? 'border border-theme bg-surface text-primary hover:border-rose-500/40 hover:text-rose-300'
                           : u.isRequested
                             ? 'border border-amber-500/40 bg-amber-500/10 text-amber-300'
-                            : 'bg-[#7C5CFF] text-white hover:bg-[#6D4CE6]'
+                            : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:bg-[var(--accent-hover)]'
                       }`}
                     >
                       {u.viewerFollows ? (

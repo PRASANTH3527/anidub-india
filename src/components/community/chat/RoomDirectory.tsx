@@ -125,7 +125,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
         <div
           className={`w-11 h-11 rounded-xl flex items-center justify-center text-[13px] font-bold shrink-0 border transition-colors ${
             isActive
-              ? 'bg-[var(--accent-primary)] text-[var(--bg-base)] border-[var(--accent-primary)] shadow-sm'
+              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
               : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] group-hover:text-[var(--text-primary)]'
           }`}
         >
@@ -168,7 +168,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
             className={`px-1.5 py-0.5 min-w-[20px] rounded-full text-[10.5px] font-extrabold text-center shrink-0 ${
               isMuted
                 ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-                : 'bg-[var(--accent-primary)] text-white'
+                : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
             }`}
           >
             {unreadCount > 99 ? '99+' : unreadCount}
@@ -230,7 +230,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
               <span>Direct Messages (1-to-1)</span>
             </span>
             {dmUnreadCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-bold bg-[var(--accent-primary)] text-white">
+              <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-bold bg-[var(--accent-primary)] text-[var(--accent-on-primary)]">
                 {dmUnreadCount > 99 ? '99+' : dmUnreadCount}
               </span>
             )}

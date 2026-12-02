@@ -353,17 +353,17 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
   return (
     <div
-      className="flex flex-col h-full bg-zinc-950/90 text-white"
+      className="flex flex-col h-full bg-surface text-primary"
       data-testid="dm-conversation-panel"
     >
       {/* Conversation Header */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10 bg-zinc-900/80">
+      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-theme bg-[var(--bg-elevated)]/80">
         <div className="flex items-center gap-3 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 transition-colors"
+              className="p-2 rounded-xl bg-main hover:bg-[var(--bg-elevated)] border border-theme text-secondary hover:text-primary transition-colors cursor-pointer"
               aria-label="Back to inbox"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -372,9 +372,9 @@ export const DMConversation: React.FC<DMConversationProps> = ({
           <button
             type="button"
             onClick={() => onOpenProfile?.(other.handle)}
-            className="flex items-center gap-3 min-w-0 text-left group"
+            className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center font-bold text-sm text-white overflow-hidden shrink-0 border border-white/15">
+            <div className="w-10 h-10 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center font-bold text-sm text-primary overflow-hidden shrink-0">
               {other.avatarUrl ? (
                 <img
                   src={other.avatarUrl}
@@ -388,7 +388,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm text-white truncate group-hover:text-orange-400 transition-colors">
+                <span className="font-bold text-sm text-primary truncate group-hover:text-[var(--accent-primary)] transition-colors">
                   {other.displayName}
                 </span>
                 {other.isVerifiedCreator && (
@@ -399,11 +399,11 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                     ✓
                   </span>
                 )}
-                <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-white/5 text-zinc-400 border border-white/10">
+                <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-main text-secondary border border-theme">
                   {other.rank}
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-xs text-zinc-400 truncate">
+              <div className="flex items-center gap-2 text-xs text-secondary truncate">
                 <span>@{other.handle}</span>
                 {other.watchingNowLabel && (
                   <span className="text-emerald-400 truncate">• 📺 {other.watchingNowLabel}</span>
@@ -414,7 +414,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
+          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-400">
             <Lock className="w-3 h-3" /> Private 1:1
           </span>
           <button
@@ -422,7 +422,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
             onClick={handleBlockOtherUser}
             disabled={actionBusy}
             title={`Block @${other.handle}`}
-            className="p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 transition-colors"
+            className="p-2 rounded-xl bg-main border border-theme hover:bg-rose-500/20 text-secondary hover:text-rose-400 transition-colors cursor-pointer"
           >
             <Ban className="w-4 h-4" />
           </button>
@@ -437,11 +437,11 @@ export const DMConversation: React.FC<DMConversationProps> = ({
         >
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div className="text-xs text-zinc-200">
-              <p className="font-semibold text-amber-300">
+            <div className="text-xs text-primary">
+              <p className="font-semibold text-amber-400">
                 Message Request from @{other.handle}
               </p>
-              <p className="text-zinc-400 mt-0.5">
+              <p className="text-secondary mt-0.5">
                 They won’t know you’ve seen their request until you accept.
               </p>
             </div>
@@ -452,7 +452,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
               onClick={handleAcceptRequest}
               disabled={actionBusy}
               data-testid="dm-accept-request-btn"
-              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-xs transition-colors cursor-pointer"
             >
               Accept
             </button>
@@ -461,7 +461,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
               onClick={handleDeclineRequest}
               disabled={actionBusy}
               data-testid="dm-decline-request-btn"
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-zinc-200 font-semibold text-xs transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-main border border-theme hover:bg-[var(--bg-elevated)] text-primary font-semibold text-xs transition-colors cursor-pointer"
             >
               Decline
             </button>
@@ -469,7 +469,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
               type="button"
               onClick={handleBlockOtherUser}
               disabled={actionBusy}
-              className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-semibold text-xs transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
             >
               Block
             </button>
@@ -479,7 +479,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
       {/* Pending Request Notice for Initiator */}
       {isInitiatorOfPendingRequest && (
-        <div className="px-4 py-2 bg-zinc-900/90 border-b border-white/10 flex items-center justify-between text-xs text-zinc-400">
+        <div className="px-4 py-2 bg-main/80 border-b border-theme flex items-center justify-between text-xs text-secondary">
           <span>
             Message request pending — @{other.handle} must accept to unlock full chat.
           </span>
@@ -490,12 +490,12 @@ export const DMConversation: React.FC<DMConversationProps> = ({
       )}
 
       {errorBanner && (
-        <div className="px-4 py-2 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-200 flex items-center justify-between">
+        <div className="px-4 py-2 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-300 flex items-center justify-between">
           <span>{errorBanner}</span>
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
-            className="text-rose-300 hover:text-white"
+            className="text-rose-300 hover:text-primary"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -503,18 +503,18 @@ export const DMConversation: React.FC<DMConversationProps> = ({
       )}
 
       {/* Message List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-main/30">
         {loading ? (
-          <div className="flex items-center justify-center py-12 text-zinc-400 gap-2 text-sm">
-            <Loader2 className="w-4 h-4 animate-spin text-orange-400" />
+          <div className="flex items-center justify-center py-12 text-secondary gap-2 text-sm">
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
             <span>Loading encrypted conversation...</span>
           </div>
         ) : messages.length === 0 ? (
           <div className="text-center py-12 px-4">
-            <p className="text-sm font-semibold text-zinc-200">
+            <p className="text-sm font-semibold text-primary">
               Start a 1-on-1 Anime conversation with @{other.handle}
             </p>
-            <p className="text-xs text-zinc-400 mt-1">
+            <p className="text-xs text-secondary mt-1">
               Share your favorite Tamil, Hindi, or Telugu dub recommendations!
             </p>
           </div>
@@ -536,10 +536,10 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                 <div
                   className={`group relative max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 border ${
                     msg.isDeleted
-                      ? 'bg-zinc-900/50 border-white/5 text-zinc-500 italic'
+                      ? 'bg-main/60 border-theme text-muted italic'
                       : isOwn
-                      ? 'bg-gradient-to-br from-orange-500/90 to-amber-600/90 border-orange-400/30 text-white'
-                      : 'bg-zinc-900/95 border-white/10 text-zinc-100'
+                      ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                      : 'bg-[var(--bg-elevated)] border-theme text-primary'
                   }`}
                 >
                   {/* Reply Preview */}
@@ -547,8 +547,8 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                     <div
                       className={`mb-2 px-2.5 py-1.5 rounded-xl text-xs border-l-2 ${
                         isOwn
-                          ? 'bg-black/25 border-white/60 text-white/90'
-                          : 'bg-white/5 border-orange-400 text-zinc-300'
+                          ? 'bg-black/15 border-[var(--accent-on-primary)]/60 text-[var(--accent-on-primary)]/90'
+                          : 'bg-surface border-[var(--accent-primary)] text-secondary'
                       }`}
                     >
                       <span className="font-bold">@{msg.replyPreview.senderHandle}: </span>
@@ -574,8 +574,8 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                       }}
                       className={`mt-2 flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
                         isOwn
-                          ? 'bg-black/30 border-white/20 hover:bg-black/40'
-                          : 'bg-zinc-950/80 border-white/10 hover:border-orange-500/40'
+                          ? 'bg-surface/90 text-primary border-theme hover:bg-surface'
+                          : 'bg-surface border-theme hover:border-[var(--accent-primary)]/50'
                       }`}
                     >
                       {msg.attachedAnime.poster && (
@@ -587,10 +587,10 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                         />
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-white truncate">
+                        <p className="text-xs font-bold text-primary truncate">
                           {msg.attachedAnime.title}
                         </p>
-                        <p className="text-[11px] text-zinc-300 truncate mt-0.5">
+                        <p className="text-[11px] text-secondary truncate mt-0.5">
                           {msg.attachedAnime.platform} •{' '}
                           {msg.attachedAnime.languages.slice(0, 3).join(', ')}
                         </p>
@@ -633,7 +633,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                             type="button"
                             onClick={() => handleDeleteMessage(msg.id)}
                             title="Unsend message"
-                            className="hover:text-rose-200 transition-colors"
+                            className="hover:opacity-75 transition-opacity"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -642,7 +642,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                             type="button"
                             onClick={() => setReportingMsg(msg)}
                             title="Report message"
-                            className="hover:text-rose-300 transition-colors"
+                            className="hover:text-rose-400 transition-colors"
                           >
                             <Flag className="w-3.5 h-3.5" />
                           </button>
@@ -656,7 +656,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                     <div
                       className={`absolute z-20 -top-9 ${
                         isOwn ? 'right-0' : 'left-0'
-                      } flex items-center gap-1 px-2 py-1 rounded-full bg-zinc-900 border border-white/15 shadow-xl`}
+                      } flex items-center gap-1 px-2 py-1 rounded-full bg-surface text-primary border border-theme shadow-xl`}
                     >
                       {ALLOWED_DM_REACTIONS.map((emoji) => (
                         <button
@@ -682,8 +682,8 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                         onClick={() => handleToggleReaction(msg.id, emoji)}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
                           info.reacted
-                            ? 'bg-orange-500/20 border-orange-500/50 text-orange-200'
-                            : 'bg-zinc-900 border-white/10 text-zinc-300'
+                            ? 'bg-[var(--accent-primary)]/20 border-[var(--accent-primary)] text-primary'
+                            : 'bg-surface border-theme text-secondary'
                         }`}
                       >
                         <span>{emoji}</span>
@@ -696,7 +696,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                 {/* Read Receipt Indicator on Latest Own Message */}
                 {isOwn && msg.id === lastOwnMessageId && (
                   <div
-                    className="flex items-center gap-1 mt-1 text-[11px] text-zinc-400"
+                    className="flex items-center gap-1 mt-1 text-[11px] text-secondary"
                     data-testid="dm-read-receipt"
                   >
                     {isLastOwnSeen ? (
@@ -706,7 +706,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                       </>
                     ) : (
                       <>
-                        <Check className="w-3.5 h-3.5 text-zinc-500" />
+                        <Check className="w-3.5 h-3.5 text-muted" />
                         <span>Sent</span>
                       </>
                     )}
@@ -721,16 +721,16 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
       {/* Report Modal */}
       {reportingMsg && (
-        <div className="px-4 py-3 bg-zinc-900 border-t border-white/10">
+        <div className="px-4 py-3 bg-surface border-t border-theme">
           {reportSuccess ? (
             <p className="text-xs text-emerald-400 font-medium">{reportSuccess}</p>
           ) : (
             <form onSubmit={handleSubmitReport} className="flex items-center gap-2">
-              <span className="text-xs text-zinc-300 font-semibold">Report message:</span>
+              <span className="text-xs text-secondary font-semibold">Report message:</span>
               <select
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                className="bg-zinc-950 border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
+                className="bg-main border border-theme rounded-lg px-2 py-1 text-xs text-primary"
               >
                 <option value="harassment">Harassment</option>
                 <option value="spam">Spam</option>
@@ -747,7 +747,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
               <button
                 type="button"
                 onClick={() => setReportingMsg(null)}
-                className="text-xs text-zinc-400 hover:text-white ml-auto"
+                className="text-xs text-secondary hover:text-primary ml-auto"
               >
                 Cancel
               </button>
@@ -758,31 +758,31 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
       {/* Reply / Attached Anime Preview Bar */}
       {(replyTo || attachedAnime) && (
-        <div className="px-4 py-2 bg-zinc-900/95 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-4 py-2 bg-[var(--bg-elevated)] border-t border-theme flex flex-wrap items-center justify-between gap-2 text-xs">
           {replyTo && (
-            <div className="flex items-center gap-2 text-zinc-300">
-              <Reply className="w-3.5 h-3.5 text-orange-400" />
+            <div className="flex items-center gap-2 text-secondary">
+              <Reply className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span>
-                Replying to <strong>@{replyTo.senderHandle}</strong>:{' '}
+                Replying to <strong className="text-primary">@{replyTo.senderHandle}</strong>:{' '}
                 {replyTo.content.slice(0, 50)}
               </span>
               <button
                 type="button"
                 onClick={() => setReplyTo(null)}
-                className="text-zinc-400 hover:text-white"
+                className="text-secondary hover:text-primary"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
           {attachedAnime && (
-            <div className="flex items-center gap-2 text-orange-300">
+            <div className="flex items-center gap-2 text-[var(--accent-primary)]">
               <Film className="w-3.5 h-3.5" />
               <span>Sharing: {attachedAnime.title}</span>
               <button
                 type="button"
                 onClick={() => setAttachedAnime(null)}
-                className="text-zinc-400 hover:text-white"
+                className="text-secondary hover:text-primary"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -793,19 +793,19 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
       {/* Anime Attachment Picker Popover */}
       {showAnimePicker && (
-        <div className="p-3 bg-zinc-900 border-t border-white/10 max-h-52 overflow-y-auto">
+        <div className="p-3 bg-surface border-t border-theme max-h-52 overflow-y-auto">
           <div className="flex items-center justify-between gap-2 mb-2">
             <input
               type="text"
               value={animeQuery}
               onChange={(e) => setAnimeQuery(e.target.value)}
               placeholder="Search verified anime catalog to share..."
-              className="flex-1 bg-zinc-950 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-orange-500"
+              className="flex-1 bg-main border border-theme rounded-xl px-3 py-1.5 text-xs text-primary focus:outline-none focus:border-[var(--accent-primary)]"
             />
             <button
               type="button"
               onClick={() => setShowAnimePicker(false)}
-              className="p-1 text-zinc-400 hover:text-white"
+              className="p-1 text-secondary hover:text-primary"
             >
               <X className="w-4 h-4" />
             </button>
@@ -819,7 +819,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                   setAttachedAnime(anime);
                   setShowAnimePicker(false);
                 }}
-                className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white/5 text-left transition-colors"
+                className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-main text-left transition-colors"
               >
                 <img
                   src={anime.poster}
@@ -828,8 +828,8 @@ export const DMConversation: React.FC<DMConversationProps> = ({
                   referrerPolicy="no-referrer"
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-white truncate">{anime.title}</p>
-                  <p className="text-[10px] text-zinc-400 truncate">
+                  <p className="text-xs font-semibold text-primary truncate">{anime.title}</p>
+                  <p className="text-[10px] text-secondary truncate">
                     {anime.languages.join(', ')}
                   </p>
                 </div>
@@ -842,13 +842,13 @@ export const DMConversation: React.FC<DMConversationProps> = ({
       {/* Message Composer */}
       <form
         onSubmit={handleSend}
-        className="p-3 border-t border-white/10 bg-zinc-900/90 flex items-center gap-2"
+        className="p-3 border-t border-theme bg-surface flex items-center gap-2"
       >
         <button
           type="button"
           onClick={() => setShowAnimePicker((v) => !v)}
           title="Share verified Anime Card"
-          className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-orange-400 transition-colors shrink-0"
+          className="min-w-[40px] min-h-[40px] p-2.5 rounded-xl bg-main border border-theme hover:bg-[var(--bg-elevated)] text-secondary hover:text-[var(--accent-primary)] transition-colors shrink-0 flex items-center justify-center cursor-pointer"
         >
           <Film className="w-4 h-4" />
         </button>
@@ -868,7 +868,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
               : `Message @${other.handle}...`
           }
           data-testid="dm-composer-input"
-          className="flex-1 bg-zinc-950 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-orange-500/60 disabled:opacity-50"
+          className="flex-1 bg-main border border-theme rounded-xl px-3.5 py-2.5 text-sm text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)] disabled:opacity-50"
         />
         <button
           type="submit"
@@ -879,7 +879,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
             (isInitiatorOfPendingRequest && sentByInitiatorCount >= 3)
           }
           data-testid="dm-send-btn"
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-bold text-sm inline-flex items-center gap-1.5 disabled:opacity-40 transition-all shrink-0"
+          className="min-h-[40px] px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-sm inline-flex items-center gap-1.5 disabled:opacity-40 transition-all shrink-0 cursor-pointer"
         >
           {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           <span className="hidden sm:inline">Send</span>

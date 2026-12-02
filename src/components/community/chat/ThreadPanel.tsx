@@ -136,7 +136,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           <button
             type="button"
             onClick={onOpenAuth}
-            className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] text-white text-[12.5px] font-bold"
+            className="w-full min-h-[44px] py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[14px] font-bold transition-colors cursor-pointer"
           >
             Sign in to reply in thread
           </button>
@@ -149,14 +149,14 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
               onChange={(e) => setReplyText(e.target.value)}
               placeholder={`Reply to @${rootMessage.user}…`}
               maxLength={800}
-              className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
             />
             <button
               type="submit"
               data-testid="chat-thread-send-btn"
               disabled={!replyText.trim() || isSending}
               aria-label="Send thread reply"
-              className="w-10 h-10 rounded-xl bg-[var(--accent-primary)] disabled:opacity-40 text-white flex items-center justify-center shrink-0"
+              className="w-11 h-11 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" />
             </button>

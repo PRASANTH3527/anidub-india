@@ -469,7 +469,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             <button
               type="button"
               onClick={onSignInClick}
-              className="h-11 px-3.5 rounded-xl bg-[var(--accent-primary)] text-[var(--bg-base)] text-[12.5px] font-bold shrink-0 hover:opacity-95 transition-opacity"
+              data-testid="chat-signin-cta-btn"
+              className="h-11 min-w-[44px] px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[14px] font-bold shrink-0 transition-colors cursor-pointer"
             >
               Sign In
             </button>
@@ -479,7 +480,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               data-testid="chat-send-btn"
               aria-label={editingMessage ? 'Save edited message' : 'Send message'}
               disabled={!inputValue.trim() && !composerAttachment}
-              className="w-11 h-11 rounded-xl bg-[var(--accent-primary)] text-[var(--bg-base)] flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-95 transition-opacity"
+              className="w-11 h-11 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" />
             </button>

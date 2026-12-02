@@ -295,6 +295,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     initialProfileHandle
   );
   const [isEditHandleOpen, setIsEditHandleOpen] = useState(false);
+  const [isAvatarMenuOpen, setIsAvatarMenuOpen] = useState(false);
   const [isDiscoverOpen, setIsDiscoverOpen] = useState(false);
   const [isDmInboxOpen, setIsDmInboxOpen] = useState(false);
   const [dmTargetHandle, setDmTargetHandle] = useState<string | null>(null);
@@ -1777,42 +1778,43 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     >
       <div className="relative flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] sm:border border-[var(--border-subtle)]/70 flex flex-col overflow-hidden">
         <>
-        {/* 1. Minimal Sticky App Header (h-11) — Hidden on mobile (< lg) when inside a full-screen chat room conversation */}
+        {/* 1. Slim Sticky Community Hub Header (56px mobile h-14 / 64px desktop sm:h-16) */}
         <header
           className={`${
             isMobileFullScreenChatRoom ? 'hidden lg:flex' : 'flex'
-          } h-11 px-4 bg-[var(--bg-surface)]/95 backdrop-blur-md items-center justify-between gap-2 shrink-0`}
+          } h-14 sm:h-16 px-4 bg-[var(--bg-surface)]/95 backdrop-blur-md items-center justify-between gap-3 shrink-0`}
         >
-          <h1 className="text-[17px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+          <h1 className="hub-title-text text-[22px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
             Community
           </h1>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               data-testid="hub-discover-people-btn"
               onClick={() => setIsDiscoverOpen(true)}
-              className="h-8 px-2 sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              aria-label="Discover People"
               title="Discover anime fans & regional dub creators"
+              className="min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
             >
-              <Users className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              <span className="hidden sm:inline">Discover</span>
+              <Users className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
+              <span className="hidden md:inline">Discover</span>
             </button>
 
             <button
               type="button"
               data-testid="hub-activity-btn"
               onClick={() => setIsActivityOpen(true)}
-              className="relative h-8 w-8 sm:w-auto sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
               title="Social Activity & Notifications"
               aria-label="Open Social Activity Center"
+              className="relative min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
             >
-              <Bell className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <Bell className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
               <span className="hidden md:inline">Activity</span>
               {activityUnreadCount > 0 && (
                 <span
                   data-testid="hub-activity-unread-badge"
-                  className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[9.5px] font-black leading-tight"
+                  className="px-1.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold leading-none"
                 >
                   {activityUnreadCount}
                 </span>
@@ -1823,31 +1825,35 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               type="button"
               data-testid="hub-dm-inbox-btn"
               onClick={() => setIsDmInboxOpen(true)}
-              className="relative h-8 w-8 sm:w-auto sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
               title="Private Direct Messages"
               aria-label="Open Private Direct Messages"
+              className="relative min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
             >
-              <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <Mail className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
               <span className="hidden md:inline">DMs</span>
               {dmUnreadCount > 0 && (
                 <span
                   data-testid="hub-dm-unread-badge"
-                  className="px-1.5 py-0.2 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[9.5px] font-black leading-tight"
+                  className="px-1.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold leading-none"
                 >
                   {dmUnreadCount}
                 </span>
               )}
             </button>
 
-            <button
-              type="button"
-              data-testid="hub-own-handle-pill"
-              onClick={() => handleOpenProfile(ownProfile.handle)}
-              className="h-8 pl-1 pr-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Open your public @handle profile"
-            >
-              <span className="w-6 h-6 rounded-full bg-gradient-to-tr from-[var(--accent-primary)] to-fuchsia-500 p-[1.5px] shrink-0">
-                <span className="w-full h-full rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[9.5px] font-extrabold text-[var(--accent-primary)] overflow-hidden">
+            {/* Single Avatar Button + Clean Profile Action Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="hub-own-handle-pill"
+                aria-haspopup="menu"
+                aria-expanded={isAvatarMenuOpen}
+                aria-label={`Account menu for @${ownProfile.handle}`}
+                onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
+                className="min-w-[44px] min-h-[44px] px-1.5 lg:px-2.5 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+                title="Profile, Saved Messages & Privacy"
+              >
+                <span className="w-8 h-8 rounded-full border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
                   {ownProfile.avatar ? (
                     <img
                       src={ownProfile.avatar}
@@ -1859,33 +1865,102 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     ownProfile.displayName.slice(0, 2).toUpperCase()
                   )}
                 </span>
-              </span>
-              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[120px] truncate">
-                @{ownProfile.handle}
-              </span>
-            </button>
+                <span className="hidden lg:inline text-[13px] font-semibold text-[var(--text-primary)] max-w-[120px] truncate">
+                  @{ownProfile.handle}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              data-testid="hub-edit-handle-btn"
-              onClick={() => setIsEditHandleOpen(true)}
-              aria-label="Edit your @handle and profile"
-              title="Customize your @handle"
-              className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)]/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
+              {isAvatarMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setIsAvatarMenuOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    data-testid="hub-avatar-dropdown-menu"
+                    className="absolute right-0 top-[calc(100%+6px)] z-40 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 flex flex-col gap-0.5"
+                  >
+                    <div className="px-3 py-2 border-b border-[var(--border-subtle)] mb-1">
+                      <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+                        {ownProfile.displayName}
+                      </p>
+                      <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                        @{ownProfile.handle}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-menu-view-profile"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        handleOpenProfile(ownProfile.handle);
+                      }}
+                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>View Profile</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-edit-handle-btn"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setIsEditHandleOpen(true);
+                      }}
+                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>Edit Profile</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-menu-saved-messages"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setRoomsMode('chat');
+                        setActiveHubTab('rooms');
+                      }}
+                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Bookmark className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>Saved Messages</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-menu-privacy"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setIsEditHandleOpen(true);
+                      }}
+                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Lock className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>Privacy</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* 2. Edge-to-Edge Underline Tab Bar — Hidden on mobile (< lg) when inside a full-screen chat room conversation */}
+        {/* 2. Balanced 44px 4-Tab Bar (Pulse, Feed, Arena, Rooms) with 2px Bottom Underline */}
         <nav
           role="tablist"
           aria-label="Community Hub sections"
           data-testid="community-hub-tabs"
           className={`${
-            isMobileFullScreenChatRoom ? 'hidden lg:flex' : 'flex'
-          } px-2 sm:px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/60 items-center justify-between sm:justify-start sm:gap-6 overflow-x-auto no-scrollbar shrink-0`}
+            isMobileFullScreenChatRoom ? 'hidden lg:grid' : 'grid'
+          } grid-cols-4 sm:flex sm:items-center sm:gap-8 h-11 px-2 sm:px-4 bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] shrink-0`}
         >
           {HUB_NAV_TABS.map((tab) => {
             const active = activeHubTab === tab.id;
@@ -1897,9 +1972,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 aria-selected={active}
                 data-testid={`hub-tab-${tab.id}`}
                 onClick={() => setActiveHubTab(tab.id)}
-                className={`relative h-10 px-2.5 sm:px-1 text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                className={`relative h-11 min-h-[44px] px-2 sm:px-1 text-[14px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   active
-                    ? 'font-bold text-[var(--text-primary)]'
+                    ? 'font-semibold text-[var(--text-primary)]'
                     : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1907,13 +1982,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 {tab.id === 'rooms' && (
                   <span
                     aria-label="Live"
-                    className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400"
                   />
                 )}
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 inset-x-1.5 sm:inset-x-0 h-[2.5px] rounded-full bg-[var(--accent-primary)]"
+                    className="absolute bottom-0 inset-x-2 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
                   />
                 )}
               </button>

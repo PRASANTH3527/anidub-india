@@ -161,7 +161,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-base)]/40">
+    <div className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)]/40">
       {/* Compact Dismissible Pinned Message Indicator */}
       {activePinnedBannerMsg &&
         dismissedPinBannerId !== activePinnedBannerMsg.id && (
