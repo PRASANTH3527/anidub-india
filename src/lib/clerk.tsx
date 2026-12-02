@@ -70,10 +70,12 @@ function useDynamicClerkAppearance() {
 export const ClerkProvider: React.FC<{
   publishableKey?: string;
   afterSignOutUrl?: string;
+  telemetry?: false | { disabled?: boolean; debug?: boolean };
   children: React.ReactNode;
 }> = ({
   publishableKey = "pk_test_Z2VudGxlLXRvdWNhbi00Njg2LmNsZXJrLmFjY291bnRzLmRldiQ",
   afterSignOutUrl = '/',
+  telemetry = false,
   children,
 }) => {
   const appearance = useDynamicClerkAppearance();
@@ -83,6 +85,7 @@ export const ClerkProvider: React.FC<{
         publishableKey={publishableKey}
         afterSignOutUrl={afterSignOutUrl}
         appearance={appearance}
+        telemetry={telemetry}
         clerkJSUrl="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
       >
         <ClerkTokenSynchronizer />

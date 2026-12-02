@@ -19,6 +19,7 @@ createRoot(document.getElementById('root')!).render(
       <ClerkProvider
         publishableKey="pk_test_Z2VudGxlLXRvdWNhbi00Njg2LmNsZXJrLmFjY291bnRzLmRldiQ"
         afterSignOutUrl="/"
+        telemetry={false}
       >
         <ToastProvider>
           <NotificationProvider>
