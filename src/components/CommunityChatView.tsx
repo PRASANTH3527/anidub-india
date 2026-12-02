@@ -32,6 +32,8 @@ import {
   Power,
   Lock,
   Bookmark,
+  Bell,
+  Mail,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
@@ -58,6 +60,8 @@ import {
   EditSocialProfileModal,
   type CatalogAnimeChoice,
 } from './community/social/EditSocialProfileModal';
+import { DMInbox } from './community/dm/DMInbox';
+import { ActivityCenter } from './community/notifications/ActivityCenter';
 import { AnimePosterThumb } from './community/AnimePosterThumb';
 import { isAuthorizedClerkAdmin } from '../utils/auth';
 import {
@@ -100,6 +104,8 @@ import {
   type ApiPulseTopCreator,
   type ApiWatchPartyPayload,
   type CommunityFeedMode,
+  fetchDmConversations,
+  fetchSocialNotifications,
 } from '../services/communityApi';
 
 export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'requests' | 'rooms';
@@ -288,6 +294,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   );
   const [isEditHandleOpen, setIsEditHandleOpen] = useState(false);
   const [isDiscoverOpen, setIsDiscoverOpen] = useState(false);
+  const [isDmInboxOpen, setIsDmInboxOpen] = useState(false);
+  const [dmTargetHandle, setDmTargetHandle] = useState<string | null>(null);
+  const [dmUnreadCount, setDmUnreadCount] = useState(0);
+  const [isActivityOpen, setIsActivityOpen] = useState(false);
+  const [activityUnreadCount, setActivityUnreadCount] = useState(0);
 
   const catalogChoices = useMemo<CatalogAnimeChoice[]>(() => {
     return (Array.isArray(catalogList) ? catalogList : []).slice(0, 80).map((item: any) => ({
@@ -324,6 +335,37 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       active = false;
     };
   }, [user]);
+
+  // Background unread count hydration for DMs & Social Activity Center when signed in
+  useEffect(() => {
+    if (!user?.id) {
+      setDmUnreadCount(0);
+      setActivityUnreadCount(0);
+      return;
+    }
+    let cancelled = false;
+    const refreshBadges = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchDmConversations({ bucket: 'inbox' })
+        .then((res) => {
+          if (cancelled) return;
+          setDmUnreadCount((res.totalUnreadCount || 0) + (res.pendingRequestsCount || 0));
+        })
+        .catch(() => {});
+      fetchSocialNotifications({ tab: 'all', limit: 20 })
+        .then((res) => {
+          if (cancelled) return;
+          setActivityUnreadCount(res.unreadCount || 0);
+        })
+        .catch(() => {});
+    };
+    refreshBadges();
+    const timer = setInterval(refreshBadges, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     setSelectedProfileHandle(initialProfileHandle || null);
@@ -1889,16 +1931,56 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             Community
           </h1>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="hub-discover-people-btn"
               onClick={() => setIsDiscoverOpen(true)}
-              className="h-8 px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              className="h-8 px-2 sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
               title="Discover anime fans & regional dub creators"
             >
               <Users className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span className="hidden sm:inline">Discover</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="hub-activity-btn"
+              onClick={() => setIsActivityOpen(true)}
+              className="relative h-8 w-8 sm:w-auto sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              title="Social Activity & Notifications"
+              aria-label="Open Social Activity Center"
+            >
+              <Bell className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden md:inline">Activity</span>
+              {activityUnreadCount > 0 && (
+                <span
+                  data-testid="hub-activity-unread-badge"
+                  className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[9.5px] font-black leading-tight"
+                >
+                  {activityUnreadCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="hub-dm-inbox-btn"
+              onClick={() => setIsDmInboxOpen(true)}
+              className="relative h-8 w-8 sm:w-auto sm:px-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/60 text-[11.5px] font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              title="Private Direct Messages"
+              aria-label="Open Private Direct Messages"
+            >
+              <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden md:inline">DMs</span>
+              {dmUnreadCount > 0 && (
+                <span
+                  data-testid="hub-dm-unread-badge"
+                  className="px-1.5 py-0.2 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[9.5px] font-black leading-tight"
+                >
+                  {dmUnreadCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -1999,6 +2081,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   onSelectAnime={onSelectAnime}
                   onMobileConversationChange={setIsMobileRoomConversationOpen}
                   onOpenWatchParties={() => setRoomsMode('watchparty')}
+                  onOpenDirectMessages={() => setIsDmInboxOpen(true)}
+                  dmUnreadCount={dmUnreadCount}
                 />
               </div>
             ) : (
@@ -3706,6 +3790,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 }
               }}
               onRequireSignIn={onOpenAuth}
+              onMessageUser={(handle) => {
+                handleCloseProfile();
+                setDmTargetHandle(handle);
+                setIsDmInboxOpen(true);
+              }}
             />
           </div>
         </div>
@@ -4363,6 +4452,56 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Phase B Modal: Private 1-to-1 Direct Messages & Message Requests Inbox */}
+      <DMInbox
+        isOpen={isDmInboxOpen}
+        onClose={() => setIsDmInboxOpen(false)}
+        currentUserId={user?.id || null}
+        isAuthenticated={Boolean(user?.id)}
+        onRequireAuth={onOpenAuth}
+        animeList={catalogList}
+        onSelectAnime={onSelectAnime}
+        onOpenProfile={(handle) => {
+          setIsDmInboxOpen(false);
+          handleOpenProfile(handle);
+        }}
+        initialTargetHandle={dmTargetHandle}
+        onClearInitialTargetHandle={() => setDmTargetHandle(null)}
+        onUnreadCountChange={(totalUnread, pendingReqs) => {
+          setDmUnreadCount(totalUnread + pendingReqs);
+        }}
+      />
+
+      {/* Phase B Modal: Database-Backed Instagram-Style Social Notification Center (Activity) */}
+      <ActivityCenter
+        isOpen={isActivityOpen}
+        onClose={() => setIsActivityOpen(false)}
+        isAuthenticated={Boolean(user?.id)}
+        onRequireAuth={onOpenAuth}
+        onOpenProfile={(handle) => {
+          setIsActivityOpen(false);
+          handleOpenProfile(handle);
+        }}
+        onOpenDmWithHandle={(handle) => {
+          setIsActivityOpen(false);
+          setDmTargetHandle(handle);
+          setIsDmInboxOpen(true);
+        }}
+        onNavigateTab={(target) => {
+          setIsActivityOpen(false);
+          if (target === 'feed') setActiveHubTab('feed');
+          else if (target === 'chat') {
+            setActiveHubTab('rooms');
+            setRoomsMode('chat');
+          } else if (target === 'parties') {
+            setActiveHubTab('rooms');
+            setRoomsMode('watchparty');
+          } else if (target === 'arena') setActiveHubTab('arena');
+          else if (target === 'requests') setActiveHubTab('requests');
+        }}
+        onUnreadCountChange={(count) => setActivityUnreadCount(count)}
+      />
     </section>
   );
 };

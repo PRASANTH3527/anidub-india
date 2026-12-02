@@ -23,6 +23,8 @@ interface ChatWorkspaceProps {
   mobileView: 'directory' | 'conversation';
   onBackToDirectory: () => void;
   onOpenWatchParties?: () => void;
+  onOpenDirectMessages?: () => void;
+  dmUnreadCount?: number;
   unreadByRoom?: Record<string, ApiRoomReadSummary>;
   isRoomMuted?: boolean;
   onToggleMuteRoom?: () => void;
@@ -111,6 +113,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   mobileView,
   onBackToDirectory,
   onOpenWatchParties,
+  onOpenDirectMessages,
+  dmUnreadCount = 0,
   unreadByRoom,
   isRoomMuted,
   onToggleMuteRoom,
@@ -202,6 +206,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeRoomId={activeRoom.id}
         onSelectRoom={onSelectRoom}
         onOpenWatchParties={onOpenWatchParties}
+        onOpenDirectMessages={onOpenDirectMessages}
+        dmUnreadCount={dmUnreadCount}
         unreadByRoom={unreadByRoom}
         animeThreads={animeThreads}
         animeCatalog={animeCatalog}

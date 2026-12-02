@@ -16,6 +16,7 @@ import {
   normalizeHandle,
   isValidHandle,
 } from '../../../src/server/routes/communityPhase1Routes';
+import { createSocialNotification } from './dmAndNotificationRoutes';
 
 export interface SocialGraphDeps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -747,6 +748,23 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
               ]);
             });
 
+          const actorProf = await db
+            .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+            .bind(session.userId)
+            .first<{ handle?: string }>();
+          const actorHandle = String(actorProf?.handle || 'fan');
+          await createSocialNotification(db, {
+            recipientId: targetUserId,
+            actorId: session.userId,
+            type: 'follow_request',
+            entityId: session.userId,
+            entityUrl: `/u/${actorHandle}`,
+            title: `@${actorHandle} requested to follow you`,
+            body: 'Approve or decline in Follow Requests',
+            nowIso,
+            dedupeByActorAndEntity: true,
+          });
+
           const counts = await fetchFollowCounts(db, targetUserId);
           return jsonResponse(
             {
@@ -775,6 +793,22 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
             .prepare(`DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?`)
             .bind(session.userId, targetUserId),
         ]);
+
+        const actorProf = await db
+          .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+          .bind(session.userId)
+          .first<{ handle?: string }>();
+        const actorHandle = String(actorProf?.handle || 'fan');
+        await createSocialNotification(db, {
+          recipientId: targetUserId,
+          actorId: session.userId,
+          type: 'follow',
+          entityId: session.userId,
+          entityUrl: `/u/${actorHandle}`,
+          title: `@${actorHandle} started following you`,
+          nowIso,
+          dedupeByActorAndEntity: true,
+        });
 
         const counts = await fetchFollowCounts(db, targetUserId);
         return jsonResponse(
@@ -967,6 +1001,22 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
             )
             .bind(requesterId, session.userId, nowIso),
         ]);
+
+        const targetProf = await db
+          .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+          .bind(session.userId)
+          .first<{ handle?: string }>();
+        const targetHandle = String(targetProf?.handle || 'fan');
+        await createSocialNotification(db, {
+          recipientId: requesterId,
+          actorId: session.userId,
+          type: 'follow_accept',
+          entityId: session.userId,
+          entityUrl: `/u/${targetHandle}`,
+          title: `@${targetHandle} accepted your follow request`,
+          nowIso,
+          dedupeByActorAndEntity: true,
+        });
       } else {
         await db
           .prepare(`DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?`)
@@ -1658,6 +1708,24 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
           .bind(postId, session.userId, emoji, nowIso)
           .run();
         reacted = true;
+
+        if (postRow.author_id && postRow.author_id !== session.userId) {
+          const actorProf = await db
+            .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+            .bind(session.userId)
+            .first<{ handle?: string }>();
+          const actorHandle = String(actorProf?.handle || 'fan');
+          await createSocialNotification(db, {
+            recipientId: String(postRow.author_id),
+            actorId: session.userId,
+            type: 'post_like',
+            entityId: postId,
+            entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+            title: `@${actorHandle} reacted ${emoji} to your post`,
+            nowIso,
+            dedupeByActorAndEntity: true,
+          });
+        }
       }
 
       const { reactionsByPostId } = await fetchPostSocialMetadata(db, [postId], session.userId);

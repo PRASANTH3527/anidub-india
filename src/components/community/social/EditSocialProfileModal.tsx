@@ -24,6 +24,9 @@ import {
   updateMyProfile,
   mapApiProfileToCommunityProfile,
   CommunityApiError,
+  fetchDmPrivacySettings,
+  updateDmPrivacySettings,
+  type DmPermissionLevel,
 } from '../../../services/communityApi';
 
 export interface CatalogAnimeChoice {
@@ -102,6 +105,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
   const [collections, setCollections] = useState<ProfileAnimeCollection[]>(
     profile.animeCollections || []
   );
+  const [dmPermission, setDmPermission] = useState<DmPermissionLevel>('everyone');
 
   // New Collection draft state
   const [newColTitle, setNewColTitle] = useState('');
@@ -139,6 +143,11 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
       setCollections(profile.animeCollections || []);
       setSaveError(null);
       setIsAddingCollection(false);
+      fetchDmPrivacySettings()
+        .then((res) => {
+          if (res.dmPermission) setDmPermission(res.dmPermission);
+        })
+        .catch(() => {});
     }
   }, [isOpen, profile]);
 
@@ -232,6 +241,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
         anime_collections: collections,
       });
 
+      await updateDmPrivacySettings(dmPermission).catch(() => {});
       const mapped = mapApiProfileToCommunityProfile(res.profile, profile);
       onSaved(mapped);
       onClose();
@@ -631,6 +641,57 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Direct Message Privacy Settings */}
+          <div
+            className="p-3.5 rounded-xl border border-theme bg-main/60 space-y-2.5"
+            data-testid="dm-privacy-settings-section"
+          >
+            <div>
+              <p className="text-xs font-bold text-primary">
+                Direct Message Privacy
+              </p>
+              <p className="text-[11px] text-secondary mt-0.5">
+                Control who can start 1-to-1 Direct Message conversations with your @handle.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'everyone',
+                    label: 'Everyone',
+                    desc: 'Non-followers go to Message Requests',
+                  },
+                  {
+                    id: 'followers_only',
+                    label: 'Only people I follow',
+                    desc: 'Strangers cannot message you',
+                  },
+                  {
+                    id: 'nobody',
+                    label: 'Nobody',
+                    desc: 'Disable new incoming DMs',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDmPermission(opt.id)}
+                  data-testid={`dm-privacy-option-${opt.id}`}
+                  className={`p-2.5 rounded-xl border text-left transition-all ${
+                    dmPermission === opt.id
+                      ? 'border-[#7C5CFF] bg-[#7C5CFF]/15 text-primary'
+                      : 'border-theme bg-surface text-secondary hover:text-primary'
+                  }`}
+                >
+                  <p className="text-xs font-bold">{opt.label}</p>
+                  <p className="text-[10px] opacity-80 mt-0.5">{opt.desc}</p>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Footer Submit Actions */}

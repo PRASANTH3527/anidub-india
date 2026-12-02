@@ -14,6 +14,7 @@ import {
   computeRankFromXp,
   ensureCommunityPhase1Schema,
 } from '../../../src/server/routes/communityPhase1Routes';
+import { notifyHandleMentions } from '../social/dmAndNotificationRoutes';
 
 export interface ChatReliabilityDeps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -2091,6 +2092,18 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
             .bind(session.userId, roomId, insertedId, nowIso)
             .run()
             .catch(() => {});
+
+          if (extractedMentions.length > 0) {
+            await notifyHandleMentions(db, {
+              actorId: session.userId,
+              actorHandle: profile.handle,
+              text: content,
+              entityId: `${roomId}:${insertedId}`,
+              entityUrl: `/community?tab=rooms&room=${encodeURIComponent(roomId)}`,
+              contextLabel: `#${roomId} chat`,
+              nowIso,
+            });
+          }
         }
 
         const xp = Number(profile.xp || 0) + (shouldAwardXp ? 2 : 0);

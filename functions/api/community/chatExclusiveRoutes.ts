@@ -18,6 +18,7 @@ import {
   legacyChatSchemaCache,
   sanitizeRoomId,
 } from './chatReliabilityRoutes';
+import { fanOutDubUpdateNotifications } from '../social/dmAndNotificationRoutes';
 
 export const SUPPORTED_TRANSLATION_LANGS: Record<string, { code: string; label: string }> = {
   en: { code: 'en', label: 'English' },
@@ -240,6 +241,16 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
           .first<{ id: number }>();
         newId = Number(lastRow?.id || 1);
       }
+
+      await fanOutDubUpdateNotifications(db, {
+        actorId: adminSession.userId,
+        animeId,
+        animeTitle,
+        language,
+        platform,
+        episodeNumber: currentEps,
+        nowIso,
+      });
 
       const [hydrated] = await hydrateChatMessages(
         db,

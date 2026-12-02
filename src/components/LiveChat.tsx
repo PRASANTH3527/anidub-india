@@ -73,6 +73,8 @@ interface LiveChatProps {
   onActiveRoomChange?: (room: string) => void;
   onMobileConversationChange?: (isInConversation: boolean) => void;
   onOpenWatchParties?: () => void;
+  onOpenDirectMessages?: () => void;
+  dmUnreadCount?: number;
   initialMobileView?: 'directory' | 'conversation';
 }
 
@@ -139,6 +141,8 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   onActiveRoomChange,
   onMobileConversationChange,
   onOpenWatchParties,
+  onOpenDirectMessages,
+  dmUnreadCount = 0,
   initialMobileView = 'directory',
 }) => {
   const { i18n } = useTranslation();
@@ -1435,6 +1439,8 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           mobileView={mobileView}
           onBackToDirectory={handleBackToDirectory}
           onOpenWatchParties={onOpenWatchParties}
+          onOpenDirectMessages={onOpenDirectMessages}
+          dmUnreadCount={dmUnreadCount}
           unreadByRoom={unreadByRoom}
           isRoomMuted={Boolean(unreadByRoom[room]?.isMuted)}
           onToggleMuteRoom={handleToggleMuteRoom}

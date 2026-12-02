@@ -10,6 +10,10 @@ import {
   type RouteContext,
   getErrorMessage,
 } from './shared';
+import {
+  createSocialNotification,
+  notifyHandleMentions,
+} from '../../../functions/api/social/dmAndNotificationRoutes';
 
 export interface CommunityPhase1Deps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -1556,6 +1560,36 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         status = 'following';
       }
 
+      const actorProf = await db
+        .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+        .bind(session.userId)
+        .first<{ handle?: string }>();
+      const actorHandle = String(actorProf?.handle || 'fan');
+      if (isFollowing) {
+        await createSocialNotification(db, {
+          recipientId: targetProfile.clerk_user_id,
+          actorId: session.userId,
+          type: 'follow',
+          entityId: session.userId,
+          entityUrl: `/u/${actorHandle}`,
+          title: `@${actorHandle} started following you`,
+          nowIso,
+          dedupeByActorAndEntity: true,
+        });
+      } else if (isRequested) {
+        await createSocialNotification(db, {
+          recipientId: targetProfile.clerk_user_id,
+          actorId: session.userId,
+          type: 'follow_request',
+          entityId: session.userId,
+          entityUrl: `/u/${actorHandle}`,
+          title: `@${actorHandle} requested to follow you`,
+          body: 'Approve or decline in Follow Requests',
+          nowIso,
+          dedupeByActorAndEntity: true,
+        });
+      }
+
       const counts = await fetchProfileCounts(db, targetProfile.clerk_user_id);
 
       return jsonResponse(
@@ -2218,6 +2252,16 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           .bind(nowIso, session.userId),
       ]);
 
+      await notifyHandleMentions(db, {
+        actorId: session.userId,
+        actorHandle: profileRow.handle,
+        text: `${title} ${content}`,
+        entityId: postId,
+        entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+        contextLabel: 'a community post',
+        nowIso,
+      });
+
       const serialized = serializePostRow(
         {
           id: postId,
@@ -2325,6 +2369,24 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
             .bind(postId),
         ]);
         hasUpvoted = true;
+
+        if (post.author_id && post.author_id !== session.userId) {
+          const actorProf = await db
+            .prepare(`SELECT handle FROM user_profiles WHERE clerk_user_id = ? LIMIT 1`)
+            .bind(session.userId)
+            .first<{ handle?: string }>();
+          const actorHandle = String(actorProf?.handle || 'fan');
+          await createSocialNotification(db, {
+            recipientId: String(post.author_id),
+            actorId: session.userId,
+            type: 'post_like',
+            entityId: postId,
+            entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+            title: `@${actorHandle} upvoted your post`,
+            nowIso,
+            dedupeByActorAndEntity: true,
+          });
+        }
       }
 
       const updatedPost = await db
@@ -2499,6 +2561,56 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           )
           .bind(nowIso, session.userId),
       ]);
+
+      const notifiedRecipients: string[] = [];
+      if (post.author_id && post.author_id !== session.userId) {
+        notifiedRecipients.push(String(post.author_id));
+        await createSocialNotification(db, {
+          recipientId: String(post.author_id),
+          actorId: session.userId,
+          type: 'comment_reply',
+          entityId: postId,
+          entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+          title: `@${profileRow.handle} replied to your post`,
+          body: content.slice(0, 140),
+          nowIso,
+        });
+      }
+
+      if (parentCommentId) {
+        const parentRow = await db
+          .prepare(`SELECT author_id FROM community_comments WHERE id = ? LIMIT 1`)
+          .bind(parentCommentId)
+          .first<{ author_id?: string }>();
+        if (
+          parentRow?.author_id &&
+          parentRow.author_id !== session.userId &&
+          !notifiedRecipients.includes(String(parentRow.author_id))
+        ) {
+          notifiedRecipients.push(String(parentRow.author_id));
+          await createSocialNotification(db, {
+            recipientId: String(parentRow.author_id),
+            actorId: session.userId,
+            type: 'comment_reply',
+            entityId: postId,
+            entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+            title: `@${profileRow.handle} replied to your comment`,
+            body: content.slice(0, 140),
+            nowIso,
+          });
+        }
+      }
+
+      await notifyHandleMentions(db, {
+        actorId: session.userId,
+        actorHandle: profileRow.handle,
+        text: content,
+        entityId: postId,
+        entityUrl: `/community?post=${encodeURIComponent(postId)}`,
+        contextLabel: 'a comment',
+        excludeUserIds: notifiedRecipients,
+        nowIso,
+      });
 
       return jsonResponse(
         {

@@ -10,6 +10,7 @@ import {
   Film,
   Plus,
   Bookmark,
+  Mail,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Anime } from '../../../types';
@@ -24,6 +25,8 @@ interface RoomDirectoryProps {
   activeRoomId: string;
   onSelectRoom: (roomId: string) => void;
   onOpenWatchParties?: () => void;
+  onOpenDirectMessages?: () => void;
+  dmUnreadCount?: number;
   unreadByRoom?: Record<string, ApiRoomReadSummary>;
   animeThreads?: ApiAnimeDiscussionThread[];
   animeCatalog?: Anime[];
@@ -37,6 +40,8 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
   activeRoomId,
   onSelectRoom,
   onOpenWatchParties,
+  onOpenDirectMessages,
+  dmUnreadCount = 0,
   unreadByRoom = {},
   animeThreads = [],
   animeCatalog = [],
@@ -211,6 +216,26 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
             </button>
           )}
         </div>
+
+        {/* Direct Messages Quick Button */}
+        {onOpenDirectMessages && (
+          <button
+            type="button"
+            data-testid="room-directory-direct-messages-btn"
+            onClick={onOpenDirectMessages}
+            className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span>Direct Messages (1-to-1)</span>
+            </span>
+            {dmUnreadCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-bold bg-[var(--accent-primary)] text-white">
+                {dmUnreadCount > 99 ? '99+' : dmUnreadCount}
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Saved Messages Quick Button */}
         {onOpenSavedMessages && (

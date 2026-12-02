@@ -1609,3 +1609,374 @@ export async function fetchSavedCommunityPosts(): Promise<{
   });
 }
 
+export async function blockUserByHandle(
+  handle: string
+): Promise<{ ok: boolean; blockedUserId: string }> {
+  return blockCommunityUser(handle.replace(/^@+/, '').toLowerCase());
+}
+
+export async function unblockUserByHandle(
+  handle: string
+): Promise<{ ok: boolean; unblockedUserId: string }> {
+  return unblockCommunityUser(handle.replace(/^@+/, '').toLowerCase());
+}
+
+export async function pinProfilePost(postId: string) {
+  return togglePinMyPost(postId);
+}
+
+export async function unpinProfilePost(postId: string) {
+  return togglePinMyPost(postId);
+}
+
+export async function fetchSavedPosts() {
+  return fetchSavedCommunityPosts();
+}
+
+// =========================================================================
+// PHASE B: PRIVATE 1-TO-1 DIRECT MESSAGES & DATABASE-BACKED ACTIVITY CENTER
+// =========================================================================
+
+export type DmPermissionLevel = 'everyone' | 'followers_only' | 'nobody';
+
+export interface ApiDmParticipantProfile {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isVerifiedCreator: boolean;
+  rank: string;
+  xp: number;
+  watchingNowLabel: string | null;
+}
+
+export interface ApiDmConversation {
+  id: string;
+  requestStatus: 'ACCEPTED' | 'PENDING' | 'DECLINED';
+  initiatedBy: string;
+  isInitiator: boolean;
+  lastMessageId: number;
+  lastMessagePreview: string;
+  lastMessageAt: string | null;
+  createdAt: string | null;
+  unreadCount: number;
+  lastReadMessageId: number;
+  recipientLastReadMessageId: number;
+  isMuted: boolean;
+  isArchived: boolean;
+  otherParticipant: ApiDmParticipantProfile;
+}
+
+export interface ApiDmAttachedAnime {
+  id: string;
+  title: string;
+  slug: string;
+  year: number | null;
+  languages: string[];
+  platform: string;
+  poster: string | null;
+}
+
+export interface ApiDmMessage {
+  id: number;
+  conversationId: string;
+  senderId: string;
+  senderHandle: string;
+  senderDisplayName: string;
+  senderAvatarUrl: string | null;
+  senderIsVerified: boolean;
+  content: string;
+  attachedAnimeId: string | null;
+  attachedAnime: ApiDmAttachedAnime | null;
+  replyToId: number | null;
+  replyPreview: {
+    id: number;
+    senderHandle: string;
+    senderDisplayName: string;
+    content: string;
+  } | null;
+  reactions: Record<string, { count: number; reacted: boolean }>;
+  clientMsgId: string | null;
+  deletedAt: string | null;
+  isDeleted: boolean;
+  createdAt: string;
+}
+
+export type SocialNotificationType =
+  | 'follow'
+  | 'follow_request'
+  | 'follow_accept'
+  | 'post_like'
+  | 'comment_reply'
+  | 'mention'
+  | 'dm_request'
+  | 'dub_update';
+
+export interface ApiSocialNotification {
+  id: string;
+  recipientId: string;
+  actorId: string;
+  actor: {
+    userId: string;
+    handle: string;
+    displayName: string;
+    avatarUrl: string | null;
+    isVerifiedCreator: boolean;
+    rank: string;
+  };
+  type: SocialNotificationType;
+  entityType: string | null;
+  entityId: string | null;
+  previewText: string;
+  isRead: boolean;
+  createdAt: string;
+  viewerFollowsActor: boolean;
+  hasPendingFollowRequestFromActor: boolean;
+}
+
+export async function fetchDmPrivacySettings(): Promise<{
+  ok: boolean;
+  userId: string;
+  dmPermission: DmPermissionLevel;
+  updatedAt?: string | null;
+}> {
+  return requestJson('/api/social/privacy', {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function updateDmPrivacySettings(
+  dmPermission: DmPermissionLevel
+): Promise<{
+  ok: boolean;
+  userId: string;
+  dmPermission: DmPermissionLevel;
+  updatedAt: string;
+}> {
+  return requestJson('/api/social/privacy', {
+    method: 'PUT',
+    body: { dm_permission: dmPermission },
+    requireAuth: true,
+  });
+}
+
+export async function startDmConversationByHandle(
+  handle: string
+): Promise<{
+  ok: boolean;
+  created?: boolean;
+  conversation: ApiDmConversation;
+}> {
+  const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
+  return requestJson(`/api/social/dm/start/${clean}`, {
+    method: 'POST',
+    requireAuth: true,
+  });
+}
+
+export async function fetchDmConversations(params?: {
+  bucket?: 'inbox' | 'requests';
+  q?: string;
+}): Promise<{
+  ok: boolean;
+  bucket: 'inbox' | 'requests';
+  conversations: ApiDmConversation[];
+  pendingRequestsCount: number;
+  totalUnreadCount: number;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.bucket) qs.set('bucket', params.bucket);
+  if (params?.q) qs.set('q', params.q);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/social/dm/conversations${suffix}`, {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function acceptDmRequest(conversationId: string): Promise<{
+  ok: boolean;
+  conversationId: string;
+  requestStatus: 'ACCEPTED';
+}> {
+  return requestJson(
+    `/api/social/dm/conversations/${encodeURIComponent(conversationId)}/accept`,
+    {
+      method: 'POST',
+      requireAuth: true,
+    }
+  );
+}
+
+export async function declineDmRequest(conversationId: string): Promise<{
+  ok: boolean;
+  conversationId: string;
+  requestStatus: 'DECLINED';
+}> {
+  return requestJson(
+    `/api/social/dm/conversations/${encodeURIComponent(conversationId)}/decline`,
+    {
+      method: 'POST',
+      requireAuth: true,
+    }
+  );
+}
+
+export async function fetchDmMessages(
+  conversationId: string,
+  params?: {
+    afterId?: number;
+    beforeId?: number;
+    limit?: number;
+  }
+): Promise<{
+  ok: boolean;
+  conversation: ApiDmConversation;
+  messages: ApiDmMessage[];
+  recipientLastReadMessageId: number;
+  hasMoreOlder: boolean;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.afterId && params.afterId > 0) qs.set('after_id', String(params.afterId));
+  if (params?.beforeId && params.beforeId > 0) qs.set('before_id', String(params.beforeId));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(
+    `/api/social/dm/conversations/${encodeURIComponent(conversationId)}/messages${suffix}`,
+    {
+      method: 'GET',
+      requireAuth: true,
+    }
+  );
+}
+
+export async function sendDmMessage(
+  conversationId: string,
+  payload: {
+    content?: string;
+    attachedAnimeId?: string | null;
+    replyToId?: number | null;
+    clientMsgId?: string | null;
+  }
+): Promise<{
+  ok: boolean;
+  deduplicated?: boolean;
+  message: ApiDmMessage;
+}> {
+  return requestJson(
+    `/api/social/dm/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: 'POST',
+      body: {
+        content: payload.content ?? '',
+        attached_anime_id: payload.attachedAnimeId ?? null,
+        reply_to_id: payload.replyToId ?? null,
+        client_msg_id: payload.clientMsgId ?? null,
+      },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function markDmConversationRead(
+  conversationId: string,
+  lastReadMessageId?: number
+): Promise<{
+  ok: boolean;
+  conversationId: string;
+  lastReadMessageId: number;
+}> {
+  return requestJson(
+    `/api/social/dm/conversations/${encodeURIComponent(conversationId)}/read`,
+    {
+      method: 'POST',
+      body: lastReadMessageId ? { last_read_message_id: lastReadMessageId } : {},
+      requireAuth: true,
+    }
+  );
+}
+
+export async function toggleDmMessageReaction(
+  messageId: number,
+  emoji: string
+): Promise<{
+  ok: boolean;
+  messageId: number;
+  emoji: string;
+  reacted: boolean;
+  reactions: Record<string, { count: number; reacted: boolean }>;
+}> {
+  return requestJson(`/api/social/dm/messages/${encodeURIComponent(String(messageId))}/react`, {
+    method: 'POST',
+    body: { emoji },
+    requireAuth: true,
+  });
+}
+
+export async function deleteDmMessage(messageId: number): Promise<{
+  ok: boolean;
+  messageId: number;
+  deletedAt: string;
+}> {
+  return requestJson(`/api/social/dm/messages/${encodeURIComponent(String(messageId))}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+}
+
+export async function reportDmMessage(
+  messageId: number,
+  reason: string,
+  details?: string
+): Promise<{
+  ok: boolean;
+  report: {
+    id: string;
+    messageId: number;
+    conversationId: string;
+    reason: string;
+    status: string;
+    createdAt: string;
+  };
+}> {
+  return requestJson(`/api/social/dm/messages/${encodeURIComponent(String(messageId))}/report`, {
+    method: 'POST',
+    body: { reason, details },
+    requireAuth: true,
+  });
+}
+
+export async function fetchSocialNotifications(params?: {
+  tab?: 'all' | 'follows' | 'replies' | 'mentions';
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  tab: 'all' | 'follows' | 'replies' | 'mentions';
+  notifications: ApiSocialNotification[];
+  unreadCount: number;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.tab) qs.set('tab', params.tab);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/social/notifications${suffix}`, {
+    method: 'GET',
+    requireAuth: true,
+  });
+}
+
+export async function markSocialNotificationsRead(
+  ids?: string[]
+): Promise<{
+  ok: boolean;
+  unreadCount: number;
+}> {
+  return requestJson('/api/social/notifications/read', {
+    method: 'POST',
+    body: ids && ids.length > 0 ? { ids } : {},
+    requireAuth: true,
+  });
+}
+
+
