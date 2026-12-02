@@ -46,7 +46,6 @@ import {
   ArenaPoll,
   DreamCastCard,
   IconicDialogueCard,
-  DubRequestItem,
   WatchPartyRoom,
   SquadId,
   RankTier,
@@ -70,7 +69,6 @@ import {
   createAdminCommunityPoll,
   createCommunityDialogue,
   createCommunityPost,
-  createDubRequest,
   createPostComment,
   createWatchParty,
   fetchChatMessages,
@@ -78,13 +76,11 @@ import {
   fetchCommunityPolls,
   fetchCommunityPosts,
   fetchCommunityPulse,
-  fetchDubRequests,
   fetchMyProfile,
   fetchPostComments,
   fetchSquadLeaderboard,
   fetchWatchParties,
   mapApiCommentToFeedComment,
-  mapApiDubRequestToItem,
   mapApiPostToFeedPost,
   mapApiProfileToCommunityProfile,
   mapCategoryToPostType,
@@ -94,7 +90,6 @@ import {
   toggleCommunityPostReaction,
   toggleCommunityPostVote,
   toggleDialogueUpvote,
-  toggleDubRequestUpvote,
   unsaveCommunityPost,
   updateAdminIntelStatus,
   updateMyProfile,
@@ -108,7 +103,7 @@ import {
   fetchSocialNotifications,
 } from '../services/communityApi';
 
-export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'requests' | 'rooms';
+export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'rooms';
 
 export interface CommunityChatViewProps {
   user?: { id?: string; name: string; email: string; avatar?: string; isAdmin?: boolean } | null;
@@ -162,21 +157,12 @@ export const CHAT_ROOMS = [
     roleLabel: 'Malayalam Dub Fan',
     description: 'Malayalam anime dub releases, news & community picks',
   },
-  {
-    id: 'Requests',
-    key: 'community:rooms.requests',
-    fallback: 'Dub Requests',
-    shortBadge: 'REQ',
-    roleLabel: 'Dub Requester',
-    description: 'Request & vote on the next anime that deserves an Indian dub',
-  },
 ] as const;
 
 const HUB_NAV_TABS: { id: CommunityHubTab; label: string; badge?: string }[] = [
   { id: 'pulse', label: 'Pulse' },
   { id: 'feed', label: 'Feed' },
   { id: 'arena', label: 'Arena' },
-  { id: 'requests', label: 'Requests' },
   { id: 'rooms', label: 'Rooms', badge: 'LIVE' },
 ];
 
@@ -194,8 +180,6 @@ const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
   { id: 'Tier Lists', label: 'Tier Lists' },
   { id: 'Recommend Me', label: 'Recommend Me' },
 ];
-
-const REQUEST_LANG_FILTERS = ['All', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Bengali'] as const;
 
 function getRankBadgeColors(rank: RankTier) {
   switch (rank) {
@@ -275,10 +259,28 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     }
   }, []);
 
+  const initialUrlTab = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab')?.trim().toLowerCase();
+      if (tabParam === 'requests' || tabParam === 'dub-requests') return 'pulse';
+      if (tabParam === 'pulse' || tabParam === 'feed' || tabParam === 'arena' || tabParam === 'rooms') {
+        return tabParam as CommunityHubTab;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }, []);
+
   // Core Hub Navigation State
-  const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(
-    initialUrlRoom ? 'rooms' : initialHubTab
-  );
+  const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(() => {
+    if (initialUrlRoom) return 'rooms';
+    if (initialUrlTab) return initialUrlTab;
+    if (initialHubTab === ('requests' as any)) return 'pulse';
+    return initialHubTab;
+  });
   const [roomsMode, setRoomsMode] = useState<'chat' | 'watchparty'>('chat');
   const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'Global');
   const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(
@@ -418,16 +420,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [dialogueLanguage, setDialogueLanguage] = useState('Tamil');
   const [dialogueQuoteDraft, setDialogueQuoteDraft] = useState('');
 
-  // Requests Tab State (Live D1 data only — no synthetic seeded demo requests)
-  const [dubRequests, setDubRequests] = useState<DubRequestItem[]>([]);
-  const [requestLangFilter, setRequestLangFilter] =
-    useState<(typeof REQUEST_LANG_FILTERS)[number]>('All');
-  const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
-  const [reqTitleDraft, setReqTitleDraft] = useState('');
-  const [reqLangDraft, setReqLangDraft] = useState<'Tamil' | 'Hindi' | 'Telugu' | 'Malayalam' | 'Bengali'>('Tamil');
-  const [reqOttDraft, setReqOttDraft] = useState('Crunchyroll');
-  const [reqReasonDraft, setReqReasonDraft] = useState('');
-
   const reloadFeedAndRequests = React.useCallback(() => {
     fetchCommunityPosts({ type: 'all', feed: feedMode, limit: 30, offset: 0 })
       .then((res) => {
@@ -437,22 +429,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       .catch(() => {
         // Honest empty state shown if offline
       });
-
-    fetchDubRequests('all')
-      .then((res) => {
-        if (!Array.isArray(res?.requests)) return;
-        setDubRequests(
-          res.requests
-            .map((r) => mapApiDubRequestToItem(r))
-            .sort((a, b) => b.upvotes - a.upvotes)
-        );
-      })
-      .catch(() => {
-        // Honest empty state shown if offline
-      });
   }, [feedMode]);
 
-  // Hydrate live Community Feed & Dub Requests from Cloudflare D1
+  // Hydrate live Community Feed from Cloudflare D1
   useEffect(() => {
     reloadFeedAndRequests();
   }, [user?.id, reloadFeedAndRequests]);
@@ -1489,127 +1468,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     }
   };
 
-  // Requests Leaderboard Upvote + Sort (Live D1 atomic toggle + optimistic UI)
-  const handleToggleRequestUpvote = async (reqId: string) => {
-    if (!user?.id) {
-      onShowToast?.('Sign in to upvote dub requests.', 'info');
-      onOpenAuth?.();
-      return;
-    }
 
-    const prevRequests = dubRequests;
-    setDubRequests((prev) => {
-      const updated = prev
-        .map((req) =>
-          req.id === reqId
-            ? {
-                ...req,
-                upvoted: !req.upvoted,
-                upvotes: req.upvoted ? Math.max(0, req.upvotes - 1) : req.upvotes + 1,
-              }
-            : req
-        )
-        .sort((a, b) => b.upvotes - a.upvotes);
-      try {
-        localStorage.setItem('anidub_hub_dub_requests_v2', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
-
-    if (/^req_[1-5]$/.test(reqId)) return;
-
-    try {
-      const res = await toggleDubRequestUpvote(reqId);
-      setDubRequests((prev) =>
-        prev
-          .map((req) =>
-            req.id === reqId
-              ? { ...req, upvoted: res.hasUpvoted, upvotes: res.upvotesCount }
-              : req
-          )
-          .sort((a, b) => b.upvotes - a.upvotes)
-      );
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 401) {
-        setDubRequests(prevRequests);
-        onShowToast?.('Sign in to upvote dub requests.', 'info');
-        onOpenAuth?.();
-      }
-    }
-  };
-
-  const handleSubmitDubRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reqTitleDraft.trim()) return;
-    if (!user?.id) {
-      onShowToast?.('Sign in to submit a dub request.', 'info');
-      onOpenAuth?.();
-      return;
-    }
-
-    const titleClean = reqTitleDraft.trim();
-    const reasonClean =
-      reqReasonDraft.trim() ||
-      'High community demand for an official regional Indian dub release!';
-
-    const tempId = `local_dreq_${Date.now()}`;
-    const optimisticReq: DubRequestItem = {
-      id: tempId,
-      animeTitle: titleClean,
-      releaseYear: 2025,
-      targetLanguage: reqLangDraft,
-      preferredPlatform: reqOttDraft,
-      requestedByHandle: ownProfile.handle,
-      upvotes: 1,
-      upvoted: true,
-      reason: reasonClean,
-    };
-
-    setDubRequests((prev) => {
-      const next = [...prev, optimisticReq].sort((a, b) => b.upvotes - a.upvotes);
-      try {
-        localStorage.setItem('anidub_hub_dub_requests_v2', JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-    setReqTitleDraft('');
-    setReqReasonDraft('');
-    setIsRequestModalOpen(false);
-
-    try {
-      const res = await createDubRequest({
-        anime_title: titleClean,
-        target_language: reqLangDraft,
-        preferred_ott: reqOttDraft,
-        reason: reasonClean,
-      });
-      const liveItem = mapApiDubRequestToItem(res.request);
-      setDubRequests((prev) =>
-        prev
-          .map((r) => (r.id === tempId ? liveItem : r))
-          .sort((a, b) => b.upvotes - a.upvotes)
-      );
-      onShowToast?.(`Dub Request added! (+${res.xpAwarded || 10} XP)`, 'success');
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 409) {
-        setDubRequests((prev) => prev.filter((r) => r.id !== tempId));
-        onShowToast?.(
-          err.message || 'This anime & language request already exists — upvote it instead!',
-          'info'
-        );
-      } else if (err instanceof CommunityApiError && err.status === 401) {
-        setDubRequests((prev) => prev.filter((r) => r.id !== tempId));
-        onShowToast?.('Sign in to submit a dub request.', 'info');
-        onOpenAuth?.();
-      } else {
-        onShowToast?.('Dub Request added to Most Wanted Leaderboard!', 'success');
-      }
-    }
-  };
 
   // Watch Party Companion Handlers (Live D1 + Host-Only Sync Control)
   const activeWatchParty =
@@ -1840,10 +1699,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     return feedPosts.filter((p) => p.category === feedFilter);
   }, [feedPosts, feedFilter]);
 
-  const filteredDubRequests = useMemo(() => {
-    if (requestLangFilter === 'All') return dubRequests;
-    return dubRequests.filter((r) => r.targetLanguage === requestLangFilter);
-  }, [dubRequests, requestLangFilter]);
+
 
   const totalSquadXp = useMemo(
     () => squads.reduce((acc, s) => acc + s.monthlyXp, 0) || 1,
@@ -1878,7 +1734,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     return [];
   }, [pulseTopCreators, ownProfile.handle]);
 
-  const topDubRequest = dubRequests[0];
   const featuredPoll = arenaPolls[0];
 
   const isMobileFullScreenChatRoom =
@@ -1921,6 +1776,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       className="w-full max-w-[1280px] mx-auto px-0 sm:px-4 lg:px-6 h-[calc(100dvh-115px)] lg:h-[calc(100dvh-104px)] lg:max-h-[860px] text-[var(--text-primary)] flex flex-col overflow-hidden"
     >
       <div className="relative flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] sm:border border-[var(--border-subtle)]/70 flex flex-col overflow-hidden">
+        <>
         {/* 1. Minimal Sticky App Header (h-11) — Hidden on mobile (< lg) when inside a full-screen chat room conversation */}
         <header
           className={`${
@@ -2402,7 +2258,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             )}
           </div>
         ) : (
-          /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA, REQUESTS */
+          /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA */
           <div className="flex-1 min-h-0 overflow-y-auto">
             {/* TAB 1: PULSE (Active Profile Strip + Honest Dub Radar Hero + Live Bento) */}
             {activeHubTab === 'pulse' && (
@@ -2665,83 +2521,51 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Card 4: Top Most Wanted Dub Spotlight or Honest CTA (5 cols) */}
+                  {/* Card 4: Official OTT Dub Drop Radar & Live Watch Parties (5 cols) */}
                   <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 flex flex-col justify-between gap-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-500">
-                        Most Wanted Dub Board
+                      <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-400">
+                        Dub Drop Radar & Parties
                       </span>
                       <button
                         type="button"
-                        onClick={() => setActiveHubTab('requests')}
+                        onClick={() => {
+                          setActiveHubTab('rooms');
+                          setRoomsMode('watchparty');
+                        }}
                         className="text-[11.5px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
                       >
-                        See all →
+                        Watch Parties →
                       </button>
                     </div>
 
-                    {topDubRequest ? (
-                      <>
-                        <div className="flex items-center gap-3 min-w-0">
-                          <AnimePosterThumb
-                            catalogList={catalogList}
-                            title={topDubRequest.animeTitle}
-                            size="md"
-                          />
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <h3 className="text-[15px] font-extrabold text-[var(--text-primary)] truncate">
-                              {topDubRequest.animeTitle}
-                            </h3>
-                            <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                              <span className="font-semibold text-[var(--accent-primary)]">
-                                {topDubRequest.targetLanguage} Dub
-                              </span>{' '}
-                              · {topDubRequest.preferredPlatform}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenProfile(topDubRequest.requestedByHandle)}
-                              className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] block cursor-pointer"
-                            >
-                              by @{topDubRequest.requestedByHandle}
-                            </button>
-                          </div>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                          <Radio className="w-5 h-5 animate-pulse" />
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRequestUpvote(topDubRequest.id)}
-                          className={`w-full h-8.5 rounded-full text-[12px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                            topDubRequest.upvoted
-                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                              : 'bg-[var(--bg-surface)]/85 text-[var(--text-primary)] hover:bg-[var(--accent-primary)]/15 hover:text-[var(--accent-primary)]'
-                          }`}
-                        >
-                          <ArrowBigUp className="w-4 h-4" />
-                          <span>
-                            {topDubRequest.upvoted ? 'Upvoted' : 'Upvote Request'} ·{' '}
-                            {topDubRequest.upvotes.toLocaleString()}
-                          </span>
-                        </button>
-                      </>
-                    ) : (
-                      <div className="space-y-2.5">
-                        <p className="text-[12px] text-[var(--text-secondary)]">
-                          Submit and upvote anime titles you want officially dubbed in Tamil, Hindi, Telugu, Malayalam, Kannada, or Bengali.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveHubTab('requests');
-                            setIsRequestModalOpen(true);
-                          }}
-                          className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Request a Dub</span>
-                        </button>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-[14px] font-extrabold text-[var(--text-primary)] truncate">
+                            Live Regional Lounges & Watch Parties
+                          </h4>
+                          <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-1">
+                            Join synchronized anime watch parties in Tamil, Hindi, Telugu, and Malayalam.
+                          </p>
+                        </div>
                       </div>
-                    )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveHubTab('rooms');
+                          setRoomsMode('chat');
+                        }}
+                        className="w-full h-8.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                        <span>Open Language Chat Lounges</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3593,167 +3417,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 </div>
               </div>
             )}
-
-            {/* TAB 4: REQUESTS (Edge-to-Edge Chips + Honest Empty State + Leaderboard Rows) */}
-            {activeHubTab === 'requests' && (
-              <div data-testid="hub-requests-view" className="pb-20">
-                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/55 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {REQUEST_LANG_FILTERS.map((lang) => {
-                    const active = requestLangFilter === lang;
-                    return (
-                      <button
-                        key={lang}
-                        type="button"
-                        onClick={() => setRequestLangFilter(lang)}
-                        className={`h-7.5 px-3 rounded-full text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                          active
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                            : 'bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {lang}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {filteredDubRequests.length === 0 ? (
-                  <div
-                    data-testid="hub-requests-empty-state"
-                    className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
-                  >
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                      <ArrowBigUp className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1 max-w-md">
-                      <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                        No Dub Requests Yet
-                      </h3>
-                      <p className="text-[12.5px] text-[var(--text-secondary)]">
-                        Request an anime you want officially dubbed in Tamil, Hindi, Telugu, Malayalam, Kannada, or Bengali and rally community upvotes.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsRequestModalOpen(true)}
-                        className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Request a Dub</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={reloadFeedAndRequests}
-                        className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[var(--border-subtle)]/60">
-                    {filteredDubRequests.map((req, index) => (
-                      <div
-                        key={req.id}
-                        data-testid="dub-request-card"
-                        className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/20 transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                          <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-black tabular-nums shrink-0 ${
-                              index === 0
-                                ? 'bg-amber-400/20 text-amber-500 ring-1 ring-amber-400/45'
-                                : index === 1
-                                  ? 'bg-slate-400/20 text-slate-400 ring-1 ring-slate-400/40'
-                                  : index === 2
-                                    ? 'bg-orange-500/18 text-orange-500 ring-1 ring-orange-500/40'
-                                    : 'bg-[var(--bg-elevated)]/70 text-[var(--text-secondary)]'
-                            }`}
-                          >
-                            #{index + 1}
-                          </div>
-
-                          <AnimePosterThumb
-                            catalogList={catalogList}
-                            title={req.animeTitle}
-                            size="sm"
-                          />
-
-                          <div className="min-w-0 flex-1">
-                            <h3 className="text-[14px] font-extrabold text-[var(--text-primary)] truncate">
-                              {req.animeTitle}
-                            </h3>
-                            <p className="text-[12px] text-[var(--text-secondary)] line-clamp-1 mt-0.5">
-                              {req.reason}
-                            </p>
-                            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] mt-1 truncate">
-                              <span className="font-semibold text-[var(--accent-primary)] shrink-0">
-                                {req.targetLanguage} Dub
-                              </span>
-                              <span>·</span>
-                              <span className="truncate">{req.preferredPlatform}</span>
-                              <span>·</span>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenProfile(req.requestedByHandle)}
-                                className="font-semibold hover:text-[var(--accent-primary)] truncate cursor-pointer"
-                              >
-                                @{req.requestedByHandle}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          data-testid="dub-request-upvote-btn"
-                          onClick={() => handleToggleRequestUpvote(req.id)}
-                          className={`min-w-[54px] py-1.5 px-2.5 rounded-xl text-[11.5px] font-extrabold flex flex-col items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer ${
-                            req.upvoted
-                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
-                              : 'bg-[var(--bg-elevated)]/75 text-[var(--text-primary)] hover:bg-[var(--accent-primary)]/15 hover:text-[var(--accent-primary)]'
-                          }`}
-                        >
-                          <ArrowBigUp className="w-4 h-4 -mb-0.5" />
-                          <span className="tabular-nums">{req.upvotes.toLocaleString()}</span>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         )}
-
-        {/* Native Bottom-Right Floating Action Button (FAB +) for Feed & Requests */}
-        {activeHubTab === 'feed' && (
-          <button
-            type="button"
-            data-testid="hub-new-post-btn"
-            aria-label="New Post"
-            title="Create a new post"
-            onClick={() => setIsNewPostModalOpen(true)}
-            className="absolute bottom-4 right-4 lg:bottom-6 lg:right-6 z-20 w-12 h-12 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-[0_8px_24px_rgba(124,92,255,0.42)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-6 h-6 stroke-[2.5]" />
-          </button>
-        )}
-
-        {activeHubTab === 'requests' && (
-          <button
-            type="button"
-            data-testid="open-request-dub-modal-btn"
-            aria-label="Request Dub"
-            title="Request an Indian dub"
-            onClick={() => setIsRequestModalOpen(true)}
-            className="absolute bottom-4 right-4 lg:bottom-6 lg:right-6 z-20 w-12 h-12 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-[0_8px_24px_rgba(124,92,255,0.42)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-6 h-6 stroke-[2.5]" />
-          </button>
-        )}
-      </div>
 
       {/* Modal 1: Redesigned Phase A Social Profile Page (/u/:handle) */}
       {selectedProfileHandle && (
@@ -4046,121 +3711,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         </div>
       )}
 
-      {/* Modal 4: "+ Request Dub" Modal */}
-      {isRequestModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Request Regional Dub"
-          data-testid="request-dub-modal"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <form
-            onSubmit={handleSubmitDubRequest}
-            className="w-full sm:max-w-[440px] sm:rounded-2xl rounded-t-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
-          >
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                Nominate Anime for Indian Dub
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsRequestModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="p-4 space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Anime Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={reqTitleDraft}
-                  onChange={(e) => setReqTitleDraft(e.target.value)}
-                  placeholder="e.g., Bleach: Thousand-Year Blood War"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Target Regional Language
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {(['Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Bengali'] as const).map((lang) => {
-                    const selected = reqLangDraft === lang;
-                    return (
-                      <button
-                        key={lang}
-                        type="button"
-                        onClick={() => setReqLangDraft(lang)}
-                        className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                          selected
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                        }`}
-                      >
-                        {lang}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Target Streaming Platform
-                </label>
-                <select
-                  value={reqOttDraft}
-                  onChange={(e) => setReqOttDraft(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
-                >
-                  <option value="Crunchyroll">Crunchyroll</option>
-                  <option value="Netflix">Netflix</option>
-                  <option value="JioHotstar">JioHotstar</option>
-                  <option value="Muse India">Muse India</option>
-                  <option value="Anime Times">Anime Times</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Why should this get dubbed?
-                </label>
-                <textarea
-                  rows={2}
-                  value={reqReasonDraft}
-                  onChange={(e) => setReqReasonDraft(e.target.value)}
-                  placeholder="Share why regional fans want this dub..."
-                  className="w-full p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] resize-none"
-                />
-              </div>
-            </div>
-
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsRequestModalOpen(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
-              >
-                Submit Request
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Modal 5: "+ Host Sync Room" Watch Party Modal */}
       {isHostPartyModalOpen && (
@@ -4498,10 +4049,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             setActiveHubTab('rooms');
             setRoomsMode('watchparty');
           } else if (target === 'arena') setActiveHubTab('arena');
-          else if (target === 'requests') setActiveHubTab('requests');
         }}
         onUnreadCountChange={(count) => setActivityUnreadCount(count)}
       />
+      </>
+      </div>
     </section>
   );
 };
