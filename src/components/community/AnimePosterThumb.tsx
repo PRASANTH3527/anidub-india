@@ -56,7 +56,7 @@ export const AnimePosterThumb: React.FC<AnimePosterThumbProps> = ({
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className={`${sizeClass} rounded-lg object-cover shrink-0 bg-[var(--bg-elevated)] ring-1 ring-white/10 ${className}`}
+        className={`${sizeClass} rounded-lg object-cover shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] ${className}`}
       />
     );
   }
@@ -64,7 +64,7 @@ export const AnimePosterThumb: React.FC<AnimePosterThumbProps> = ({
   return (
     <div
       aria-label={title}
-      className={`${sizeClass} rounded-lg shrink-0 bg-gradient-to-br ${fallback.gradient} flex flex-col items-center justify-center text-white select-none ring-1 ring-white/15 shadow-inner ${className}`}
+      className={`${sizeClass} rounded-lg shrink-0 bg-gradient-to-br ${fallback.gradient} flex flex-col items-center justify-center text-[var(--accent-on-primary)] select-none border border-[var(--border-subtle)] shadow-inner ${className}`}
     >
       <span className="text-[12px] font-black tracking-tight leading-none drop-shadow-xs">
         {fallback.monogram}

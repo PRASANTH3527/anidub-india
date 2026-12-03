@@ -218,7 +218,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }}
         className={`${
           mobileView === 'directory' ? 'flex w-full' : 'hidden'
-        } lg:flex lg:w-[248px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
+        } lg:flex lg:w-[256px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
       />
 
       {/* Center Column: Active Conversation Canvas */}
@@ -226,7 +226,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         data-testid="chat-conversation-column"
         className={`${
           mobileView === 'conversation' ? 'flex w-full' : 'hidden'
-        } lg:flex flex-1 min-w-0 h-full flex-col bg-[var(--bg-surface)]`}
+        } lg:flex flex-1 min-w-0 lg:min-w-[360px] h-full flex-col bg-[var(--bg-surface)]`}
       >
         <ChatHeader
           room={activeRoom}

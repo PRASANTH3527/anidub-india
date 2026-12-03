@@ -195,43 +195,45 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
   };
 
   const renderIconBadge = (type: ApiSocialNotification['type']) => {
+    const baseClass =
+      'w-5 h-5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--accent-primary)] flex items-center justify-center shadow-xs';
     switch (type) {
       case 'follow':
       case 'follow_request':
       case 'follow_accept':
         return (
-          <span className="w-6 h-6 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-400 flex items-center justify-center">
-            <UserPlus className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <UserPlus className="w-3 h-3" />
           </span>
         );
       case 'post_like':
         return (
-          <span className="w-6 h-6 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-400 flex items-center justify-center">
-            <Heart className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <Heart className="w-3 h-3" />
           </span>
         );
       case 'comment_reply':
         return (
-          <span className="w-6 h-6 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
-            <MessageCircle className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <MessageCircle className="w-3 h-3" />
           </span>
         );
       case 'mention':
         return (
-          <span className="w-6 h-6 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center">
-            <AtSign className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <AtSign className="w-3 h-3" />
           </span>
         );
       case 'dm_request':
         return (
-          <span className="w-6 h-6 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-400 flex items-center justify-center">
-            <Mail className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <Mail className="w-3 h-3" />
           </span>
         );
       case 'dub_update':
         return (
-          <span className="w-6 h-6 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-400 flex items-center justify-center">
-            <Radio className="w-3.5 h-3.5" />
+          <span className={baseClass}>
+            <Radio className="w-3 h-3" />
           </span>
         );
     }
@@ -241,56 +243,53 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/80 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
       data-testid="activity-center-modal"
     >
-      <div className="w-full h-full sm:h-[82vh] sm:max-w-xl bg-surface text-primary sm:rounded-3xl border border-theme shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full h-full sm:h-[82vh] sm:max-w-xl bg-[var(--bg-surface)] text-[var(--text-primary)] sm:rounded-2xl border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-theme bg-[var(--bg-elevated)]/80">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-[var(--accent-primary)] flex items-center justify-center text-[var(--accent-on-primary)] font-black">
-              <Bell className="w-5 h-5" />
+        <div className="flex items-center justify-between px-4 sm:px-5 h-14 min-h-[56px] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+              <Bell className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-primary">Activity</h2>
-                {unreadCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-black">
-                    {unreadCount} new
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-secondary">
-                Follows, replies, @mentions & Dub Radar alerts
-              </p>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[16px] font-bold text-[var(--text-primary)] truncate">
+                Activity
+              </h2>
+              {unreadCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold shrink-0">
+                  {unreadCount} new
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isAuthenticated && unreadCount > 0 && (
               <button
                 type="button"
                 onClick={handleMarkAllRead}
                 data-testid="activity-mark-all-read-btn"
-                className="px-2.5 py-1.5 rounded-xl bg-main hover:bg-[var(--bg-elevated)] border border-theme text-xs font-semibold text-primary inline-flex items-center gap-1 transition-colors cursor-pointer"
+                className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/40 border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Mark all as read</span>
+                <CheckCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                <span>Mark all read</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Activity Center"
-              className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-main hover:bg-[var(--bg-elevated)] border border-theme text-secondary hover:text-primary transition-colors flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/40 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-center cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Filter Tabs */}
-        <div className="px-4 py-2.5 border-b border-theme bg-main/40 flex items-center gap-1.5 overflow-x-auto">
+        {/* 44px Underline Filter Tabs */}
+        <div className="px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-4 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'all', label: 'All' },
@@ -298,30 +297,33 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
               { id: 'replies', label: 'Replies' },
               { id: 'mentions', label: 'Mentions' },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              data-testid={`activity-tab-${item.id}`}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                tab === item.id
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
-                  : 'bg-surface border border-theme text-secondary hover:text-primary'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((item) => {
+            const isActive = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                data-testid={`activity-tab-${item.id}`}
+                className={`h-11 min-h-[44px] px-1 text-[13px] font-semibold border-b-2 transition-colors shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
         {error && (
-          <div className="px-4 py-2 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-300 flex items-center justify-between">
+          <div className="px-4 py-2.5 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] flex items-center justify-between">
             <span>{error}</span>
             <button
               type="button"
               onClick={() => setError(null)}
-              className="text-rose-300 hover:text-primary"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -329,15 +331,17 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto divide-y divide-theme/60">
+        <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
           {!isAuthenticated ? (
             <div className="p-10 text-center">
-              <Bell className="w-10 h-10 text-[var(--accent-primary)] mx-auto mb-3" />
-              <h3 className="text-base font-bold text-primary">
-                Sign in to view your Social Activity
+              <div className="w-12 h-12 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] mx-auto mb-3">
+                <Bell className="w-6 h-6" />
+              </div>
+              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
+                Sign in to view your Activity
               </h3>
-              <p className="text-xs text-secondary mt-1 mb-5">
-                Get real-time alerts when fans follow you, reply to your threads, or mention your @handle.
+              <p className="text-[13px] text-[var(--text-secondary)] mt-1 mb-5">
+                Get alerts when fans follow you, reply to your threads, or mention your @handle.
               </p>
               <button
                 type="button"
@@ -345,23 +349,23 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                   onClose();
                   onRequireAuth?.();
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-xs cursor-pointer"
+                className="h-11 min-h-[44px] px-5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-semibold text-[13px] cursor-pointer"
               >
                 Sign In
               </button>
             </div>
           ) : loading ? (
-            <div className="flex items-center justify-center py-14 text-secondary gap-2 text-xs">
+            <div className="flex items-center justify-center py-14 text-[var(--text-secondary)] gap-2 text-[13px]">
               <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
               <span>Loading notifications...</span>
             </div>
           ) : notifications.length === 0 ? (
             <div className="p-12 text-center">
-              <Bell className="w-9 h-9 text-muted mx-auto mb-2.5" />
-              <p className="text-sm font-semibold text-primary">
+              <Bell className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2.5" />
+              <p className="text-[14px] font-semibold text-[var(--text-primary)]">
                 No activity in this tab yet
               </p>
-              <p className="text-xs text-secondary mt-1">
+              <p className="text-[12px] text-[var(--text-secondary)] mt-1">
                 When community members follow you, like your posts, or mention your @handle, you’ll see it here.
               </p>
             </div>
@@ -370,8 +374,10 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
               <div
                 key={notif.id}
                 data-testid={`activity-item-${notif.type}`}
-                className={`p-4 flex items-start justify-between gap-3 transition-colors ${
-                  !notif.isRead ? 'bg-[var(--accent-primary)]/10' : 'hover:bg-main/50'
+                className={`px-4 py-3.5 flex items-center justify-between gap-3 transition-colors ${
+                  !notif.isRead
+                    ? 'bg-[var(--bg-elevated)]/80'
+                    : 'hover:bg-[var(--bg-elevated)]/40'
                 }`}
               >
                 <div
@@ -379,7 +385,7 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                   className="flex items-start gap-3 min-w-0 flex-1 cursor-pointer"
                 >
                   <div className="relative shrink-0">
-                    <div className="w-10 h-10 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center font-bold text-xs text-primary overflow-hidden">
+                    <div className="w-11 h-11 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center font-semibold text-[13px] text-[var(--text-primary)] overflow-hidden">
                       {notif.actor.avatarUrl ? (
                         <img
                           src={notif.actor.avatarUrl}
@@ -391,37 +397,33 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                         notif.actor.displayName.slice(0, 2).toUpperCase()
                       )}
                     </div>
-                    <div className="absolute -bottom-1 -right-1">
+                    <div className="absolute -bottom-0.5 -right-0.5">
                       {renderIconBadge(notif.type)}
                     </div>
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs text-primary leading-relaxed">
-                      <span className="font-bold text-primary">
+                    <div className="text-[13px] text-[var(--text-primary)] leading-snug">
+                      <span className="font-semibold text-[var(--text-primary)]">
                         {notif.actor.displayName}
                       </span>{' '}
                       {notif.actor.handle && (
-                        <span className="text-secondary">@{notif.actor.handle} </span>
+                        <span className="text-[var(--text-secondary)]">
+                          @{notif.actor.handle}{' '}
+                        </span>
                       )}
-                      {notif.type === 'follow' && (
-                        <span>started following you.</span>
-                      )}
+                      {notif.type === 'follow' && <span>started following you.</span>}
                       {notif.type === 'follow_request' && (
                         <span>requested to follow you.</span>
                       )}
                       {notif.type === 'follow_accept' && (
                         <span>accepted your follow request.</span>
                       )}
-                      {notif.type === 'post_like' && (
-                        <span>liked your post.</span>
-                      )}
+                      {notif.type === 'post_like' && <span>liked your post.</span>}
                       {notif.type === 'comment_reply' && (
                         <span>replied to your thread:</span>
                       )}
-                      {notif.type === 'mention' && (
-                        <span>mentioned you:</span>
-                      )}
+                      {notif.type === 'mention' && <span>mentioned you:</span>}
                       {notif.type === 'dm_request' && (
                         <span>sent you a message request:</span>
                       )}
@@ -433,12 +435,12 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                     </div>
 
                     {notif.previewText && (
-                      <p className="text-xs text-secondary mt-1 line-clamp-2">
+                      <p className="text-[12px] text-[var(--text-secondary)] mt-1 line-clamp-2">
                         “{notif.previewText}”
                       </p>
                     )}
 
-                    <span className="text-[10px] text-muted mt-1 block">
+                    <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
                       {new Date(notif.createdAt).toLocaleString([], {
                         month: 'short',
                         day: 'numeric',
@@ -449,7 +451,7 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                   </div>
                 </div>
 
-                {/* Inline Action Controls */}
+                {/* Inline Action Controls (44px touch targets) */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   {notif.type === 'follow_request' &&
                     notif.hasPendingFollowRequestFromActor && (
@@ -459,7 +461,7 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                           disabled={busyId === notif.id}
                           onClick={() => void handleAcceptFollowRequest(notif)}
                           data-testid="activity-accept-follow-btn"
-                          className="px-2.5 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                          className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-semibold text-[12px] inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                           <span>Accept</span>
@@ -469,7 +471,7 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                           disabled={busyId === notif.id}
                           onClick={() => void handleDeclineFollowRequest(notif)}
                           data-testid="activity-decline-follow-btn"
-                          className="px-2.5 py-1.5 rounded-xl bg-main border border-theme hover:bg-[var(--bg-elevated)] text-secondary hover:text-primary font-semibold text-xs cursor-pointer"
+                          className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-semibold text-[12px] cursor-pointer"
                         >
                           Decline
                         </button>
@@ -484,7 +486,7 @@ export const ActivityCenter: React.FC<ActivityCenterProps> = ({
                         disabled={busyId === notif.id}
                         onClick={() => void handleFollowBack(notif)}
                         data-testid="activity-follow-back-btn"
-                        className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-xs transition-colors cursor-pointer"
+                        className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-semibold text-[12px] transition-opacity hover:opacity-95 cursor-pointer"
                       >
                         Follow Back
                       </button>

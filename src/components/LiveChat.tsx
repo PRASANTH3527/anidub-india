@@ -1308,7 +1308,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       {reportTargetMsg && (
         <div
           data-testid="chat-report-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)]/75 backdrop-blur-xs p-4"
           onClick={() => setReportTargetMsg(null)}
         >
           <form

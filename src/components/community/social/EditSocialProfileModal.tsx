@@ -54,27 +54,27 @@ const COVER_THEME_OPTIONS: Array<{
   {
     id: 'neon',
     label: 'Indigo Pulse',
-    gradient: 'from-[var(--accent-primary)]/45 via-[var(--accent-primary)]/20 to-[var(--bg-surface)]',
+    gradient: 'from-[var(--accent-primary)]/40 via-[var(--accent-primary)]/15 to-[var(--bg-surface)]',
   },
   {
     id: 'gold',
     label: 'Hashira Gold',
-    gradient: 'from-[#F59E0B]/40 via-[#D97706]/25 to-[#0F172A]',
+    gradient: 'from-amber-500/35 via-amber-500/15 to-[var(--bg-surface)]',
   },
   {
     id: 'sakura',
     label: 'Sakura Night',
-    gradient: 'from-[#EC4899]/40 via-[#8B5CF6]/25 to-[#0F172A]',
+    gradient: 'from-pink-500/35 via-purple-500/15 to-[var(--bg-surface)]',
   },
   {
     id: 'cyber',
     label: 'Emerald Cyber',
-    gradient: 'from-[#10B981]/40 via-[#059669]/25 to-[#0F172A]',
+    gradient: 'from-emerald-500/35 via-teal-500/15 to-[var(--bg-surface)]',
   },
   {
     id: 'minimal',
-    label: 'Midnight Slate',
-    gradient: 'from-[#38BDF8]/35 via-[#0F172A]/40 to-[#09090B]',
+    label: 'Clean Surface',
+    gradient: 'from-[var(--bg-elevated)] via-[var(--bg-surface)] to-[var(--bg-canvas)]',
   },
 ];
 
@@ -281,7 +281,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
   return (
     <div
       data-testid="edit-handle-modal"
-      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-[var(--bg-canvas)]/80 backdrop-blur-sm p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -300,7 +300,7 @@ export const EditSocialProfileModal: React.FC<EditSocialProfileModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close edit profile modal"
-            className="w-8 h-8 rounded-lg border border-theme flex items-center justify-center text-secondary hover:text-primary transition-colors cursor-pointer"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-theme flex items-center justify-center text-secondary hover:text-primary transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

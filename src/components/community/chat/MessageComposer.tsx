@@ -8,6 +8,9 @@ import {
   Send,
   Smile,
   AtSign,
+  Plus,
+  LogIn,
+  Check,
   X,
 } from 'lucide-react';
 import { Anime } from '../../../types';
@@ -96,6 +99,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   inputRef,
 }) => {
   const isReadOnlyRoom = Boolean(room.readOnlyForNonAdmin && !isAdmin);
+  const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
 
   // @handle mention autocomplete state
   const [mentionSuggestions, setMentionSuggestions] = useState<ApiMentionUserSuggestion[]>([]);
@@ -139,6 +143,10 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     inputRef?.current?.focus();
   };
 
+  const hasActiveAttachmentOrSpoiler = Boolean(
+    composerAttachment || isComposerSpoiler || isAnimePickerOpen
+  );
+
   return (
     <div
       data-testid="chat-pinned-composer"
@@ -160,7 +168,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               type="button"
               data-testid="chat-mention-suggestion-item"
               onClick={() => handleSelectMention(u.handle)}
-              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-elevated)] flex items-center justify-between gap-2 text-left transition-colors"
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-elevated)] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
             >
               <div className="min-w-0">
                 <span className="text-[12.5px] font-bold text-[var(--accent-primary)] block truncate">
@@ -182,17 +190,103 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
       {chatError && (
         <div
           role="alert"
-          className="px-3.5 py-2 bg-rose-500/12 border-b border-rose-500/30 flex items-center justify-between gap-2 text-[12px] text-rose-300 font-medium"
+          className="px-3.5 py-2 bg-rose-500/12 border-b border-rose-500/30 flex items-center justify-between gap-2 text-[12px] text-rose-400 font-medium"
         >
           <span className="truncate">{chatError}</span>
           <button
             type="button"
             onClick={onDismissError}
             aria-label="Dismiss chat error"
-            className="w-6 h-6 rounded flex items-center justify-center text-rose-300 hover:text-white shrink-0"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-400 hover:bg-rose-500/15 shrink-0 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Single-[+] Theme-Aware Attachment Sheet (Attach Anime Card + Spoiler Tag Episode Shield) */}
+      {isAttachmentMenuOpen && (
+        <div
+          data-testid="chat-attachment-options-sheet"
+          className="px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/75 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Add to Message
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsAttachmentMenuOpen(false)}
+              aria-label="Close attachment options"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="chat-attach-anime-btn"
+              onClick={() => {
+                setIsAttachmentMenuOpen(false);
+                onToggleAnimePicker();
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                isAnimePickerOpen || composerAttachment
+                  ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--text-primary)]'
+                  : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                  <Film className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="text-[13px] font-semibold block truncate">
+                    Attach Anime Card
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] block truncate">
+                    Share verified dub & OTT card
+                  </span>
+                </span>
+              </span>
+              {composerAttachment && (
+                <Check className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="chat-spoiler-compose-btn"
+              aria-pressed={isComposerSpoiler}
+              onClick={() => {
+                onToggleComposerSpoiler();
+                setIsAttachmentMenuOpen(false);
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                isComposerSpoiler
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                  : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-amber-400 shrink-0">
+                  <Eye className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="text-[13px] font-semibold block truncate">
+                    Spoiler Tag (Episode Shield)
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] block truncate">
+                    {isComposerSpoiler ? 'Active — Tap to remove' : 'Protect plot twists by episode'}
+                  </span>
+                </span>
+              </span>
+              {isComposerSpoiler && (
+                <Check className="w-4 h-4 text-amber-400 shrink-0" />
+              )}
+            </button>
+          </div>
         </div>
       )}
 
@@ -227,7 +321,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                     type="button"
                     onClick={onCancelEdit}
                     aria-label="Cancel edit"
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -251,7 +345,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                   type="button"
                   onClick={onCancelReply}
                   aria-label="Cancel reply"
-                  className="w-5 h-5 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -270,14 +364,14 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                   posterUrl={composerAttachment.poster}
                   className="w-5 h-7 rounded shrink-0"
                 />
-                <span className="font-bold text-[var(--text-primary)] truncate max-w-[170px]">
+                <span className="font-semibold text-[var(--text-primary)] truncate max-w-[170px]">
                   {composerAttachment.title}
                 </span>
                 <button
                   type="button"
                   onClick={onClearAttachment}
                   aria-label="Remove attached anime"
-                  className="w-5 h-5 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -295,7 +389,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                   type="button"
                   onClick={onToggleComposerSpoiler}
                   aria-label="Disable spoiler tag"
-                  className="ml-0.5 hover:text-amber-200"
+                  className="ml-0.5 hover:text-amber-300 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -310,7 +404,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               className="flex flex-wrap items-center gap-1.5 text-[11.5px]"
             >
               <span className="text-[var(--text-muted)] font-semibold">
-                Smart Episode Shield (optional):
+                Episode Shield:
               </span>
               {onSpoilerAnimeIdChange && (
                 <select
@@ -369,7 +463,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               type="button"
               onClick={() => onInsertEmoji(emoji)}
               aria-label={`Insert ${emoji}`}
-              className="w-9 h-9 rounded-xl hover:bg-[var(--bg-surface)] flex items-center justify-center text-base shrink-0 transition-transform active:scale-110"
+              className="w-9 h-9 rounded-xl hover:bg-[var(--bg-surface)] flex items-center justify-center text-base shrink-0 transition-transform active:scale-110 cursor-pointer"
             >
               {emoji}
             </button>
@@ -377,73 +471,62 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         </div>
       )}
 
-      {/* Main Composer Row (min-h-[52px]) */}
+      {/* Main Composer Row */}
       {isReadOnlyRoom ? (
         <div
           data-testid="chat-readonly-banner"
           className="min-h-[56px] px-4 py-2.5 flex items-center justify-center gap-2 text-[12.5px] font-semibold text-[var(--text-muted)] bg-[var(--bg-elevated)]/50"
         >
           <Lock className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-          <span>
-            Only verified AniDub editors can publish here
+          <span>Only verified AniDub editors can publish here</span>
+        </div>
+      ) : !isSignedIn && onSignInClick ? (
+        /* Guest (Signed-out) Layout: Clean, full-width, high-contrast guest bar */
+        <div
+          data-testid="chat-guest-signin-bar"
+          className="min-h-[60px] px-3 sm:px-4 py-2 flex items-center justify-between gap-3 bg-[var(--bg-surface)]"
+        >
+          <span className="text-[13.5px] font-medium text-[var(--text-secondary)] truncate">
+            Sign in to join the conversation
           </span>
+          <button
+            type="button"
+            onClick={onSignInClick}
+            data-testid="chat-signin-cta-btn"
+            className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[14px] font-bold inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Sign In</span>
+          </button>
         </div>
       ) : (
+        /* Signed-in Layout: [ + (44x44) ] + [ Flexible Input (min 44px height, 230px+ wide on 390px) ] + [ Emoji (44x44) ] + [ Send (44x44) ] */
         <form
           onSubmit={onSubmit}
-          className="min-h-[56px] px-2 sm:px-3 py-1.5 flex items-center gap-1"
+          className="min-h-[60px] px-2 sm:px-3 py-2 flex items-center gap-1 sm:gap-1.5"
         >
-          {/* Attach Anime Card Button (44x44px) */}
+          {/* Single [ + ] Attachment & Spoiler Sheet Button (44x44px) */}
           <button
             type="button"
-            onClick={onToggleAnimePicker}
-            data-testid="chat-attach-anime-btn"
-            aria-label="Attach Anime Card"
-            title="Attach Anime Card"
-            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-              isAnimePickerOpen || composerAttachment
-                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+            onClick={() => setIsAttachmentMenuOpen((prev) => !prev)}
+            data-testid="chat-attachment-plus-btn"
+            aria-label="Open message attachments and spoiler shield"
+            aria-expanded={isAttachmentMenuOpen}
+            title="Attach Anime Card or Spoiler Shield"
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isAttachmentMenuOpen || hasActiveAttachmentOrSpoiler
+                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/35'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border border-transparent'
             }`}
           >
-            <Film className="w-4 h-4" />
+            <Plus
+              className={`w-5 h-5 transition-transform duration-150 ${
+                isAttachmentMenuOpen ? 'rotate-45' : ''
+              }`}
+            />
           </button>
 
-          {/* Toggle Spoiler Tag Button (44x44px) */}
-          <button
-            type="button"
-            onClick={onToggleComposerSpoiler}
-            data-testid="chat-spoiler-compose-btn"
-            aria-label="Mark message as spoiler"
-            aria-pressed={isComposerSpoiler}
-            title="Mark message as Spoiler"
-            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-              isComposerSpoiler
-                ? 'bg-amber-500/15 text-amber-400'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            <Eye className="w-4 h-4" />
-          </button>
-
-          {/* Toggle Quick Emoji Strip Button (44x44px) */}
-          <button
-            type="button"
-            onClick={onToggleEmojiStrip}
-            data-testid="chat-emoji-toggle-btn"
-            aria-label="Toggle quick emojis"
-            aria-pressed={isEmojiStripOpen}
-            title="Quick Emojis"
-            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-              isEmojiStripOpen
-                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            <Smile className="w-4 h-4" />
-          </button>
-
-          {/* Text Input */}
+          {/* Flexible Message Input (min 44px height, 230px+ wide on 390px mobile) */}
           <div className="flex-1 min-w-0">
             <input
               ref={inputRef}
@@ -453,38 +536,42 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               placeholder={
                 editingMessage
                   ? 'Edit your message...'
-                  : isSignedIn
-                    ? `Message #${room.fallback} (Type @ to mention)...`
-                    : `Message #${room.fallback} (Sign in to post)...`
+                  : `Message #${room.fallback}...`
               }
               aria-label={`Message #${room.fallback}`}
               data-testid="chat-message-input"
               maxLength={480}
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
+              className="w-full h-11 min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
             />
           </div>
 
-          {/* Send / Sign In Button (44x44px) */}
-          {!isSignedIn && onSignInClick && !inputValue.trim() ? (
-            <button
-              type="button"
-              onClick={onSignInClick}
-              data-testid="chat-signin-cta-btn"
-              className="h-11 min-w-[44px] px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[14px] font-bold shrink-0 transition-colors cursor-pointer"
-            >
-              Sign In
-            </button>
-          ) : (
-            <button
-              type="submit"
-              data-testid="chat-send-btn"
-              aria-label={editingMessage ? 'Save edited message' : 'Send message'}
-              disabled={!inputValue.trim() && !composerAttachment}
-              className="w-11 h-11 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-colors cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          )}
+          {/* Emoji Toggle Button (44x44px) */}
+          <button
+            type="button"
+            onClick={onToggleEmojiStrip}
+            data-testid="chat-emoji-toggle-btn"
+            aria-label="Toggle quick emojis"
+            aria-pressed={isEmojiStripOpen}
+            title="Quick Emojis"
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isEmojiStripOpen
+                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            <Smile className="w-4 h-4" />
+          </button>
+
+          {/* Send Button (44x44px) */}
+          <button
+            type="submit"
+            data-testid="chat-send-btn"
+            aria-label={editingMessage ? 'Save edited message' : 'Send message'}
+            disabled={!inputValue.trim() && !composerAttachment}
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+          </button>
         </form>
       )}
     </div>

@@ -414,13 +414,13 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
 
   const coverGradient =
     profile.coverTheme === 'gold'
-      ? 'from-amber-500/35 via-orange-600/20 to-[var(--bg-surface)]'
+      ? 'from-amber-500/35 via-amber-500/15 to-[var(--bg-surface)]'
       : profile.coverTheme === 'sakura'
-      ? 'from-pink-500/35 via-purple-600/20 to-[var(--bg-surface)]'
+      ? 'from-pink-500/35 via-purple-500/15 to-[var(--bg-surface)]'
       : profile.coverTheme === 'cyber'
-      ? 'from-emerald-500/35 via-teal-600/20 to-[var(--bg-surface)]'
+      ? 'from-emerald-500/35 via-teal-500/15 to-[var(--bg-surface)]'
       : profile.coverTheme === 'minimal'
-      ? 'from-sky-500/30 via-slate-800/30 to-[var(--bg-surface)]'
+      ? 'from-[var(--bg-elevated)] via-[var(--bg-surface)] to-[var(--bg-canvas)]'
       : 'from-[var(--accent-primary)]/40 via-[var(--accent-primary)]/15 to-[var(--bg-surface)]';
 
   const pinnedIds = new Set(profile.pinnedPostIds || []);
@@ -434,22 +434,28 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
   const tasteMatchPct = (profile as { tasteMatchPercentage?: number }).tasteMatchPercentage ?? null;
   const mutualHandles = profile.mutualFollowers?.handles || [];
   const mutualTotalCount = profile.mutualFollowers?.count || mutualHandles.length;
+  const xpPercent = Math.min(
+    100,
+    Math.max(8, Math.round((profile.xp / Math.max(1, profile.xpNextTier || 1000)) * 100))
+  );
 
   return (
     <div
       data-testid="social-profile-page"
-      className="rounded-2xl border border-theme bg-surface text-primary overflow-hidden shadow-xl"
+      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden"
     >
-      {/* 1. Top Cover Header */}
-      <div className={`relative h-28 sm:h-36 bg-gradient-to-r ${coverGradient} p-3 sm:p-4`}>
+      {/* 1. Top Cover Header (120px mobile / 180px desktop) */}
+      <div
+        className={`relative h-[120px] sm:h-[180px] bg-gradient-to-r ${coverGradient} border-b border-[var(--border-subtle)] p-3 sm:p-4`}
+      >
         <div className="flex items-center justify-between">
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to Community Hub"
-            className="h-8 px-3 rounded-xl bg-[var(--bg-elevated)]/85 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)]/90 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
 
@@ -460,9 +466,9 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
               tasteMatchPct >= 0 && (
                 <div
                   data-testid="taste-match-badge"
-                  className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)]/90 backdrop-blur-md border border-emerald-400/40 text-emerald-400 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  className="h-9 px-3 rounded-full bg-[var(--bg-elevated)]/90 backdrop-blur-md border border-[var(--border-subtle)] text-[var(--accent-primary)] text-[12px] font-semibold inline-flex items-center gap-1.5"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Sparkles className="w-3.5 h-3.5" />
                   <span>{tasteMatchPct}% Dub Taste Match</span>
                 </div>
               )}
@@ -475,28 +481,28 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                   data-testid="profile-safety-menu-btn"
                   onClick={() => setIsSafetyMenuOpen((prev) => !prev)}
                   aria-label="Profile options"
-                  className="w-8 h-8 rounded-xl bg-[var(--bg-elevated)]/85 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)]/90 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
                 >
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
 
                 {isSafetyMenuOpen && (
-                  <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-theme bg-surface shadow-2xl py-1.5 z-30 text-xs">
+                  <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl py-1.5 z-30 text-xs">
                     {!isOwn && (
                       <>
                         <button
                           type="button"
                           onClick={handleMuteToggle}
-                          className="w-full px-3.5 py-2 text-left hover:bg-main flex items-center gap-2 text-primary font-semibold"
+                          className="w-full h-11 px-3.5 text-left hover:bg-[var(--bg-elevated)] flex items-center gap-2 text-[var(--text-primary)] font-semibold cursor-pointer"
                         >
                           {isMuted ? (
                             <>
-                              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                              <Volume2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                               <span>Unmute @{profile.handle}</span>
                             </>
                           ) : (
                             <>
-                              <VolumeX className="w-3.5 h-3.5 text-amber-400" />
+                              <VolumeX className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                               <span>Mute @{profile.handle}</span>
                             </>
                           )}
@@ -504,9 +510,9 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                         <button
                           type="button"
                           onClick={handleBlockToggle}
-                          className="w-full px-3.5 py-2 text-left hover:bg-main flex items-center gap-2 text-rose-400 font-semibold"
+                          className="w-full h-11 px-3.5 text-left hover:bg-[var(--bg-elevated)] flex items-center gap-2 text-[var(--text-primary)] font-semibold cursor-pointer"
                         >
-                          <Ban className="w-3.5 h-3.5" />
+                          <Ban className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                           <span>
                             {isBlocked ? `Unblock @${profile.handle}` : `Block @${profile.handle}`}
                           </span>
@@ -517,7 +523,7 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                       <button
                         type="button"
                         onClick={handleAdminVerifyToggle}
-                        className="w-full px-3.5 py-2 text-left hover:bg-main flex items-center gap-2 text-sky-400 font-semibold border-t border-theme mt-1 pt-2"
+                        className="w-full h-11 px-3.5 text-left hover:bg-[var(--bg-elevated)] flex items-center gap-2 text-[var(--accent-primary)] font-semibold border-t border-[var(--border-subtle)] mt-1 pt-2 cursor-pointer"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
                         <span>
@@ -535,35 +541,33 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
         </div>
       </div>
 
-      {/* 2. Avatar, Bio, Actions & Stats Header */}
+      {/* 2. Avatar (84px mobile / 96px desktop), Bio, Actions & Stats Header */}
       <div className="px-4 sm:px-6 pb-5">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 -mt-10 sm:-mt-12 mb-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-10 sm:-mt-12 mb-3">
           <div className="flex items-end gap-3.5">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-[var(--accent-primary)] shadow-xl shrink-0">
-              <div className="w-full h-full rounded-full bg-surface flex items-center justify-center text-xl font-black text-[var(--accent-primary)] overflow-hidden">
-                {profile.avatar ? (
-                  <img
-                    src={profile.avatar}
-                    alt={profile.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  profile.displayName.slice(0, 2).toUpperCase()
-                )}
-              </div>
+            <div className="w-[84px] h-[84px] sm:w-24 sm:h-24 rounded-full ring-2 ring-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center text-xl font-bold text-[var(--text-primary)] overflow-hidden shrink-0">
+              {profile.avatar ? (
+                <img
+                  src={profile.avatar}
+                  alt={profile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                profile.displayName.slice(0, 2).toUpperCase()
+              )}
             </div>
 
             <div className="pb-1 min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-base sm:text-xl font-black text-primary truncate">
+                <h1 className="text-[22px] font-bold text-[var(--text-primary)] leading-tight truncate">
                   {profile.displayName}
                 </h1>
                 {profile.isVerifiedCreator && (
                   <span
                     data-testid="verified-creator-badge"
                     title="Verified AniDub India Creator"
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/35 text-sky-400 text-[10px] font-extrabold"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)] text-[11px] font-semibold"
                   >
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Verified</span>
@@ -572,7 +576,7 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                 {profile.isPrivate && (
                   <span
                     title="Private Account"
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-bold"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px] font-medium"
                   >
                     <Lock className="w-2.5 h-2.5" />
                     <span>Private</span>
@@ -581,31 +585,28 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                <span className="text-xs sm:text-sm font-bold text-secondary">
+                <span className="text-[14px] font-medium text-[var(--text-secondary)]">
                   @{profile.handle}
                 </span>
                 {followsViewer && !isOwn && (
-                  <span className="px-1.5 py-0.5 rounded bg-main border border-theme text-[10px] font-bold text-secondary">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)]">
                     Follows you
                   </span>
                 )}
-                <span className="px-2 py-0.5 rounded-full bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 text-[var(--accent-primary)] text-[10px] font-extrabold">
-                  {profile.rankTier} • {profile.xp} XP
-                </span>
               </div>
             </div>
           </div>
 
-          {/* Primary Action Buttons */}
+          {/* Primary Action Buttons (44-48px height, semantic accent/surface tokens) */}
           <div className="flex items-center gap-2 self-start sm:self-end">
             {isOwn ? (
               <button
                 type="button"
                 data-testid="edit-social-profile-btn"
                 onClick={() => setIsEditProfileOpen(true)}
-                className="px-4 py-2 rounded-xl border border-theme bg-main hover:border-[var(--accent-primary)]/50 text-xs font-bold text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-11 sm:h-12 min-h-[44px] px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <Edit3 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                <Edit3 className="w-4 h-4 text-[var(--accent-primary)]" />
                 <span>Edit Profile</span>
               </button>
             ) : (
@@ -615,27 +616,27 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                   data-testid="profile-follow-btn"
                   disabled={isActionPending || isBlocked}
                   onClick={handleFollowToggle}
-                  className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`h-11 sm:h-12 min-h-[44px] px-4 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                     isFollowing
-                      ? 'border border-theme bg-main text-primary hover:border-rose-500/50 hover:text-rose-400'
+                      ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
                       : followRequestStatus === 'PENDING'
-                      ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300'
-                      : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-md'
+                      ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                      : 'bg-[var(--accent-primary)] hover:opacity-95 text-[var(--accent-on-primary)]'
                   }`}
                 >
                   {isFollowing ? (
                     <>
-                      <UserCheck className="w-3.5 h-3.5" />
+                      <UserCheck className="w-4 h-4" />
                       <span>Following</span>
                     </>
                   ) : followRequestStatus === 'PENDING' ? (
                     <>
-                      <Clock className="w-3.5 h-3.5" />
+                      <Clock className="w-4 h-4" />
                       <span>Requested</span>
                     </>
                   ) : (
                     <>
-                      <UserPlus className="w-3.5 h-3.5" />
+                      <UserPlus className="w-4 h-4" />
                       <span>{followsViewer ? 'Follow Back' : 'Follow'}</span>
                     </>
                   )}
@@ -652,9 +653,9 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                       }
                       onMessageUser(profile.handle);
                     }}
-                    className="px-3.5 py-2 rounded-xl border border-theme bg-main hover:border-[var(--accent-primary)]/50 text-xs font-bold text-primary inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-11 sm:h-12 min-h-[44px] px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                    <Mail className="w-4 h-4 text-[var(--accent-primary)]" />
                     <span>Message</span>
                   </button>
                 )}
@@ -665,13 +666,13 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
 
         {/* Bio & Currently Watching Status Pill */}
         {profile.bio && (
-          <p className="text-xs sm:text-sm text-primary/90 leading-relaxed mb-3 max-w-2xl">
+          <p className="text-[14px] text-[var(--text-primary)] leading-relaxed mb-3 max-w-2xl">
             {profile.bio}
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <span className="px-2.5 py-1 rounded-lg bg-main border border-theme text-[11px] font-bold text-secondary">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)]">
             {squadObj.shortScript} {profile.languageFlair || squadObj.name}
           </span>
 
@@ -681,7 +682,7 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
               onClick={() =>
                 profile.watchingNow?.title && onSelectAnime?.(profile.watchingNow.title)
               }
-              className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)] text-[12px] font-medium inline-flex items-center gap-1.5 hover:border-[var(--accent-primary)]/50 transition-colors cursor-pointer"
             >
               <Tv className="w-3.5 h-3.5" />
               <span>
@@ -698,7 +699,7 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
         {!isOwn && mutualHandles.length > 0 && (
           <div
             data-testid="mutual-followers-line"
-            className="text-[11px] text-secondary mb-3 flex items-center gap-1.5"
+            className="text-[12px] text-[var(--text-secondary)] mb-3 flex items-center gap-1.5"
           >
             <span>Followed by</span>
             {mutualHandles.slice(0, 2).map((handleStr: string, idx: number) => (
@@ -706,7 +707,7 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
                 key={handleStr}
                 type="button"
                 onClick={() => onSelectProfile(handleStr)}
-                className="font-bold text-primary hover:text-[var(--accent-primary)] cursor-pointer"
+                className="font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
               >
                 @{handleStr}
                 {idx < Math.min(2, mutualHandles.length) - 1 ? ',' : ''}
@@ -718,13 +719,13 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
           </div>
         )}
 
-        {/* Clickable Instagram Stats Bar */}
-        <div className="grid grid-cols-4 gap-2 p-3 rounded-xl bg-main/70 border border-theme text-center">
-          <div>
-            <div className="text-sm sm:text-base font-black text-primary">
+        {/* 20px Bold Stats Bar (Posts, Followers, Following) with 12-13px muted labels */}
+        <div className="grid grid-cols-3 gap-2 py-3 border-y border-[var(--border-subtle)] text-center mb-3">
+          <div className="py-1">
+            <div className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight">
               {profile.postsCount ?? posts.length}
             </div>
-            <div className="text-[10px] sm:text-[11px] text-secondary font-semibold">
+            <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
               Posts
             </div>
           </div>
@@ -733,12 +734,12 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
             type="button"
             data-testid="open-followers-modal-btn"
             onClick={() => canViewContent && setFollowModalMode('followers')}
-            className="hover:bg-surface/80 rounded-lg py-0.5 transition-colors cursor-pointer"
+            className="hover:bg-[var(--bg-elevated)]/60 rounded-xl py-1 transition-colors cursor-pointer"
           >
-            <div className="text-sm sm:text-base font-black text-primary">
+            <div className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight">
               {profile.followersCount}
             </div>
-            <div className="text-[10px] sm:text-[11px] text-secondary font-semibold">
+            <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
               Followers
             </div>
           </button>
@@ -747,37 +748,88 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
             type="button"
             data-testid="open-following-modal-btn"
             onClick={() => canViewContent && setFollowModalMode('following')}
-            className="hover:bg-surface/80 rounded-lg py-0.5 transition-colors cursor-pointer"
+            className="hover:bg-[var(--bg-elevated)]/60 rounded-xl py-1 transition-colors cursor-pointer"
           >
-            <div className="text-sm sm:text-base font-black text-primary">
+            <div className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight">
               {profile.followingCount}
             </div>
-            <div className="text-[10px] sm:text-[11px] text-secondary font-semibold">
+            <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
               Following
             </div>
           </button>
+        </div>
 
-          <div>
-            <div className="text-sm sm:text-base font-black text-[var(--accent-primary)]">
-              {profile.xp}
+        {/* Compact 2:3 Favorite Anime Poster Strip */}
+        {profile.favoriteDubs && profile.favoriteDubs.length > 0 && (
+          <div className="mb-3">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[12px] font-semibold text-[var(--text-secondary)]">
+                Favorite Dubs
+              </span>
             </div>
-            <div className="text-[10px] sm:text-[11px] text-secondary font-semibold">
-              Dub XP
+            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+              {profile.favoriteDubs.map((fav) => (
+                <button
+                  key={`${fav.id}_${fav.title}`}
+                  type="button"
+                  onClick={() => onSelectAnime?.(fav.title)}
+                  className="group flex flex-col items-start w-[76px] shrink-0 text-left cursor-pointer"
+                >
+                  <div className="w-[76px] aspect-[2/3] rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center text-[12px] font-bold text-[var(--text-secondary)] group-hover:border-[var(--accent-primary)] transition-colors">
+                    <span className="px-1.5 text-center line-clamp-2">{fav.title}</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--text-primary)] truncate w-full mt-1">
+                    {fav.title}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
-        </div>
+        )}
+
+        {/* Sleek Collapsible XP & Achievements Row */}
+        <details className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-3.5 py-2.5 text-[12.5px]">
+          <summary className="flex items-center justify-between cursor-pointer list-none font-semibold text-[var(--text-primary)]">
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span>
+                Rank: {profile.rankTier} • {profile.xp} XP
+              </span>
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)] group-open:hidden">
+              View XP details ▾
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)] hidden group-open:inline">
+              Hide ▴
+            </span>
+          </summary>
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] space-y-1.5 text-[12px] text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between">
+              <span>Progress to next tier</span>
+              <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                {profile.xp} / {profile.xpNextTier || 1000} XP ({xpPercent}%)
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[var(--accent-primary)]"
+                style={{ width: `${xpPercent}%` }}
+              />
+            </div>
+          </div>
+        </details>
       </div>
 
       {/* 3. Content Tabs (Posts | Collections | Dub Reviews | Saved) */}
-      <div className="border-t border-b border-theme px-4 sm:px-6 flex items-center gap-4 overflow-x-auto no-scrollbar">
+      <div className="border-t border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center gap-4 overflow-x-auto no-scrollbar">
         <button
           type="button"
           data-testid="profile-tab-posts"
           onClick={() => setActiveTab('posts')}
-          className={`h-10 text-xs font-extrabold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
+          className={`h-11 min-h-[44px] text-[13px] font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
             activeTab === 'posts'
-              ? 'border-[var(--accent-primary)] text-primary'
-              : 'border-transparent text-secondary hover:text-primary'
+              ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <Grid className="w-3.5 h-3.5" />
@@ -788,10 +840,10 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
           type="button"
           data-testid="profile-tab-collections"
           onClick={() => setActiveTab('collections')}
-          className={`h-10 text-xs font-extrabold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
+          className={`h-11 min-h-[44px] text-[13px] font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
             activeTab === 'collections'
-              ? 'border-[var(--accent-primary)] text-primary'
-              : 'border-transparent text-secondary hover:text-primary'
+              ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <FolderHeart className="w-3.5 h-3.5" />
@@ -802,10 +854,10 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
           type="button"
           data-testid="profile-tab-reviews"
           onClick={() => setActiveTab('reviews')}
-          className={`h-10 text-xs font-extrabold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
+          className={`h-11 min-h-[44px] text-[13px] font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
             activeTab === 'reviews'
-              ? 'border-[var(--accent-primary)] text-primary'
-              : 'border-transparent text-secondary hover:text-primary'
+              ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <Star className="w-3.5 h-3.5" />
@@ -817,10 +869,10 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
             type="button"
             data-testid="profile-tab-saved"
             onClick={() => setActiveTab('saved')}
-            className={`h-10 text-xs font-extrabold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
+            className={`h-11 min-h-[44px] text-[13px] font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer shrink-0 ${
               activeTab === 'saved'
-                ? 'border-[var(--accent-primary)] text-primary'
-                : 'border-transparent text-secondary hover:text-primary'
+                ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Bookmark className="w-3.5 h-3.5" />

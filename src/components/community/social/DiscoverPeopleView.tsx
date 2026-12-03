@@ -168,16 +168,16 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
   };
 
   return (
-    <div className="w-full rounded-2xl border border-theme bg-surface text-primary overflow-hidden">
+    <div className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden">
       {/* Header Bar */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-theme">
+      <div className="flex items-center justify-between gap-3 px-4 h-14 min-h-[56px] border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2.5 min-w-0">
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               aria-label="Back to Community Hub"
-              className="w-8 h-8 rounded-lg border border-theme bg-main flex items-center justify-center text-secondary hover:text-primary transition-colors shrink-0"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
             >
               {isModal ? <X className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
             </button>
@@ -185,12 +185,12 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-              <h2 className="text-sm sm:text-base font-black text-primary truncate">
-                Discover Anime Fans & Creators
+              <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)] truncate">
+                Discover People
               </h2>
             </div>
-            <p className="text-[11px] text-secondary truncate">
-              Find regional dub reviewers, squad members, and fans with matching anime taste
+            <p className="text-[12px] text-[var(--text-secondary)] truncate">
+              Regional dub reviewers, squad members, and fans with matching anime taste
             </p>
           </div>
         </div>
@@ -198,41 +198,36 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
 
       {/* Toast Notification */}
       {toast && (
-        <div
-          className={`px-4 py-2 text-xs font-semibold border-b ${
-            toast.isError
-              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-          }`}
-        >
+        <div className="px-4 py-2.5 text-[12px] font-medium border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]">
           {toast.text}
         </div>
       )}
 
-      {/* Search + Filter Controls */}
-      <div className="p-3 sm:p-4 border-b border-theme space-y-3 bg-main/30">
-        <div className="relative">
-          <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {/* Search + 44px Underline Filter Controls */}
+      <div className="px-4 pt-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="relative flex items-center">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search people by @handle, display name, or language bio..."
-            className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-main border border-theme text-xs sm:text-sm text-primary placeholder:text-muted focus:outline-none focus:border-[var(--accent-primary)]"
+            className="w-full h-11 min-h-[44px] pl-10 pr-10 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-primary"
+              aria-label="Clear search"
+              className="w-9 h-9 rounded-lg flex items-center justify-center absolute right-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* Underline Filter Bar */}
-        <div className="flex items-center gap-4 overflow-x-auto no-scrollbar border-b border-theme/60">
+        {/* 44px Underline Filter Bar */}
+        <div className="flex items-center gap-5 overflow-x-auto no-scrollbar mt-2">
           {FILTER_TABS.map((tab) => {
             const isActive = activeFilter === tab.id;
             return (
@@ -240,10 +235,10 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveFilter(tab.id)}
-                className={`pb-2 text-xs font-bold whitespace-nowrap border-b-2 transition-colors ${
+                className={`h-11 min-h-[44px] px-1 text-[13px] font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                   isActive
-                    ? 'border-[var(--accent-primary)] text-primary'
-                    : 'border-transparent text-secondary hover:text-primary'
+                    ? 'border-[var(--accent-primary)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {tab.label}
@@ -253,128 +248,109 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
         </div>
       </div>
 
-      {/* Results Grid */}
-      <div className="p-3 sm:p-4">
+      {/* Results List with subtle row dividers (zero heavy nested bordered cards) */}
+      <div className="divide-y divide-[var(--border-subtle)]">
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-12 gap-2 text-secondary">
-            <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
-            <span className="text-xs font-medium">Searching community members...</span>
+          <div className="flex flex-col items-center justify-center py-12 gap-2 text-[var(--text-secondary)]">
+            <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
+            <span className="text-[13px] font-medium">Searching community members...</span>
           </div>
         ) : users.length === 0 ? (
           <div className="py-12 px-4 text-center">
-            <p className="text-sm font-bold text-primary">
+            <p className="text-[14px] font-semibold text-[var(--text-primary)]">
               {debouncedQuery
                 ? `No community profiles matching "${debouncedQuery}"`
                 : 'No community profiles found for this filter yet'}
             </p>
-            <p className="text-xs text-secondary mt-1">
+            <p className="text-[12px] text-[var(--text-secondary)] mt-1">
               Try searching a different @handle or switch to the "For You" tab.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {users.map((u) => {
-              const isBusy = Boolean(pendingFollowHandles[u.handle]);
-              return (
-                <div
-                  key={u.clerkUserId || u.handle}
-                  className="p-3.5 rounded-xl border border-theme bg-main/50 hover:border-[var(--accent-primary)]/40 transition-all flex flex-col justify-between gap-3"
+          users.map((u) => {
+            const isBusy = Boolean(pendingFollowHandles[u.handle]);
+            return (
+              <div
+                key={u.clerkUserId || u.handle}
+                className="px-4 py-3.5 hover:bg-[var(--bg-elevated)]/50 transition-colors flex items-start justify-between gap-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectProfile(u.handle)}
+                  className="flex items-start gap-3 min-w-0 text-left flex-1 group cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onSelectProfile(u.handle)}
-                      className="flex items-start gap-2.5 min-w-0 text-left flex-1 group"
-                    >
-                      <div className="w-11 h-11 rounded-full bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/40 flex items-center justify-center text-xs font-black text-primary shrink-0 overflow-hidden">
-                        {u.avatar ? (
-                          <img
-                            src={u.avatar}
-                            alt={u.displayName}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          u.displayName.slice(0, 2).toUpperCase()
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <span className="text-xs sm:text-sm font-bold text-primary group-hover:text-[var(--accent-primary)] transition-colors truncate">
-                            {u.displayName}
-                          </span>
-                          {u.isVerifiedCreator && (
-                            <CheckCircle2
-                              className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
-                              aria-label="Verified Creator"
-                            />
-                          )}
-                          {u.isPrivate && (
-                            <Lock
-                              className="w-3 h-3 text-muted shrink-0"
-                              aria-label="Private Account"
-                            />
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                          <span className="text-[11px] text-secondary truncate">@{u.handle}</span>
-                          {u.followsViewer && (
-                            <span className="px-1.5 py-0.5 rounded bg-surface border border-theme text-[9px] font-semibold text-secondary">
-                              Follows you
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* Follow Action Button */}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleToggleFollow(u)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0 ${
-                        u.viewerFollows
-                          ? 'border border-theme bg-surface text-primary hover:border-rose-500/40 hover:text-rose-300'
-                          : u.isRequested
-                            ? 'border border-amber-500/40 bg-amber-500/10 text-amber-300'
-                            : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:bg-[var(--accent-hover)]'
-                      }`}
-                    >
-                      {u.viewerFollows ? (
-                        <>
-                          <UserCheck className="w-3.5 h-3.5" />
-                          Following
-                        </>
-                      ) : u.isRequested ? (
-                        <>
-                          <Clock className="w-3.5 h-3.5" />
-                          Requested
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="w-3.5 h-3.5" />
-                          {u.followsViewer ? 'Follow Back' : 'Follow'}
-                        </>
-                      )}
-                    </button>
+                  <div className="w-12 h-12 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[13px] font-semibold text-[var(--text-primary)] shrink-0 overflow-hidden">
+                    {u.avatar ? (
+                      <img
+                        src={u.avatar}
+                        alt={u.displayName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      u.displayName.slice(0, 2).toUpperCase()
+                    )}
                   </div>
 
-                  {/* Bio */}
-                  {u.bio && (
-                    <p className="text-xs text-secondary line-clamp-2 leading-relaxed">{u.bio}</p>
-                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[15px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors truncate">
+                        {u.displayName}
+                      </span>
+                      {u.isVerifiedCreator && (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                          aria-label="Verified Creator"
+                        />
+                      )}
+                      {u.isPrivate && (
+                        <Lock
+                          className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
+                          aria-label="Private Account"
+                        />
+                      )}
+                    </div>
 
-                  {/* Footer Meta: Language Flair, Followers, Mutuals & Deterministic Taste Match % */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-theme/60 flex-wrap">
-                    <div className="flex items-center gap-2 text-[11px] text-secondary flex-wrap">
-                      <span className="font-semibold text-primary">{u.languageFlair}</span>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                      <span className="text-[13px] text-[var(--text-secondary)] truncate">
+                        @{u.handle}
+                      </span>
+                      {u.followsViewer && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)]">
+                          Follows you
+                        </span>
+                      )}
+                      {u.tasteMatchPct !== null && u.tasteMatchPct !== undefined && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--accent-primary)] text-[11px] font-semibold"
+                          title="Calculated from shared favorite anime, watchlist & dub language preferences"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>{u.tasteMatchPct}% Match</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {u.bio && (
+                      <p className="text-[13px] text-[var(--text-secondary)] line-clamp-1 mt-1">
+                        {u.bio}
+                      </p>
+                    )}
+
+                    <div className="flex items-center gap-2 text-[12px] text-[var(--text-muted)] mt-1 flex-wrap">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        {u.languageFlair}
+                      </span>
                       <span>•</span>
                       <span>
-                        <strong className="text-primary">{u.followersCount}</strong> followers
+                        <strong className="text-[var(--text-primary)] font-semibold">
+                          {u.followersCount}
+                        </strong>{' '}
+                        followers
                       </span>
                       {u.mutualFollowersCount > 0 && (
                         <>
                           <span>•</span>
-                          <span className="text-secondary truncate">
+                          <span className="truncate">
                             Followed by @{u.mutualFollowerHandles[0]}
                             {u.mutualFollowersCount > 1
                               ? ` +${u.mutualFollowersCount - 1}`
@@ -383,21 +359,42 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
                         </>
                       )}
                     </div>
-
-                    {u.tasteMatchPct !== null && u.tasteMatchPct !== undefined && (
-                      <div
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-[10px] font-bold"
-                        title="Calculated from shared favorite anime, watchlist & dub language preferences"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        <span>{u.tasteMatchPct}% Taste Match</span>
-                      </div>
-                    )}
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                </button>
+
+                {/* 44px Follow Action Button */}
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => handleToggleFollow(u)}
+                  className={`h-11 min-h-[44px] px-3.5 rounded-xl text-[13px] font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                    u.viewerFollows
+                      ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                      : u.isRequested
+                        ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                        : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:opacity-95'
+                  }`}
+                >
+                  {u.viewerFollows ? (
+                    <>
+                      <UserCheck className="w-4 h-4" />
+                      <span>Following</span>
+                    </>
+                  ) : u.isRequested ? (
+                    <>
+                      <Clock className="w-4 h-4" />
+                      <span>Requested</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      <span>{u.followsViewer ? 'Follow Back' : 'Follow'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })
         )}
       </div>
     </div>

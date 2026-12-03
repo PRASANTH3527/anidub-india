@@ -274,7 +274,7 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-[var(--bg-canvas)]/80 backdrop-blur-sm p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -291,7 +291,7 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close connections modal"
-            className="w-8 h-8 rounded-lg border border-theme flex items-center justify-center text-secondary hover:text-primary transition-colors"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-theme flex items-center justify-center text-secondary hover:text-primary transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

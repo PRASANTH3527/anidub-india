@@ -262,18 +262,18 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
       className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]/95 backdrop-blur-md overflow-y-auto text-[var(--text-primary)]"
     >
       <div className="max-w-[780px] mx-auto min-h-dvh bg-[var(--bg-surface)] border-x border-[var(--border-subtle)] pb-24">
-        {/* Top Cover Banner with Floating Back & Share Controls */}
+        {/* Top Cover Banner (120px mobile / 180px desktop) with Floating Back & Share Controls */}
         <div
-          className={`relative h-32 sm:h-40 w-full bg-gradient-to-br ${profile.coverGradient} border-b border-[var(--border-subtle)]/60 px-3 sm:px-4 pt-3 flex items-start justify-between gap-2`}
+          className={`relative h-[120px] sm:h-[180px] w-full bg-gradient-to-br ${profile.coverGradient} border-b border-[var(--border-subtle)]/60 px-3 sm:px-4 pt-3 flex items-start justify-between gap-2`}
         >
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to Community Hub"
             data-testid="close-public-profile"
-            className="h-8 px-2.5 sm:px-3 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white text-[12px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)]/90 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <ArrowLeft className="w-4 h-4 shrink-0" />
             <span>Back</span>
           </button>
 
@@ -283,7 +283,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                 type="button"
                 onClick={() => setIsAnimeCardModalOpen(true)}
                 data-testid="public-profile-anime-card-btn"
-                className="h-8 px-2.5 sm:px-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] border border-[var(--border-subtle)] text-[var(--accent-on-primary)] text-[11.5px] sm:text-[12px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
+                className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-primary)] hover:opacity-95 border border-[var(--border-subtle)] text-[var(--accent-on-primary)] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="sm:hidden">Anime Card</span>
@@ -297,7 +297,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                 aria-label="Edit @handle"
                 title="Edit @handle"
                 data-testid="open-edit-handle-btn"
-                className="h-8 w-8 sm:w-auto sm:px-3 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white text-[12px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="h-11 min-w-[44px] min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)]/90 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Edit @handle</span>
@@ -309,7 +309,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
               aria-label="Share Profile"
               title="Share Profile"
               data-testid="share-public-profile"
-              className="h-8 w-8 sm:w-auto sm:px-3 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white text-[12px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="h-11 min-w-[44px] min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)]/90 hover:bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-primary)] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Share Profile</span>
@@ -317,79 +317,77 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
           </div>
         </div>
 
-        {/* Instagram-Style Header: Avatar + 3-Col Stats Row */}
+        {/* Instagram-Style Header: 84/96px Avatar + 3-Col 20px Stats Row */}
         <div className="px-4 sm:px-6 -mt-10 space-y-4">
           <div className="flex items-end justify-between gap-4">
-            {/* Avatar with Rank Ring */}
+            {/* Clean 84px mobile / 96px desktop Avatar with 2px subtle ring */}
             <div className="relative shrink-0">
               {profile.avatar ? (
                 <img
                   src={profile.avatar}
                   alt={profile.displayName}
                   referrerPolicy="no-referrer"
-                  className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover ring-4 ${ringStyle} bg-[var(--bg-elevated)]`}
+                  className="w-[84px] h-[84px] sm:w-24 sm:h-24 rounded-full object-cover ring-2 ring-[var(--border-subtle)] bg-[var(--bg-elevated)]"
                 />
               ) : (
-                <div
-                  className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full ring-4 ${ringStyle} bg-[var(--bg-elevated)] flex items-center justify-center text-2xl font-extrabold text-[var(--text-primary)]`}
-                >
+                <div className="w-[84px] h-[84px] sm:w-24 sm:h-24 rounded-full ring-2 ring-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center text-2xl font-bold text-[var(--text-primary)]">
                   {profile.displayName.slice(0, 2).toUpperCase()}
                 </div>
               )}
-              <span className="absolute -bottom-1 right-0 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[10px] font-extrabold text-[var(--accent-primary)] shadow-xs">
+              <span className="absolute -bottom-1 right-0 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-primary)]">
                 {profile.rankTier}
               </span>
             </div>
 
-            {/* Clean Unboxed 3-Column Instagram Stats Row */}
+            {/* Clean Unboxed 3-Column 20px Stats Row */}
             <div
               data-testid="profile-instagram-stats"
               className="flex-1 grid grid-cols-3 gap-2 pt-10 text-center"
             >
               <div className="py-1">
-                <div className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] tabular-nums leading-tight">
+                <div className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight">
                   {Math.max(profile.postsCount, userPosts.length)}
                 </div>
-                <div className="text-[11.5px] text-[var(--text-secondary)] font-medium mt-0.5">
+                <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
                   Posts
                 </div>
               </div>
               <div className="py-1">
                 <div
                   data-testid="profile-followers-count"
-                  className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] tabular-nums leading-tight"
+                  className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight"
                 >
                   {displayFollowersCount}
                 </div>
-                <div className="text-[11.5px] text-[var(--text-secondary)] font-medium mt-0.5">
+                <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
                   Followers
                 </div>
               </div>
               <div className="py-1">
-                <div className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] tabular-nums leading-tight">
+                <div className="text-[20px] font-bold text-[var(--text-primary)] tabular-nums leading-tight">
                   {profile.followingCount}
                 </div>
-                <div className="text-[11.5px] text-[var(--text-secondary)] font-medium mt-0.5">
+                <div className="text-[12.5px] text-[var(--text-muted)] font-medium mt-0.5">
                   Following
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Handle, Name, Squad & Language Flair */}
+          {/* 22px Display Name, Handle, Squad & Language Flair */}
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[19px] sm:text-[21px] font-extrabold text-[var(--text-primary)] leading-tight tracking-tight">
+              <h1 className="text-[22px] font-bold text-[var(--text-primary)] leading-tight tracking-tight">
                 {profile.displayName}
               </h1>
               <span
                 data-testid="public-profile-handle"
-                className="text-[13.5px] font-bold text-[var(--accent-primary)]"
+                className="text-[14px] font-semibold text-[var(--accent-primary)]"
               >
                 @{profile.handle}
               </span>
               {profile.isVerifiedCreator && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-[10.5px] font-bold text-emerald-500 inline-flex items-center gap-1">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-primary)] inline-flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3" />
                   <span>Verified Fan</span>
                 </span>
@@ -406,39 +404,39 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                 <span>{profile.squadName}</span>
               </span>
               <span>·</span>
-              <span className="inline-flex items-center gap-1 font-bold text-amber-500">
-                <Flame className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                <Flame className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 <span>{profile.streakDays}d streak</span>
               </span>
             </div>
 
-            <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed pt-0.5">
+            <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed pt-0.5">
               {profile.bio}
             </p>
           </div>
 
-          {/* Action Row: Follow / Following Toggle + Message / Squad Pill */}
+          {/* Action Row: 44-48px Follow + Message Buttons */}
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleToggleFollow}
               data-testid="public-profile-follow-btn"
-              className={`flex-1 h-9.5 rounded-full font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`flex-1 h-11 sm:h-12 min-h-[44px] rounded-xl font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 isOwnProfile
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80'
+                  ? 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
                   : isFollowing
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--accent-primary)]/40'
-                    : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-xs'
+                    ? 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                    : 'bg-[var(--accent-primary)] hover:opacity-95 text-[var(--accent-on-primary)]'
               }`}
             >
               {isOwnProfile ? (
                 <>
-                  <Edit3 className="w-3.5 h-3.5" />
+                  <Edit3 className="w-4 h-4" />
                   <span>Edit Profile &amp; @handle</span>
                 </>
               ) : isFollowing ? (
                 <>
-                  <Check className="w-4 h-4 text-emerald-500" />
+                  <Check className="w-4 h-4 text-[var(--accent-primary)]" />
                   <span>Following</span>
                 </>
               ) : (
@@ -452,66 +450,49 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                 onClose();
                 onOpenChatRoom?.();
               }}
-              className="h-9.5 px-4 rounded-full bg-[var(--bg-elevated)]/80 hover:bg-[var(--bg-elevated)] text-[13px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-11 sm:h-12 min-h-[44px] px-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <MessageSquare className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              <span>Chat</span>
+              <MessageSquare className="w-4 h-4 text-[var(--accent-primary)]" />
+              <span>Message</span>
             </button>
           </div>
 
-          {/* Rank XP Progress Strip */}
-          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 space-y-1.5">
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                <Award className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                <span>Rank: {profile.rankTier}</span>
-              </span>
-              <span className="font-bold text-[var(--accent-primary)] tabular-nums">
-                {profile.xp} / {profile.xpNextTier} XP
-              </span>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[var(--accent-primary)] to-emerald-400"
-                style={{ width: `${xpPercent}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Top 5 Favorite Dubs Showcase Strip */}
+          {/* Compact 2:3 Favorite Anime Poster Strip */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                Top 5 Favorite Indian Dubs
+              <span className="text-[12px] font-semibold text-[var(--text-secondary)]">
+                Favorite Indian Dubs
               </span>
-              <span className="text-[11px] text-[var(--accent-primary)] font-semibold">
+              <span className="text-[11px] text-[var(--accent-primary)] font-medium">
                 Tap to open
               </span>
             </div>
-            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-start gap-2.5 overflow-x-auto no-scrollbar pb-1">
               {profile.favoriteDubs.map((fav, index) => (
                 <button
                   key={`${fav.id}_${fav.title}`}
                   type="button"
                   onClick={() => handleOpenFavDub(fav)}
-                  className="min-w-[178px] p-2.5 rounded-2xl bg-[var(--bg-elevated)]/50 hover:bg-[var(--bg-elevated)]/80 border border-[var(--border-subtle)]/55 text-left flex items-center gap-2.5 transition-colors shrink-0 cursor-pointer"
+                  className="group w-[88px] shrink-0 text-left flex flex-col gap-1.5 cursor-pointer"
                 >
-                  <AnimePosterThumb
-                    catalogList={catalogList}
-                    id={fav.id}
-                    slug={fav.slug}
-                    title={fav.title}
-                    size="sm"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10px] font-bold text-[var(--accent-primary)]">
-                      #{index + 1} · {fav.year}
-                    </div>
-                    <div className="text-[12.5px] font-bold text-[var(--text-primary)] truncate mt-0.5">
+                  <div className="w-[88px] aspect-[2/3] rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] group-hover:border-[var(--accent-primary)] transition-colors relative">
+                    <AnimePosterThumb
+                      catalogList={catalogList}
+                      id={fav.id}
+                      slug={fav.slug}
+                      title={fav.title}
+                      className="!w-full !h-full !rounded-none !border-0"
+                    />
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-primary)]">
+                      #{index + 1}
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                       {fav.title}
                     </div>
-                    <div className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {fav.language} · {fav.platform}
+                    <div className="text-[11px] text-[var(--text-muted)] truncate">
+                      {fav.language}
                     </div>
                   </div>
                 </button>
@@ -519,11 +500,37 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
             </div>
           </div>
 
-          {/* 3 Instagram/X-Style Underline Content Tabs (Posts | Tier Lists | Reviews) */}
+          {/* Sleek Collapsible Rank XP & Achievements Row */}
+          <details className="group rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] px-3.5 py-2.5">
+            <summary className="flex items-center justify-between text-[12.5px] cursor-pointer list-none">
+              <span className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[var(--accent-primary)]" />
+                <span>
+                  Rank: {profile.rankTier} • {profile.xp} / {profile.xpNextTier} XP
+                </span>
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)] group-open:hidden">
+                Details ▾
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)] hidden group-open:inline">
+                Hide ▴
+              </span>
+            </summary>
+            <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] space-y-1.5">
+              <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-primary)]"
+                  style={{ width: `${xpPercent}%` }}
+                />
+              </div>
+            </div>
+          </details>
+
+          {/* 3 Instagram/X-Style 44px Underline Content Tabs (Posts | Tier Lists | Reviews) */}
           <div
             role="tablist"
             aria-label="Profile content tabs"
-            className="grid grid-cols-3 border-b border-[var(--border-subtle)]/60 -mx-4 sm:-mx-6 px-4 sm:px-6"
+            className="grid grid-cols-3 border-b border-[var(--border-subtle)] -mx-4 sm:-mx-6 px-4 sm:px-6"
           >
             {(['Posts', 'Tier Lists', 'Reviews'] as const).map((tab) => {
               const active = activeTab === tab;
@@ -534,7 +541,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab)}
-                  className={`relative h-10 text-[13px] transition-colors cursor-pointer ${
+                  className={`relative h-11 min-h-[44px] text-[13px] transition-colors cursor-pointer ${
                     active
                       ? 'font-bold text-[var(--text-primary)]'
                       : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -544,7 +551,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute bottom-0 inset-x-4 h-[2.5px] rounded-full bg-[var(--accent-primary)]"
+                      className="absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-[var(--accent-primary)]"
                     />
                   )}
                 </button>
@@ -605,19 +612,13 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                       </div>
                       <div className="space-y-1.5 text-[12px]">
                         {(['S', 'A', 'B', 'C'] as const).map((tierKey) => {
-                          const colors: Record<string, string> = {
-                            S: 'bg-rose-500 text-white',
-                            A: 'bg-amber-500 text-white',
-                            B: 'bg-emerald-500 text-white',
-                            C: 'bg-sky-500 text-white',
-                          };
                           return (
                             <div
                               key={tierKey}
                               className="flex items-center gap-2 p-1.5 rounded-xl bg-[var(--bg-surface)]/80"
                             >
                               <span
-                                className={`w-6 h-6 rounded-lg font-extrabold text-[11px] flex items-center justify-center shrink-0 ${colors[tierKey]}`}
+                                className="w-6 h-6 rounded-lg font-extrabold text-[11px] flex items-center justify-center shrink-0 bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
                               >
                                 {tierKey}
                               </span>
@@ -835,7 +836,7 @@ export const EditHandleModal: React.FC<EditHandleModalProps> = ({
   return (
     <div
       data-testid="edit-handle-modal"
-      className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 text-[var(--text-primary)]"
+      className="fixed inset-0 z-[100] bg-[var(--bg-canvas)]/80 backdrop-blur-xs flex items-center justify-center p-4 text-[var(--text-primary)]"
     >
       <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden">
         <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">

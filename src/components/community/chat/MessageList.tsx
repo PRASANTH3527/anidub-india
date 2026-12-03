@@ -267,8 +267,17 @@ export const MessageList: React.FC<MessageListProps> = ({
                 : null;
               const showDateDivider = idx === 0 || currentDateLabel !== prevDateLabel;
 
+              const withinFiveMinutes = (() => {
+                if (!prevMsg?.createdAtIso || !msg.createdAtIso) return true;
+                const prevMs = new Date(prevMsg.createdAtIso).getTime();
+                const currMs = new Date(msg.createdAtIso).getTime();
+                if (Number.isNaN(prevMs) || Number.isNaN(currMs)) return true;
+                return Math.abs(currMs - prevMs) <= 5 * 60 * 1000;
+              })();
+
               const isGrouped =
                 !showDateDivider &&
+                withinFiveMinutes &&
                 Boolean(
                   prevMsg &&
                     shouldGroupChatMessages(

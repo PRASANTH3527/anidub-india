@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Film,
   Hash,
@@ -8,6 +8,8 @@ import {
   BellOff,
   Ban,
   ShieldCheck,
+  ChevronRight,
+  ChevronDown,
   X,
 } from 'lucide-react';
 import { Anime } from '../../../types';
@@ -34,6 +36,8 @@ interface RoomInfoDrawerProps {
   onSelectAnime?: (anime: Anime) => void;
 }
 
+type InfoSectionKey = 'pinned' | 'saved' | 'anime' | 'guidelines' | 'blocked';
+
 export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
   room,
   isOpen,
@@ -51,6 +55,8 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
   animeCatalog,
   onSelectAnime,
 }) => {
+  const [expandedSection, setExpandedSection] = useState<InfoSectionKey | null>(null);
+
   const sharedAnimeList = useMemo(() => {
     const seen = new Set<string>();
     const list: ChatAnimeAttachment[] = [];
@@ -68,279 +74,367 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
 
   if (!isOpen) return null;
 
+  const toggleSection = (key: InfoSectionKey) => {
+    setExpandedSection((prev) => (prev === key ? null : key));
+  };
+
   const content = (
     <div className="flex flex-col h-full bg-[var(--bg-surface)] text-[var(--text-primary)]">
-      {/* Drawer Header */}
+      {/* Drawer Header (60px toolbar with 44x44px Close button) */}
       <div className="h-[60px] px-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Hash className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-          <h4 className="text-[14px] font-bold truncate">Room Info</h4>
+          <h4 className="text-[15px] font-semibold truncate">Room Info</h4>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Room Info"
-          className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+          className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Drawer Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 custom-scrollbar">
-        {/* Room Identity Card */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[15px] font-bold text-[var(--accent-primary)] shrink-0">
-              {room.badgeText}
-            </div>
-            <div className="min-w-0">
-              <h5 className="text-[15px] font-bold text-[var(--text-primary)] truncate">
+      {/* Telegram Contact-Info Style Body */}
+      <div className="flex-1 overflow-y-auto custom-scrollbar">
+        {/* Top Room Identity Header: Icon, Title, 1-Line Subtitle */}
+        <div className="px-4 py-4 border-b border-[var(--border-subtle)] flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[15px] font-bold text-[var(--accent-primary)] shrink-0">
+            {room.badgeText}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h5 className="text-[16px] font-semibold text-[var(--text-primary)] truncate">
                 #{room.fallback}
               </h5>
-              <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+              <span className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] shrink-0">
                 {room.shortTag}
               </span>
             </div>
+            <p className="text-[13px] text-[var(--text-muted)] truncate mt-0.5">
+              {room.description}
+            </p>
           </div>
+        </div>
 
+        {/* Clean Tappable Rows (Drill-down / Expand only when tapped) */}
+        <div className="divide-y divide-[var(--border-subtle)]/70 border-b border-[var(--border-subtle)]">
+          {/* Row 1: Notifications / Mute */}
           {onToggleMuteRoom && (
             <button
               type="button"
               data-testid="room-info-mute-toggle"
               onClick={onToggleMuteRoom}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 shrink-0 transition-colors ${
-                isRoomMuted
-                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
-                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
             >
-              {isRoomMuted ? (
-                <>
-                  <BellOff className="w-3.5 h-3.5" />
-                  <span>Muted</span>
-                </>
-              ) : (
-                <>
-                  <Bell className="w-3.5 h-3.5" />
-                  <span>Mute</span>
-                </>
-              )}
+              <span className="flex items-center gap-3 min-w-0">
+                {isRoomMuted ? (
+                  <BellOff className="w-4 h-4 text-amber-400 shrink-0" />
+                ) : (
+                  <Bell className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                )}
+                <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  Notifications
+                </span>
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold border ${
+                  isRoomMuted
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {isRoomMuted ? 'Muted' : 'On'}
+              </span>
             </button>
           )}
-        </div>
 
-        <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          {room.description}
-        </p>
-
-        {/* Pinned Notice */}
-        <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
-            <Pin className="w-3.5 h-3.5" />
-            <span>Pinned Notice</span>
-          </div>
-          <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-            {room.pinnedNotice}
-          </p>
-        </div>
-
-        {/* Pinned Messages List */}
-        <div className="space-y-2" data-testid="room-info-pinned-section">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-              <Pin className="w-3.5 h-3.5 text-amber-400" />
-              Pinned Messages
-            </span>
-            {pinnedMessages.length > 0 && (
-              <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                {pinnedMessages.length}
+          {/* Row 2: Pinned Messages */}
+          <div data-testid="room-info-pinned-section">
+            <button
+              type="button"
+              onClick={() => toggleSection('pinned')}
+              aria-expanded={expandedSection === 'pinned'}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Pin className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  Pinned Messages
+                </span>
               </span>
-            )}
-          </div>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-[12px] font-semibold text-[var(--text-muted)]">
+                  {pinnedMessages.length}
+                </span>
+                {expandedSection === 'pinned' ? (
+                  <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+                )}
+              </span>
+            </button>
 
-          {pinnedMessages.length === 0 ? (
-            <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
-              No pinned messages in #{room.fallback} yet.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {pinnedMessages.map((pm) => (
-                <div
-                  key={pm.id}
-                  data-testid="room-info-pinned-item"
-                  className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/75 border border-[var(--border-subtle)] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11.5px] font-bold text-[var(--accent-primary)] truncate">
-                      @{pm.user}
-                    </span>
-                    {isAdmin && onTogglePinMessage && (
-                      <button
-                        type="button"
-                        onClick={() => onTogglePinMessage(pm)}
-                        className="text-[10.5px] font-semibold text-amber-400 hover:underline"
-                      >
-                        Unpin
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[12px] text-[var(--text-primary)] line-clamp-2 break-words">
-                    {pm.text}
-                  </p>
+            {expandedSection === 'pinned' && (
+              <div className="px-4 pb-3 pt-1 space-y-2 bg-[var(--bg-elevated)]/30">
+                <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-secondary)]">
+                  {room.pinnedNotice}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Saved Messages List */}
-        <div className="space-y-2" data-testid="room-info-saved-section">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-              <Bookmark className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              Saved Messages
-            </span>
-            {savedMessages.length > 0 && (
-              <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                {savedMessages.length}
-              </span>
-            )}
-          </div>
-
-          {savedMessages.length === 0 ? (
-            <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
-              Bookmark important messages using the Save icon on any chat bubble.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {savedMessages.map((sm) => (
-                <div
-                  key={sm.id}
-                  data-testid="room-info-saved-item"
-                  className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/75 border border-[var(--border-subtle)] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11.5px] font-bold text-[var(--accent-primary)] truncate">
-                      @{sm.user}
-                    </span>
-                    {onToggleSaveMessage && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleSaveMessage(sm)}
-                        className="text-[10.5px] font-semibold text-[var(--text-muted)] hover:text-rose-400"
-                      >
-                        Unsave
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[12px] text-[var(--text-primary)] line-clamp-2 break-words">
-                    {sm.text}
+                {pinnedMessages.length === 0 ? (
+                  <p className="text-[12px] text-[var(--text-muted)] py-1">
+                    No pinned messages in #{room.fallback} yet.
                   </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Shared Anime in This Room */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              Shared Anime
-            </span>
-            {sharedAnimeList.length > 0 && (
-              <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                {sharedAnimeList.length}
-              </span>
+                ) : (
+                  <div className="space-y-1.5">
+                    {pinnedMessages.map((pm) => (
+                      <div
+                        key={pm.id}
+                        data-testid="room-info-pinned-item"
+                        className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold text-[var(--accent-primary)] truncate">
+                            @{pm.user}
+                          </span>
+                          {isAdmin && onTogglePinMessage && (
+                            <button
+                              type="button"
+                              onClick={() => onTogglePinMessage(pm)}
+                              className="text-[11px] font-semibold text-amber-400 hover:underline cursor-pointer"
+                            >
+                              Unpin
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[12.5px] text-[var(--text-primary)] line-clamp-2 break-words">
+                          {pm.text}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
-          {sharedAnimeList.length === 0 ? (
-            <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] text-[12px] text-[var(--text-muted)]">
-              Anime cards shared in #{room.fallback} appear here. Tap the film icon in the composer to share an anime.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {sharedAnimeList.map((att, index) => (
-                <button
-                  key={`${att.animeId || att.title}-${index}`}
-                  type="button"
-                  onClick={() => {
-                    if (!onSelectAnime) return;
-                    const matched = findMatchingCatalogAnime(animeCatalog, {
-                      animeId: att.animeId,
-                      title: att.title,
-                    });
-                    if (matched) onSelectAnime(matched);
-                  }}
-                  className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-[var(--bg-elevated)]/65 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-left transition-colors"
-                >
-                  <AnimePosterThumb
-                    catalog={animeCatalog}
-                    animeId={att.animeId}
-                    title={att.title}
-                    posterUrl={att.poster}
-                    className="w-8 h-11 rounded-md shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12.5px] font-bold text-[var(--text-primary)] truncate">
-                      {att.title}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-muted)] truncate">
-                      {[att.Language, att.platform].filter(Boolean).join(' • ') ||
-                        'Official Catalog'}
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          {/* Row 3: Saved Messages */}
+          <div data-testid="room-info-saved-section">
+            <button
+              type="button"
+              onClick={() => toggleSection('saved')}
+              aria-expanded={expandedSection === 'saved'}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Bookmark className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  Saved Messages
+                </span>
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-[12px] font-semibold text-[var(--text-muted)]">
+                  {savedMessages.length}
+                </span>
+                {expandedSection === 'saved' ? (
+                  <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+                )}
+              </span>
+            </button>
 
-        {/* Blocked Users Management */}
-        {blockedUsers.length > 0 && (
-          <div className="space-y-2" data-testid="room-info-blocked-section">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-              <Ban className="w-3.5 h-3.5 text-rose-400" />
-              Blocked Users ({blockedUsers.length})
-            </span>
-            <div className="space-y-1.5">
-              {blockedUsers.map((handle) => (
-                <div
-                  key={handle}
-                  className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12px]"
-                >
-                  <span className="font-semibold text-[var(--text-primary)] truncate">
-                    @{handle}
-                  </span>
-                  {onUnblockUser && (
-                    <button
-                      type="button"
-                      onClick={() => onUnblockUser(handle)}
-                      className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline"
+            {expandedSection === 'saved' && (
+              <div className="px-4 pb-3 pt-1 space-y-1.5 bg-[var(--bg-elevated)]/30">
+                {savedMessages.length === 0 ? (
+                  <p className="text-[12px] text-[var(--text-muted)] py-1">
+                    Bookmark messages using the Save option on any chat bubble.
+                  </p>
+                ) : (
+                  savedMessages.map((sm) => (
+                    <div
+                      key={sm.id}
+                      data-testid="room-info-saved-item"
+                      className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1"
                     >
-                      Unblock
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-semibold text-[var(--accent-primary)] truncate">
+                          @{sm.user}
+                        </span>
+                        {onToggleSaveMessage && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSaveMessage(sm)}
+                            className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                          >
+                            Unsave
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[12.5px] text-[var(--text-primary)] line-clamp-2 break-words">
+                        {sm.text}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
-        )}
 
-        {/* Community Guidelines */}
-        <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Room Guidelines</span>
+          {/* Row 4: Shared Anime */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggleSection('anime')}
+              aria-expanded={expandedSection === 'anime'}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Film className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  Shared Anime
+                </span>
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-[12px] font-semibold text-[var(--text-muted)]">
+                  {sharedAnimeList.length}
+                </span>
+                {expandedSection === 'anime' ? (
+                  <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+                )}
+              </span>
+            </button>
+
+            {expandedSection === 'anime' && (
+              <div className="px-4 pb-3 pt-1 space-y-1.5 bg-[var(--bg-elevated)]/30">
+                {sharedAnimeList.length === 0 ? (
+                  <p className="text-[12px] text-[var(--text-muted)] py-1">
+                    No anime cards shared in #{room.fallback} yet.
+                  </p>
+                ) : (
+                  sharedAnimeList.map((att, index) => (
+                    <button
+                      key={`${att.animeId || att.title}-${index}`}
+                      type="button"
+                      onClick={() => {
+                        if (!onSelectAnime) return;
+                        const matched = findMatchingCatalogAnime(animeCatalog, {
+                          animeId: att.animeId,
+                          title: att.title,
+                        });
+                        if (matched) onSelectAnime(matched);
+                      }}
+                      className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-left transition-colors cursor-pointer"
+                    >
+                      <AnimePosterThumb
+                        catalog={animeCatalog}
+                        animeId={att.animeId}
+                        title={att.title}
+                        posterUrl={att.poster}
+                        className="w-8 h-11 rounded-md shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                          {att.title}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">
+                          {[att.Language, att.platform].filter(Boolean).join(' • ') ||
+                            'Official Catalog'}
+                        </p>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
-          <ul className="space-y-1.5 text-[12px] text-[var(--text-muted)] list-disc pl-4">
-            <li>Keep regional language discussions welcoming and respectful.</li>
-            <li>Use the Spoiler Eye icon before discussing major plot twists.</li>
-            <li>Only discuss official licensed OTT platforms (no piracy links).</li>
-          </ul>
+
+          {/* Row 5: Room Guidelines */}
+          <div>
+            <button
+              type="button"
+              onClick={() => toggleSection('guidelines')}
+              aria-expanded={expandedSection === 'guidelines'}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  Room Guidelines
+                </span>
+              </span>
+              {expandedSection === 'guidelines' ? (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              )}
+            </button>
+
+            {expandedSection === 'guidelines' && (
+              <div className="px-4 pb-3 pt-1 bg-[var(--bg-elevated)]/30">
+                <ul className="space-y-1.5 text-[12.5px] text-[var(--text-secondary)] list-disc pl-4">
+                  <li>Keep regional language discussions welcoming and respectful.</li>
+                  <li>Use the Spoiler Tag inside the + menu before discussing plot twists.</li>
+                  <li>Only discuss official licensed OTT platforms (no piracy links).</li>
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* Optional Row 6: Blocked Users (only when user has blocked someone) */}
+          {blockedUsers.length > 0 && (
+            <div data-testid="room-info-blocked-section">
+              <button
+                type="button"
+                onClick={() => toggleSection('blocked')}
+                aria-expanded={expandedSection === 'blocked'}
+                className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-elevated)]/60 text-left transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Ban className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    Blocked Users
+                  </span>
+                </span>
+                <span className="flex items-center gap-2 shrink-0">
+                  <span className="text-[12px] font-semibold text-[var(--text-muted)]">
+                    {blockedUsers.length}
+                  </span>
+                  {expandedSection === 'blocked' ? (
+                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+                  )}
+                </span>
+              </button>
+
+              {expandedSection === 'blocked' && (
+                <div className="px-4 pb-3 pt-1 space-y-1.5 bg-[var(--bg-elevated)]/30">
+                  {blockedUsers.map((handle) => (
+                    <div
+                      key={handle}
+                      className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12.5px]"
+                    >
+                      <span className="font-semibold text-[var(--text-primary)] truncate">
+                        @{handle}
+                      </span>
+                      {onUnblockUser && (
+                        <button
+                          type="button"
+                          onClick={() => onUnblockUser(handle)}
+                          className="text-[11.5px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                        >
+                          Unblock
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -357,9 +451,9 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
         {content}
       </aside>
 
-      {/* Mobile Slide-Over Drawer */}
+      {/* Mobile / Tablet (<1024px) Slide-Over Drawer */}
       <div
-        className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs lg:hidden"
+        className="fixed inset-0 z-50 flex justify-end bg-[var(--bg-canvas)]/70 backdrop-blur-xs lg:hidden"
         onClick={onClose}
       >
         <div

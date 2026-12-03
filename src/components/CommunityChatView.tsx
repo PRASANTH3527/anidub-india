@@ -181,43 +181,6 @@ const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
   { id: 'Recommend Me', label: 'Recommend Me' },
 ];
 
-function getRankBadgeColors(rank: RankTier) {
-  switch (rank) {
-    case 'Dub Legend':
-      return {
-        ring: 'ring-amber-400',
-        storyRing: 'from-amber-400 via-orange-500 to-rose-500',
-        bg: 'bg-amber-500/12',
-        text: 'text-amber-500',
-        border: 'border-amber-500/30',
-      };
-    case 'Hashira':
-      return {
-        ring: 'ring-[var(--accent-primary)]',
-        storyRing: 'from-violet-500 via-fuchsia-500 to-pink-500',
-        bg: 'bg-[var(--accent-primary)]/12',
-        text: 'text-[var(--accent-primary)]',
-        border: 'border-[var(--accent-primary)]/30',
-      };
-    case 'Jonin':
-      return {
-        ring: 'ring-sky-400',
-        storyRing: 'from-cyan-400 via-sky-500 to-indigo-500',
-        bg: 'bg-sky-500/12',
-        text: 'text-sky-500',
-        border: 'border-sky-500/30',
-      };
-    default:
-      return {
-        ring: 'ring-emerald-400',
-        storyRing: 'from-emerald-400 via-teal-500 to-cyan-500',
-        bg: 'bg-emerald-500/12',
-        text: 'text-emerald-500',
-        border: 'border-emerald-500/30',
-      };
-  }
-}
-
 export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   user: userProp,
   catalogList = [],
@@ -378,6 +341,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [feedMode, setFeedMode] = useState<CommunityFeedMode>('for_you');
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedFilter, setFeedFilter] = useState<'All' | FeedPostCategory>('All');
+  const [isFeedFilterMenuOpen, setIsFeedFilterMenuOpen] = useState(false);
+  const [feedFetchError, setFeedFetchError] = useState(false);
   const [revealedPostSpoilers, setRevealedPostSpoilers] = useState<Record<string, boolean>>({});
   const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
@@ -422,13 +387,16 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [dialogueQuoteDraft, setDialogueQuoteDraft] = useState('');
 
   const reloadFeedAndRequests = React.useCallback(() => {
+    setFeedFetchError(false);
     fetchCommunityPosts({ type: 'all', feed: feedMode, limit: 30, offset: 0 })
       .then((res) => {
         if (!Array.isArray(res?.posts)) return;
         setFeedPosts(res.posts.map((p) => mapApiPostToFeedPost(p)));
       })
-      .catch(() => {
-        // Honest empty state shown if offline
+      .catch((err) => {
+        if (err instanceof CommunityApiError && err.status >= 500) {
+          setFeedFetchError(true);
+        }
       });
   }, [feedMode]);
 
@@ -2335,37 +2303,18 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         ) : (
           /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA */
           <div className="flex-1 min-h-0 overflow-y-auto">
-            {/* TAB 1: PULSE (Active Profile Strip + Honest Dub Radar Hero + Live Bento) */}
+            {/* TAB 1: PULSE (Clean Creator Strip + Scannable Activity List + Featured Dub Battle) */}
             {activeHubTab === 'pulse' && (
-              <div data-testid="hub-pulse-view" className="pb-6">
-                {/* Active Profile & Verified Creators Strip */}
-                <div className="pt-3 pb-3 border-b border-[var(--border-subtle)]/50">
+              <div data-testid="hub-pulse-view" className="pb-8 max-w-[820px] mx-auto">
+                {/* Active Profile & Verified Creators Strip (No duplicate header buttons) */}
+                <div className="pt-3 pb-3 border-b border-[var(--border-subtle)]">
                   <div className="px-4 mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted,var(--text-secondary))]">
                       Community Profiles
                     </span>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="pulse-discover-people-btn"
-                        onClick={() => setIsDiscoverOpen(true)}
-                        className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Users className="w-3 h-3" />
-                        <span>Discover People</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsEditHandleOpen(true)}
-                        className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
-                      >
-                        Edit @{ownProfile.handle}
-                      </button>
-                    </div>
                   </div>
                   <div className="px-4 flex items-center gap-3.5 overflow-x-auto no-scrollbar pb-0.5">
                     {[ownProfile, ...liveCreatorsList].map((creator) => {
-                      const rankStyle = getRankBadgeColors(creator.rankTier);
                       return (
                         <button
                           key={creator.handle}
@@ -2374,25 +2323,21 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                           onClick={() => handleOpenProfile(creator.handle)}
                           className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer w-[68px]"
                         >
-                          <div
-                            className={`w-[54px] h-[54px] rounded-full p-[2px] bg-gradient-to-tr ${rankStyle.storyRing} transition-transform group-hover:scale-105`}
-                          >
-                            <div className="w-full h-full rounded-full bg-[var(--bg-surface)] p-[2px] overflow-hidden">
-                              <div className="w-full h-full rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] font-extrabold text-[var(--accent-primary)] overflow-hidden">
-                                {creator.avatar ? (
-                                  <img
-                                    src={creator.avatar}
-                                    alt={creator.displayName}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
-                                )}
-                              </div>
+                          <div className="w-[52px] h-[52px] rounded-full ring-1 ring-[var(--border-subtle)] group-hover:ring-[var(--accent-primary)] p-[2px] bg-[var(--bg-surface)] transition-all">
+                            <div className="w-full h-full rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] font-bold text-[var(--accent-primary)] overflow-hidden">
+                              {creator.avatar ? (
+                                <img
+                                  src={creator.avatar}
+                                  alt={creator.displayName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
+                              )}
                             </div>
                           </div>
-                          <span className="text-[11px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] w-full text-center truncate">
+                          <span className="text-[11.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] w-full text-center truncate">
                             @{creator.handle}
                           </span>
                         </button>
@@ -2401,810 +2346,783 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   </div>
                 </div>
 
-                {/* Responsive Bento Stage */}
-                <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-                  {/* Card 1: Regional Dub Radar & Official Channels (Honest Status Card — zero fake countdowns or fake reaction numbers) */}
-                  <div className="lg:col-span-7 rounded-2xl bg-gradient-to-br from-[var(--accent-primary)]/12 via-[var(--bg-elevated)]/65 to-[var(--bg-elevated)]/35 border border-[var(--accent-primary)]/25 p-4 sm:p-5 flex flex-col justify-between gap-4">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)]">
-                          <Radio className="w-3.5 h-3.5" />
-                          <span>Regional Dub Radar</span>
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)]/60 text-[11px] font-semibold text-[var(--text-secondary)]">
-                          Tamil · Hindi · Telugu · Malayalam · Kannada · Bengali
-                        </span>
+                {/* Tight, Scannable Single/2-Column Activity List with Crisp Row Dividers & Right Chevrons */}
+                <div className="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
+                  {/* Row 1: Dub Radar */}
+                  <button
+                    type="button"
+                    data-testid="pulse-join-hype-room"
+                    onClick={() => {
+                      setSelectedRoom('DubRadar');
+                      setActiveHubTab('rooms');
+                      setRoomsMode('chat');
+                    }}
+                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                        <Radio className="w-5 h-5" />
                       </div>
-
-                      <div className="space-y-1">
-                        <h2 className="text-[17px] sm:text-[19px] font-extrabold text-[var(--text-primary)] leading-snug tracking-tight">
-                          Live Regional Lounges &amp; Verified Dub Drop Alerts
-                        </h2>
-                        <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                          Track verified Indian OTT dub drops in #Dub Radar, join language lounges, or vote on the Most Wanted Dub Request board.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-2.5 border-t border-[var(--border-subtle)]/45 flex items-center justify-between gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedRoom('DubRadar');
-                          setActiveHubTab('rooms');
-                          setRoomsMode('chat');
-                        }}
-                        className="h-8 px-3.5 rounded-full bg-[var(--bg-surface)]/85 hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <span>Open #Dub Radar</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="pulse-join-hype-room"
-                        onClick={() => {
-                          setActiveHubTab('rooms');
-                          setRoomsMode('chat');
-                        }}
-                        className="h-8 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <span>Browse Chat Rooms</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Card 2: Featured Dub Battle Quick Poll (5 cols) */}
-                  <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 flex flex-col justify-between gap-3">
-                    {featuredPoll ? (
-                      <>
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
-                              <Swords className="w-3.5 h-3.5" />
-                              <span>Featured Dub Battle</span>
-                            </span>
-                            <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
-                              {featuredPoll.totalVotes.toLocaleString()} votes
-                            </span>
-                          </div>
-                          <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] leading-snug">
-                            {featuredPoll.title}
-                          </h3>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          Dub Radar &amp; Live Chat Rooms
                         </div>
-
-                        <div className="space-y-1.5">
-                          {(() => {
-                            const maxFeaturedVotes = Math.max(
-                              ...featuredPoll.options.map((o) => o.votes),
-                              1
-                            );
-                            return featuredPoll.options.map((opt) => {
-                              const pct = Math.round(
-                                (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
-                              );
-                              const isVoted = featuredPoll.votedOptionId === opt.id;
-                              const isLeading = opt.votes === maxFeaturedVotes && featuredPoll.totalVotes > 0;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
-                                  className={`relative w-full px-3 py-2 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
-                                    isVoted
-                                      ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]/85 shadow-[0_0_0_1px_var(--accent-primary)]'
-                                      : isLeading
-                                        ? 'border-[var(--accent-primary)]/35 bg-[var(--bg-surface)]/65 hover:border-[var(--accent-primary)]/60'
-                                        : 'border-[var(--border-subtle)]/55 bg-[var(--bg-surface)]/55 hover:border-[var(--accent-primary)]/40'
-                                  }`}
-                                >
-                                  <div
-                                    className={`absolute inset-y-0 left-0 transition-all duration-500 ${
-                                      isLeading
-                                        ? 'bg-[var(--accent-primary)]/18'
-                                        : 'bg-[var(--accent-primary)]/10'
-                                    }`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                  <div className="relative flex items-center justify-between gap-2 text-[12px]">
-                                    <span className="font-bold text-[var(--text-primary)] truncate">
-                                      {opt.label}{' '}
-                                      <span className="text-[11px] font-normal text-[var(--text-secondary)]">
-                                        · {opt.subtitle}
-                                      </span>
-                                    </span>
-                                    <span className="font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
-                                      {pct}%
-                                    </span>
-                                  </div>
-                                </button>
-                              );
-                            });
-                          })()}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-col justify-between h-full gap-3">
-                        <div className="space-y-1">
-                          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
-                            <Swords className="w-3.5 h-3.5" />
-                            <span>Community Arena</span>
-                          </span>
-                          <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)]">
-                            Regional Squads &amp; Iconic Dub Dialogues
-                          </h3>
-                          <p className="text-[12px] text-[var(--text-secondary)]">
-                            Represent your regional anime squad and share your favorite localized dub quotes.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setActiveHubTab('arena')}
-                          className="self-start h-8 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
-                        >
-                          Explore Arena →
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Card 3: Regional Squad War Bar (7 cols) */}
-                  <div className="lg:col-span-7 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Crown className="w-4 h-4 text-amber-500" />
-                        <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)]">
-                          Regional Squad Faction Standings
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveHubTab('arena')}
-                        className="text-[11.5px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
-                      >
-                        Arena →
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {squads.map((sq, idx) => {
-                        const isUserSquad = ownProfile.squadId === sq.id;
-                        return (
-                          <div
-                            key={sq.id}
-                            className={`p-2.5 rounded-xl transition-colors ${
-                              isUserSquad
-                                ? 'bg-[var(--bg-surface)]/90 ring-1 ring-[var(--accent-primary)]/50'
-                                : 'bg-[var(--bg-surface)]/55'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-[10.5px] font-bold">
-                              <span style={{ color: sq.accentColor }}>#{idx + 1}</span>
-                              {isUserSquad && (
-                                <span className="text-[9.5px] text-emerald-400 font-bold">Joined</span>
-                              )}
-                            </div>
-                            <div className="text-[12.5px] font-extrabold text-[var(--text-primary)] truncate mt-0.5">
-                              {sq.name}
-                            </div>
-                            <div className="text-[10.5px] text-[var(--text-secondary)] tabular-nums">
-                              {sq.monthlyXp > 0 ? `${sq.monthlyXp.toLocaleString()} XP` : sq.language}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Card 4: Official OTT Dub Drop Radar & Live Watch Parties (5 cols) */}
-                  <div className="lg:col-span-5 rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 flex flex-col justify-between gap-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-400">
-                        Dub Drop Radar & Parties
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveHubTab('rooms');
-                          setRoomsMode('watchparty');
-                        }}
-                        className="text-[11.5px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                      >
-                        Watch Parties →
-                      </button>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
-                          <Radio className="w-5 h-5 animate-pulse" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-[14px] font-extrabold text-[var(--text-primary)] truncate">
-                            Live Regional Lounges & Watch Parties
-                          </h4>
-                          <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-1">
-                            Join synchronized anime watch parties in Tamil, Hindi, Telugu, and Malayalam.
-                          </p>
+                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
+                          Official Indian OTT dub drop alerts &amp; Tamil, Hindi, Telugu, Malayalam lounges
                         </div>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveHubTab('rooms');
-                          setRoomsMode('chat');
-                        }}
-                        className="w-full h-8.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                        <span>Open Language Chat Lounges</span>
-                      </button>
                     </div>
-                  </div>
-                </div>
-              </div>
-            )}
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
+                  </button>
 
-            {/* TAB 2: FEED (Editorial Stream — Feed Mode Switcher + Category Chips + Honest Empty States + Bottom-Right FAB) */}
-            {activeHubTab === 'feed' && (
-              <div data-testid="hub-feed-view" className="pb-20">
-                {/* Instagram / X-Style Feed Mode Switcher (For You | Following | Trending | Dub Updates) */}
-                <div
-                  role="tablist"
-                  aria-label="Feed stream modes"
-                  data-testid="hub-feed-mode-tabs"
-                  className="px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/55 flex items-center justify-between sm:justify-start sm:gap-5 overflow-x-auto no-scrollbar"
-                >
-                  {FEED_MODE_TABS.map((mode) => {
-                    const active = feedMode === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        data-testid={`feed-mode-${mode.id}`}
-                        onClick={() => setFeedMode(mode.id)}
-                        className={`relative h-9.5 px-2 sm:px-1 text-[12.5px] whitespace-nowrap inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                          active
-                            ? 'font-extrabold text-[var(--text-primary)]'
-                            : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <span>{mode.label}</span>
-                        {active && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute bottom-0 inset-x-1 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Category Filter Chips */}
-                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/55 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {FEED_FILTERS.map((f) => {
-                    const active = feedFilter === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setFeedFilter(f.id)}
-                        className={`h-7.5 px-3 rounded-full text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                          active
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                            : 'bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {filteredFeedPosts.length === 0 ? (
-                  feedMode === 'following' ? (
-                    <div
-                      data-testid="hub-following-feed-empty-state"
-                      className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
-                    >
-                      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                        <Users className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1 max-w-md">
-                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                          Follow anime fans &amp; creators to build your Following feed
-                        </h3>
-                        <p className="text-[12.5px] text-[var(--text-secondary)]">
-                          Posts from people you follow appear here in chronological order. Discover regional dub fans who share your language and anime taste.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 mt-1 flex-wrap justify-center">
-                        <button
-                          type="button"
-                          data-testid="following-empty-discover-btn"
-                          onClick={() => setIsDiscoverOpen(true)}
-                          className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Users className="w-4 h-4" />
-                          <span>Discover People</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFeedMode('for_you')}
-                          className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          Browse For You
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      data-testid="hub-feed-empty-state"
-                      className="p-8 my-6 mx-4 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/60 text-center flex flex-col items-center justify-center gap-3"
-                    >
-                      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                  {/* Row 2: Community Discussions */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveHubTab('feed')}
+                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
                         <MessageCircle className="w-5 h-5" />
                       </div>
-                      <div className="space-y-1 max-w-md">
-                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                          No Community Posts Yet
-                        </h3>
-                        <p className="text-[12.5px] text-[var(--text-secondary)]">
-                          Share a regional dub review, verified Dub Intel update, S-tier ranking, or recommendation request with the community.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 mt-1">
-                        <button
-                          type="button"
-                          onClick={() => setIsNewPostModalOpen(true)}
-                          className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>Start the first discussion</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={reloadFeedAndRequests}
-                          className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          Retry
-                        </button>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          Community Discussions
+                        </div>
+                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
+                          Hot takes, verified Dub Intel updates, S-tier rankings &amp; anime recommendations
+                        </div>
                       </div>
                     </div>
-                  )
-                ) : (
-                  <div className="divide-y divide-[var(--border-subtle)]/60">
-                    {filteredFeedPosts.map((post) => {
-                      const rankStyle = getRankBadgeColors(post.authorRank);
-                      const isSpoilerHidden = post.isSpoiler && !revealedPostSpoilers[post.id];
-                      const isCommentsOpen = expandedCommentsPostId === post.id;
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
+                  </button>
 
-                      return (
-                        <article
-                          key={post.id}
-                          data-testid="hub-feed-post-card"
-                          className="px-4 py-4 space-y-2.5 hover:bg-[var(--bg-elevated)]/20 transition-colors"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
+                  {/* Row 3: Regional Squads */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveHubTab('arena')}
+                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                        <Crown className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          Regional Squads &amp; Dub Arena
+                        </div>
+                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
+                          Active squad: {ownProfile.squadName} · Vote on dub battles &amp; iconic dialogues
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
+                  </button>
+
+                  {/* Row 4: Watch Parties */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveHubTab('rooms');
+                      setRoomsMode('watchparty');
+                    }}
+                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                        <Play className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          Watch Parties
+                        </div>
+                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
+                          Synchronized OTT companion rooms for Crunchyroll, Netflix &amp; JioHotstar
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
+                  </button>
+                </div>
+
+                {/* Featured Dub Battle Quick Poll (if active) */}
+                {featuredPoll && (
+                  <div className="p-4">
+                    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
+                            <Swords className="w-3.5 h-3.5" />
+                            <span>Featured Dub Battle</span>
+                          </span>
+                          <span className="text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
+                            {featuredPoll.totalVotes.toLocaleString()} votes
+                          </span>
+                        </div>
+                        <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
+                          {featuredPoll.title}
+                        </h3>
+                      </div>
+
+                      <div className="space-y-2">
+                        {(() => {
+                          const maxFeaturedVotes = Math.max(
+                            ...featuredPoll.options.map((o) => o.votes),
+                            1
+                          );
+                          return featuredPoll.options.map((opt) => {
+                            const pct = Math.round(
+                              (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
+                            );
+                            const isVoted = featuredPoll.votedOptionId === opt.id;
+                            const isLeading =
+                              opt.votes === maxFeaturedVotes && featuredPoll.totalVotes > 0;
+                            return (
                               <button
+                                key={opt.id}
                                 type="button"
-                                onClick={() => handleOpenProfile(post.authorHandle)}
-                                className={`w-9 h-9 rounded-full p-[1.5px] bg-gradient-to-tr ${rankStyle.storyRing} shrink-0 cursor-pointer`}
+                                onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
+                                className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                  isVoted
+                                    ? 'border-[var(--accent-primary)] bg-[var(--bg-elevated)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/50'
+                                }`}
                               >
-                                <span className="w-full h-full rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[11px] font-extrabold text-[var(--text-primary)]">
-                                  {post.authorName.slice(0, 2).toUpperCase()}
-                                </span>
-                              </button>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenProfile(post.authorHandle)}
-                                    className="text-[13.5px] font-extrabold text-[var(--text-primary)] hover:text-[var(--accent-primary)] truncate cursor-pointer"
-                                  >
-                                    @{post.authorHandle}
-                                  </button>
-                                  {post.authorIsVerified && (
-                                    <CheckCircle2
-                                      className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
-                                      aria-label="Verified Creator"
-                                    />
-                                  )}
-                                  <span
-                                    className={`text-[10.5px] font-bold ${rankStyle.text}`}
-                                  >
-                                    {post.authorRank}
-                                  </span>
-                                  <span className="text-[11.5px] text-[var(--text-secondary)]">
-                                    · {post.timestamp}
-                                  </span>
-                                </div>
-                                <div className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                                  {post.authorSquad} · {post.authorFlair}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col sm:flex-row items-end sm:items-center gap-0.5 sm:gap-1.5 shrink-0">
-                              <span className="text-[11px] font-semibold text-[var(--accent-primary)] whitespace-nowrap">
-                                {post.category}
-                              </span>
-                              {post.intelStatus && (
-                                user?.isAdmin ? (
-                                  <select
-                                    aria-label="Admin Dub Intel verification status"
-                                    value={post.intelStatus === 'OFFICIAL VERIFIED' ? 'OFFICIAL_VERIFIED' : post.intelStatus}
-                                    onChange={(e) =>
-                                      handleAdminUpdateIntelStatus(
-                                        post.id,
-                                        e.target.value as 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
-                                      )
-                                    }
-                                    className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--accent-primary)]/40 cursor-pointer focus:outline-none"
-                                  >
-                                    <option value="RUMOR">RUMOR</option>
-                                    <option value="LIKELY">LIKELY</option>
-                                    <option value="OFFICIAL_VERIFIED">OFFICIAL VERIFIED</option>
-                                  </select>
-                                ) : (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold whitespace-nowrap ${
-                                      post.intelStatus === 'OFFICIAL VERIFIED'
-                                        ? 'bg-emerald-500/12 text-emerald-500'
-                                        : post.intelStatus === 'LIKELY'
-                                          ? 'bg-sky-500/12 text-sky-500'
-                                          : 'bg-amber-500/12 text-amber-500'
-                                    }`}
-                                  >
-                                    {post.intelStatus}
-                                  </span>
-                                )
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="pl-0 sm:pl-[46px] space-y-2">
-                            <div className="space-y-1">
-                              <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
-                                {post.title}
-                              </h3>
-
-                              {isSpoilerHidden ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setRevealedPostSpoilers((prev) => ({ ...prev, [post.id]: true }))
-                                  }
-                                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-amber-500/30 text-left flex items-center justify-between gap-2 cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-2 text-[12px] font-semibold text-amber-500">
-                                    <EyeOff className="w-4 h-4 shrink-0" />
-                                    <span>Spoiler Tagged — Tap to reveal discussion</span>
-                                  </div>
-                                  <Eye className="w-4 h-4 text-[var(--text-secondary)]" />
-                                </button>
-                              ) : (
-                                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
-                                  {post.body}
-                                </p>
-                              )}
-                            </div>
-
-                            {post.attachedAnime && (
-                              <div
-                                onClick={() => {
-                                  const found = catalogList.find(
-                                    (a) =>
-                                      String(a.id) === String(post.attachedAnime?.id) ||
-                                      a.title?.toLowerCase() ===
-                                        post.attachedAnime?.title.toLowerCase()
-                                  );
-                                  if (found && onSelectAnime) onSelectAnime(found);
-                                }}
-                                className="p-2.5 rounded-xl bg-[var(--bg-elevated)]/55 border border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 cursor-pointer transition-colors"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <AnimePosterThumb
-                                    catalogList={catalogList}
-                                    id={post.attachedAnime.id}
-                                    title={post.attachedAnime.title}
-                                    size="md"
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
-                                      {post.attachedAnime.title}
-                                    </div>
-                                    <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
-                                      <span className="font-semibold text-[var(--accent-primary)]">
-                                        {post.attachedAnime.language}
-                                      </span>{' '}
-                                      · {post.attachedAnime.platform}
-                                    </div>
-                                  </div>
-                                </div>
-                                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                              </div>
-                            )}
-
-                            {post.tierList && (
-                              <div className="rounded-xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/55 overflow-hidden divide-y divide-[var(--border-subtle)]/50">
-                                {(
-                                  [
-                                    { tier: 'S', color: '#F43F5E', items: post.tierList.S },
-                                    { tier: 'A', color: '#F59E0B', items: post.tierList.A },
-                                    { tier: 'B', color: '#10B981', items: post.tierList.B },
-                                    { tier: 'C', color: '#38BDF8', items: post.tierList.C },
-                                  ] as const
-                                ).map((row) => (
-                                  <div key={row.tier} className="flex items-stretch">
-                                    <div
-                                      className="w-9 shrink-0 flex items-center justify-center text-[12px] font-black text-white"
-                                      style={{ backgroundColor: row.color }}
-                                    >
-                                      {row.tier}
-                                    </div>
-                                    <div className="p-2 flex flex-wrap gap-1.5 items-center">
-                                      {row.items.map((item) => (
-                                        <span
-                                          key={item}
-                                          className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)]/85 text-[11.5px] font-semibold text-[var(--text-primary)]"
-                                        >
-                                          {item}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            <div className="pt-1 flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1 sm:gap-2 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePostUpvote(post.id)}
-                                  className={`h-8 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                    post.upvoted
-                                      ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
+                                <div
+                                  className={`absolute inset-y-0 left-0 transition-all duration-500 ${
+                                    isLeading
+                                      ? 'bg-[var(--accent-primary)]/18'
+                                      : 'bg-[var(--accent-primary)]/10'
                                   }`}
-                                >
-                                  <ArrowBigUp className="w-4 h-4" />
-                                  <span className="tabular-nums">{post.upvotes}</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedCommentsPostId((prev) =>
-                                      prev === post.id ? null : post.id
-                                    )
-                                  }
-                                  className={`h-8 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                    isCommentsOpen
-                                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  <MessageCircle className="w-3.5 h-3.5" />
-                                  <span className="tabular-nums">{post.comments.length}</span>
-                                </button>
-
-                                {(['🔥', '❤️', '😂'] as const).map((emoji) => {
-                                  const entry = post.reactions[emoji] || { count: 0, reacted: false };
-                                  return (
-                                    <button
-                                      key={emoji}
-                                      type="button"
-                                      onClick={() => handleTogglePostReaction(post.id, emoji)}
-                                      className={`h-8 px-2 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                                        entry.reacted
-                                          ? 'bg-[var(--accent-primary)]/12 text-[var(--accent-primary)]'
-                                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70'
-                                      }`}
-                                    >
-                                      <span>{emoji}</span>
-                                      <span className="tabular-nums text-[11px]">
-                                        {entry.count}
+                                  style={{ width: `${pct}%` }}
+                                />
+                                <div className="relative flex items-center justify-between gap-2 text-[13px]">
+                                  <span className="font-semibold text-[var(--text-primary)] truncate">
+                                    {opt.label}{' '}
+                                    {opt.subtitle && (
+                                      <span className="text-[11.5px] font-normal text-[var(--text-secondary)]">
+                                        · {opt.subtitle}
                                       </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  data-testid={`save-post-btn-${post.id}`}
-                                  aria-label={
-                                    post.isSaved ? 'Remove post from Bookmarks' : 'Save post to Bookmarks'
-                                  }
-                                  title={post.isSaved ? 'Saved in Bookmarks' : 'Save post'}
-                                  onClick={() => handleToggleSavePost(post.id)}
-                                  className={`w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
-                                    post.isSaved
-                                      ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  <Bookmark
-                                    className={`w-3.5 h-3.5 ${post.isSaved ? 'fill-current' : ''}`}
-                                  />
-                                </button>
-
-                                <button
-                                  type="button"
-                                  aria-label={`Share post by @${post.authorHandle}`}
-                                  onClick={() =>
-                                    onShowToast?.(`Post link copied (@${post.authorHandle})`, 'success')
-                                  }
-                                  className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer"
-                                >
-                                  <Share2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {isCommentsOpen && (
-                              <div className="pt-2.5 border-t border-[var(--border-subtle)]/50 space-y-2">
-                                {post.comments.map((c) => (
-                                  <div
-                                    key={c.id}
-                                    className={`p-2.5 rounded-xl text-[12.5px] space-y-1 ${
-                                      c.isBestPick
-                                        ? 'bg-amber-500/10 border border-amber-500/35'
-                                        : 'bg-[var(--bg-elevated)]/45'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenProfile(c.authorHandle)}
-                                          className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                                        >
-                                          @{c.authorHandle}
-                                        </button>
-                                        <span className="text-[10.5px] text-[var(--text-secondary)]">
-                                          · {c.timestamp}
-                                        </span>
-                                      </div>
-
-                                      {post.category === 'Recommend Me' && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleToggleBestPick(post.id, c.id)}
-                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                                            c.isBestPick
-                                              ? 'bg-amber-400 text-slate-950'
-                                              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-amber-500'
-                                          }`}
-                                        >
-                                          <Trophy className="w-3 h-3" />
-                                          <span>{c.isBestPick ? 'Best Pick (+25 XP)' : 'Best Pick'}</span>
-                                        </button>
-                                      )}
-                                    </div>
-                                    <p className="text-[var(--text-primary)] leading-relaxed">{c.text}</p>
-                                  </div>
-                                ))}
-
-                                <div className="flex items-center gap-2 pt-1">
-                                  <input
-                                    type="text"
-                                    value={commentDrafts[post.id] || ''}
-                                    onChange={(e) =>
-                                      setCommentDrafts((prev) => ({
-                                        ...prev,
-                                        [post.id]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder={`Reply as @${ownProfile.handle}...`}
-                                    className="flex-1 h-8.5 px-3.5 rounded-full bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)]/60 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAddFeedComment(post.id)}
-                                    className="h-8.5 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11.5px] font-bold cursor-pointer shrink-0"
-                                  >
-                                    Reply
-                                  </button>
+                                    )}
+                                  </span>
+                                  <span className="font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
+                                    {pct}%
+                                  </span>
                                 </div>
-                              </div>
-                            )}
-                          </div>
-                        </article>
-                      );
-                    })}
+                              </button>
+                            );
+                          });
+                        })()}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* TAB 3: ARENA (Compact 2×2 Squads, Live Polls & Editorial Quote Dialogues) */}
+            {/* TAB 2: FEED (Threads-Style Minimal Feed — 4 Underline Tabs + Compact Start Discussion Bar + Single 44px Filter Dropdown + 660px Centered Stream) */}
+            {activeHubTab === 'feed' && (
+              <div data-testid="hub-feed-view" className="pb-20">
+                {/* 4 Clean Underline Feed Tabs (For You | Following | Trending | Dub Updates) */}
+                <div className="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]">
+                  <div
+                    role="tablist"
+                    aria-label="Feed stream modes"
+                    data-testid="hub-feed-mode-tabs"
+                    className="max-w-[660px] mx-auto px-4 flex items-center justify-between sm:justify-start sm:gap-6 overflow-x-auto no-scrollbar"
+                  >
+                    {FEED_MODE_TABS.map((mode) => {
+                      const active = feedMode === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`feed-mode-${mode.id}`}
+                          onClick={() => setFeedMode(mode.id)}
+                          className={`relative h-11 min-h-[44px] px-2 sm:px-1 text-[13.5px] whitespace-nowrap inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                            active
+                              ? 'font-bold text-[var(--text-primary)]'
+                              : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span>{mode.label}</span>
+                          {active && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-0 inset-x-1 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Centered 660px Reading Stream */}
+                <div className="max-w-[660px] mx-auto">
+                  {/* Compact "Start a discussion..." bar + Single Crisp Filter Dropdown (44px target) */}
+                  <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="feed-start-discussion-bar"
+                      onClick={() => setIsNewPostModalOpen(true)}
+                      className="flex-1 h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+                    >
+                      <span className="w-6 h-6 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[10.5px] font-bold text-[var(--accent-primary)] shrink-0">
+                        {ownProfile.displayName.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="text-[13.5px] text-[var(--text-muted,var(--text-secondary))] truncate">
+                        Start a discussion...
+                      </span>
+                    </button>
+
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        data-testid="feed-filter-dropdown-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={isFeedFilterMenuOpen}
+                        onClick={() => setIsFeedFilterMenuOpen((prev) => !prev)}
+                        className={`h-11 min-h-[44px] px-3.5 rounded-xl border text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          feedFilter !== 'All'
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                        }`}
+                      >
+                        <span>Filter{feedFilter !== 'All' ? `: ${feedFilter}` : ''}</span>
+                      </button>
+
+                      {isFeedFilterMenuOpen && (
+                        <div
+                          role="menu"
+                          data-testid="feed-filter-menu"
+                          className="absolute right-0 top-[calc(100%+6px)] z-30 w-44 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-lg py-1"
+                        >
+                          {FEED_FILTERS.map((f) => {
+                            const active = feedFilter === f.id;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setFeedFilter(f.id);
+                                  setIsFeedFilterMenuOpen(false);
+                                }}
+                                className={`w-full min-h-[44px] px-3.5 text-left text-[13px] flex items-center justify-between transition-colors cursor-pointer ${
+                                  active
+                                    ? 'font-bold text-[var(--accent-primary)] bg-[var(--bg-elevated)]'
+                                    : 'font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'
+                                }`}
+                              >
+                                <span>{f.label}</span>
+                                {active && <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {feedFetchError ? (
+                    <div
+                      data-testid="hub-feed-error-state"
+                      className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                    >
+                      <div className="space-y-1 max-w-md">
+                        <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                          Couldn&apos;t load posts
+                        </h3>
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          Please check your connection and try again.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={reloadFeedAndRequests}
+                        className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : filteredFeedPosts.length === 0 ? (
+                    feedMode === 'following' ? (
+                      <div
+                        data-testid="hub-following-feed-empty-state"
+                        className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                      >
+                        <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1 max-w-md">
+                          <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                            Follow anime fans &amp; creators to build your Following feed
+                          </h3>
+                          <p className="text-[13px] text-[var(--text-secondary)]">
+                            Posts from people you follow appear here in chronological order.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap justify-center">
+                          <button
+                            type="button"
+                            data-testid="following-empty-discover-btn"
+                            onClick={() => setIsDiscoverOpen(true)}
+                            className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Users className="w-4 h-4" />
+                            <span>Discover People</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFeedMode('for_you')}
+                            className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                          >
+                            Browse For You
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="hub-feed-empty-state"
+                        className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                      >
+                        <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                          <MessageCircle className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1 max-w-md">
+                          <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                            No posts yet
+                          </h3>
+                          <p className="text-[13px] text-[var(--text-secondary)]">
+                            Share a regional dub review, verified Dub Intel update, tier list, or recommendation request with the community.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsNewPostModalOpen(true)}
+                          className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Start a discussion</span>
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {filteredFeedPosts.map((post) => {
+                        const isSpoilerHidden = post.isSpoiler && !revealedPostSpoilers[post.id];
+                        const isCommentsOpen = expandedCommentsPostId === post.id;
+
+                        return (
+                          <article
+                            key={post.id}
+                            data-testid="hub-feed-post-card"
+                            className="px-4 py-4 space-y-2.5 hover:bg-[var(--bg-elevated)]/20 transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProfile(post.authorHandle)}
+                                  className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[11px] font-bold text-[var(--text-primary)] shrink-0 cursor-pointer"
+                                >
+                                  {post.authorName.slice(0, 2).toUpperCase()}
+                                </button>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap leading-tight">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenProfile(post.authorHandle)}
+                                      className="text-[14px] font-bold text-[var(--text-primary)] hover:text-[var(--accent-primary)] truncate cursor-pointer"
+                                    >
+                                      @{post.authorHandle}
+                                    </button>
+                                    {post.authorIsVerified && (
+                                      <CheckCircle2
+                                        className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                                        aria-label="Verified Creator"
+                                      />
+                                    )}
+                                    <span className="text-[12px] text-[var(--text-muted,var(--text-secondary))]">
+                                      · {post.timestamp}
+                                    </span>
+                                  </div>
+                                  <div className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                                    {post.authorSquad}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1 shrink-0">
+                                <span className="text-[11px] font-semibold text-[var(--accent-primary)] whitespace-nowrap">
+                                  {post.category}
+                                </span>
+                                {post.intelStatus && (
+                                  user?.isAdmin ? (
+                                    <select
+                                      aria-label="Admin Dub Intel verification status"
+                                      value={
+                                        post.intelStatus === 'OFFICIAL VERIFIED'
+                                          ? 'OFFICIAL_VERIFIED'
+                                          : post.intelStatus
+                                      }
+                                      onChange={(e) =>
+                                        handleAdminUpdateIntelStatus(
+                                          post.id,
+                                          e.target.value as 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED'
+                                        )
+                                      }
+                                      className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer focus:outline-none"
+                                    >
+                                      <option value="RUMOR">RUMOR</option>
+                                      <option value="LIKELY">LIKELY</option>
+                                      <option value="OFFICIAL_VERIFIED">OFFICIAL VERIFIED</option>
+                                    </select>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] whitespace-nowrap">
+                                      {post.intelStatus}
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="pl-0 sm:pl-[46px] space-y-2.5">
+                              <div className="space-y-1">
+                                <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
+                                  {post.title}
+                                </h3>
+
+                                {isSpoilerHidden ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedPostSpoilers((prev) => ({
+                                        ...prev,
+                                        [post.id]: true,
+                                      }))
+                                    }
+                                    className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-left flex items-center justify-between gap-2 cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                                      <EyeOff className="w-4 h-4 shrink-0 text-[var(--accent-primary)]" />
+                                      <span>Spoiler Tagged — Tap to reveal discussion</span>
+                                    </div>
+                                    <Eye className="w-4 h-4 text-[var(--text-secondary)]" />
+                                  </button>
+                                ) : (
+                                  <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
+                                    {post.body}
+                                  </p>
+                                )}
+                              </div>
+
+                              {post.attachedAnime && (
+                                <div
+                                  onClick={() => {
+                                    const found = catalogList.find(
+                                      (a) =>
+                                        String(a.id) === String(post.attachedAnime?.id) ||
+                                        a.title?.toLowerCase() ===
+                                          post.attachedAnime?.title.toLowerCase()
+                                    );
+                                    if (found && onSelectAnime) onSelectAnime(found);
+                                  }}
+                                  className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <AnimePosterThumb
+                                      catalogList={catalogList}
+                                      id={post.attachedAnime.id}
+                                      title={post.attachedAnime.title}
+                                      size="md"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+                                        {post.attachedAnime.title}
+                                      </div>
+                                      <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 truncate">
+                                        <span className="font-semibold text-[var(--accent-primary)]">
+                                          {post.attachedAnime.language}
+                                        </span>{' '}
+                                        · {post.attachedAnime.platform}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                                </div>
+                              )}
+
+                              {post.tierList && (
+                                <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden divide-y divide-[var(--border-subtle)]">
+                                  {(
+                                    [
+                                      { tier: 'S', items: post.tierList.S },
+                                      { tier: 'A', items: post.tierList.A },
+                                      { tier: 'B', items: post.tierList.B },
+                                      { tier: 'C', items: post.tierList.C },
+                                    ] as const
+                                  ).map((row) => (
+                                    <div key={row.tier} className="flex items-stretch">
+                                      <div className="w-9 shrink-0 flex items-center justify-center text-[12px] font-black bg-[var(--accent-primary)] text-[var(--accent-on-primary)]">
+                                        {row.tier}
+                                      </div>
+                                      <div className="p-2 flex flex-wrap gap-1.5 items-center">
+                                        {row.items.map((item) => (
+                                          <span
+                                            key={item}
+                                            className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)]"
+                                          >
+                                            {item}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="pt-1 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1 sm:gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePostUpvote(post.id)}
+                                    className={`h-9 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                      post.upvoted
+                                        ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <ArrowBigUp className="w-4 h-4" />
+                                    <span className="tabular-nums">{post.upvotes}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedCommentsPostId((prev) =>
+                                        prev === post.id ? null : post.id
+                                      )
+                                    }
+                                    className={`h-9 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                      isCommentsOpen
+                                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    <span className="tabular-nums">{post.comments.length}</span>
+                                  </button>
+
+                                  {(['🔥', '❤️', '😂'] as const).map((emoji) => {
+                                    const entry = post.reactions[emoji] || {
+                                      count: 0,
+                                      reacted: false,
+                                    };
+                                    return (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => handleTogglePostReaction(post.id, emoji)}
+                                        className={`h-9 px-2 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                          entry.reacted
+                                            ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                                        }`}
+                                      >
+                                        <span>{emoji}</span>
+                                        <span className="tabular-nums text-[11px]">
+                                          {entry.count}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`save-post-btn-${post.id}`}
+                                    aria-label={
+                                      post.isSaved
+                                        ? 'Remove post from Bookmarks'
+                                        : 'Save post to Bookmarks'
+                                    }
+                                    title={post.isSaved ? 'Saved in Bookmarks' : 'Save post'}
+                                    onClick={() => handleToggleSavePost(post.id)}
+                                    className={`w-9 h-9 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                      post.isSaved
+                                        ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <Bookmark
+                                      className={`w-3.5 h-3.5 ${post.isSaved ? 'fill-current' : ''}`}
+                                    />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    aria-label={`Share post by @${post.authorHandle}`}
+                                    onClick={() =>
+                                      onShowToast?.(
+                                        `Post link copied (@${post.authorHandle})`,
+                                        'success'
+                                      )
+                                    }
+                                    className="w-9 h-9 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isCommentsOpen && (
+                                <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                                  {post.comments.map((c) => (
+                                    <div
+                                      key={c.id}
+                                      className={`p-2.5 rounded-xl text-[12.5px] space-y-1 border ${
+                                        c.isBestPick
+                                          ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)]'
+                                          : 'bg-[var(--bg-elevated)]/60 border-[var(--border-subtle)]'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenProfile(c.authorHandle)}
+                                            className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                                          >
+                                            @{c.authorHandle}
+                                          </button>
+                                          <span className="text-[10.5px] text-[var(--text-secondary)]">
+                                            · {c.timestamp}
+                                          </span>
+                                        </div>
+
+                                        {post.category === 'Recommend Me' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleToggleBestPick(post.id, c.id)}
+                                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                              c.isBestPick
+                                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-primary)]'
+                                            }`}
+                                          >
+                                            <Trophy className="w-3 h-3" />
+                                            <span>
+                                              {c.isBestPick ? 'Best Pick (+25 XP)' : 'Best Pick'}
+                                            </span>
+                                          </button>
+                                        )}
+                                      </div>
+                                      <p className="text-[var(--text-primary)] leading-relaxed">
+                                        {c.text}
+                                      </p>
+                                    </div>
+                                  ))}
+
+                                  <div className="flex items-center gap-2 pt-1">
+                                    <input
+                                      type="text"
+                                      value={commentDrafts[post.id] || ''}
+                                      onChange={(e) =>
+                                        setCommentDrafts((prev) => ({
+                                          ...prev,
+                                          [post.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`Reply as @${ownProfile.handle}...`}
+                                      className="flex-1 h-10 px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddFeedComment(post.id)}
+                                      className="h-10 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer shrink-0"
+                                    >
+                                      Reply
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: ARENA (Simplified Regional Squad Cards + 44px Poll Options + Iconic Dub Dialogues) */}
             {activeHubTab === 'arena' && (
-              <div data-testid="hub-arena-view" className="p-4 space-y-6 pb-8">
-                {/* Section 1: Compact 2×2 Regional Squads Faction Grid */}
+              <div data-testid="hub-arena-view" className="p-4 space-y-6 pb-8 max-w-[1040px] mx-auto">
+                {/* Section 1: Regional Squads Grid (Single Crisp Status Line, No Badge Overload) */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <Crown className="w-4 h-4 text-amber-500" />
-                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                      <Crown className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
                         Regional Squads
                       </h2>
                     </div>
-                    <span className="text-[11.5px] text-[var(--text-secondary)]">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
                       Active:{' '}
-                      <strong className="text-[var(--accent-primary)]">{ownProfile.squadName}</strong>
+                      <strong className="text-[var(--accent-primary)]">
+                        {ownProfile.squadName}
+                      </strong>
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {squads.map((sq, idx) => {
                       const joined = ownProfile.squadId === sq.id;
+                      const statusLine =
+                        sq.monthlyXp > 0
+                          ? `#${idx + 1} • ${sq.monthlyXp.toLocaleString()} XP`
+                          : `#${idx + 1} • ${sq.language} Dub`;
                       return (
                         <div
                           key={sq.id}
-                          style={{
-                            backgroundImage: `linear-gradient(145deg, ${sq.accentColor}1A 0%, transparent 65%)`,
-                          }}
-                          className={`rounded-2xl p-3 border flex flex-col justify-between gap-2.5 transition-all ${
+                          className={`rounded-xl p-3.5 border flex flex-col justify-between gap-3 transition-colors ${
                             joined
-                              ? 'bg-[var(--bg-elevated)]/70 border-[var(--accent-primary)]/60 shadow-xs'
-                              : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55'
+                              ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
                           }`}
                         >
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between">
-                              <span
-                                className="text-[11px] font-black tracking-tight"
-                                style={{ color: sq.accentColor }}
-                              >
-                                #{idx + 1}
-                              </span>
-                              {idx === 0 && (
-                                <Crown className="w-3.5 h-3.5 text-amber-500" />
-                              )}
-                            </div>
-                            <h3 className="text-[14px] font-extrabold text-[var(--text-primary)] leading-tight truncate">
+                            <h3 className="text-[14.5px] font-bold text-[var(--text-primary)] leading-tight truncate">
                               {sq.name}
                             </h3>
-                            <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                              {sq.monthlyXp > 0 ? (
-                                <>
-                                  <span className="font-bold text-[var(--text-primary)]">
-                                    {sq.monthlyXp.toLocaleString()} XP
-                                  </span>{' '}
-                                  · {sq.membersCount.toLocaleString()}
-                                </>
-                              ) : (
-                                <span>{sq.language} Dub Faction</span>
-                              )}
-                            </div>
+                            <p className="text-[12px] text-[var(--text-secondary)] tabular-nums truncate">
+                              {statusLine}
+                            </p>
                           </div>
 
                           <button
                             type="button"
                             data-testid={`join-squad-${sq.language.toLowerCase()}`}
                             onClick={() => handleJoinSquad(sq.id, sq.name, sq.flairLabel)}
-                            className={`self-start h-7 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                            className={`w-full h-11 min-h-[44px] px-3 rounded-xl text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                               joined
-                                ? 'bg-emerald-500/14 text-emerald-500'
-                                : 'bg-[var(--bg-surface)]/90 text-[var(--text-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-on-primary)]'
+                                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                                : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                             }`}
                           >
                             {joined ? (
                               <>
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Active ✓</span>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                <span>Active</span>
                               </>
                             ) : (
-                              <span>Join</span>
+                              <span>Join Squad</span>
                             )}
                           </button>
                         </div>
@@ -3213,36 +3131,34 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   </div>
                 </div>
 
-                {/* Section 2: Dub Battles & Live Polls */}
+                {/* Section 2: Dub Battles & Live Polls (44px+ Option Height & 2-Column Desktop Grid) */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Swords className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
                         Dub Battles &amp; Polls
                       </h2>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {user?.isAdmin && (
-                        <button
-                          type="button"
-                          data-testid="admin-create-poll-btn"
-                          onClick={() => setIsAdminPollModalOpen(true)}
-                          className="h-7 px-3 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>New Poll</span>
-                        </button>
-                      )}
-                    </div>
+                    {user?.isAdmin && (
+                      <button
+                        type="button"
+                        data-testid="admin-create-poll-btn"
+                        onClick={() => setIsAdminPollModalOpen(true)}
+                        className="h-9 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New Poll</span>
+                      </button>
+                    )}
                   </div>
 
                   {arenaPolls.length === 0 ? (
-                    <div className="rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/55 p-6 text-center space-y-1.5">
-                      <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
+                    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
+                      <p className="text-[14px] font-bold text-[var(--text-primary)]">
                         No Active Dub Battle Polls
                       </p>
-                      <p className="text-[12px] text-[var(--text-secondary)]">
+                      <p className="text-[12.5px] text-[var(--text-secondary)]">
                         Live community polls appear here when scheduled by moderators.
                       </p>
                     </div>
@@ -3253,20 +3169,20 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         return (
                           <div
                             key={poll.id}
-                            className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-2.5"
+                            className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
                                 {poll.category} · {poll.languageTag}
                               </span>
-                              <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                              <span className="text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
                                 {poll.totalVotes.toLocaleString()} votes
                               </span>
                             </div>
-                            <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] leading-snug">
+                            <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
                               {poll.title}
                             </h3>
-                            <div className="space-y-1.5">
+                            <div className="space-y-2">
                               {poll.options.map((opt) => {
                                 const pct = Math.round(
                                   (opt.votes / Math.max(1, poll.totalVotes)) * 100
@@ -3278,12 +3194,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                     key={opt.id}
                                     type="button"
                                     onClick={() => handleVotePoll(poll.id, opt.id)}
-                                    className={`relative w-full px-3 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
+                                    className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
                                       isVoted
-                                        ? 'border-[var(--accent-primary)] bg-[var(--bg-surface)]/85 shadow-[0_0_0_1px_var(--accent-primary)]'
-                                        : isLeading
-                                          ? 'border-[var(--accent-primary)]/40 bg-[var(--bg-surface)]/70'
-                                          : 'border-[var(--border-subtle)]/55 bg-[var(--bg-surface)]/55 hover:border-[var(--accent-primary)]/40'
+                                        ? 'border-[var(--accent-primary)] bg-[var(--bg-elevated)]'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/50'
                                     }`}
                                   >
                                     <div
@@ -3294,21 +3208,18 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                       }`}
                                       style={{ width: `${pct}%` }}
                                     />
-                                    <div className="relative flex items-center justify-between gap-2 text-[12px]">
+                                    <div className="relative flex items-center justify-between gap-2 text-[13px]">
                                       <div className="min-w-0">
-                                        <div className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                                          <span className="truncate">{opt.label}</span>
-                                          {isLeading && (
-                                            <span className="text-[9.5px] font-extrabold text-amber-500 uppercase tracking-wider shrink-0">
-                                              Leading
-                                            </span>
-                                          )}
+                                        <div className="font-semibold text-[var(--text-primary)] truncate">
+                                          {opt.label}
                                         </div>
-                                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                          {opt.subtitle}
-                                        </div>
+                                        {opt.subtitle && (
+                                          <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                                            {opt.subtitle}
+                                          </div>
+                                        )}
                                       </div>
-                                      <span className="font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
+                                      <span className="font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
                                         {pct}%
                                       </span>
                                     </div>
@@ -3323,19 +3234,19 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   )}
                 </div>
 
-                {/* Section 3: Voice Artist Dream Fan-Cast & Editorial Iconic Dub Dialogues */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                  <div className="lg:col-span-6 space-y-2.5">
+                {/* Section 3: Voice Artist Dream Fan-Cast & Iconic Dub Dialogues */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="space-y-2.5">
                     <div className="flex items-center gap-1.5">
                       <Mic className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
                         Dream Fan-Cast
                       </h2>
                     </div>
 
                     {dreamCasts.length === 0 ? (
-                      <div className="rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/55 p-6 text-center space-y-1">
-                        <p className="text-[13px] font-bold text-[var(--text-primary)]">
+                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
+                        <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
                           No Active Fan-Cast Polls
                         </p>
                         <p className="text-[12px] text-[var(--text-secondary)]">
@@ -3344,23 +3255,24 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       </div>
                     ) : (
                       dreamCasts.map((dc) => {
-                        const totalCastVotes = dc.options.reduce((sum, c) => sum + c.votes, 0) || 1;
+                        const totalCastVotes =
+                          dc.options.reduce((sum, c) => sum + c.votes, 0) || 1;
                         const maxCastVotes = Math.max(...dc.options.map((c) => c.votes), 1);
                         return (
                           <div
                             key={dc.id}
-                            className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-2.5"
+                            className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
                           >
                             <div>
-                              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
                                 {dc.targetLanguage} · {dc.animeTitle}
                               </span>
-                              <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)] mt-0.5">
+                              <h3 className="text-[15px] font-bold text-[var(--text-primary)] mt-0.5">
                                 Who should voice {dc.characterName}?
                               </h3>
                             </div>
 
-                            <div className="space-y-1.5">
+                            <div className="space-y-2">
                               {dc.options.map((cand) => {
                                 const isPicked = dc.votedActorId === cand.id;
                                 const isLeading = cand.votes === maxCastVotes;
@@ -3370,31 +3282,31 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                     key={cand.id}
                                     type="button"
                                     onClick={() => handleVoteDreamCast(dc.id, cand.id)}
-                                    className={`relative w-full px-3 py-2 rounded-xl border text-left overflow-hidden flex items-center justify-between text-[12px] transition-all cursor-pointer ${
+                                    className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden flex items-center justify-between text-[13px] transition-all cursor-pointer ${
                                       isPicked
-                                        ? 'bg-[var(--bg-surface)]/85 border-[var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]'
-                                        : isLeading
-                                          ? 'bg-[var(--bg-surface)]/70 border-[var(--accent-primary)]/35'
-                                          : 'bg-[var(--bg-surface)]/55 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/40'
+                                        ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)]'
+                                        : 'bg-[var(--bg-elevated)]/60 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
                                     }`}
                                   >
                                     <div
                                       className={`absolute inset-y-0 left-0 transition-all duration-500 ${
                                         isLeading
-                                          ? 'bg-[var(--accent-primary)]/16'
-                                          : 'bg-[var(--accent-primary)]/8'
+                                          ? 'bg-[var(--accent-primary)]/18'
+                                          : 'bg-[var(--accent-primary)]/10'
                                       }`}
                                       style={{ width: `${pct}%` }}
                                     />
                                     <div className="relative min-w-0 pr-2">
-                                      <div className="font-bold text-[var(--text-primary)] truncate">
+                                      <div className="font-semibold text-[var(--text-primary)] truncate">
                                         {cand.actorName}
                                       </div>
-                                      <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                                        {cand.knownFor}
-                                      </div>
+                                      {cand.knownFor && (
+                                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                                          {cand.knownFor}
+                                        </div>
+                                      )}
                                     </div>
-                                    <span className="relative font-extrabold text-[var(--accent-primary)] tabular-nums shrink-0">
+                                    <span className="relative font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
                                       {pct}%
                                     </span>
                                   </button>
@@ -3408,11 +3320,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   </div>
 
                   {/* Iconic Dub Dialogues Wall */}
-                  <div className="lg:col-span-6 space-y-2.5">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
-                        <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                        <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
                           Iconic Dub Dialogues
                         </h2>
                       </div>
@@ -3427,7 +3339,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                           }
                           setIsDialogueModalOpen(true);
                         }}
-                        className="h-7 px-3 rounded-full bg-[var(--bg-elevated)]/80 hover:bg-[var(--accent-primary)]/15 text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        className="h-9 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 text-[12px] font-semibold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Share Quote</span>
@@ -3435,8 +3347,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     </div>
 
                     {dialogues.length === 0 ? (
-                      <div className="rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/55 p-6 text-center space-y-2">
-                        <p className="text-[13px] font-bold text-[var(--text-primary)]">
+                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
+                        <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
                           No Iconic Dub Dialogues Shared Yet
                         </p>
                         <p className="text-[12px] text-[var(--text-secondary)]">
@@ -3448,15 +3360,17 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         {dialogues.map((dlg) => (
                           <div
                             key={dlg.id}
-                            className="border-l-2 border-[var(--accent-primary)] rounded-r-2xl bg-[var(--bg-elevated)]/45 pl-3.5 pr-3 py-3 space-y-1.5"
+                            className="border-l-2 border-[var(--accent-primary)] rounded-r-xl bg-[var(--bg-surface)] border-y border-r border-y-[var(--border-subtle)] border-r-[var(--border-subtle)] pl-3.5 pr-3 py-3 space-y-1.5"
                           >
                             <p className="text-[13.5px] font-bold italic text-[var(--text-primary)] leading-relaxed">
                               &ldquo;{dlg.quoteNative}&rdquo;
                             </p>
-                            <p className="text-[11.5px] text-[var(--text-secondary)]">
-                              {dlg.quoteTranslit}
-                            </p>
-                            <div className="pt-1 flex items-center justify-between gap-2 text-[11px]">
+                            {dlg.quoteTranslit && (
+                              <p className="text-[12px] text-[var(--text-secondary)]">
+                                {dlg.quoteTranslit}
+                              </p>
+                            )}
+                            <div className="pt-1 flex items-center justify-between gap-2 text-[11.5px]">
                               <div className="text-[var(--text-secondary)] min-w-0 truncate">
                                 <strong className="text-[var(--text-primary)]">
                                   {dlg.characterName}
@@ -3474,10 +3388,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleToggleDialogueUpvote(dlg.id)}
-                                className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                                className={`h-8 px-2.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
                                   dlg.upvoted
                                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                                    : 'bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                 }`}
                               >
                                 <ArrowBigUp className="w-3.5 h-3.5" />
@@ -3559,7 +3473,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       {isDiscoverOpen && (
         <div
           data-testid="discover-people-modal"
-          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 text-[var(--text-primary)]"
+          className="fixed inset-0 z-[95] bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 text-[var(--text-primary)]"
           onClick={() => setIsDiscoverOpen(false)}
         >
           <div
@@ -3587,7 +3501,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
           aria-modal="true"
           aria-label="Create Community Post"
           data-testid="new-feed-post-modal"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handleCreateNewPost}
@@ -3600,7 +3514,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNewPostModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3617,7 +3531,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setNewPostCategory(cat)}
-                      className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                      className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer ${
                         newPostCategory === cat
                           ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
@@ -3640,7 +3554,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         key={st}
                         type="button"
                         onClick={() => setNewPostIntelStatus(st)}
-                        className={`h-8 px-2 rounded-xl border text-[10px] font-extrabold cursor-pointer ${
+                        className={`h-9 px-2 rounded-xl border text-[10px] font-extrabold cursor-pointer ${
                           newPostIntelStatus === st
                             ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                             : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
@@ -3663,7 +3577,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   value={newPostTitle}
                   onChange={(e) => setNewPostTitle(e.target.value)}
                   placeholder="e.g., Solo Leveling S2 Tamil Dub voice direction is peak!"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
 
@@ -3683,53 +3597,29 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
               {newPostCategory === 'Tier Lists' && (
                 <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-hover)]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
                     Quick Tier List Builder (Comma-separated titles)
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded bg-rose-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
-                      S
-                    </span>
-                    <input
-                      type="text"
-                      value={newPostTierS}
-                      onChange={(e) => setNewPostTierS(e.target.value)}
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded bg-amber-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
-                      A
-                    </span>
-                    <input
-                      type="text"
-                      value={newPostTierA}
-                      onChange={(e) => setNewPostTierA(e.target.value)}
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded bg-emerald-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
-                      B
-                    </span>
-                    <input
-                      type="text"
-                      value={newPostTierB}
-                      onChange={(e) => setNewPostTierB(e.target.value)}
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded bg-sky-500 text-white font-black text-[12px] flex items-center justify-center shrink-0">
-                      C
-                    </span>
-                    <input
-                      type="text"
-                      value={newPostTierC}
-                      onChange={(e) => setNewPostTierC(e.target.value)}
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                    />
-                  </div>
+                  {(
+                    [
+                      { label: 'S', val: newPostTierS, setter: setNewPostTierS },
+                      { label: 'A', val: newPostTierA, setter: setNewPostTierA },
+                      { label: 'B', val: newPostTierB, setter: setNewPostTierB },
+                      { label: 'C', val: newPostTierC, setter: setNewPostTierC },
+                    ] as const
+                  ).map((row) => (
+                    <div key={row.label} className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-black text-[12px] flex items-center justify-center shrink-0">
+                        {row.label}
+                      </span>
+                      <input
+                        type="text"
+                        value={row.val}
+                        onChange={(e) => row.setter(e.target.value)}
+                        className="flex-1 h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                      />
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -3737,9 +3627,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setNewPostIsSpoiler((p) => !p)}
-                  className={`h-8 px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
                     newPostIsSpoiler
-                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                   }`}
                 >
@@ -3753,7 +3643,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     <select
                       value={newPostAnimeId}
                       onChange={(e) => setNewPostAnimeId(e.target.value)}
-                      className="h-8 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] max-w-[180px]"
+                      className="h-9 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] max-w-[180px]"
                     >
                       <option value="">Attach Anime Card (Optional)</option>
                       {catalogList.slice(0, 40).map((a) => (
@@ -3771,13 +3661,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNewPostModalOpen(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] font-semibold text-[var(--text-secondary)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12.5px] font-bold cursor-pointer"
               >
                 Publish Post
               </button>
@@ -3786,15 +3676,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         </div>
       )}
 
-
-
       {/* Modal 5: "+ Host Sync Room" Watch Party Modal */}
       {isHostPartyModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Host Companion Watch Party"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <form
             onSubmit={handleCreateWatchParty}
@@ -3807,7 +3695,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsHostPartyModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3824,7 +3712,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   value={hostAnimeTitle}
                   onChange={(e) => setHostAnimeTitle(e.target.value)}
                   placeholder="e.g., Dandadan"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
                 />
               </div>
 
@@ -3836,7 +3724,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   type="text"
                   value={hostEpisodeLabel}
                   onChange={(e) => setHostEpisodeLabel(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
                 />
               </div>
 
@@ -3848,7 +3736,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   <select
                     value={hostLanguage}
                     onChange={(e) => setHostLanguage(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
                   >
                     <option value="Tamil">Tamil</option>
                     <option value="Hindi">Hindi</option>
@@ -3864,7 +3752,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   <select
                     value={hostPlatform}
                     onChange={(e) => setHostPlatform(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                    className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
                   >
                     <option value="Crunchyroll">Crunchyroll</option>
                     <option value="Netflix">Netflix</option>
@@ -3879,13 +3767,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsHostPartyModalOpen(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] font-semibold text-[var(--text-secondary)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12.5px] font-bold cursor-pointer"
               >
                 Start Sync Room
               </button>
@@ -3897,7 +3785,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       {/* Share Iconic Dub Dialogue Modal */}
       {isDialogueModalOpen && (
         <div
-          className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+          className="fixed inset-0 z-[105] bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-center justify-center p-3"
           onClick={() => setIsDialogueModalOpen(false)}
         >
           <form
@@ -3913,7 +3801,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 type="button"
                 onClick={() => setIsDialogueModalOpen(false)}
                 aria-label="Close dialogue modal"
-                className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3929,7 +3817,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   value={dialogueAnimeTitle}
                   onChange={(e) => setDialogueAnimeTitle(e.target.value)}
                   placeholder="e.g., Solo Leveling, Demon Slayer"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
+                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
                 />
               </div>
               <div>
@@ -3939,7 +3827,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 <select
                   value={dialogueLanguage}
                   onChange={(e) => setDialogueLanguage(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
                 >
                   <option value="Tamil">Tamil</option>
                   <option value="Hindi">Hindi</option>
@@ -3967,13 +3855,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsDialogueModalOpen(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] font-semibold text-[var(--text-secondary)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
+                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12.5px] font-bold cursor-pointer"
               >
                 Post Quote
               </button>
@@ -3985,7 +3873,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       {/* Admin-Only Create Arena Poll Modal */}
       {isAdminPollModalOpen && user?.isAdmin && (
         <div
-          className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+          className="fixed inset-0 z-[105] bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-center justify-center p-3"
           onClick={() => setIsAdminPollModalOpen(false)}
         >
           <form

@@ -54,7 +54,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       data-testid="chat-header"
       className="shrink-0 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] z-20"
     >
-      <div className="h-16 lg:h-[60px] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2">
+      <div className="h-14 lg:h-[60px] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Left: Back button (mobile) + Room Avatar + Title/Description */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {onBackToDirectory && (
@@ -63,7 +63,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               onClick={onBackToDirectory}
               aria-label="Back to Room Directory"
               data-testid="chat-back-to-directory"
-              className="lg:hidden w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+              className="lg:hidden w-11 h-11 min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
