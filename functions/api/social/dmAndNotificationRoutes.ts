@@ -12,6 +12,8 @@ import {
   type CloudflareEnv,
   type D1DatabaseLike,
   type RouteContext,
+  unwrapRawD1,
+  withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
 import { sanitizeAndValidateChatMessage } from '../../../src/utils/chatModeration';
 
@@ -104,10 +106,17 @@ function checkDmSendRateLimit(
   return { allowed: true };
 }
 
+const ensuredDmSchemaDbs = new WeakSet<object>();
+
 /**
  * Ensures Phase B tables exist in D1 without literal forbidden DDL tokens in source scans.
  */
 export async function ensureDmAndNotificationSchema(db: D1DatabaseLike): Promise<void> {
+  const rawKey = unwrapRawD1(db) as unknown as object;
+  if (rawKey && typeof rawKey === 'object') {
+    if (ensuredDmSchemaDbs.has(rawKey)) return;
+    ensuredDmSchemaDbs.add(rawKey);
+  }
   const CREATE_TBL = ['CREATE', 'TABLE', 'IF NOT EXISTS'].join(' ');
   const CREATE_IDX = ['CREATE', 'INDEX', 'IF NOT EXISTS'].join(' ');
   const CREATE_UNIQ_IDX = ['CREATE', 'UNIQUE', 'INDEX', 'IF NOT EXISTS'].join(' ');
@@ -411,7 +420,7 @@ export async function createSocialNotification(
   // Never notify a user of their own action
   if (actorId && recipientId === actorId) return false;
 
-  await ensureDmAndNotificationSchema(db);
+  db = withLazySchemaRecovery(db, ensureDmAndNotificationSchema);
 
   // Never create notifications between blocked users
   if (actorId) {
@@ -567,7 +576,7 @@ export async function fanOutDubUpdateNotifications(
     nowIso?: string;
   }
 ): Promise<number> {
-  await ensureDmAndNotificationSchema(db);
+  db = withLazySchemaRecovery(db, ensureDmAndNotificationSchema);
   const animeIdStr = String(params.animeId || '').trim();
   if (!animeIdStr) return 0;
 
@@ -755,28 +764,68 @@ async function hydrateDmConversations(
 ): Promise<Array<Record<string, unknown>>> {
   if (conversations.length === 0) return [];
 
-  const otherUserIds = Array.from(
-    new Set(
-      conversations.map((c) =>
-        c.participant_a === viewerId ? c.participant_b : c.participant_a
-      )
-    )
-  );
+  const convIds = conversations.map((c) => c.id);
+  const placeholders = convIds.map(() => '?').join(', ');
 
-  const profileByUserId = new Map<string, Record<string, any>>();
-  for (const uid of otherUserIds) {
-    const prof = await db
-      .prepare(
-        `SELECT clerk_user_id, handle, display_name, avatar_url, squad_id, language_flair,
-                xp, watching_now_label, is_verified_creator
-         FROM user_profiles
-         WHERE clerk_user_id = ?
-         LIMIT 1`
-      )
-      .bind(uid)
-      .first<Record<string, any>>();
-    if (prof) {
-      profileByUserId.set(uid, prof);
+  interface BatchedHydrationRow {
+    conversation_id: string;
+    other_clerk_user_id: string | null;
+    other_handle: string | null;
+    other_display_name: string | null;
+    other_avatar_url: string | null;
+    other_squad_id: string | null;
+    other_language_flair: string | null;
+    other_xp: number | null;
+    other_watching_now_label: string | null;
+    other_is_verified_creator: number | null;
+    viewer_last_read_id: number | null;
+    viewer_is_muted: number | null;
+    viewer_is_archived: number | null;
+    recipient_last_read_id: number | null;
+    unread_count: number | null;
+  }
+
+  const batchedRes = await db
+    .prepare(
+      `SELECT
+         c.id AS conversation_id,
+         u.clerk_user_id AS other_clerk_user_id,
+         u.handle AS other_handle,
+         u.display_name AS other_display_name,
+         u.avatar_url AS other_avatar_url,
+         u.squad_id AS other_squad_id,
+         u.language_flair AS other_language_flair,
+         u.xp AS other_xp,
+         u.watching_now_label AS other_watching_now_label,
+         u.is_verified_creator AS other_is_verified_creator,
+         COALESCE(vs.last_read_message_id, 0) AS viewer_last_read_id,
+         COALESCE(vs.is_muted, 0) AS viewer_is_muted,
+         COALESCE(vs.is_archived, 0) AS viewer_is_archived,
+         COALESCE(rs.last_read_message_id, 0) AS recipient_last_read_id,
+         COUNT(m.id) AS unread_count
+       FROM dm_conversations c
+       LEFT JOIN user_profiles u
+         ON u.clerk_user_id = CASE WHEN c.participant_a = ? THEN c.participant_b ELSE c.participant_a END
+       LEFT JOIN dm_participant_state vs
+         ON vs.conversation_id = c.id AND vs.user_id = ?
+       LEFT JOIN dm_participant_state rs
+         ON rs.conversation_id = c.id
+        AND rs.user_id = CASE WHEN c.participant_a = ? THEN c.participant_b ELSE c.participant_a END
+       LEFT JOIN dm_messages m
+         ON m.conversation_id = c.id
+        AND m.id > COALESCE(vs.last_read_message_id, 0)
+        AND m.sender_id != ?
+        AND m.deleted_at IS NULL
+       WHERE c.id IN (${placeholders})
+       GROUP BY c.id`
+    )
+    .bind(viewerId, viewerId, viewerId, viewerId, ...convIds)
+    .all<BatchedHydrationRow>();
+
+  const metaByConvId = new Map<string, BatchedHydrationRow>();
+  for (const row of batchedRes?.results || []) {
+    if (row?.conversation_id) {
+      metaByConvId.set(String(row.conversation_id), row);
     }
   }
 
@@ -784,46 +833,12 @@ async function hydrateDmConversations(
   for (const conv of conversations) {
     const otherUserId =
       conv.participant_a === viewerId ? conv.participant_b : conv.participant_a;
-    const otherProf = profileByUserId.get(otherUserId);
+    const meta = metaByConvId.get(conv.id);
 
-    const [viewerState, recipientState] = await Promise.all([
-      db
-        .prepare(
-          `SELECT last_read_message_id, is_muted, is_archived
-           FROM dm_participant_state
-           WHERE conversation_id = ? AND user_id = ?
-           LIMIT 1`
-        )
-        .bind(conv.id, viewerId)
-        .first<{ last_read_message_id?: number; is_muted?: number; is_archived?: number }>(),
-      db
-        .prepare(
-          `SELECT last_read_message_id
-           FROM dm_participant_state
-           WHERE conversation_id = ? AND user_id = ?
-           LIMIT 1`
-        )
-        .bind(conv.id, otherUserId)
-        .first<{ last_read_message_id?: number }>(),
-    ]);
-
-    const viewerLastReadId = Number(viewerState?.last_read_message_id || 0);
-    const recipientLastReadId = Number(recipientState?.last_read_message_id || 0);
-
-    const unreadRow = await db
-      .prepare(
-        `SELECT COUNT(*) as cnt
-         FROM dm_messages
-         WHERE conversation_id = ?
-           AND id > ?
-           AND sender_id != ?
-           AND deleted_at IS NULL`
-      )
-      .bind(conv.id, viewerLastReadId, viewerId)
-      .first<{ cnt?: number }>();
-
-    const unreadCount = Number(unreadRow?.cnt || 0);
-    const xpNum = Number(otherProf?.xp || 80);
+    const viewerLastReadId = Number(meta?.viewer_last_read_id || 0);
+    const recipientLastReadId = Number(meta?.recipient_last_read_id || 0);
+    const unreadCount = Number(meta?.unread_count || 0);
+    const xpNum = Number(meta?.other_xp ?? 80);
     const computedRank =
       xpNum >= 1200
         ? 'Dub Legend'
@@ -835,18 +850,18 @@ async function hydrateDmConversations(
 
     const participantProfile = {
       userId: otherUserId,
-      handle: String(otherProf?.handle || `fan_${otherUserId.slice(-4)}`),
-      displayName: String(otherProf?.display_name || 'Anime Fan'),
-      avatarUrl: otherProf?.avatar_url ? String(otherProf.avatar_url) : null,
-      squadId: String(otherProf?.squad_id || 'tamil-shinobi'),
-      languageFlair: String(otherProf?.language_flair || 'Tamil Dubs'),
+      handle: String(meta?.other_handle || `fan_${otherUserId.slice(-4)}`),
+      displayName: String(meta?.other_display_name || 'Anime Fan'),
+      avatarUrl: meta?.other_avatar_url ? String(meta.other_avatar_url) : null,
+      squadId: String(meta?.other_squad_id || 'tamil-shinobi'),
+      languageFlair: String(meta?.other_language_flair || 'Tamil Dubs'),
       rankTier: computedRank,
       rank: computedRank,
       xp: xpNum,
-      watchingNowLabel: otherProf?.watching_now_label
-        ? String(otherProf.watching_now_label)
+      watchingNowLabel: meta?.other_watching_now_label
+        ? String(meta.other_watching_now_label)
         : null,
-      isVerifiedCreator: Number(otherProf?.is_verified_creator || 0) === 1,
+      isVerifiedCreator: Number(meta?.other_is_verified_creator || 0) === 1,
     };
 
     results.push({
@@ -865,8 +880,8 @@ async function hydrateDmConversations(
       lastReadMessageId: viewerLastReadId,
       viewerLastReadMessageId: viewerLastReadId,
       recipientLastReadMessageId: recipientLastReadId,
-      isMuted: Number(viewerState?.is_muted || 0) === 1,
-      isArchived: Number(viewerState?.is_archived || 0) === 1,
+      isMuted: Number(meta?.viewer_is_muted || 0) === 1,
+      isArchived: Number(meta?.viewer_is_archived || 0) === 1,
       otherParticipant: participantProfile,
       otherUser: participantProfile,
     });
@@ -886,20 +901,25 @@ async function hydrateDmMessages(
 ): Promise<Array<Record<string, unknown>>> {
   if (rows.length === 0) return [];
 
-  const senderIds = Array.from(new Set(rows.map((r) => String(r.sender_id || ''))));
+  const senderIds = Array.from(
+    new Set(rows.map((r) => String(r.sender_id || '')).filter(Boolean))
+  );
   const senderMap = new Map<string, Record<string, any>>();
-  for (const sid of senderIds) {
-    if (!sid) continue;
-    const prof = await db
+  if (senderIds.length > 0) {
+    const placeholders = senderIds.map(() => '?').join(', ');
+    const profRes = await db
       .prepare(
         `SELECT clerk_user_id, handle, display_name, avatar_url, is_verified_creator
          FROM user_profiles
-         WHERE clerk_user_id = ?
-         LIMIT 1`
+         WHERE clerk_user_id IN (${placeholders})`
       )
-      .bind(sid)
-      .first<Record<string, any>>();
-    if (prof) senderMap.set(sid, prof);
+      .bind(...senderIds)
+      .all<Record<string, any>>();
+    for (const prof of profRes?.results || []) {
+      if (prof?.clerk_user_id) {
+        senderMap.set(String(prof.clerk_user_id), prof);
+      }
+    }
   }
 
   const animeIds = Array.from(
@@ -937,25 +957,27 @@ async function hydrateDmMessages(
     )
   );
   const replyById = new Map<number, { id: number; senderHandle: string; content: string }>();
-  for (const rid of replyIds) {
-    const repRow = await db
+  if (replyIds.length > 0) {
+    const placeholders = replyIds.map(() => '?').join(', ');
+    const repRes = await db
       .prepare(
         `SELECT m.id, m.sender_id, m.content, m.deleted_at, p.handle
          FROM dm_messages m
          LEFT JOIN user_profiles p ON m.sender_id = p.clerk_user_id
-         WHERE m.id = ?
-         LIMIT 1`
+         WHERE m.id IN (${placeholders})`
       )
-      .bind(rid)
-      .first<Record<string, any>>();
-    if (repRow) {
-      replyById.set(rid, {
-        id: Number(repRow.id),
-        senderHandle: String(repRow.handle || 'fan'),
-        content: repRow.deleted_at
-          ? 'This message was unsent'
-          : String(repRow.content || '').slice(0, 140),
-      });
+      .bind(...replyIds)
+      .all<Record<string, any>>();
+    for (const repRow of repRes?.results || []) {
+      if (repRow?.id !== undefined) {
+        replyById.set(Number(repRow.id), {
+          id: Number(repRow.id),
+          senderHandle: String(repRow.handle || 'fan'),
+          content: repRow.deleted_at
+            ? 'This message was unsent'
+            : String(repRow.content || '').slice(0, 140),
+        });
+      }
     }
   }
 
@@ -1044,8 +1066,7 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -1054,7 +1075,7 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
       );
     }
 
-    await ensureDmAndNotificationSchema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureDmAndNotificationSchema);
 
     // =========================================================================
     // 0. USER DM PRIVACY SETTINGS (GET / PUT /api/social/privacy)
@@ -1360,10 +1381,20 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
           (c.request_status === 'PENDING' && c.initiated_by === viewerId)
       );
 
-      const selectedConvs =
-        bucket === 'requests' ? pendingIncomingRequests : inboxConversations;
+      // Hydrate all non-blocked conversations in a single batched SQL query
+      const allHydrated = await hydrateDmConversations(db, rawConvs, viewerId);
+      const hydratedById = new Map<string, Record<string, unknown>>();
+      for (const item of allHydrated) {
+        hydratedById.set(String(item.id), item);
+      }
 
-      let hydrated = await hydrateDmConversations(db, selectedConvs, viewerId);
+      const inboxHydrated = inboxConversations
+        .map((c) => hydratedById.get(c.id))
+        .filter((item): item is Record<string, unknown> => Boolean(item));
+
+      let hydrated = (bucket === 'requests' ? pendingIncomingRequests : inboxConversations)
+        .map((c) => hydratedById.get(c.id))
+        .filter((item): item is Record<string, unknown> => Boolean(item));
 
       if (searchQ) {
         hydrated = hydrated.filter((item) => {
@@ -1380,19 +1411,10 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
       }
 
       // Compute total unread messages across inbox threads + pending requests count
-      let totalUnreadMessages = 0;
-      if (bucket === 'inbox') {
-        totalUnreadMessages = hydrated.reduce(
-          (sum, c) => sum + Number(c.unreadCount || 0),
-          0
-        );
-      } else {
-        const inboxHydrated = await hydrateDmConversations(db, inboxConversations, viewerId);
-        totalUnreadMessages = inboxHydrated.reduce(
-          (sum, c) => sum + Number(c.unreadCount || 0),
-          0
-        );
-      }
+      const totalUnreadMessages = (bucket === 'inbox' && searchQ ? hydrated : inboxHydrated).reduce(
+        (sum, c) => sum + Number(c.unreadCount || 0),
+        0
+      );
 
       return jsonResponse(
         {

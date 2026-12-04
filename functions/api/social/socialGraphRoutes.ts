@@ -9,6 +9,7 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
 import {
   computeRankFromXp,
@@ -557,7 +558,7 @@ export async function fetchPostSocialMetadata(
     return { reactionsByPostId, savedPostIds };
   }
 
-  await ensureSocialGraphSchema(db);
+  db = withLazySchemaRecovery(db, ensureSocialGraphSchema);
 
   const uniqueIds = Array.from(new Set(postIds.filter(Boolean))).slice(0, 60);
   if (uniqueIds.length === 0) {
@@ -632,8 +633,7 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -642,7 +642,7 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
       );
     }
 
-    await ensureSocialGraphSchema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureSocialGraphSchema);
 
     // =========================================================================
     // 1. EXPLICIT FOLLOW & UNFOLLOW (/api/social/follow/:handle)

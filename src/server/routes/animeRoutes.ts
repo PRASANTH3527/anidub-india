@@ -33,10 +33,16 @@ import {
   pickUniqueSlugFromSet,
   isSlugUniqueConstraintError,
 } from '../../utils/slugUtils';
-import { getErrorMessage, isMissingColumnError, sendTelegramAlert, type RouteContext } from './shared';
+import {
+  getErrorMessage,
+  isMissingColumnError,
+  sendTelegramAlert,
+  type D1DatabaseLike,
+  type RouteContext,
+} from './shared';
 
-const BASE_PUBLISHED_CLAUSE =
-  "(is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending' AND (submissionStatus = 'approved' OR submissionStatus IS NULL)";
+export const BASE_PUBLISHED_CLAUSE =
+  "is_published = 1 AND LOWER(COALESCE(status, '')) != 'pending' AND (submissionStatus = 'approved' OR submissionStatus IS NULL)";
 
 const SQL_IS_CANONICAL_AIRING =
   "((LOWER(COALESCE(airing_status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(airing_status, '')) LIKE '%airing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%simulcast%') OR (TRIM(COALESCE(airing_status, '')) = '' AND (LOWER(COALESCE(status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(status, '')) LIKE '%airing%' OR LOWER(COALESCE(status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(status, '')) LIKE '%simulcast%')))";
@@ -46,6 +52,123 @@ const SQL_IS_CANONICAL_UPCOMING =
 
 const SQL_IS_CANONICAL_COMPLETED =
   `(NOT ${SQL_IS_CANONICAL_AIRING} AND NOT ${SQL_IS_CANONICAL_UPCOMING} AND LOWER(COALESCE(status, '')) != 'pending')`;
+
+/**
+ * Keeps normalized facet tables (`anime_languages` and `anime_platforms`) in sync
+ * on anime create / update / import. Safely no-ops if tables are not present on a mock DB.
+ */
+export async function syncAnimeFacets(
+  db: D1DatabaseLike | null | undefined,
+  animeId: number | string | null | undefined,
+  rawLanguages: unknown,
+  rawPlatforms: unknown
+): Promise<void> {
+  const numericId = Number(animeId);
+  if (!db || !Number.isInteger(numericId) || numericId <= 0) return;
+
+  try {
+    const langTokens = (
+      Array.isArray(rawLanguages)
+        ? rawLanguages.map(String).join(',')
+        : typeof rawLanguages === 'string'
+          ? rawLanguages
+          : ''
+    )
+      .split(/[,•|/]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const languages = Array.from(new Set(langTokens));
+
+    const platTokens = (
+      Array.isArray(rawPlatforms)
+        ? rawPlatforms.map(String).join(',')
+        : typeof rawPlatforms === 'string'
+          ? rawPlatforms
+          : ''
+    )
+      .split(/[,•|/]+/)
+      .map((s) => {
+        const trimmed = s.trim();
+        if (!trimmed) return '';
+        return (matchCanonicalPlatformName(trimmed) || trimmed).trim().toLowerCase();
+      })
+      .filter(Boolean);
+    const platforms = Array.from(new Set(platTokens));
+
+    await db.prepare('DELETE FROM anime_languages WHERE anime_id = ?').bind(numericId).run();
+    for (const lang of languages) {
+      await db
+        .prepare('INSERT OR IGNORE INTO anime_languages (anime_id, language) VALUES (?, ?)')
+        .bind(numericId, lang)
+        .run();
+    }
+
+    await db.prepare('DELETE FROM anime_platforms WHERE anime_id = ?').bind(numericId).run();
+    for (const plat of platforms) {
+      await db
+        .prepare('INSERT OR IGNORE INTO anime_platforms (anime_id, platform) VALUES (?, ?)')
+        .bind(numericId, plat)
+        .run();
+    }
+  } catch {
+    // Gracefully ignore if facet tables are not migrated on an in-memory mock DB
+  }
+}
+
+export async function removeAnimeFacets(
+  db: D1DatabaseLike | null | undefined,
+  animeId: number | string | null | undefined
+): Promise<void> {
+  const numericId = Number(animeId);
+  if (!db || !Number.isInteger(numericId) || numericId <= 0) return;
+  try {
+    await db.prepare('DELETE FROM anime_languages WHERE anime_id = ?').bind(numericId).run();
+    await db.prepare('DELETE FROM anime_platforms WHERE anime_id = ?').bind(numericId).run();
+  } catch {
+    // Safe fallback
+  }
+}
+
+export async function computeCatalogSummary(
+  db: D1DatabaseLike,
+  includePending = false,
+  fallbackTotalItems = 0
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const summaryWhere = includePending ? '' : `WHERE ${BASE_PUBLISHED_CLAUSE}`;
+    const aggRes = await db
+      .prepare(
+        `SELECT
+          COUNT(*) as totalAnime,
+          COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
+          COALESCE(SUM(CASE
+            WHEN ${SQL_IS_CANONICAL_AIRING}
+              AND LOWER(COALESCE(status, '')) != 'pending'
+            THEN 1 ELSE 0 END), 0) as airingCount
+        FROM anime ${summaryWhere}`
+      )
+      .first();
+
+    const langRows = await db.prepare(`SELECT languages FROM anime ${summaryWhere}`).all();
+    const langEntries = (langRows?.results || []).map((r) => ({
+      languages: r.languages as string | string[] | null | undefined,
+    }));
+    const languagesList = extractUniqueLanguagesFromAnimeList(langEntries);
+    const languageFilters = computeDynamicLanguageFilters(langEntries);
+
+    return {
+      totalAnime: Number(aggRes?.totalAnime) || fallbackTotalItems,
+      totalVotes: Number(aggRes?.totalVotes) || 0,
+      airingCount: Number(aggRes?.airingCount) || 0,
+      totalLanguages: languagesList.length,
+      languagesList,
+      languagesString: formatLanguagesBulletList(languagesList),
+      languageFilters,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 interface PartnerEntry {
   name?: string;
@@ -63,6 +186,52 @@ interface MixedEntry {
 
 export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | null> {
   const { request, env, url, path, method, jsonResponse } = ctx;
+
+  // 0a. GET /api/anime/summary (Dedicated lightweight catalog summary & language facet counts)
+  if (method === 'GET' && (path === '/api/anime/summary' || path === '/api/anime/summary/')) {
+    try {
+      if (!env.DB) {
+        return jsonResponse(
+          {
+            success: true,
+            summary: {
+              totalAnime: 0,
+              totalVotes: 0,
+              airingCount: 0,
+              totalLanguages: 0,
+              languagesList: [],
+              languagesString: '',
+              languageFilters: [],
+            },
+          },
+          200,
+          request
+        );
+      }
+      const summary = await computeCatalogSummary(env.DB, false, 0);
+      return jsonResponse(
+        {
+          success: true,
+          summary: summary || {
+            totalAnime: 0,
+            totalVotes: 0,
+            airingCount: 0,
+            totalLanguages: 0,
+            languagesList: [],
+            languagesString: '',
+            languageFilters: [],
+          },
+        },
+        200,
+        request,
+        {
+          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+        }
+      );
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+    }
+  }
 
   // 0. GET /api/anime/index OR GET /api/anime?mode=index (Lightweight full published catalog index)
   if (
@@ -427,34 +596,15 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             });
           }
 
+          const wantsSummary =
+            url.searchParams.get('include_summary') === '1' ||
+            url.searchParams.get('include_summary') === 'true' ||
+            url.searchParams.get('includeSummary') === '1' ||
+            url.searchParams.get('includeSummary') === 'true';
+
           let summary: Record<string, unknown> | undefined;
-          try {
-            const summaryWhere = includePending ? '' : `WHERE ${basePublishedClause}`;
-            const aggRes = await env.DB.prepare(
-              `SELECT
-                COUNT(*) as totalAnime,
-                COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
-                COALESCE(SUM(CASE
-                  WHEN ${SQL_IS_CANONICAL_AIRING}
-                    AND LOWER(COALESCE(status, '')) != 'pending'
-                  THEN 1 ELSE 0 END), 0) as airingCount
-              FROM anime ${summaryWhere}`
-            ).first();
-            const langRows = await env.DB.prepare(`SELECT languages FROM anime ${summaryWhere}`).all();
-            const langEntries = (langRows?.results || []).map((r) => ({ languages: r.languages as string | string[] | null | undefined }));
-            const languagesList = extractUniqueLanguagesFromAnimeList(langEntries);
-            const languageFilters = computeDynamicLanguageFilters(langEntries);
-            summary = {
-              totalAnime: Number(aggRes?.totalAnime) || totalItems,
-              totalVotes: Number(aggRes?.totalVotes) || 0,
-              airingCount: Number(aggRes?.airingCount) || 0,
-              totalLanguages: languagesList.length,
-              languagesList,
-              languagesString: formatLanguagesBulletList(languagesList),
-              languageFilters,
-            };
-          } catch {
-            // Optional summary fallback if upvotes/popularity columns vary
+          if (wantsSummary) {
+            summary = await computeCatalogSummary(env.DB, includePending, totalItems);
           }
 
           const bypassCatalogCache =
@@ -755,6 +905,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             throw primaryInsertErr;
           }
         }
+        if (createdId) {
+          await syncAnimeFacets(env.DB, createdId, resolvedLanguages, normalizedPlatform);
+        }
       }
 
       const tgMsg =
@@ -923,6 +1076,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             )
             .run();
           createdId = insertRes.meta?.last_row_id || null;
+        }
+        if (createdId) {
+          await syncAnimeFacets(env.DB, createdId, submission.languages, submission.platform);
         }
       }
 
@@ -1726,6 +1882,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             .catch(() => null);
 
           if (updatedRecordSnapshot && updatedRecordSnapshot.id) {
+            await syncAnimeFacets(
+              env.DB,
+              Number(updatedRecordSnapshot.id),
+              updatedRecordSnapshot.languages ?? resolvedUpdateLanguages,
+              updatedRecordSnapshot.platform ?? normalizedPlatformUpdate
+            );
             const diffInfo = computeAnimeRevisionDiff(existingRecordBeforeUpdate, updatedRecordSnapshot);
             await recordAnimeRevision(env.DB, {
               anime_id: Number(updatedRecordSnapshot.id),
@@ -1819,6 +1981,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (delRes?.meta?.changes === 0) {
             return jsonResponse({ success: false, error: 'Anime not found' }, 404, request);
           }
+          await removeAnimeFacets(env.DB, String(existingRow.id ?? id));
           await recordAdminActivityLog(env.DB, {
             actor_email: session.email || session.userId,
             action_type: 'DELETE_ANIME',

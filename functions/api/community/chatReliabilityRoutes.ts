@@ -9,6 +9,8 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  unwrapRawD1,
+  withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
 import {
   computeRankFromXp,
@@ -648,8 +650,7 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -658,7 +659,7 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
       );
     }
 
-    await ensureChatReliabilitySchema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureChatReliabilitySchema);
 
     // =========================================================================
     // 1. UNREAD COUNTS & PER-ROOM MUTE (GET /unread, POST /:roomId/read, PATCH /:roomId/mute)
@@ -1341,7 +1342,7 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
         }
 
         const nowIso = new Date(getNowMs()).toISOString();
-        const hasLegacyCols = legacyChatSchemaCache.get(db as unknown as object) === true;
+        const hasLegacyCols = legacyChatSchemaCache.get(unwrapRawD1(db) as unknown as object) === true;
 
         if (hasLegacyCols) {
           await db
@@ -1987,10 +1988,8 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
           .catch(() => ({ cnt: 0 }));
 
         const shouldAwardXp = Number(dailyCountRow?.cnt || 0) < CHAT_DAILY_XP_CAP_MESSAGES;
-        const hasLegacyCols = legacyChatSchemaCache.get(db as unknown as object) === true;
-
-        let insertedId = 0;
-        if (hasLegacyCols) {
+        const rawDb = unwrapRawD1(db);
+        const runLegacyInsert = async () => {
           const insertRes = await db
             .prepare(
               `INSERT INTO chat_messages (
@@ -2022,34 +2021,48 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
               nowIso
             )
             .run();
-          insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          return Number(insertRes?.meta?.last_row_id || 0);
+        };
+
+        let insertedId = 0;
+        if (legacyChatSchemaCache.get(rawDb as unknown as object) === true) {
+          insertedId = await runLegacyInsert();
         } else {
-          const insertRes = await db
-            .prepare(
-              `INSERT INTO chat_messages (
-                room_id, author_id, content, reply_to_id, attached_anime_id,
-                is_spoiler, spoiler_anime_id, spoiler_season, spoiler_episode,
-                thread_root_id, mentions_json, reactions_json, client_msg_id, updated_at, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`
-            )
-            .bind(
-              roomId,
-              session.userId,
-              content,
-              replyToId,
-              attachedAnimeId,
-              isSpoiler,
-              spoilerAnimeId,
-              spoilerSeason,
-              spoilerEpisode,
-              threadRootId,
-              mentionsJson,
-              clientMsgId,
-              nowIso,
-              nowIso
-            )
-            .run();
-          insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          try {
+            const insertRes = await db
+              .prepare(
+                `INSERT INTO chat_messages (
+                  room_id, author_id, content, reply_to_id, attached_anime_id,
+                  is_spoiler, spoiler_anime_id, spoiler_season, spoiler_episode,
+                  thread_root_id, mentions_json, reactions_json, client_msg_id, updated_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`
+              )
+              .bind(
+                roomId,
+                session.userId,
+                content,
+                replyToId,
+                attachedAnimeId,
+                isSpoiler,
+                spoilerAnimeId,
+                spoilerSeason,
+                spoilerEpisode,
+                threadRootId,
+                mentionsJson,
+                clientMsgId,
+                nowIso,
+                nowIso
+              )
+              .run();
+            insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          } catch (insertErr) {
+            if (getErrorMessage(insertErr).toLowerCase().includes('not null constraint failed')) {
+              await ensureChatReliabilitySchema(rawDb);
+              insertedId = await runLegacyInsert();
+            } else {
+              throw insertErr;
+            }
+          }
         }
 
         // 4. Lazy Anime Discussion Thread tracking: if roomId is 'anime:<id>', lazily create/update anime_discussion_threads

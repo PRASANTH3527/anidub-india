@@ -7,6 +7,9 @@ import {
 import {
   type D1DatabaseLike,
   type RouteContext,
+  getErrorMessage,
+  unwrapRawD1,
+  withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
 import {
   type ChatReliabilityDeps,
@@ -77,8 +80,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -87,7 +89,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
       );
     }
 
-    await ensureChatReliabilitySchema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureChatReliabilitySchema);
 
     // =========================================================================
     // 1. OFFICIAL DUB RADAR ANNOUNCEMENT (POST /api/admin/community/dub-radar)
@@ -188,11 +190,9 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
 
       const profile = await ensureMinimalProfile(db, adminSession);
       const nowIso = new Date(getNowMs()).toISOString();
-      const hasLegacyCols = legacyChatSchemaCache.get(db as unknown as object) === true;
-
-      let insertRes: { meta?: { last_row_id?: number } };
-      if (hasLegacyCols) {
-        insertRes = await db
+      const rawDb = unwrapRawD1(db);
+      const runLegacyInsert = () =>
+        db
           .prepare(
             `INSERT INTO chat_messages (
               room_id, author_id, user, text, content, attached_anime_id,
@@ -211,24 +211,37 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
             nowIso
           )
           .run();
+
+      let insertRes: { meta?: { last_row_id?: number } };
+      if (legacyChatSchemaCache.get(rawDb as unknown as object) === true) {
+        insertRes = await runLegacyInsert();
       } else {
-        insertRes = await db
-          .prepare(
-            `INSERT INTO chat_messages (
-              room_id, author_id, content, attached_anime_id,
-              card_payload_json, reactions_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`
-          )
-          .bind(
-            'DubRadar',
-            adminSession.userId,
-            content,
-            animeId,
-            JSON.stringify(cardPayload),
-            nowIso,
-            nowIso
-          )
-          .run();
+        try {
+          insertRes = await db
+            .prepare(
+              `INSERT INTO chat_messages (
+                room_id, author_id, content, attached_anime_id,
+                card_payload_json, reactions_json, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`
+            )
+            .bind(
+              'DubRadar',
+              adminSession.userId,
+              content,
+              animeId,
+              JSON.stringify(cardPayload),
+              nowIso,
+              nowIso
+            )
+            .run();
+        } catch (insertErr) {
+          if (getErrorMessage(insertErr).toLowerCase().includes('not null constraint failed')) {
+            await ensureChatReliabilitySchema(rawDb);
+            insertRes = await runLegacyInsert();
+          } else {
+            throw insertErr;
+          }
+        }
       }
 
       let newId = Number(insertRes?.meta?.last_row_id || 0);

@@ -9,6 +9,8 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  unwrapRawD1,
+  withLazySchemaRecovery,
 } from './shared';
 import {
   computeRankFromXp,
@@ -611,8 +613,7 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -621,7 +622,7 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
       );
     }
 
-    await ensureCommunityPhase2Schema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureCommunityPhase2Schema);
 
     // =========================================================================
     // 1. PULSE AGGREGATED SUMMARY (GET /api/community/pulse)
@@ -1427,10 +1428,8 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           .catch(() => ({ cnt: 0 }));
 
         const shouldAwardXp = Number(dailyCountRow?.cnt || 0) < CHAT_DAILY_XP_CAP_MESSAGES;
-        const hasLegacyCols = legacyChatSchemaCache.get(db as unknown as object) === true;
-
-        let insertedId = 0;
-        if (hasLegacyCols) {
+        const rawDb = unwrapRawD1(db);
+        const runLegacyInsert = async () => {
           const insertRes = await db
             .prepare(
               `INSERT INTO chat_messages (
@@ -1453,25 +1452,39 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
               nowIso
             )
             .run();
-          insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          return Number(insertRes?.meta?.last_row_id || 0);
+        };
+
+        let insertedId = 0;
+        if (legacyChatSchemaCache.get(rawDb as unknown as object) === true) {
+          insertedId = await runLegacyInsert();
         } else {
-          const insertRes = await db
-            .prepare(
-              `INSERT INTO chat_messages (
-                room_id, author_id, content, reply_to_id, attached_anime_id, is_spoiler, reactions_json, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)`
-            )
-            .bind(
-              roomId,
-              session.userId,
-              content,
-              replyToId,
-              attachedAnimeId,
-              isSpoiler,
-              nowIso
-            )
-            .run();
-          insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          try {
+            const insertRes = await db
+              .prepare(
+                `INSERT INTO chat_messages (
+                  room_id, author_id, content, reply_to_id, attached_anime_id, is_spoiler, reactions_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)`
+              )
+              .bind(
+                roomId,
+                session.userId,
+                content,
+                replyToId,
+                attachedAnimeId,
+                isSpoiler,
+                nowIso
+              )
+              .run();
+            insertedId = Number(insertRes?.meta?.last_row_id || 0);
+          } catch (insertErr) {
+            if (getErrorMessage(insertErr).toLowerCase().includes('not null constraint failed')) {
+              await ensureCommunityPhase2Schema(rawDb);
+              insertedId = await runLegacyInsert();
+            } else {
+              throw insertErr;
+            }
+          }
         }
 
         if (shouldAwardXp) {

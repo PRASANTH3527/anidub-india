@@ -264,7 +264,7 @@ test('P0-1, P0-2, P0-3 & Discovery Smart Filters on live SQLite-backed /api/anim
 
   // 3. P0-3: GET /api/anime?status=Airing returns all 3 rows whose airing_status='Airing' even with legacy status='Completed'
   const airingRes = await apiOnRequest({
-    request: new Request('https://anidub.in/api/anime?status=Airing'),
+    request: new Request('https://anidub.in/api/anime?status=Airing&include_summary=1'),
     env,
   } as any);
   assert.equal(airingRes.status, 200);

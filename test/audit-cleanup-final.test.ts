@@ -340,7 +340,7 @@ test('Simulcast count logic: counts Airing/Ongoing/Simulcast items dynamically a
     insert.run('Upcoming Show', 'upcoming-show', 'Upcoming', 'Upcoming');
 
     const airingRes = await onRequest({
-      request: new Request('https://anidub.in/api/anime?status=Airing&limit=100'),
+      request: new Request('https://anidub.in/api/anime?status=Airing&limit=100&include_summary=1'),
       env,
     });
     assert.equal(airingRes.status, 200);
@@ -350,7 +350,7 @@ test('Simulcast count logic: counts Airing/Ongoing/Simulcast items dynamically a
     assert.equal(airingJson.summary.airingCount, 3);
 
     const allRes = await onRequest({
-      request: new Request('https://anidub.in/api/anime?limit=100'),
+      request: new Request('https://anidub.in/api/anime?limit=100&include_summary=1'),
       env,
     });
     assert.equal(allRes.status, 200);

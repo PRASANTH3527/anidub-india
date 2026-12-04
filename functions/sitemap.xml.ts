@@ -25,7 +25,7 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
   if (env?.DB && typeof env.DB.prepare === 'function') {
     try {
       const result = await env.DB.prepare(
-        "SELECT id, slug, created_at FROM anime WHERE (is_published = 1 OR is_published = true) AND (status IS NULL OR status != 'pending') ORDER BY popularity DESC, id DESC"
+        "SELECT id, slug, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY popularity DESC, id DESC"
       ).all<SitemapAnimeRow>();
       if (Array.isArray(result?.results)) {
         animeRows = result.results;
@@ -36,7 +36,7 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
 
     try {
       const trResult = await env.DB.prepare(
-        "SELECT at.anime_id, at.locale FROM anime_translations at INNER JOIN anime a ON CAST(a.id AS TEXT) = at.anime_id WHERE (a.is_published = 1 OR a.is_published = true) AND (a.status IS NULL OR a.status != 'pending') AND at.translation_status = 'published'"
+        "SELECT at.anime_id, at.locale FROM anime_translations at INNER JOIN anime a ON CAST(a.id AS TEXT) = at.anime_id WHERE a.is_published = 1 AND (a.status IS NULL OR a.status != 'pending') AND at.translation_status = 'published'"
       ).all<{ anime_id?: string | number; locale?: string }>();
       for (const tr of trResult?.results || []) {
         const aId = tr?.anime_id !== undefined && tr?.anime_id !== null ? String(tr.anime_id) : '';

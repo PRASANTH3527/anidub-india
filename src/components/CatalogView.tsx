@@ -734,6 +734,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           freeLegal: freeLegalOnly,
           platforms: activeSubscriptionPlatforms,
           locale: uiLocale,
+          includeSummary: isInitialReset && !catalogSummary,
           signal: controller.signal,
         });
 

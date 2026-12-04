@@ -102,6 +102,122 @@ export function isMissingColumnError(err: unknown): boolean {
   return msg.includes('no such column') || msg.includes('has no column named');
 }
 
+export function isSchemaMissingError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('no such table') ||
+    msg.includes('no such column') ||
+    msg.includes('has no column named')
+  );
+}
+
+interface WrappedLazyD1 extends D1DatabaseLike {
+  __rawDb?: D1DatabaseLike;
+}
+
+interface WrappedLazyStmt extends D1PreparedStatementLike {
+  __rawStmt?: D1PreparedStatementLike;
+  __recreateRawStmt?: () => D1PreparedStatementLike;
+}
+
+export function unwrapRawD1(db: D1DatabaseLike): D1DatabaseLike {
+  let current = db as WrappedLazyD1;
+  while (current && current.__rawDb) {
+    current = current.__rawDb as WrappedLazyD1;
+  }
+  return current;
+}
+
+/**
+ * Wraps a D1 database binding so zero runtime DDL / PRAGMA statements execute
+ * on normal migrated read/write requests, while transparently running `ensureSchemaFn`
+ * and retrying once if an unmigrated test fixture throws `no such table` / `no such column`.
+ */
+export function withLazySchemaRecovery(
+  db: D1DatabaseLike,
+  ensureSchemaFn: (rawDb: D1DatabaseLike) => Promise<void>
+): D1DatabaseLike {
+  const rawDb = unwrapRawD1(db);
+
+  const createWrappedStmt = (
+    sql: string,
+    rawStmt: D1PreparedStatementLike,
+    boundValues: unknown[] | null
+  ): WrappedLazyStmt => {
+    const recreateRawStmt = (): D1PreparedStatementLike => {
+      const fresh = rawDb.prepare(sql);
+      return boundValues ? fresh.bind(...boundValues) : fresh;
+    };
+
+    const wrapper: WrappedLazyStmt = {
+      __rawStmt: rawStmt,
+      __recreateRawStmt: recreateRawStmt,
+      bind(...values: unknown[]) {
+        const nextRaw = rawStmt.bind(...values);
+        return createWrappedStmt(sql, nextRaw, values);
+      },
+      async first<T = Record<string, unknown>>(): Promise<T | null> {
+        try {
+          return await rawStmt.first<T>();
+        } catch (err) {
+          if (!isSchemaMissingError(err)) throw err;
+          await ensureSchemaFn(rawDb);
+          return await recreateRawStmt().first<T>();
+        }
+      },
+      async all<T = Record<string, unknown>>(): Promise<D1AllResultLike<T>> {
+        try {
+          return await rawStmt.all<T>();
+        } catch (err) {
+          if (!isSchemaMissingError(err)) throw err;
+          await ensureSchemaFn(rawDb);
+          return await recreateRawStmt().all<T>();
+        }
+      },
+      async run(): Promise<{ success?: boolean; meta?: D1MetaLike }> {
+        try {
+          return await rawStmt.run();
+        } catch (err) {
+          if (!isSchemaMissingError(err)) throw err;
+          await ensureSchemaFn(rawDb);
+          return await recreateRawStmt().run();
+        }
+      },
+    };
+    return wrapper;
+  };
+
+  const wrappedDb: WrappedLazyD1 = {
+    __rawDb: rawDb,
+    prepare(sql: string): D1PreparedStatementLike {
+      return createWrappedStmt(sql, rawDb.prepare(sql), null);
+    },
+    ...(typeof rawDb.batch === 'function'
+      ? {
+          async batch(statements: D1PreparedStatementLike[]): Promise<unknown[]> {
+            const unwrapStmts = (recreate: boolean) =>
+              statements.map((s) => {
+                const ws = s as WrappedLazyStmt;
+                if (recreate && typeof ws.__recreateRawStmt === 'function') {
+                  return ws.__recreateRawStmt();
+                }
+                return ws.__rawStmt || s;
+              });
+            try {
+              return await rawDb.batch!(unwrapStmts(false));
+            } catch (err) {
+              if (!isSchemaMissingError(err)) throw err;
+              await ensureSchemaFn(rawDb);
+              return await rawDb.batch!(unwrapStmts(true));
+            }
+          },
+        }
+      : {}),
+  };
+
+  return wrappedDb;
+}
+
 export async function resolveTelegramCredentials(
   env: CloudflareEnv
 ): Promise<{ token: string; chatId: string; source: 'env' | 'd1' | 'none' }> {

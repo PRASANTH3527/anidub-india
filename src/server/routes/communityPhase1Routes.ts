@@ -9,6 +9,7 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  withLazySchemaRecovery,
 } from './shared';
 import {
   createSocialNotification,
@@ -1093,8 +1094,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       return null;
     }
 
-    const db = env.DB;
-    if (!db) {
+    if (!env.DB) {
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,
@@ -1103,7 +1103,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
       );
     }
 
-    await ensureCommunityPhase1Schema(db);
+    const db = withLazySchemaRecovery(env.DB, ensureCommunityPhase1Schema);
 
     // =========================================================================
     // 1. PROFILE ENDPOINTS (/api/profiles/*)
@@ -1843,52 +1843,50 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         }));
 
       // Fetch user's dub reviews aligned with real 003_anime_details_v2.sql schema
-      // (`dub_language`, `overall_score`, `review_text`), with automatic PRAGMA fallback
-      // if an older test fixture uses (`language`, `rating`, `comment`).
+      // (`dub_language`, `overall_score`, `review_text`), with automatic catch fallback
+      // if an older test fixture uses (`language`, `rating`, `comment`) — zero PRAGMA overhead.
       let reviews: Array<Record<string, unknown>> = [];
       try {
-        const pragmaRes = await db
-          .prepare(`PRAGMA table_info(dub_reviews)`)
-          .all<{ name?: string }>()
-          .catch(() => ({ results: [] }));
-        const colNames = new Set(
-          (pragmaRes?.results || []).map((c) => String(c.name || '').toLowerCase())
-        );
-
-        const langCol = colNames.has('dub_language')
-          ? 'dr.dub_language'
-          : colNames.has('language')
-            ? 'dr.language'
-            : `'Tamil'`;
-        const scoreCol = colNames.has('overall_score')
-          ? 'dr.overall_score'
-          : colNames.has('rating')
-            ? 'dr.rating'
-            : '5';
-        const textCol = colNames.has('review_text')
-          ? 'dr.review_text'
-          : colNames.has('comment')
-            ? 'dr.comment'
-            : `''`;
-
-        const revRes = await db
-          .prepare(
-            `SELECT dr.id,
-                    dr.anime_id,
-                    ${langCol} as resolved_language,
-                    ${scoreCol} as resolved_score,
-                    ${textCol} as resolved_text,
-                    dr.created_at,
-                    a.title as anime_title,
-                    a.streamPlatform as platform
-             FROM dub_reviews dr
-             LEFT JOIN anime a ON dr.anime_id = a.id
-             WHERE dr.user_id = ? AND (dr.status IS NULL OR dr.status = 'published')
-             ORDER BY dr.created_at DESC
-             LIMIT 20`
-          )
-          .bind(targetUserId)
-          .all<Record<string, any>>();
+        let revRes: { results?: Array<Record<string, any>> };
+        try {
+          revRes = await db
+            .prepare(
+              `SELECT dr.id,
+                      dr.anime_id,
+                      dr.dub_language as resolved_language,
+                      dr.overall_score as resolved_score,
+                      dr.review_text as resolved_text,
+                      dr.created_at,
+                      a.title as anime_title,
+                      a.streamPlatform as platform
+               FROM dub_reviews dr
+               LEFT JOIN anime a ON dr.anime_id = a.id
+               WHERE dr.user_id = ? AND (dr.status IS NULL OR dr.status = 'published')
+               ORDER BY dr.created_at DESC
+               LIMIT 20`
+            )
+            .bind(targetUserId)
+            .all<Record<string, any>>();
+        } catch {
+          revRes = await db
+            .prepare(
+              `SELECT dr.id,
+                      dr.anime_id,
+                      dr.language as resolved_language,
+                      dr.rating as resolved_score,
+                      dr.comment as resolved_text,
+                      dr.created_at,
+                      a.title as anime_title,
+                      a.streamPlatform as platform
+               FROM dub_reviews dr
+               LEFT JOIN anime a ON dr.anime_id = a.id
+               WHERE dr.user_id = ? AND (dr.status IS NULL OR dr.status = 'published')
+               ORDER BY dr.created_at DESC
+               LIMIT 20`
+            )
+            .bind(targetUserId)
+            .all<Record<string, any>>();
+        }
 
         reviews = (revRes?.results || []).map((r) => ({
           id: String(r.id),

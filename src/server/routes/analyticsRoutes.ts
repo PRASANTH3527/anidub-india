@@ -195,8 +195,8 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
       let timeFilter = '1=1';
       let sessionFilter = '1=1';
       if (range === 'today') {
-        timeFilter = "date(created_at) = date('now')";
-        sessionFilter = "date(started_at) = date('now')";
+        timeFilter = "created_at >= datetime('now', 'start of day')";
+        sessionFilter = "started_at >= datetime('now', 'start of day')";
       } else if (range === '24h') {
         timeFilter = "created_at >= datetime('now', '-24 hours')";
         sessionFilter = "started_at >= datetime('now', '-24 hours')";

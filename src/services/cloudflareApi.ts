@@ -286,6 +286,7 @@ export interface FetchCatalogOptions {
   freeLegal?: boolean;
   sort?: string;
   includePending?: boolean;
+  includeSummary?: boolean;
   fresh?: boolean;
   locale?: string;
   signal?: AbortSignal;
@@ -475,6 +476,7 @@ class CloudflareApiService {
     if (options.freeLegal) queryParams.set('freeLegal', 'true');
     if (options.sort) queryParams.set('sort', options.sort);
     if (options.includePending) queryParams.set('includePending', 'true');
+    if (options.includeSummary) queryParams.set('include_summary', '1');
     if (options.locale && options.locale !== 'en') queryParams.set('locale', options.locale);
     if (options.fresh || options.includePending) {
       queryParams.set('fresh', '1');
