@@ -302,7 +302,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     };
   }, [user]);
 
-  // Background unread count hydration for DMs & Social Activity Center when signed in
+  // Background unread count hydration for DMs (once on mount) & lightweight 75s visibility-aware Social Activity badge polling
   useEffect(() => {
     if (!user?.id) {
       setDmUnreadCount(0);
@@ -310,26 +310,55 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       return;
     }
     let cancelled = false;
-    const refreshBadges = () => {
+    let lastNotifSyncAt = 0;
+
+    // Hydrate DM unread badge once on mount/login; DMInbox handles its own 25s polling only while open
+    fetchDmConversations({ bucket: 'inbox' })
+      .then((res) => {
+        if (cancelled) return;
+        setDmUnreadCount((res.totalUnreadCount || 0) + (res.pendingRequestsCount || 0));
+      })
+      .catch(() => {});
+
+    const refreshNotificationBadge = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      fetchDmConversations({ bucket: 'inbox' })
-        .then((res) => {
-          if (cancelled) return;
-          setDmUnreadCount((res.totalUnreadCount || 0) + (res.pendingRequestsCount || 0));
-        })
-        .catch(() => {});
-      fetchSocialNotifications({ tab: 'all', limit: 20 })
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      lastNotifSyncAt = Date.now();
+      fetchSocialNotifications({ summaryOnly: true })
         .then((res) => {
           if (cancelled) return;
           setActivityUnreadCount(res.unreadCount || 0);
         })
         .catch(() => {});
     };
-    refreshBadges();
-    const timer = setInterval(refreshBadges, 15000);
+
+    refreshNotificationBadge();
+    const timer = setInterval(refreshNotificationBadge, 75_000);
+
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() - lastNotifSyncAt > 30_000) {
+        refreshNotificationBadge();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResume);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleResume);
+      window.addEventListener('online', handleResume);
+    }
+
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResume);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResume);
+        window.removeEventListener('online', handleResume);
+      }
     };
   }, [user?.id]);
 

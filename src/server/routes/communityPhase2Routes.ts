@@ -18,6 +18,10 @@ import {
 } from './communityPhase1Routes';
 import { createChatReliabilityRouteHandler } from '../../../functions/api/community/chatReliabilityRoutes';
 import { createChatExclusiveRouteHandler } from '../../../functions/api/community/chatExclusiveRoutes';
+import {
+  buildRateLimitHeaders,
+  checkFreeTierWriteRateLimit,
+} from '../../utils/rateLimiter';
 
 export interface CommunityPhase2Deps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -702,7 +706,11 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           },
           200,
           request,
-          { 'Cache-Control': 'no-store' }
+          {
+            'Cache-Control': viewerUserId
+              ? 'private, no-store'
+              : 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+          }
         );
       } catch (err) {
         return jsonResponse(
@@ -730,7 +738,11 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
         polls.push(await hydratePoll(db, row, viewerUserId));
       }
 
-      return jsonResponse({ polls }, 200, request, { 'Cache-Control': 'no-store' });
+      return jsonResponse({ polls }, 200, request, {
+        'Cache-Control': viewerUserId
+          ? 'private, no-store'
+          : 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+      });
     }
 
     const pollVoteMatch = path.match(/^\/api\/community\/polls\/([^/]+)\/vote$/);
@@ -742,6 +754,22 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           401,
           request,
           { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const pollVoteLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'arena_poll_votes',
+        actorKey: session.userId,
+        maxRequests: 30,
+        windowMs: 60_000,
+      });
+      if (!pollVoteLimit.allowed) {
+        return jsonResponse(
+          { error: `Too many poll votes too quickly. Retry in ${pollVoteLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(pollVoteLimit) }
         );
       }
 
@@ -883,7 +911,9 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
     // =========================================================================
     if (path === '/api/community/squads' && method === 'GET') {
       const squads = await fetchSquadLeaderboard(db);
-      return jsonResponse({ squads }, 200, request, { 'Cache-Control': 'no-store' });
+      return jsonResponse({ squads }, 200, request, {
+        'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+      });
     }
 
     // =========================================================================
@@ -929,7 +959,11 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
         createdAt: d.created_at || new Date().toISOString(),
       }));
 
-      return jsonResponse({ dialogues }, 200, request, { 'Cache-Control': 'no-store' });
+      return jsonResponse({ dialogues }, 200, request, {
+        'Cache-Control': viewerUserId
+          ? 'private, no-store'
+          : 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+      });
     }
 
     if (path === '/api/community/dialogues' && method === 'POST') {
@@ -939,6 +973,22 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           { error: 'Authentication required. Please sign in to share a dub dialogue.' },
           401,
           request
+        );
+      }
+
+      const dialogueLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'arena_dialogues',
+        actorKey: session.userId,
+        maxRequests: 15,
+        windowMs: 60_000,
+      });
+      if (!dialogueLimit.allowed) {
+        return jsonResponse(
+          { error: `Too many dialogues submitted too quickly. Retry in ${dialogueLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(dialogueLimit) }
         );
       }
 
@@ -1111,6 +1161,22 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           { error: 'Authentication required. Please sign in to react to messages.' },
           401,
           request
+        );
+      }
+
+      const reactLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'chat_reactions',
+        actorKey: session.userId,
+        maxRequests: 45,
+        windowMs: 60_000,
+      });
+      if (!reactLimit.allowed) {
+        return jsonResponse(
+          { error: `Slow down: too many reactions in a short window. Retry in ${reactLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(reactLimit) }
         );
       }
 
@@ -1578,7 +1644,9 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
         };
       });
 
-      return jsonResponse({ watchParties }, 200, request, { 'Cache-Control': 'no-store' });
+      return jsonResponse({ watchParties }, 200, request, {
+        'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+      });
     }
 
     if (path === '/api/community/watch-parties' && method === 'POST') {

@@ -17,6 +17,7 @@ import {
   startDmConversationByHandle,
 } from '../../../services/communityApi';
 import { DMConversation } from './DMConversation';
+import { DM_INBOX_POLL_INTERVAL_MS } from '../../../utils/adaptivePolling';
 
 export interface DMInboxProps {
   isOpen: boolean;
@@ -127,14 +128,35 @@ export const DMInbox: React.FC<DMInboxProps> = ({
     };
   }, [isOpen, initialTargetHandle, isAuthenticated, loadInbox, onClearInitialTargetHandle]);
 
-  // Visibility-aware 5s polling while DM Inbox modal is open
+  // Visibility- and online-aware 25s polling ONLY while DM Inbox modal is mounted and open
   useEffect(() => {
     if (!isOpen || !isAuthenticated) return;
-    const timer = setInterval(() => {
+    const pollIfVisible = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       void loadInbox(true);
-    }, 5000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(pollIfVisible, DM_INBOX_POLL_INTERVAL_MS);
+    const onVisibilityOrOnline = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void loadInbox(true);
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityOrOnline);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onVisibilityOrOnline);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityOrOnline);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onVisibilityOrOnline);
+      }
+    };
   }, [isOpen, isAuthenticated, loadInbox]);
 
   const handleStartNewDm = async (e: React.FormEvent) => {

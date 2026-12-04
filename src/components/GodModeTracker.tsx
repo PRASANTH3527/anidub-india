@@ -4,7 +4,9 @@ import {
   getOrCreateSessionId, 
   sendAnalyticsPayload, 
   calculateScrollDepth,
-  trackAnalyticsEvent 
+  trackAnalyticsEvent,
+  flushAnalyticsEventQueue,
+  SESSION_HEARTBEAT_INTERVAL_MS
 } from '../utils/analytics';
 
 export interface GodModeTrackerProps {
@@ -40,21 +42,29 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     clerkUserIdRef.current = clerkUserId;
   }, [clerkUserId]);
 
-  // Flush current pageview metrics to edge backend
+  // Flush current pageview metrics & queued UI interaction events to edge backend
   const flushPageviewMetrics = (isBeacon: boolean = false) => {
-    const timeSpent = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+    flushAnalyticsEventQueue(isBeacon);
+
+    const timeSpent = Math.max(0, Math.round((Date.now() - startTimeRef.current) / 1000));
     const maxScroll = maxScrollRef.current;
+    // Skip redundant engagement beacons when user barely lingered (< 2s) and didn't scroll
+    if (timeSpent < 2 && maxScroll === 0) return;
+
     const path = activePathRef.current;
     const sessionId = getOrCreateSessionId();
 
-    sendAnalyticsPayload({
-      sessionId,
-      clerkUserId: clerkUserIdRef.current,
-      type: 'pageview_update',
-      path,
-      timeSpentSeconds: timeSpent,
-      maxScrollDepth: maxScroll
-    });
+    sendAnalyticsPayload(
+      {
+        sessionId,
+        clerkUserId: clerkUserIdRef.current,
+        type: 'pageview_update',
+        path,
+        timeSpentSeconds: Math.max(1, timeSpent),
+        maxScrollDepth: maxScroll,
+      },
+      { preferBeacon: isBeacon }
+    );
   };
 
   // 1. Initial pageview & route transitions (deferred until lazyOnload trackerReady)
@@ -181,7 +191,7 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     };
   }, []);
 
-  // 5. Periodic Heartbeat Ping (Every 60s) for Real-Time Live Users tracking
+  // 5. Periodic Heartbeat Ping (Every 3 minutes) for Live Users tracking, gated by visibility & sessionStorage
   useEffect(() => {
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -190,10 +200,9 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
           sessionId,
           clerkUserId: clerkUserIdRef.current,
           type: 'ping',
-          path: activePathRef.current
         });
       }
-    }, 60000);
+    }, SESSION_HEARTBEAT_INTERVAL_MS);
 
     return () => clearInterval(interval);
   }, []);

@@ -87,18 +87,22 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
   }
 
   if (path === '/api/notifications/stream' && method === 'GET') {
-    const ssePayload = `retry: 60000\ndata: ${JSON.stringify({ type: 'connected' })}\n\n`;
-    return new Response(ssePayload, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
+    return jsonResponse(
+      {
+        ok: false,
+        gone: true,
+        error: 'Notifications SSE stream has been replaced by visibility-aware polling.',
       },
-    });
+      410,
+      request,
+      {
+        'Cache-Control': 'public, max-age=3600',
+      }
+    );
   }
 
-  // 2b. GET /api/dub-updates (P2 #2 Recent Verified Dub Updates Feed)
-  if (path === '/api/dub-updates' && method === 'GET') {
+  // 2b. GET /api/dub-updates & /api/dub-radar (Recent Verified Dub Updates Feed)
+  if ((path === '/api/dub-updates' || path === '/api/dub-radar') && method === 'GET') {
     const rawLimit = parseInt(url.searchParams.get('limit') || '15', 10);
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 15;
     if (!env.DB) {
@@ -112,7 +116,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         .all();
       const updates = res.results || [];
       return jsonResponse({ success: true, count: updates.length, updates, data: updates }, 200, request, {
-        'Cache-Control': 'public, max-age=30',
+        'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
       });
     } catch (err) {
       const msg = getErrorMessage(err).toLowerCase();

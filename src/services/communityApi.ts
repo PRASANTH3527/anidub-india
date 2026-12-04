@@ -1,5 +1,6 @@
 import { getCloudflareUrl } from '../config/cloudflare';
 import { getClerkSessionToken } from '../lib/clerk';
+import { CACHE_TTLS, queryCache } from './queryCache';
 import type {
   CommunityProfile,
   DubIntelStatus,
@@ -156,12 +157,40 @@ export class CommunityApiError extends Error {
   }
 }
 
+function isPublicCommunityGetPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  if (
+    lower.startsWith('/api/social/') ||
+    lower.startsWith('/api/admin/') ||
+    lower.startsWith('/api/profiles/me') ||
+    lower.startsWith('/api/community/chat') ||
+    lower.startsWith('/api/community/blocks') ||
+    lower.startsWith('/api/community/posts/saved') ||
+    lower.includes('feed=following') ||
+    lower.includes('tab=following')
+  ) {
+    return false;
+  }
+  return (
+    lower.startsWith('/api/community/pulse') ||
+    lower.startsWith('/api/community/polls') ||
+    lower.startsWith('/api/community/squads') ||
+    lower.startsWith('/api/community/dialogues') ||
+    lower.startsWith('/api/community/dub-requests') ||
+    lower.startsWith('/api/community/watch-parties') ||
+    lower.startsWith('/api/community/anime-threads') ||
+    lower.startsWith('/api/community/posts') ||
+    lower.startsWith('/api/profiles/')
+  );
+}
+
 async function requestJson<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: Record<string, unknown>;
     requireAuth?: boolean;
+    cache?: RequestCache;
   } = {}
 ): Promise<T> {
   const { method = 'GET', body, requireAuth = false } = options;
@@ -173,10 +202,12 @@ async function requestJson<T>(
     headers['Content-Type'] = 'application/json';
   }
 
+  let hasAuthToken = false;
   try {
     const token = await getClerkSessionToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+      hasAuthToken = true;
     } else if (requireAuth) {
       throw new CommunityApiError('Please sign in to continue.', 401);
     }
@@ -187,12 +218,15 @@ async function requestJson<T>(
     }
   }
 
+  const isPublicGet = method === 'GET' && !hasAuthToken && !requireAuth && isPublicCommunityGetPath(path);
+  const resolvedCache: RequestCache = options.cache ?? (isPublicGet ? 'default' : 'no-store');
+
   const url = getCloudflareUrl(path);
   const res = await fetch(url, {
     method,
     headers,
     credentials: 'include',
-    cache: 'no-store',
+    cache: resolvedCache,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
@@ -435,21 +469,30 @@ export async function updateMyProfile(payload: {
   pinned_post_ids?: string[];
   anime_collections?: ProfileAnimeCollection[];
 }): Promise<{ ok: boolean; profile: ApiProfilePayload }> {
-  return requestJson('/api/profiles/me', {
+  const res = await requestJson<{ ok: boolean; profile: ApiProfilePayload }>('/api/profiles/me', {
     method: 'PUT',
     body: payload as Record<string, unknown>,
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['profile:', 'feed:', 'pulse:', 'arena:squads']);
+  return res;
 }
 
-export async function fetchPublicProfile(handle: string): Promise<{
+export async function fetchPublicProfile(handle: string, options?: { forceRefresh?: boolean }): Promise<{
   profile: ApiProfilePayload;
   posts: ApiFeedPostPayload[];
   tierLists: ProfileTierListCard[];
   reviews: ProfileReviewCard[];
 }> {
   const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
-  return requestJson(`/api/profiles/${clean}`, { method: 'GET' });
+  return queryCache.fetchDeduped(
+    `profile:public:${clean}`,
+    () => requestJson(`/api/profiles/${clean}`, { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.PUBLIC_PROFILE_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
 export async function toggleFollowProfile(handle: string): Promise<{
@@ -462,10 +505,20 @@ export async function toggleFollowProfile(handle: string): Promise<{
   followingCount: number;
 }> {
   const clean = encodeURIComponent(handle.replace(/^@+/, '').toLowerCase());
-  return requestJson(`/api/profiles/${clean}/follow`, {
+  const res = await requestJson<{
+    ok: boolean;
+    handle: string;
+    status?: 'none' | 'following' | 'requested';
+    isFollowing: boolean;
+    isRequested?: boolean;
+    followersCount: number;
+    followingCount: number;
+  }>(`/api/profiles/${clean}/follow`, {
     method: 'POST',
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['profile:', 'feed:']);
+  return res;
 }
 
 // ============================================================================
@@ -480,6 +533,7 @@ export async function fetchCommunityPosts(params?: {
   language?: string;
   limit?: number;
   offset?: number;
+  forceRefresh?: boolean;
 }): Promise<{
   posts: ApiFeedPostPayload[];
   feed?: string;
@@ -492,7 +546,14 @@ export async function fetchCommunityPosts(params?: {
   if (params?.limit) qs.set('limit', String(params.limit));
   if (params?.offset) qs.set('offset', String(params.offset));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return requestJson(`/api/community/posts${suffix}`, { method: 'GET' });
+  return queryCache.fetchDeduped(
+    `feed:posts:${suffix}`,
+    () => requestJson(`/api/community/posts${suffix}`, { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.FEED_MS,
+      forceRefresh: params?.forceRefresh,
+    }
+  );
 }
 
 export async function createCommunityPost(payload: {
@@ -504,11 +565,13 @@ export async function createCommunityPost(payload: {
   tier_list_json?: string | { S: string[]; A: string[]; B: string[]; C: string[] } | null;
   is_spoiler?: boolean;
 }): Promise<{ ok: boolean; xpAwarded: number; post: ApiFeedPostPayload }> {
-  return requestJson('/api/community/posts', {
+  const res = await requestJson<{ ok: boolean; xpAwarded: number; post: ApiFeedPostPayload }>('/api/community/posts', {
     method: 'POST',
     body: payload as Record<string, unknown>,
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['feed:', 'profile:', 'pulse:']);
+  return res;
 }
 
 export async function toggleCommunityPostVote(postId: string): Promise<{
@@ -517,10 +580,17 @@ export async function toggleCommunityPostVote(postId: string): Promise<{
   hasUpvoted: boolean;
   upvotesCount: number;
 }> {
-  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/vote`, {
+  const res = await requestJson<{
+    ok: boolean;
+    postId: string;
+    hasUpvoted: boolean;
+    upvotesCount: number;
+  }>(`/api/community/posts/${encodeURIComponent(postId)}/vote`, {
     method: 'POST',
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['feed:', 'profile:']);
+  return res;
 }
 
 export async function fetchPostComments(
@@ -539,11 +609,16 @@ export async function createPostComment(
     recommended_anime_id?: string | number | null;
   }
 ): Promise<{ ok: boolean; xpAwarded: number; comment: ApiCommentPayload }> {
-  return requestJson(`/api/community/posts/${encodeURIComponent(postId)}/comments`, {
-    method: 'POST',
-    body: payload as Record<string, unknown>,
-    requireAuth: true,
-  });
+  const res = await requestJson<{ ok: boolean; xpAwarded: number; comment: ApiCommentPayload }>(
+    `/api/community/posts/${encodeURIComponent(postId)}/comments`,
+    {
+      method: 'POST',
+      body: payload as Record<string, unknown>,
+      requireAuth: true,
+    }
+  );
+  queryCache.invalidatePrefix(['feed:', 'profile:']);
+  return res;
 }
 
 export async function awardBestPickComment(commentId: string): Promise<{
@@ -553,10 +628,18 @@ export async function awardBestPickComment(commentId: string): Promise<{
   isBestPick: boolean;
   xpAwarded: number;
 }> {
-  return requestJson(`/api/community/comments/${encodeURIComponent(commentId)}/best-pick`, {
+  const res = await requestJson<{
+    ok: boolean;
+    commentId: string;
+    postId: string;
+    isBestPick: boolean;
+    xpAwarded: number;
+  }>(`/api/community/comments/${encodeURIComponent(commentId)}/best-pick`, {
     method: 'PATCH',
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['feed:']);
+  return res;
 }
 
 export async function updateAdminIntelStatus(
@@ -568,7 +651,12 @@ export async function updateAdminIntelStatus(
   intelStatus: DubIntelStatus;
   intelStatusRaw: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED';
 }> {
-  return requestJson(
+  const res = await requestJson<{
+    ok: boolean;
+    postId: string;
+    intelStatus: DubIntelStatus;
+    intelStatusRaw: 'RUMOR' | 'LIKELY' | 'OFFICIAL_VERIFIED';
+  }>(
     `/api/admin/community/posts/${encodeURIComponent(postId)}/intel-status`,
     {
       method: 'PATCH',
@@ -576,6 +664,8 @@ export async function updateAdminIntelStatus(
       requireAuth: true,
     }
   );
+  queryCache.invalidatePrefix(['feed:']);
+  return res;
 }
 
 // ============================================================================
@@ -583,10 +673,18 @@ export async function updateAdminIntelStatus(
 // ============================================================================
 
 export async function fetchDubRequests(
-  language = 'all'
+  language = 'all',
+  options?: { forceRefresh?: boolean }
 ): Promise<{ requests: ApiDubRequestPayload[] }> {
   const qs = new URLSearchParams({ language });
-  return requestJson(`/api/community/dub-requests?${qs.toString()}`, { method: 'GET' });
+  return queryCache.fetchDeduped(
+    `arena:dub-requests:${language}`,
+    () => requestJson(`/api/community/dub-requests?${qs.toString()}`, { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.ARENA_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
 export async function createDubRequest(payload: {
@@ -596,11 +694,16 @@ export async function createDubRequest(payload: {
   preferred_ott?: string;
   reason?: string;
 }): Promise<{ ok: boolean; xpAwarded: number; request: ApiDubRequestPayload }> {
-  return requestJson('/api/community/dub-requests', {
-    method: 'POST',
-    body: payload as Record<string, unknown>,
-    requireAuth: true,
-  });
+  const res = await requestJson<{ ok: boolean; xpAwarded: number; request: ApiDubRequestPayload }>(
+    '/api/community/dub-requests',
+    {
+      method: 'POST',
+      body: payload as Record<string, unknown>,
+      requireAuth: true,
+    }
+  );
+  queryCache.invalidatePrefix(['arena:dub-requests', 'pulse:']);
+  return res;
 }
 
 export async function toggleDubRequestUpvote(requestId: string): Promise<{
@@ -609,10 +712,17 @@ export async function toggleDubRequestUpvote(requestId: string): Promise<{
   hasUpvoted: boolean;
   upvotesCount: number;
 }> {
-  return requestJson(`/api/community/dub-requests/${encodeURIComponent(requestId)}/upvote`, {
+  const res = await requestJson<{
+    ok: boolean;
+    requestId: string;
+    hasUpvoted: boolean;
+    upvotesCount: number;
+  }>(`/api/community/dub-requests/${encodeURIComponent(requestId)}/upvote`, {
     method: 'POST',
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['arena:dub-requests', 'pulse:']);
+  return res;
 }
 
 // ============================================================================
@@ -777,23 +887,42 @@ export interface ApiWatchPartyPayload {
   createdAt: string;
 }
 
-export async function fetchCommunityPulse(): Promise<ApiPulseResponse> {
-  return requestJson('/api/community/pulse', { method: 'GET' });
+export async function fetchCommunityPulse(options?: { forceRefresh?: boolean }): Promise<ApiPulseResponse> {
+  return queryCache.fetchDeduped(
+    'pulse:overview',
+    () => requestJson('/api/community/pulse', { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.PULSE_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
-export async function fetchCommunityPolls(): Promise<{ polls: ApiPollPayload[] }> {
-  return requestJson('/api/community/polls', { method: 'GET' });
+export async function fetchCommunityPolls(options?: { forceRefresh?: boolean }): Promise<{ polls: ApiPollPayload[] }> {
+  return queryCache.fetchDeduped(
+    'arena:polls',
+    () => requestJson('/api/community/polls', { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.ARENA_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
 export async function voteCommunityPoll(
   pollId: string,
   optionIndex: number
 ): Promise<{ ok: boolean; xpAwarded: number; poll: ApiPollPayload }> {
-  return requestJson(`/api/community/polls/${encodeURIComponent(pollId)}/vote`, {
-    method: 'POST',
-    body: { option_index: optionIndex },
-    requireAuth: true,
-  });
+  const res = await requestJson<{ ok: boolean; xpAwarded: number; poll: ApiPollPayload }>(
+    `/api/community/polls/${encodeURIComponent(pollId)}/vote`,
+    {
+      method: 'POST',
+      body: { option_index: optionIndex },
+      requireAuth: true,
+    }
+  );
+  queryCache.invalidatePrefix(['arena:polls', 'pulse:']);
+  return res;
 }
 
 export async function createAdminCommunityPoll(payload: {
@@ -803,19 +932,35 @@ export async function createAdminCommunityPoll(payload: {
   is_featured?: boolean;
   ends_at?: string | null;
 }): Promise<{ ok: boolean; poll: ApiPollPayload }> {
-  return requestJson('/api/admin/community/polls', {
+  const res = await requestJson<{ ok: boolean; poll: ApiPollPayload }>('/api/admin/community/polls', {
     method: 'POST',
     body: payload as Record<string, unknown>,
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['arena:polls', 'pulse:']);
+  return res;
 }
 
-export async function fetchSquadLeaderboard(): Promise<{ squads: ApiSquadPayload[] }> {
-  return requestJson('/api/community/squads', { method: 'GET' });
+export async function fetchSquadLeaderboard(options?: { forceRefresh?: boolean }): Promise<{ squads: ApiSquadPayload[] }> {
+  return queryCache.fetchDeduped(
+    'arena:squads',
+    () => requestJson('/api/community/squads', { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.ARENA_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
-export async function fetchCommunityDialogues(): Promise<{ dialogues: ApiDialoguePayload[] }> {
-  return requestJson('/api/community/dialogues', { method: 'GET' });
+export async function fetchCommunityDialogues(options?: { forceRefresh?: boolean }): Promise<{ dialogues: ApiDialoguePayload[] }> {
+  return queryCache.fetchDeduped(
+    'arena:dialogues',
+    () => requestJson('/api/community/dialogues', { method: 'GET' }),
+    {
+      ttlMs: CACHE_TTLS.ARENA_MS,
+      forceRefresh: options?.forceRefresh,
+    }
+  );
 }
 
 export async function createCommunityDialogue(payload: {
@@ -824,11 +969,16 @@ export async function createCommunityDialogue(payload: {
   language: string;
   quote_text: string;
 }): Promise<{ ok: boolean; xpAwarded: number; dialogue: ApiDialoguePayload }> {
-  return requestJson('/api/community/dialogues', {
-    method: 'POST',
-    body: payload as Record<string, unknown>,
-    requireAuth: true,
-  });
+  const res = await requestJson<{ ok: boolean; xpAwarded: number; dialogue: ApiDialoguePayload }>(
+    '/api/community/dialogues',
+    {
+      method: 'POST',
+      body: payload as Record<string, unknown>,
+      requireAuth: true,
+    }
+  );
+  queryCache.invalidatePrefix(['arena:dialogues', 'pulse:']);
+  return res;
 }
 
 export async function toggleDialogueUpvote(dialogueId: string): Promise<{
@@ -837,10 +987,17 @@ export async function toggleDialogueUpvote(dialogueId: string): Promise<{
   hasUpvoted: boolean;
   upvotesCount: number;
 }> {
-  return requestJson(`/api/community/dialogues/${encodeURIComponent(dialogueId)}/vote`, {
+  const res = await requestJson<{
+    ok: boolean;
+    dialogueId: string;
+    hasUpvoted: boolean;
+    upvotesCount: number;
+  }>(`/api/community/dialogues/${encodeURIComponent(dialogueId)}/vote`, {
     method: 'POST',
     requireAuth: true,
   });
+  queryCache.invalidatePrefix(['arena:dialogues', 'pulse:']);
+  return res;
 }
 
 // ============================================================================
@@ -1950,15 +2107,21 @@ export async function reportDmMessage(
 export async function fetchSocialNotifications(params?: {
   tab?: 'all' | 'follows' | 'replies' | 'mentions';
   limit?: number;
+  summaryOnly?: boolean;
 }): Promise<{
   ok: boolean;
   tab: 'all' | 'follows' | 'replies' | 'mentions';
   notifications: ApiSocialNotification[];
   unreadCount: number;
+  summaryOnly?: boolean;
 }> {
   const qs = new URLSearchParams();
-  if (params?.tab) qs.set('tab', params.tab);
-  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.summaryOnly) {
+    qs.set('summary_only', '1');
+  } else {
+    if (params?.tab) qs.set('tab', params.tab);
+    if (params?.limit) qs.set('limit', String(params.limit));
+  }
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return requestJson(`/api/social/notifications${suffix}`, {
     method: 'GET',

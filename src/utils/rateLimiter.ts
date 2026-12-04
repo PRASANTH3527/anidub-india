@@ -441,3 +441,96 @@ export function checkWebSocketMessageRateLimit(params: {
   };
 }
 
+export const DEFAULT_FREE_TIER_WRITE_LIMIT = 30;
+export const DEFAULT_FREE_TIER_WRITE_WINDOW_MS = 60_000;
+
+const defaultFreeTierWriteStore = new Map<string, number[]>();
+
+export function clearFreeTierWriteRateStore(
+  store: Map<string, number[]> = defaultFreeTierWriteStore
+): void {
+  store.clear();
+}
+
+function pruneSlidingWindowStore(
+  store: Map<string, number[]>,
+  nowMs: number,
+  windowMs: number
+): void {
+  const cutoff = nowMs - windowMs;
+  for (const [key, timestamps] of store.entries()) {
+    const fresh = timestamps.filter((t) => t > cutoff);
+    if (fresh.length === 0) {
+      store.delete(key);
+    } else if (fresh.length !== timestamps.length) {
+      store.set(key, fresh);
+    }
+  }
+  while (store.size >= MAX_IN_MEMORY_KEYS) {
+    const oldestKey = store.keys().next().value;
+    if (!oldestKey) break;
+    store.delete(oldestKey);
+  }
+}
+
+/**
+ * Zero-cost per-isolate sliding-window rate guard for write-heavy endpoints
+ * (posts, comments, reactions, votes, DMs, chat) to protect Cloudflare Free-Tier
+ * D1 write quotas against spam without blocking normal users.
+ */
+export function checkFreeTierWriteRateLimit(params: {
+  request: Request;
+  bucket: string;
+  actorKey?: string | null;
+  maxRequests?: number;
+  windowMs?: number;
+  nowMs?: number;
+  store?: Map<string, number[]>;
+}): RateLimitCheckResult {
+  const limit = Math.max(1, params.maxRequests ?? DEFAULT_FREE_TIER_WRITE_LIMIT);
+  const windowMs = Math.max(1000, params.windowMs ?? DEFAULT_FREE_TIER_WRITE_WINDOW_MS);
+  const nowMs = params.nowMs ?? Date.now();
+  const clientIp = extractClientIp(params.request);
+  const actor = params.actorKey ? String(params.actorKey).trim() : clientIp;
+  const store = params.store ?? defaultFreeTierWriteStore;
+  const key = `ft_write:${params.bucket}:${actor}`;
+  const cutoff = nowMs - windowMs;
+
+  if (store.size >= MAX_IN_MEMORY_KEYS) {
+    pruneSlidingWindowStore(store, nowMs, windowMs);
+  }
+
+  const prev = store.get(key) || [];
+  const active = prev.filter((ts) => ts > cutoff);
+
+  if (active.length >= limit) {
+    const oldestActive = active[0] ?? nowMs;
+    const resetAtMs = oldestActive + windowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+    store.set(key, active);
+    return {
+      allowed: false,
+      limit,
+      remaining: 0,
+      resetAtMs,
+      retryAfterSeconds,
+      clientIp,
+    };
+  }
+
+  active.push(nowMs);
+  store.set(key, active);
+  const oldestActive = active[0] ?? nowMs;
+  const resetAtMs = oldestActive + windowMs;
+
+  return {
+    allowed: true,
+    limit,
+    remaining: Math.max(0, limit - active.length),
+    resetAtMs,
+    retryAfterSeconds: Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)),
+    clientIp,
+  };
+}
+
+

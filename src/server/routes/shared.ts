@@ -72,6 +72,7 @@ export type PagesFunction<T = CloudflareEnvInput> = (context: {
   request: Request;
   env: T;
   params?: Record<string, string>;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }) => Promise<Response> | Response;
 
 export type JsonResponder = (
@@ -88,6 +89,7 @@ export interface RouteContext {
   path: string;
   method: string;
   jsonResponse: JsonResponder;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export const D1_DATABASE_ID = '75f053ab-5b44-4d48-abf8-b3a357a89426';

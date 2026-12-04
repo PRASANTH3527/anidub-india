@@ -21,6 +21,7 @@ import {
   toggleWatchlistIdLocally,
   writeWatchlistToStorage,
 } from '../utils/watchlist';
+import { CACHE_TTLS, queryCache } from './queryCache';
 
 export interface PartnerEntry {
   name?: string;
@@ -347,16 +348,155 @@ export interface CatalogSummary {
   languageFilters?: { label: string; value: string; count: number }[];
 }
 
+const CATALOG_INDEX_STORAGE_KEY = 'anidub_catalog_index_v1';
+
+/**
+ * Determines whether a request path + method is strictly public, non-personalized,
+ * and safe for browser HTTP cache + Cloudflare Edge `caches.default`.
+ *
+ * NEVER returns true for authenticated, private, admin, DM, notification,
+ * watchlist, progress, rate, or `fresh=1` / `includePending=true` endpoints.
+ */
+export function isPublicCacheableGet(path: string, method?: string): boolean {
+  const upperMethod = (method || 'GET').toUpperCase();
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') return false;
+
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const [rawPathname, rawQuery = ''] = cleanPath.split('?');
+  const pathname = rawPathname.toLowerCase();
+  const queryLower = rawQuery.toLowerCase();
+
+  // Bypass if caller explicitly requests fresh data or admin pending items
+  if (
+    queryLower.includes('fresh=1') ||
+    queryLower.includes('fresh=true') ||
+    queryLower.includes('includepending=true') ||
+    queryLower.includes('includepending=1')
+  ) {
+    return false;
+  }
+
+  // Strictly exclude all private/authenticated namespaces
+  if (
+    pathname.startsWith('/api/admin') ||
+    pathname.startsWith('/api/social/') ||
+    pathname.startsWith('/api/profiles/me') ||
+    pathname.startsWith('/api/watchlist') ||
+    pathname.startsWith('/api/progress') ||
+    pathname.startsWith('/api/watch-progress') ||
+    pathname.startsWith('/api/follows') ||
+    pathname.startsWith('/api/alerts') ||
+    pathname.startsWith('/api/notifications') ||
+    pathname.startsWith('/api/user/') ||
+    pathname.startsWith('/api/chat') ||
+    pathname.startsWith('/api/community/chat') ||
+    pathname.startsWith('/api/community/blocks') ||
+    pathname.startsWith('/api/community/posts/saved') ||
+    pathname.startsWith('/api/rate') ||
+    pathname.startsWith('/api/track') ||
+    pathname.startsWith('/api/analytics') ||
+    pathname.startsWith('/api/config') ||
+    pathname.startsWith('/api/auth-config') ||
+    pathname.endsWith('/vote-status') ||
+    pathname.endsWith('/dub-reviews')
+  ) {
+    return false;
+  }
+
+  // Strictly allowlisted public GET endpoints
+  if (
+    pathname === '/api/anime' ||
+    pathname === '/api/anime/index' ||
+    pathname === '/api/anime/summary' ||
+    pathname === '/api/schedule' ||
+    pathname === '/api/dub-updates' ||
+    pathname === '/api/dub-radar' ||
+    pathname === '/sitemap.xml' ||
+    pathname.startsWith('/api/community/pulse') ||
+    pathname.startsWith('/api/community/polls') ||
+    pathname.startsWith('/api/community/squads') ||
+    pathname.startsWith('/api/community/dialogues') ||
+    pathname.startsWith('/api/community/dub-requests') ||
+    pathname.startsWith('/api/community/watch-parties')
+  ) {
+    return true;
+  }
+
+  // Public single anime detail, translations, franchise, cast, or public reviews
+  if (pathname.startsWith('/api/anime/')) {
+    const rest = pathname.slice('/api/anime/'.length);
+    const segments = rest.split('/').filter(Boolean);
+    if (segments.length === 1 && segments[0] !== 'submit') return true;
+    if (
+      segments.length === 2 &&
+      (segments[1] === 'translations' ||
+        segments[1] === 'franchise' ||
+        segments[1] === 'cast' ||
+        segments[1] === 'reviews')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 class CloudflareApiService {
   private catalogIndexCache: AnimePayload[] | null = null;
   private catalogIndexCachedAt = 0;
   private catalogIndexPromise: Promise<AnimePayload[]> | null = null;
-  private readonly CATALOG_INDEX_TTL_MS = 2 * 60 * 1000;
+  private readonly CATALOG_INDEX_TTL_MS = CACHE_TTLS.CATALOG_INDEX_MS;
+
+  private readCatalogIndexFromSessionStorage(): AnimePayload[] | null {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    try {
+      const raw = window.sessionStorage.getItem(CATALOG_INDEX_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        !parsed ||
+        !Array.isArray(parsed.items) ||
+        parsed.items.length === 0 ||
+        typeof parsed.cachedAt !== 'number'
+      ) {
+        return null;
+      }
+      if (Date.now() - parsed.cachedAt >= this.CATALOG_INDEX_TTL_MS) {
+        window.sessionStorage.removeItem(CATALOG_INDEX_STORAGE_KEY);
+        return null;
+      }
+      return parsed.items as AnimePayload[];
+    } catch {
+      return null;
+    }
+  }
+
+  private writeCatalogIndexToSessionStorage(items: AnimePayload[], cachedAt: number): void {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    try {
+      window.sessionStorage.setItem(
+        CATALOG_INDEX_STORAGE_KEY,
+        JSON.stringify({ cachedAt, items })
+      );
+    } catch {
+      // Ignore quota / private browsing errors
+    }
+  }
+
+  private removeCatalogIndexFromSessionStorage(): void {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    try {
+      window.sessionStorage.removeItem(CATALOG_INDEX_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   /**
    * Performs a fetch with automatic absolute URL fallback for robustness.
-   * If a relative path request fails (due to missing Pages Functions), 
-   * it retries using the hardcoded absolute Worker URL.
+   * Public catalog/schedule/community read GETs omit automatic Authorization headers
+   * and use `cache: 'default'` so browser + Cloudflare Edge `caches.default` can serve HITs.
+   * Private/authenticated/admin/mutation requests always attach Clerk Bearer JWT and `cache: 'no-store'`.
    */
   private async smartFetch(path: string, options: RequestInit = {}): Promise<Response> {
     const url = getCloudflareUrl(path);
@@ -365,17 +505,22 @@ class CloudflareApiService {
       ...(options.headers as Record<string, string> | undefined),
     };
 
-    if (!mergedHeaders['Authorization'] && !mergedHeaders['authorization']) {
+    const hasExplicitAuth = Boolean(mergedHeaders['Authorization'] || mergedHeaders['authorization']);
+    const isPublicGet = !hasExplicitAuth && isPublicCacheableGet(path, options.method);
+
+    if (!isPublicGet && !hasExplicitAuth) {
       const clerkJwt = await getClerkSessionToken();
       if (clerkJwt) {
         mergedHeaders['Authorization'] = `Bearer ${clerkJwt}`;
       }
     }
 
+    const resolvedCache: RequestCache = options.cache ?? (isPublicGet ? 'default' : 'no-store');
+
     const fetchOptions: RequestInit = {
       ...options,
       headers: mergedHeaders,
-      cache: 'no-store',
+      cache: resolvedCache,
       credentials: options.credentials || (isRelative ? 'same-origin' : 'include')
     };
     
@@ -434,7 +579,8 @@ class CloudflareApiService {
   }
 
   /**
-   * Generates standard JSON headers; Clerk Bearer JWT is attached automatically in smartFetch.
+   * Generates standard JSON headers; Clerk Bearer JWT is attached automatically in smartFetch
+   * for authenticated/private routes and omitted for strictly public cacheable GETs.
    */
   private getHeaders(_includeAuth: boolean = false): Record<string, string> {
     return {
@@ -512,118 +658,177 @@ class CloudflareApiService {
       };
     }
 
-    let res: Response;
-    try {
-      res = await this.smartFetch(endpoint, {
-        method: 'GET',
-        headers: this.getHeaders(Boolean(options.includePending)),
-        signal: options.signal,
-      });
-    } catch (networkErr: any) {
-      if (networkErr?.name === 'AbortError' || options.signal?.aborted) {
-        throw networkErr;
-      }
-      const offline = isBrowserOffline();
-      return {
-        ok: false,
-        status: offline ? 'offline' : 'error',
-        error: offline
-          ? 'You appear to be offline. Check your connection and try again.'
-          : networkErr?.message || 'Unable to reach the catalog server. Please try again.',
-        data: [],
-        meta: fallbackMeta,
-        summary: null,
-        total: 0,
-        page: requestedPage,
-        totalPages: 1,
-      };
-    }
+    const canUseClientCache = !options.fresh && !options.includePending;
+    const cacheKey = `catalog:${endpoint}`;
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      let serverMsg = '';
+    const executeCatalogFetch = async () => {
+      let res: Response;
       try {
-        const parsedErr = JSON.parse(errText);
-        serverMsg = parsedErr.error || parsedErr.message || '';
-      } catch {
-        serverMsg = errText.slice(0, 140);
+        res = await this.smartFetch(endpoint, {
+          method: 'GET',
+          headers: this.getHeaders(Boolean(options.includePending)),
+          // Do not bind a shared deduped fetch to a single caller's AbortSignal;
+          // only forward signal on uncached fresh/admin requests.
+          signal: canUseClientCache ? undefined : options.signal,
+        });
+      } catch (networkErr: any) {
+        if (networkErr?.name === 'AbortError' || options.signal?.aborted) {
+          throw networkErr;
+        }
+        const offline = isBrowserOffline();
+        return {
+          ok: false,
+          status: (offline ? 'offline' : 'error') as 'offline' | 'error',
+          error: offline
+            ? 'You appear to be offline. Check your connection and try again.'
+            : networkErr?.message || 'Unable to reach the catalog server. Please try again.',
+          data: [] as AnimePayload[],
+          meta: fallbackMeta,
+          summary: null as CatalogSummary | null,
+          total: 0,
+          page: requestedPage,
+          totalPages: 1,
+        };
       }
-      console.warn(`[API Notice] GET ${url} received status ${res.status}: ${errText}.`);
-      return {
-        ok: false,
-        status: 'error',
-        error: serverMsg || `Catalog server returned HTTP ${res.status}. Please retry.`,
-        data: [],
-        meta: fallbackMeta,
-        summary: null,
-        total: 0,
-        page: requestedPage,
-        totalPages: 1,
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        let serverMsg = '';
+        try {
+          const parsedErr = JSON.parse(errText);
+          serverMsg = parsedErr.error || parsedErr.message || '';
+        } catch {
+          serverMsg = errText.slice(0, 140);
+        }
+        console.warn(`[API Notice] GET ${url} received status ${res.status}: ${errText}.`);
+        return {
+          ok: false,
+          status: 'error' as const,
+          error: serverMsg || `Catalog server returned HTTP ${res.status}. Please retry.`,
+          data: [] as AnimePayload[],
+          meta: fallbackMeta,
+          summary: null as CatalogSummary | null,
+          total: 0,
+          page: requestedPage,
+          totalPages: 1,
+        };
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        console.warn(`[API Notice] Received non-JSON content type (${contentType}) from ${url}.`);
+        return {
+          ok: false,
+          status: 'error' as const,
+          error: 'Catalog API returned an unexpected response format. Please retry.',
+          data: [] as AnimePayload[],
+          meta: fallbackMeta,
+          summary: null as CatalogSummary | null,
+          total: 0,
+          page: requestedPage,
+          totalPages: 1,
+        };
+      }
+
+      let json: any;
+      try {
+        json = await res.json();
+      } catch {
+        return {
+          ok: false,
+          status: 'error' as const,
+          error: 'Failed to parse catalog response. Please retry.',
+          data: [] as AnimePayload[],
+          meta: fallbackMeta,
+          summary: null as CatalogSummary | null,
+          total: 0,
+          page: requestedPage,
+          totalPages: 1,
+        };
+      }
+
+      const data = json?.data || (Array.isArray(json) ? json : []);
+      const rawMeta = json?.meta || {};
+      const rawPag = json?.pagination || {};
+
+      const currentPage = Number(rawMeta.currentPage ?? rawPag.page ?? requestedPage) || 1;
+      const totalItems = Number(rawMeta.totalItems ?? rawPag.total ?? data.length) || 0;
+      const resolvedLimit = Number(rawMeta.limit ?? rawPag.limit ?? requestedLimit) || requestedLimit;
+      const totalPages = Math.max(1, Number(rawMeta.totalPages ?? rawPag.totalPages ?? Math.ceil(totalItems / resolvedLimit)) || 1);
+
+      const meta: CatalogMeta = {
+        currentPage,
+        totalPages,
+        totalItems,
+        limit: resolvedLimit,
+        hasNextPage: rawMeta.hasNextPage !== undefined ? Boolean(rawMeta.hasNextPage) : currentPage < totalPages,
+        hasPrevPage: rawMeta.hasPrevPage !== undefined ? Boolean(rawMeta.hasPrevPage) : currentPage > 1,
       };
-    }
 
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('application/json')) {
-      console.warn(`[API Notice] Received non-JSON content type (${contentType}) from ${url}.`);
-      return {
-        ok: false,
-        status: 'error',
-        error: 'Catalog API returned an unexpected response format. Please retry.',
-        data: [],
-        meta: fallbackMeta,
-        summary: null,
-        total: 0,
-        page: requestedPage,
-        totalPages: 1,
+      const result = {
+        ok: true,
+        status: (data.length === 0 ? 'empty' : 'success') as 'empty' | 'success',
+        error: null as string | null,
+        data,
+        meta,
+        summary: (json?.summary || null) as CatalogSummary | null,
+        total: meta.totalItems,
+        page: meta.currentPage,
+        totalPages: meta.totalPages,
       };
-    }
 
-    let json: any;
-    try {
-      json = await res.json();
-    } catch {
-      return {
-        ok: false,
-        status: 'error',
-        error: 'Failed to parse catalog response. Please retry.',
-        data: [],
-        meta: fallbackMeta,
-        summary: null,
-        total: 0,
-        page: requestedPage,
-        totalPages: 1,
-      };
-    }
-
-    const data = json?.data || (Array.isArray(json) ? json : []);
-    const rawMeta = json?.meta || {};
-    const rawPag = json?.pagination || {};
-
-    const currentPage = Number(rawMeta.currentPage ?? rawPag.page ?? requestedPage) || 1;
-    const totalItems = Number(rawMeta.totalItems ?? rawPag.total ?? data.length) || 0;
-    const resolvedLimit = Number(rawMeta.limit ?? rawPag.limit ?? requestedLimit) || requestedLimit;
-    const totalPages = Math.max(1, Number(rawMeta.totalPages ?? rawPag.totalPages ?? Math.ceil(totalItems / resolvedLimit)) || 1);
-
-    const meta: CatalogMeta = {
-      currentPage,
-      totalPages,
-      totalItems,
-      limit: resolvedLimit,
-      hasNextPage: rawMeta.hasNextPage !== undefined ? Boolean(rawMeta.hasNextPage) : currentPage < totalPages,
-      hasPrevPage: rawMeta.hasPrevPage !== undefined ? Boolean(rawMeta.hasPrevPage) : currentPage > 1,
+      return result;
     };
 
-    return {
-      ok: true,
-      status: data.length === 0 ? 'empty' : 'success',
-      error: null,
-      data,
-      meta,
-      summary: json?.summary || null,
-      total: meta.totalItems,
-      page: meta.currentPage,
-      totalPages: meta.totalPages,
-    };
+    if (!canUseClientCache) {
+      return executeCatalogFetch();
+    }
+
+    if (options.signal?.aborted) {
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    const dedupedPromise = queryCache.fetchDeduped(
+      cacheKey,
+      async () => {
+        const result = await executeCatalogFetch();
+        if (!result.ok) {
+          // Do not retain error responses in the client cache
+          queueMicrotask(() => queryCache.invalidate(cacheKey));
+        }
+        return result;
+      },
+      { ttlMs: CACHE_TTLS.EXPLORE_MS }
+    );
+
+    if (!options.signal) {
+      return dedupedPromise;
+    }
+
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const abortErr = new Error('The operation was aborted.');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      };
+      if (options.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      dedupedPromise.then(
+        (res) => {
+          options.signal?.removeEventListener('abort', onAbort);
+          resolve(res);
+        },
+        (err) => {
+          options.signal?.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
   }
 
   /**
@@ -657,8 +862,9 @@ class CloudflareApiService {
 
   /**
    * READ LIGHTWEIGHT FULL INDEX: Fetches all published anime with lightweight fields
-   * from `/api/anime/index` for Matchmaker, Tier List, Collections, and Roulette.
-   * Deduplicated & cached in memory for 2 minutes.
+   * from `/api/anime/index` strictly on demand for Matchmaker, Tier List, Collections,
+   * Compare, SEO Hubs, and Roulette.
+   * Deduplicated & cached in memory + sessionStorage for 5 minutes.
    */
   public async fetchCatalogIndex(forceRefresh: boolean = false): Promise<AnimePayload[]> {
     const now = Date.now();
@@ -669,6 +875,15 @@ class CloudflareApiService {
       now - this.catalogIndexCachedAt < this.CATALOG_INDEX_TTL_MS
     ) {
       return this.catalogIndexCache;
+    }
+
+    if (!forceRefresh) {
+      const stored = this.readCatalogIndexFromSessionStorage();
+      if (stored && stored.length > 0) {
+        this.catalogIndexCache = stored;
+        this.catalogIndexCachedAt = now;
+        return stored;
+      }
     }
 
     if (!forceRefresh && this.catalogIndexPromise) {
@@ -692,8 +907,10 @@ class CloudflareApiService {
             ? json
             : [];
         if (items.length > 0) {
+          const cachedAt = Date.now();
           this.catalogIndexCache = items;
-          this.catalogIndexCachedAt = Date.now();
+          this.catalogIndexCachedAt = cachedAt;
+          this.writeCatalogIndexToSessionStorage(items, cachedAt);
         }
         return items;
       } catch (err) {
@@ -708,10 +925,38 @@ class CloudflareApiService {
     return reqPromise;
   }
 
+  /**
+   * READ SCHEDULE: Fetches currently airing simulcast anime from `/api/schedule`
+   * without triggering the full `/api/anime/index` payload.
+   * Deduplicated & cached in memory for 5 minutes.
+   */
+  public async fetchSchedule(forceRefresh: boolean = false): Promise<AnimePayload[]> {
+    return queryCache.fetchDeduped(
+      'schedule:airing',
+      async () => {
+        const endpoint = forceRefresh
+          ? `${CLOUDFLARE_ENDPOINTS.SCHEDULE}?fresh=1&_t=${Date.now()}`
+          : CLOUDFLARE_ENDPOINTS.SCHEDULE;
+        const res = await this.smartFetch(endpoint, {
+          method: 'GET',
+          headers: this.getHeaders(false),
+        });
+        if (!res.ok) {
+          throw new Error(`Failed to fetch schedule (HTTP ${res.status})`);
+        }
+        const json = await res.json().catch(() => ({ data: [] }));
+        return Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+      },
+      { ttlMs: CACHE_TTLS.SCHEDULE_MS, forceRefresh }
+    );
+  }
+
   public clearCatalogIndexCache(): void {
     this.catalogIndexCache = null;
     this.catalogIndexCachedAt = 0;
     this.catalogIndexPromise = null;
+    this.removeCatalogIndexFromSessionStorage();
+    queryCache.invalidatePrefix(['catalog:', 'schedule:', 'anime:', 'pulse:']);
   }
 
   /**
@@ -720,7 +965,7 @@ class CloudflareApiService {
   public async getAnimeById(
     id: number | string,
     _userId?: string,
-    options?: { locale?: string }
+    options?: { locale?: string; fresh?: boolean }
   ): Promise<AnimePayload | null> {
     const safeSegment = encodeURIComponent(String(id).trim());
     const localeQuery =
@@ -728,17 +973,27 @@ class CloudflareApiService {
         ? `?locale=${encodeURIComponent(options.locale)}`
         : '';
     const endpoint = `${CLOUDFLARE_ENDPOINTS.ANIME_BY_ID(safeSegment)}${localeQuery}`;
-    const res = await this.smartFetch(endpoint, {
-      method: 'GET',
-      headers: this.getHeaders()
-    });
 
-    if (!res.ok) {
-      if (res.status === 404) return null;
-      throw new Error(`Failed to fetch anime ID ${id} from Cloudflare API`);
-    }
+    return queryCache.fetchDeduped(
+      `anime:${endpoint}`,
+      async () => {
+        const reqEndpoint = options?.fresh
+          ? `${endpoint}${localeQuery ? '&' : '?'}fresh=1&_t=${Date.now()}`
+          : endpoint;
+        const res = await this.smartFetch(reqEndpoint, {
+          method: 'GET',
+          headers: this.getHeaders(false),
+        });
 
-    return await res.json();
+        if (!res.ok) {
+          if (res.status === 404) return null;
+          throw new Error(`Failed to fetch anime ID ${id} from Cloudflare API`);
+        }
+
+        return await res.json();
+      },
+      { ttlMs: CACHE_TTLS.ANIME_DETAIL_MS, forceRefresh: Boolean(options?.fresh) }
+    );
   }
 
   /**
@@ -845,6 +1100,7 @@ class CloudflareApiService {
     if (!res.ok) {
       throw new Error(json?.error || `Failed to publish dub review (HTTP ${res.status})`);
     }
+    queryCache.invalidatePrefix(['anime:', 'catalog:']);
     return { success: true, review: json?.review };
   }
 
@@ -869,6 +1125,7 @@ class CloudflareApiService {
     if (!res.ok) {
       throw new Error(json?.error || `Failed to delete dub review (HTTP ${res.status})`);
     }
+    queryCache.invalidatePrefix(['anime:', 'catalog:']);
     return { success: true };
   }
 
@@ -1115,7 +1372,9 @@ class CloudflareApiService {
       throw new Error(errorMsg);
     }
 
-    return await res.json();
+    const uploaded = await res.json();
+    this.clearCatalogIndexCache();
+    return uploaded;
   }
 
   /**
@@ -1377,7 +1636,9 @@ class CloudflareApiService {
       throw httpError;
     }
 
-    return await res.json();
+    const likeResult = await res.json();
+    queryCache.invalidatePrefix(['catalog:', 'anime:']);
+    return likeResult;
   }
 
   /**
@@ -1419,7 +1680,9 @@ class CloudflareApiService {
       throw httpError;
     }
 
-    return await res.json();
+    const voteResult = await res.json();
+    queryCache.invalidatePrefix(['catalog:', 'anime:']);
+    return voteResult;
   }
 
   /**
@@ -1895,7 +2158,9 @@ class CloudflareApiService {
         })
       });
       if (res.ok) {
-        return await res.json();
+        const ratingData = await res.json();
+        queryCache.invalidatePrefix(['catalog:', 'anime:']);
+        return ratingData;
       }
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || 'Failed to submit community rating');
@@ -1939,6 +2204,7 @@ class CloudflareApiService {
       });
       if (res.ok) {
         const data = await res.json();
+        queryCache.invalidatePrefix(['catalog:', 'anime:']);
         return {
           success: true,
           rating: data.communityRating || data.rating || rating,
@@ -1975,6 +2241,7 @@ class CloudflareApiService {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.success !== false) {
+        queryCache.invalidatePrefix(['anime:', 'catalog:']);
         return {
           success: true,
           message: data?.message || 'Review published',
@@ -2424,18 +2691,24 @@ class CloudflareApiService {
    * P2 #2: Fetch recent verified dub updates logged by Admin updates
    */
   public async fetchDubUpdates(limit = 12): Promise<DubUpdateRecord[]> {
-    try {
-      const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 50);
-      const res = await this.smartFetch(`/api/dub-updates?limit=${safeLimit}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return [];
-      const data = await res.json().catch(() => ({}));
-      return Array.isArray(data?.updates) ? data.updates : Array.isArray(data?.data) ? data.data : [];
-    } catch {
-      return [];
-    }
+    const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 50);
+    return queryCache.fetchDeduped(
+      `pulse:dub-updates:${safeLimit}`,
+      async () => {
+        try {
+          const res = await this.smartFetch(`/api/dub-updates?limit=${safeLimit}`, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+          });
+          if (!res.ok) return [];
+          const data = await res.json().catch(() => ({}));
+          return Array.isArray(data?.updates) ? data.updates : Array.isArray(data?.data) ? data.data : [];
+        } catch {
+          return [];
+        }
+      },
+      { ttlMs: CACHE_TTLS.PULSE_MS }
+    );
   }
 
   /**

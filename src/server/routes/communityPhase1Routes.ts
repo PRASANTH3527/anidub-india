@@ -15,6 +15,10 @@ import {
   createSocialNotification,
   notifyHandleMentions,
 } from '../../../functions/api/social/dmAndNotificationRoutes';
+import {
+  buildRateLimitHeaders,
+  checkFreeTierWriteRateLimit,
+} from '../../utils/rateLimiter';
 
 export interface CommunityPhase1Deps {
   getAuth?: (req?: any, env?: EnvBindings | null) => Promise<VerifiedClerkSession>;
@@ -2133,6 +2137,11 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         });
       });
 
+      const postsCacheControl =
+        !viewerId && rawFeed !== 'following'
+          ? 'public, max-age=20, s-maxage=60, stale-while-revalidate=120'
+          : 'private, no-store';
+
       return jsonResponse(
         {
           posts,
@@ -2142,7 +2151,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        { 'Cache-Control': postsCacheControl }
       );
     }
 
@@ -2155,6 +2164,22 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           401,
           request,
           { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const writeLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'community_posts',
+        actorKey: session.userId,
+        maxRequests: 15,
+        windowMs: 60_000,
+      });
+      if (!writeLimit.allowed) {
+        return jsonResponse(
+          { error: `Too many posts created too quickly. Retry in ${writeLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(writeLimit) }
         );
       }
 
@@ -2310,6 +2335,22 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         );
       }
 
+      const voteLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'community_post_votes',
+        actorKey: session.userId,
+        maxRequests: 40,
+        windowMs: 60_000,
+      });
+      if (!voteLimit.allowed) {
+        return jsonResponse(
+          { error: `Slow down: too many votes in a short window. Retry in ${voteLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(voteLimit) }
+        );
+      }
+
       const postId = decodeURIComponent(postVoteMatch[1]);
       const post = await db
         .prepare(`SELECT id, author_id, upvotes_count FROM community_posts WHERE id = ? LIMIT 1`)
@@ -2457,6 +2498,22 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           401,
           request,
           { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const commentLimit = checkFreeTierWriteRateLimit({
+        request,
+        bucket: 'community_comments',
+        actorKey: session.userId,
+        maxRequests: 25,
+        windowMs: 60_000,
+      });
+      if (!commentLimit.allowed) {
+        return jsonResponse(
+          { error: `Slow down: too many replies in a short window. Retry in ${commentLimit.retryAfterSeconds}s.` },
+          429,
+          request,
+          { 'Cache-Control': 'no-store', ...buildRateLimitHeaders(commentLimit) }
         );
       }
 
@@ -2848,7 +2905,12 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
         createdAt: r.created_at || new Date().toISOString(),
       }));
 
-      return jsonResponse({ requests }, 200, request, { 'Cache-Control': 'no-store' });
+      const dubReqCacheControl =
+        viewerSession?.authenticated && viewerSession.userId
+          ? 'private, no-store'
+          : 'public, max-age=20, s-maxage=60, stale-while-revalidate=120';
+
+      return jsonResponse({ requests }, 200, request, { 'Cache-Control': dubReqCacheControl });
     }
 
     // POST /api/community/dub-requests (Clerk Auth required — prevents duplicate anime_title + target_language)

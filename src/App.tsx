@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Navbar } from './components/Navbar';
 import { isAdminWorkspaceRoute } from './utils/adminShellLayout';
 import { CatalogView } from './components/CatalogView';
+import { shouldLoadFullCatalogIndex } from './utils/catalogLoadingPolicy';
 import { ShieldCheck, Loader2, LogOut, ShieldAlert } from 'lucide-react';
 import { cloudflareApi } from './services/cloudflareApi';
 import { getCloudflareUrl } from './config/cloudflare';
@@ -193,27 +194,19 @@ export default function App() {
     }
   }, []);
 
-  // Lazy-load lightweight full catalog index for discovery tools, OTT Hub counts, Compare, Tier List, Collections & Roulette
+  // Lazy-load lightweight full catalog index strictly on demand (never eagerly on Explore, Schedule, Hub, or Profile)
   useEffect(() => {
     if (
-      activeTab === 'recommendations' ||
-      activeTab === 'foryou' ||
-      activeTab === 'explore' ||
-      activeTab === 'tierlist' ||
-      activeTab === 'schedule' ||
-      activeTab === 'profile' ||
-      feedView === 'foryou' ||
-      isRouletteOpen ||
-      isCollectionOpen ||
-      isCompareOpen
+      shouldLoadFullCatalogIndex({
+        activeTab,
+        feedView,
+        isRouletteOpen,
+        isCollectionOpen,
+        isCompareOpen,
+      })
     ) {
       void ensureFullCatalogIndex();
-      return;
     }
-    const timer = window.setTimeout(() => {
-      void ensureFullCatalogIndex();
-    }, 350);
-    return () => window.clearTimeout(timer);
   }, [activeTab, feedView, isRouletteOpen, isCollectionOpen, isCompareOpen, ensureFullCatalogIndex]);
 
   const effectiveFullCatalog = useMemo(
@@ -791,11 +784,7 @@ export default function App() {
     updateDocumentSeoMeta(buildDefaultSeoMeta(origin, uiLocale));
   }, [activeTab, activeDubHubRoute, selectedSeoLanguage, selectedAnimeId, findLoadedAnimeBySlugOrId, uiLocale]);
 
-  useEffect(() => {
-    fetchCatalogList();
-  }, []);
-
-  const fetchCatalogList = async () => {
+  const fetchCatalogList = useCallback(async () => {
     setIsCatalogLoading(true);
     try {
       const response = await cloudflareApi.fetchCatalog({ page: 1, limit: 24 });
@@ -815,7 +804,7 @@ export default function App() {
     } finally {
       setIsCatalogLoading(false);
     }
-  };
+  }, []);
 
   // Hydrate watchlist from server/D1 on Clerk login and sync any local guest items
   useEffect(() => {
@@ -1173,6 +1162,18 @@ export default function App() {
   );
   const isAdminWorkspaceMounted = activeTab === 'admin' && isAdminAuthenticated && isClerkAdmin;
 
+  // Only fetch the admin fallback catalog list if Admin Dashboard mounts before Explore loaded items
+  useEffect(() => {
+    if (isAdminWorkspaceMounted && catalogList.length === 0) {
+      void fetchCatalogList();
+    }
+  }, [isAdminWorkspaceMounted, catalogList.length, fetchCatalogList]);
+
+  const handleInitialCatalogLoaded = useCallback((items: any[]) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    setCatalogList((prev) => (prev.length === 0 ? items : prev));
+  }, []);
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col font-sans selection:bg-[var(--accent-primary)] selection:text-[var(--accent-on-primary)] transition-colors duration-200 box-border">
       
@@ -1429,6 +1430,8 @@ export default function App() {
                 onToggleMySubscriptionsEnabled={handleToggleMySubscriptionsEnabled}
                 onClearSubscriptions={handleClearSubscriptions}
                 onNavigateDubHub={handleNavigateDubHub}
+                onInitialCatalogLoaded={handleInitialCatalogLoaded}
+                onRequestFullCatalogIndex={ensureFullCatalogIndex}
               />
             )}
 

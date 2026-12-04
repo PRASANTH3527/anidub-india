@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Calendar, Clock, RefreshCw, Tv, ChevronRight, Search, X, Globe } from 'lucide-react';
 import { Anime, normalizeAnimeList } from '../types';
 import { PlatformIcon } from './PlatformIcons';
@@ -8,6 +8,7 @@ import { countAiringSimulcasts } from '../utils/schedule';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber } from '../i18n/languageRegistry';
+import { cloudflareApi } from '../services/cloudflareApi';
 
 export interface ScheduleViewProps {
   animeList?: any[];
@@ -57,9 +58,44 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 }) => {
   const { t } = useTranslation(['schedule', 'common']);
   const { language: uiLocale } = useLanguage();
+  const [fetchedSchedule, setFetchedSchedule] = useState<any[] | null>(null);
+  const [isScheduleFetching, setIsScheduleFetching] = useState<boolean>(false);
+
+  const loadScheduleFromEdge = useCallback(async (forceRefresh = false) => {
+    if (animeListProp !== undefined) return;
+    setIsScheduleFetching(true);
+    try {
+      const items = await cloudflareApi.fetchSchedule(forceRefresh);
+      setFetchedSchedule(items);
+    } catch (err) {
+      console.warn('[ScheduleView Notice]:', err);
+    } finally {
+      setIsScheduleFetching(false);
+    }
+  }, [animeListProp]);
+
+  useEffect(() => {
+    if (animeListProp !== undefined) return;
+    void loadScheduleFromEdge(false);
+  }, [animeListProp, loadScheduleFromEdge]);
+
+  const handleRefreshSchedule = useCallback(() => {
+    if (animeListProp === undefined) {
+      void loadScheduleFromEdge(true);
+    }
+    onRefresh?.();
+  }, [animeListProp, loadScheduleFromEdge, onRefresh]);
+
   const animeList = useMemo(
-    () => normalizeAnimeList(animeListProp || catalogList || []),
-    [animeListProp, catalogList]
+    () =>
+      normalizeAnimeList(
+        animeListProp !== undefined
+          ? animeListProp
+          : fetchedSchedule !== null
+            ? fetchedSchedule
+            : catalogList || []
+      ),
+    [animeListProp, fetchedSchedule, catalogList]
   );
 
   const airingSimulcastCount = useMemo(() => countAiringSimulcasts(animeList), [animeList]);
@@ -127,7 +163,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     return grouped;
   }, [verifiedScheduledAnime]);
 
-  if (isLoading) {
+  if (isLoading || (isScheduleFetching && animeList.length === 0)) {
     return (
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 pb-24">
         <SchedulePageSkeleton />
@@ -294,15 +330,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </button>
             </div>
 
-            {onRefresh && (
+            {(onRefresh || animeListProp === undefined) && (
               <button
                 type="button"
-                onClick={onRefresh}
+                onClick={handleRefreshSchedule}
                 aria-label="Refresh schedule"
                 title="Refresh schedule"
                 className="min-h-[44px] min-w-[44px] px-3 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 text-[12px] font-semibold transition-colors duration-180"
               >
-                <RefreshCw className="w-4 h-4 text-[var(--accent-primary)]" />
+                <RefreshCw className={`w-4 h-4 text-[var(--accent-primary)] ${isScheduleFetching ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">Refresh</span>
               </button>
             )}

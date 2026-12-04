@@ -2089,6 +2089,30 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
       }
 
       const viewerId = session.userId;
+      const summaryOnlyParam = String(url.searchParams.get('summary_only') || '').trim().toLowerCase();
+      if (summaryOnlyParam === '1' || summaryOnlyParam === 'true') {
+        const unreadRow = await db
+          .prepare(
+            `SELECT COUNT(*) as cnt FROM social_notifications WHERE recipient_id = ? AND is_read = 0`
+          )
+          .bind(viewerId)
+          .first<{ cnt: number }>()
+          .catch(() => ({ cnt: 0 }));
+
+        return jsonResponse(
+          {
+            ok: true,
+            summaryOnly: true,
+            tab: 'all',
+            notifications: [],
+            unreadCount: Number(unreadRow?.cnt || 0),
+          },
+          200,
+          request,
+          { 'Cache-Control': 'private, no-store' }
+        );
+      }
+
       const tab = String(url.searchParams.get('tab') || 'all')
         .trim()
         .toLowerCase();

@@ -55,6 +55,7 @@ import {
   formatMessageDateSeparator,
   resolveCanonicalRoomConfig,
 } from './community/chat/chatTypes';
+import { AdaptivePoller, attachAdaptivePollerListeners } from '../utils/adaptivePolling';
 
 interface LiveChatProps {
   user?: any;
@@ -486,15 +487,19 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     };
   }, [room, formatD1Message]);
 
-  // D1 Cursor + Delta Polling (4.5s interval, paused automatically when document.hidden is true)
+  const roomPollerRef = useRef<AdaptivePoller | null>(null);
+
+  // Adaptive Visibility-Aware D1 Cursor + Delta Polling (5s active -> 12s quiet -> 28s deep idle; paused when hidden/offline)
   useEffect(() => {
     let isMounted = true;
-    let pollTimer: number | null = null;
 
-    const loadRoomMessages = async (isInitial: boolean) => {
-      if (!isMounted) return;
+    const loadRoomMessages = async (isInitial: boolean): Promise<boolean> => {
+      if (!isMounted) return false;
       if (!isInitial && typeof document !== 'undefined' && document.hidden) {
-        return;
+        return false;
+      }
+      if (!isInitial && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
       }
 
       if (isInitial) {
@@ -511,7 +516,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           limit: isInitial ? 50 : 40,
         });
 
-        if (!isMounted) return;
+        if (!isMounted) return false;
         setConnectionState('Connected');
 
         if (res?.serverTime) {
@@ -577,32 +582,34 @@ export const LiveChat: React.FC<LiveChatProps> = ({
               },
             }));
           }
+          return true;
         } else if (isInitial) {
           lastFetchedIdByRoomRef.current[room] = Number(res?.lastId || 0);
         }
+        return false;
       } catch {
-        if (!isMounted) return;
+        if (!isMounted) return false;
         setConnectionState((prev) => (prev === 'Connected' ? 'Reconnecting' : 'Offline'));
+        return false;
       }
     };
 
-    loadRoomMessages(true);
+    void loadRoomMessages(true);
 
-    pollTimer = window.setInterval(() => {
-      loadRoomMessages(false);
-    }, 4500);
-
-    const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        loadRoomMessages(false);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const poller = new AdaptivePoller({
+      onPoll: () => loadRoomMessages(false),
+    });
+    roomPollerRef.current = poller;
+    poller.start(false);
+    const detachListeners = attachAdaptivePollerListeners(poller, { resetOnFocus: true });
 
     return () => {
       isMounted = false;
-      if (pollTimer) window.clearInterval(pollTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      poller.stop();
+      if (roomPollerRef.current === poller) {
+        roomPollerRef.current = null;
+      }
+      detachListeners();
     };
   }, [room, formatD1Message, syncReactionsFromPayloads, verifiedUsername]);
 
@@ -977,6 +984,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       });
 
       const numericId = Number(msgId);
+      roomPollerRef.current?.recordActivity();
       if (verifiedUsername && Number.isFinite(numericId) && numericId > 0) {
         toggleChatMessageReaction(numericId, emoji).catch(() => {});
       }
@@ -1040,6 +1048,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       }
 
       lastMessageTimeRef.current = now;
+      roomPollerRef.current?.recordActivity();
       setChatError(null);
 
       const clientMsgId = opts.clientMsgId || generateClientMsgId();
@@ -1499,7 +1508,10 @@ export const LiveChat: React.FC<LiveChatProps> = ({
             composerInputRef.current?.focus();
           }}
           inputValue={inputValue}
-          onInputChange={setInputValue}
+          onInputChange={(val) => {
+            setInputValue(val);
+            roomPollerRef.current?.recordActivity();
+          }}
           onSubmitMessage={handleSend}
           replyToMessage={replyToMessage}
           onCancelReply={() => setReplyToMessage(null)}

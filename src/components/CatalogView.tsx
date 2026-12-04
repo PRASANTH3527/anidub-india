@@ -116,6 +116,8 @@ export interface CatalogViewProps {
   onToggleMySubscriptionsEnabled?: (enabled: boolean) => void;
   onClearSubscriptions?: () => void;
   onNavigateDubHub?: (path: string) => void;
+  onInitialCatalogLoaded?: (items: Anime[]) => void;
+  onRequestFullCatalogIndex?: () => void;
 }
 
 export const FALLBACK_SEED_ANIME: Anime[] = [];
@@ -250,6 +252,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   onToggleMySubscriptionsEnabled,
   onClearSubscriptions,
   onNavigateDubHub,
+  onInitialCatalogLoaded,
+  onRequestFullCatalogIndex,
 }) => {
   const toast = useToast();
   const { t } = useTranslation(['explore', 'common']);
@@ -321,6 +325,13 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [genreSearchQuery, setGenreSearchQuery] = useState<string>('');
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
+
+  // Lazy-load lightweight full catalog index only when the user opens OTT Hub coverage sheet
+  useEffect(() => {
+    if (isOttHubOpen) {
+      onRequestFullCatalogIndex?.();
+    }
+  }, [isOttHubOpen, onRequestFullCatalogIndex]);
 
   // Lock background scroll & support Escape dismiss while Filter or OTT bottom sheet is open
   useEffect(() => {
@@ -784,6 +795,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           setCatalogStatus(dedupedInitial.length === 0 ? 'empty' : 'success');
           setBatchesInCycle(1);
           setIsCyclePaused(false);
+          if (dedupedInitial.length > 0) {
+            onInitialCatalogLoaded?.(dedupedInitial);
+          }
           const trimmedQuery = normalizedApiSearch.trim();
           if (trimmedQuery.length >= 2) {
             void cloudflareApi.trackDemandEvent({
@@ -854,6 +868,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       activeSubscriptionPlatforms,
       normalizeBatchItems,
       batchesInCycle,
+      onInitialCatalogLoaded,
     ]
   );
 

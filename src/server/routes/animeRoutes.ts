@@ -225,11 +225,54 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         200,
         request,
         {
-          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
         }
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+    }
+  }
+
+  // 0b. GET /api/schedule (Dedicated lightweight airing simulcast schedule endpoint)
+  if (method === 'GET' && (path === '/api/schedule' || path === '/api/schedule/')) {
+    try {
+      if (!env.DB) {
+        return jsonResponse({ success: true, count: 0, data: [] }, 200, request);
+      }
+      const res = await env.DB.prepare(
+        `SELECT * FROM anime WHERE ${BASE_PUBLISHED_CLAUSE} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+      ).all();
+      const rawRows = res.results || [];
+      const results = rawRows.map((row) => {
+        const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
+        const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+        const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
+          defaultWhenEmpty: false,
+          includePlatformNamesFallback: false,
+        });
+        return parsedPartners.length === 0
+          ? canonicalRow
+          : {
+              ...canonicalRow,
+              streaming_partners: parsedPartners,
+              platforms_data: parsedPartners,
+              watch_providers: parsedPartners,
+            };
+      });
+      return jsonResponse(
+        {
+          success: true,
+          count: results.length,
+          data: results,
+        },
+        200,
+        request,
+        {
+          'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+        }
+      );
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err), data: [] }, 500, request);
     }
   }
 

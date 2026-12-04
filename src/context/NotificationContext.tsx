@@ -1,9 +1,34 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useToast } from '../components/Toast';
 import { ActivityType, formatNotificationTitle, formatNotificationBody } from '../utils/notifications';
-import { cloudflareApi } from '../services/cloudflareApi';
 import { getCloudflareUrl, getCloudflareWsUrl } from '../config/cloudflare';
-import { getClerkSessionToken } from '../lib/clerk';
+import { getClerkSessionToken, useAuth } from '../lib/clerk';
+import { fetchSocialNotifications } from '../services/communityApi';
+
+export const NOTIFICATION_POLL_INTERVAL_MS = 75_000;
+export const NOTIFICATION_FOCUS_STALE_MS = 30_000;
+
+export function shouldPollNotifications(state: {
+  isSignedIn: boolean;
+  isVisible: boolean;
+  isOnline: boolean;
+}): boolean {
+  return Boolean(state.isSignedIn && state.isVisible && state.isOnline);
+}
+
+export function shouldRefreshNotificationsOnFocus(params: {
+  isSignedIn: boolean;
+  isVisible: boolean;
+  isOnline: boolean;
+  lastFetchedAtMs: number;
+  nowMs?: number;
+  staleAfterMs?: number;
+}): boolean {
+  if (!shouldPollNotifications(params)) return false;
+  const nowMs = params.nowMs ?? Date.now();
+  const staleAfterMs = params.staleAfterMs ?? NOTIFICATION_FOCUS_STALE_MS;
+  return nowMs - params.lastFetchedAtMs > staleAfterMs;
+}
 
 export interface NotificationItem {
   id: string | number;
@@ -87,6 +112,8 @@ const DEFAULT_PREFERENCES: NotificationPreferences = {
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { showToast } = useToast();
+  const { isSignedIn } = useAuth();
+  const signedIn = Boolean(isSignedIn);
 
   const [preferences, setPreferences] = useState<NotificationPreferences>(() => {
     try {
@@ -129,8 +156,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | 'unsupported'>('default');
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
-  const eventSourceRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<any>(null);
+  const [socialUnreadCount, setSocialUnreadCount] = useState<number>(0);
+  const lastPollAtRef = useRef<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
 
   // Check browser notification support & permission
@@ -259,66 +286,93 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, [isSoundEnabled, preferences.communityChat, preferences.newDubs, showToast]);
 
-  // Connect to SSE (/api/notifications/stream)
+  // Visibility-aware notification polling strictly for signed-in users (0 requests/hour for guests)
   useEffect(() => {
+    if (!signedIn) {
+      setIsLiveConnected(false);
+      setSocialUnreadCount(0);
+      lastPollAtRef.current = 0;
+      return;
+    }
+
     let isMounted = true;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-    const connectSSE = () => {
+    const getBrowserState = () => ({
+      isSignedIn: signedIn,
+      isVisible: typeof document === 'undefined' ? true : document.visibilityState === 'visible',
+      isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+    });
+
+    const syncUnreadSummary = async () => {
       if (!isMounted) return;
-
+      if (!shouldPollNotifications(getBrowserState())) return;
+      lastPollAtRef.current = Date.now();
       try {
-        const sseUrl = getCloudflareUrl('/api/notifications/stream');
-        const sse = new EventSource(sseUrl);
-        eventSourceRef.current = sse;
-
-        sse.onopen = () => {
-          if (!isMounted) return;
-          setIsLiveConnected(true);
-        };
-
-        sse.onmessage = (event) => {
-          if (!isMounted) return;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.type === 'connected') {
-              setIsLiveConnected(true);
-              return;
-            }
-            handleIncomingNotification(data);
-          } catch (e) {
-            console.warn('Failed parsing notification SSE message:', e);
-          }
-        };
-
-        sse.onerror = () => {
-          if (!isMounted) return;
-          setIsLiveConnected(false);
-          sse.close();
-          // Auto-reconnect after 4s
-          if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-          reconnectTimeoutRef.current = setTimeout(connectSSE, 4000);
-        };
-      } catch (err) {
-        console.warn('SSE connection init error:', err);
+        const res = await fetchSocialNotifications({ summaryOnly: true });
+        if (!isMounted) return;
+        setSocialUnreadCount(Number(res?.unreadCount || 0));
+        setIsLiveConnected(true);
+      } catch {
+        if (!isMounted) return;
         setIsLiveConnected(false);
       }
     };
 
-    connectSSE();
+    // Fetch once on mount/login
+    void syncUnreadSummary();
+
+    // Poll every 75s ONLY while visible & online
+    pollTimer = setInterval(() => {
+      void syncUnreadSummary();
+    }, NOTIFICATION_POLL_INTERVAL_MS);
+
+    const handleResumeOrFocus = () => {
+      if (!isMounted) return;
+      const state = getBrowserState();
+      if (
+        shouldRefreshNotificationsOnFocus({
+          ...state,
+          lastFetchedAtMs: lastPollAtRef.current,
+          nowMs: Date.now(),
+          staleAfterMs: NOTIFICATION_FOCUS_STALE_MS,
+        })
+      ) {
+        void syncUnreadSummary();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResumeOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleResumeOrFocus);
+      window.addEventListener('online', handleResumeOrFocus);
+    }
 
     return () => {
       isMounted = false;
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
+      if (pollTimer) clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeOrFocus);
       }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeOrFocus);
+        window.removeEventListener('online', handleResumeOrFocus);
       }
     };
-  }, [handleIncomingNotification]);
+  }, [signedIn]);
 
-  // Also connect to Cloudflare Worker WebSocket as secondary channel when authenticated
+  // Connect to Cloudflare Worker WebSocket as secondary channel strictly when signed in
   useEffect(() => {
+    if (!signedIn) {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      return;
+    }
+
     let wsActive = true;
     const initAuthenticatedWs = async () => {
       try {
@@ -366,48 +420,20 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         };
       } catch {}
     };
-    initAuthenticatedWs();
+    void initAuthenticatedWs();
 
     return () => {
       wsActive = false;
       if (wsRef.current) {
         wsRef.current.close();
+        wsRef.current = null;
       }
     };
-  }, [handleIncomingNotification]);
-
-  // Fetch recent notifications on mount
-  useEffect(() => {
-    const fetchRecent = async () => {
-      try {
-        const list = await cloudflareApi.fetchRecentNotifications();
-        if (Array.isArray(list) && list.length > 0) {
-          setNotifications(prev => {
-            const ids = new Set(prev.map(p => p.id));
-            const newItems = list.filter((item: any) => !ids.has(item.id)).map((item: any) => ({
-              id: item.id,
-              type: item.type || 'system',
-              title: item.title,
-              message: item.message,
-              user: item.user,
-              anime_id: item.anime_id,
-              anime_title: item.anime_title,
-              rating: item.rating,
-              language: item.language,
-              link: item.link,
-              timestamp: item.created_at ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
-              read: true
-            }));
-            return [...prev, ...newItems].slice(0, 50);
-          });
-        }
-      } catch {}
-    };
-    fetchRecent();
-  }, []);
+  }, [signedIn, handleIncomingNotification]);
 
   const markAllAsRead = useCallback(() => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    setSocialUnreadCount(0);
   }, []);
 
   const markAsRead = useCallback((id: string | number) => {
@@ -465,7 +491,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     handleIncomingNotification(notif);
   }, [handleIncomingNotification]);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const localUnreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = Math.max(localUnreadCount, socialUnreadCount);
 
   return (
     <NotificationContext.Provider

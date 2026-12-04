@@ -230,7 +230,8 @@ test('P0-1, P0-2, P0-3 & Discovery Smart Filters on live SQLite-backed /api/anim
     env,
   } as any);
   assert.equal(indexRes.status, 200);
-  assert.ok((indexRes.headers.get('Cache-Control') || '').includes('max-age=120'));
+  const indexCacheControl = indexRes.headers.get('Cache-Control') || '';
+  assert.ok(indexCacheControl.includes('s-maxage=300') && indexCacheControl.includes('max-age=60'));
   const indexJson = (await indexRes.json()) as any;
   assert.equal(indexJson.data.length, 27);
   assert.equal(indexJson.total, 27);

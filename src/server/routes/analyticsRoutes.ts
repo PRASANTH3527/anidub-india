@@ -20,6 +20,7 @@ interface AnalyticsEventPayload {
 interface TrackAnalyticsPayload {
   sessionId?: string;
   session_id?: string;
+  type?: 'pageview' | 'pageview_update' | 'event' | 'ping';
   region?: string;
   referrer?: string;
   path?: string;
@@ -37,12 +38,59 @@ interface TrackAnalyticsPayload {
   target_id?: string;
 }
 
+const BOT_UA_PATTERN =
+  /(googlebot|bingbot|headlesschrome|lighthouse|curl\/|wget\/|duckduckbot|baiduspider|yandexbot|slurp|facebookexternalhit|twitterbot|discordbot|whatsapp|petalbot|semrushbot|ahrefsbot|mj12bot|dotbot|applebot|bytespider|gptbot|claudebot|playwright|puppeteer|phantomjs|python-requests|go-http-client|crawler|spider)/i;
+
+export const SERVER_PAGEVIEW_DEDUPE_MS = 10_000;
+export const SERVER_SESSION_UPSERT_THROTTLE_MS = 180_000; // 3 minutes
+const MAX_DEDUPE_MAP_ENTRIES = 5_000;
+
+const serverRecentPageviews = new Map<string, number>();
+const serverSessionLastUpsert = new Map<string, { ts: number; hasClerkUser: boolean }>();
+
+export function isAnalyticsBotUserAgent(userAgent: string): boolean {
+  const ua = String(userAgent || '').trim();
+  if (!ua) return false;
+  return BOT_UA_PATTERN.test(ua);
+}
+
+export function clearAnalyticsDedupeStateForTests(): void {
+  serverRecentPageviews.clear();
+  serverSessionLastUpsert.clear();
+}
+
+function pruneTimestampMap<T>(
+  map: Map<string, T>,
+  isExpired: (value: T) => boolean
+): void {
+  for (const [k, v] of map.entries()) {
+    if (isExpired(v)) {
+      map.delete(k);
+    }
+  }
+  while (map.size >= MAX_DEDUPE_MAP_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (!oldest) break;
+    map.delete(oldest);
+  }
+}
+
 export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response | null> {
   const { request, env, path, method, jsonResponse } = ctx;
 
   // 1. POST /api/track
   if (path === '/api/track' && method === 'POST') {
     try {
+      const ua = request.headers.get('user-agent') || '';
+      if (isAnalyticsBotUserAgent(ua)) {
+        return jsonResponse(
+          { success: true, ignored: 'bot' },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
       const rateLimit = await checkAnalyticsRateLimit(request, {
         kv: env.RATE_LIMIT_KV ?? null,
       });
@@ -105,7 +153,6 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         // Fallback hash
       }
 
-      const ua = request.headers.get('user-agent') || '';
       let deviceType = 'desktop';
       if (/tablet|ipad/i.test(ua)) deviceType = 'tablet';
       else if (/mobile|android|iphone/i.test(ua)) deviceType = 'mobile';
@@ -126,53 +173,138 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
       const session = await getAuth(request, env);
       const clerkUserId = session.userId || null;
       const referrer = payload.referrer || 'direct';
+      const nowMs = Date.now();
+      let deduplicatedPageview = false;
+      let sessionWriteSkipped = false;
 
       if (env.DB) {
-        await env.DB.prepare(`
-          INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, started_at, last_active_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-          ON CONFLICT(session_id) DO UPDATE SET 
-            last_active_at = datetime('now'),
-            clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
-            region = COALESCE(excluded.region, analytics_sessions.region)
-        `)
-          .bind(sessionId, clerkUserId, ipHash, country, region, city, os, browser, deviceType, referrer)
-          .run();
+        const db = env.DB;
+        // 1. Throttled Session UPSERT (at most once every 3 minutes per session in-isolate,
+        //    plus SQLite conditional WHERE so cross-isolate repeats skip redundant writes within 2 min)
+        const prevSession = serverSessionLastUpsert.get(sessionId);
+        const newlyAuthenticated = Boolean(clerkUserId && prevSession && !prevSession.hasClerkUser);
+        const shouldUpsertSession =
+          !prevSession ||
+          newlyAuthenticated ||
+          nowMs - prevSession.ts >= SERVER_SESSION_UPSERT_THROTTLE_MS;
 
-        if (payload.path || payload.pageview) {
-          const p = payload.path || payload.pageview?.path || '/';
-          const t = Math.max(0, Math.round(Number(payload.timeSpentSeconds ?? payload.pageview?.timeSpentSeconds ?? 0)));
-          const s = Math.min(100, Math.max(0, Math.round(Number(payload.maxScrollDepth ?? payload.pageview?.maxScrollDepth ?? 0))));
-          await env.DB.prepare(`
-            INSERT INTO analytics_pageviews (session_id, path, time_spent_seconds, max_scroll_depth, created_at)
-            VALUES (?, ?, ?, ?, datetime('now'))
+        if (shouldUpsertSession) {
+          if (serverSessionLastUpsert.size >= MAX_DEDUPE_MAP_ENTRIES) {
+            pruneTimestampMap(
+              serverSessionLastUpsert,
+              (v) => nowMs - v.ts >= SERVER_SESSION_UPSERT_THROTTLE_MS
+            );
+          }
+          await db.prepare(`
+            INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, started_at, last_active_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+            ON CONFLICT(session_id) DO UPDATE SET 
+              last_active_at = datetime('now'),
+              clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
+              region = COALESCE(excluded.region, analytics_sessions.region)
+            WHERE analytics_sessions.last_active_at <= datetime('now', '-2 minutes')
+               OR (excluded.clerk_user_id IS NOT NULL AND analytics_sessions.clerk_user_id IS NULL)
           `)
-            .bind(sessionId, p, t, s)
+            .bind(sessionId, clerkUserId, ipHash, country, region, city, os, browser, deviceType, referrer)
             .run();
+          serverSessionLastUpsert.set(sessionId, { ts: nowMs, hasClerkUser: Boolean(clerkUserId) });
+        } else {
+          sessionWriteSkipped = true;
         }
 
+        // 2. Pageview Insert (only for actual pageview/pageview_update payloads, never for ping/event;
+        //    deduplicates identical session+path pageviews arriving within 10s)
+        const payloadType = payload.type;
+        const isPageviewPayload =
+          payloadType === 'pageview' ||
+          payloadType === 'pageview_update' ||
+          (!payloadType && Boolean(payload.path || payload.pageview));
+
+        if (isPageviewPayload && (payload.path || payload.pageview)) {
+          const p = String(payload.path || payload.pageview?.path || '/').slice(0, 500);
+          const t = Math.max(0, Math.round(Number(payload.timeSpentSeconds ?? payload.pageview?.timeSpentSeconds ?? 0)));
+          const s = Math.min(100, Math.max(0, Math.round(Number(payload.maxScrollDepth ?? payload.pageview?.maxScrollDepth ?? 0))));
+          const pvKey = `${sessionId}:${p}`;
+          const prevPvTs = serverRecentPageviews.get(pvKey);
+          const isDuplicatePageview =
+            payloadType !== 'pageview_update' &&
+            prevPvTs !== undefined &&
+            nowMs - prevPvTs < SERVER_PAGEVIEW_DEDUPE_MS;
+
+          if (isDuplicatePageview) {
+            deduplicatedPageview = true;
+          } else {
+            if (payloadType !== 'pageview_update') {
+              if (serverRecentPageviews.size >= MAX_DEDUPE_MAP_ENTRIES) {
+                pruneTimestampMap(serverRecentPageviews, (ts) => nowMs - ts >= SERVER_PAGEVIEW_DEDUPE_MS);
+              }
+              serverRecentPageviews.set(pvKey, nowMs);
+            }
+            await db.prepare(`
+              INSERT INTO analytics_pageviews (session_id, path, time_spent_seconds, max_scroll_depth, created_at)
+              VALUES (?, ?, ?, ?, datetime('now'))
+            `)
+              .bind(sessionId, p, t, s)
+              .run();
+          }
+        }
+
+        // 3. Batched or Single Event Inserts (capped at 25 per batch)
         if (Array.isArray(payload.events) && payload.events.length > 0) {
-          for (const evt of payload.events.slice(0, 25)) {
-            if (evt && (evt.eventType || evt.type)) {
-              await env.DB.prepare(`
+          const validEvents = payload.events
+            .slice(0, 25)
+            .filter((evt) => Boolean(evt && (evt.eventType || evt.type)));
+          if (validEvents.length > 1 && typeof (db as any).batch === 'function') {
+            const statements = validEvents.map((evt) =>
+              db.prepare(`
+                INSERT INTO analytics_events (session_id, event_type, target_id, created_at)
+                VALUES (?, ?, ?, datetime('now'))
+              `).bind(
+                sessionId,
+                String(evt.eventType || evt.type).slice(0, 120),
+                evt.targetId || evt.target ? String(evt.targetId || evt.target).slice(0, 500) : null
+              )
+            );
+            await (db as any).batch(statements);
+          } else {
+            for (const evt of validEvents) {
+              await db.prepare(`
                 INSERT INTO analytics_events (session_id, event_type, target_id, created_at)
                 VALUES (?, ?, ?, datetime('now'))
               `)
-                .bind(sessionId, evt.eventType || evt.type, evt.targetId || evt.target || null)
+                .bind(
+                  sessionId,
+                  String(evt.eventType || evt.type).slice(0, 120),
+                  evt.targetId || evt.target ? String(evt.targetId || evt.target).slice(0, 500) : null
+                )
                 .run();
             }
           }
         } else if (payload.eventType || payload.event_type) {
-          await env.DB.prepare(`
+          await db.prepare(`
             INSERT INTO analytics_events (session_id, event_type, target_id, created_at)
             VALUES (?, ?, ?, datetime('now'))
           `)
-            .bind(sessionId, payload.eventType || payload.event_type, payload.targetId || payload.target_id || null)
+            .bind(
+              sessionId,
+              String(payload.eventType || payload.event_type).slice(0, 120),
+              payload.targetId || payload.target_id ? String(payload.targetId || payload.target_id).slice(0, 500) : null
+            )
             .run();
         }
       }
 
-      return jsonResponse({ success: true, sessionId }, 200, request, rateLimitHeaders);
+      return jsonResponse(
+        {
+          success: true,
+          sessionId,
+          ...(deduplicatedPageview ? { deduplicated: true } : {}),
+          ...(sessionWriteSkipped ? { sessionWriteSkipped: true } : {}),
+        },
+        200,
+        request,
+        rateLimitHeaders
+      );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);
     }

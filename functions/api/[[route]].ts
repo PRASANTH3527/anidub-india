@@ -30,6 +30,8 @@ import { handleAnimeRoutes } from '../../src/server/routes/animeRoutes';
 import { handleAnimeDetailsV2Routes } from '../../src/server/routes/animeDetailsV2Routes';
 import { handleTranslationRoutes } from '../../src/server/routes/translationRoutes';
 import { handleAnalyticsRoutes } from '../../src/server/routes/analyticsRoutes';
+import { purgePublicCaches, withEdgeCache } from './_utils/edgeCache';
+
 const ROUTE_HANDLERS = [
   handleAdminPhase35Routes,
   handleAdminPhase3Routes,
@@ -50,7 +52,7 @@ const ROUTE_HANDLERS = [
 ];
 
 export const onRequest: PagesFunction<CloudflareEnvInput> = async (context) => {
-  const { request } = context;
+  const { request, waitUntil } = context;
   const env: CloudflareEnv = (context.env ?? { DB: null }) as CloudflareEnv;
   const jsonResponse = createJsonResponder(request, env);
   const url = new URL(request.url);
@@ -61,42 +63,62 @@ export const onRequest: PagesFunction<CloudflareEnvInput> = async (context) => {
     return jsonResponse({ ok: true }, 200, request);
   }
 
-  // GET /api/config & /api/auth-config (Public runtime Clerk Publishable Key & safe session status)
-  if ((path === '/api/config' || path === '/api/auth-config') && method === 'GET') {
-    const clerkPublishableKey = String(
-      env?.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
-        env?.VITE_CLERK_PUBLISHABLE_KEY ||
-        ''
-    ).trim();
-    const session = await getAuth(request, env);
-    return jsonResponse(
-      {
-        clerkPublishableKey,
-        authenticated: session.authenticated,
-        isAdmin: session.isAdmin,
-        userId: session.userId,
-      },
-      200,
-      request,
-      { 'Cache-Control': 'no-store' }
-    );
-  }
-
-  const routeContext: RouteContext = {
+  return withEdgeCache(
     request,
-    env,
-    url,
-    path,
-    method,
-    jsonResponse,
-  };
+    { waitUntil, scopeKey: env.DB },
+    async () => {
+      // GET /api/config & /api/auth-config (Public runtime Clerk Publishable Key & safe session status)
+      if ((path === '/api/config' || path === '/api/auth-config') && method === 'GET') {
+        const clerkPublishableKey = String(
+          env?.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+            env?.VITE_CLERK_PUBLISHABLE_KEY ||
+            ''
+        ).trim();
+        const session = await getAuth(request, env);
+        return jsonResponse(
+          {
+            clerkPublishableKey,
+            authenticated: session.authenticated,
+            isAdmin: session.isAdmin,
+            userId: session.userId,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
 
-  for (const handler of ROUTE_HANDLERS) {
-    const response = await handler(routeContext);
-    if (response) {
-      return response;
+      const routeContext: RouteContext = {
+        request,
+        env,
+        url,
+        path,
+        method,
+        jsonResponse,
+        waitUntil,
+      };
+
+      for (const handler of ROUTE_HANDLERS) {
+        const response = await handler(routeContext);
+        if (response) {
+          if (
+            method !== 'GET' &&
+            method !== 'HEAD' &&
+            response.status >= 200 &&
+            response.status < 300 &&
+            (path.startsWith('/api/anime') ||
+              path.startsWith('/api/admin') ||
+              path.startsWith('/api/community') ||
+              path.startsWith('/api/reviews') ||
+              path.startsWith('/api/rate'))
+          ) {
+            await purgePublicCaches(url.origin, [path], { waitUntil, scopeKey: env.DB });
+          }
+          return response;
+        }
+      }
+
+      return jsonResponse({ error: `Route ${path} not found` }, 404);
     }
-  }
-
-  return jsonResponse({ error: `Route ${path} not found` }, 404);
+  );
 };

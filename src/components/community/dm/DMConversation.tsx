@@ -31,6 +31,7 @@ import {
   reportDmMessage,
   blockCommunityUser,
 } from '../../../services/communityApi';
+import { AdaptivePoller, attachAdaptivePollerListeners } from '../../../utils/adaptivePolling';
 
 const ALLOWED_DM_REACTIONS = ['🔥', '❤️', '😂', '😮', '👍'] as const;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -127,19 +128,26 @@ export const DMConversation: React.FC<DMConversationProps> = ({
     };
   }, [conversation.id, conversation.requestStatus, onConversationUpdated, scrollToBottom]);
 
-  // Visibility-aware 100% Free-Tier D1 Smart Cursor Polling (?after_id= every 4.5s)
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | null = null;
+  const dmPollerRef = useRef<AdaptivePoller | null>(null);
 
-    const pollLatest = async () => {
+  // Adaptive Visibility-Aware D1 Smart Cursor Polling (?after_id=: 5s active -> 12s quiet -> 28s deep idle; paused when hidden/offline)
+  useEffect(() => {
+    let cancelled = false;
+
+    const pollLatest = async (): Promise<boolean> => {
+      if (cancelled) return false;
       if (typeof document !== 'undefined' && document.hidden) {
-        return;
+        return false;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
       }
       try {
         const res = await fetchDmMessages(conversation.id, {
           afterId: lastMaxIdRef.current > 0 ? lastMaxIdRef.current : undefined,
           limit: 40,
         });
+        if (cancelled) return false;
         if (res.recipientLastReadMessageId !== undefined) {
           setRecipientLastReadId(res.recipientLastReadMessageId);
         }
@@ -173,23 +181,29 @@ export const DMConversation: React.FC<DMConversationProps> = ({
             });
             setTimeout(() => scrollToBottom(true), 40);
           }
+          return true;
         }
+        return false;
       } catch {
         // Ignore transient network poll errors
+        return false;
       }
     };
 
-    timer = setInterval(pollLatest, 4500);
-    const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        void pollLatest();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    const poller = new AdaptivePoller({
+      onPoll: pollLatest,
+    });
+    dmPollerRef.current = poller;
+    poller.start(false);
+    const detachListeners = attachAdaptivePollerListeners(poller, { resetOnFocus: true });
 
     return () => {
-      if (timer) clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      cancelled = true;
+      poller.stop();
+      if (dmPollerRef.current === poller) {
+        dmPollerRef.current = null;
+      }
+      detachListeners();
     };
   }, [conversation.id, onConversationUpdated, scrollToBottom]);
 
@@ -215,6 +229,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
         return [...prev, res.message];
       });
       lastMaxIdRef.current = Math.max(lastMaxIdRef.current, res.message.id);
+      dmPollerRef.current?.recordActivity();
       setContent('');
       setReplyTo(null);
       setAttachedAnime(null);
@@ -283,6 +298,7 @@ export const DMConversation: React.FC<DMConversationProps> = ({
 
   const handleToggleReaction = async (msgId: number, emoji: string) => {
     setActionSheetMsg(null);
+    dmPollerRef.current?.recordActivity();
     try {
       const res = await toggleDmMessageReaction(msgId, emoji);
       setMessages((prev) =>
@@ -998,7 +1014,11 @@ export const DMConversation: React.FC<DMConversationProps> = ({
         <input
           type="text"
           value={content}
-          onChange={(e) => setContent(e.target.value)}
+          onChange={(e) => {
+            setContent(e.target.value);
+            dmPollerRef.current?.recordActivity();
+          }}
+          onFocus={() => dmPollerRef.current?.recordActivity()}
           disabled={
             isRecipientOfPendingRequest ||
             (isInitiatorOfPendingRequest && sentByInitiatorCount >= 3)
