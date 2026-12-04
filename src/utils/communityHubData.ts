@@ -1,3 +1,13 @@
+export type CommunityHubTab = 'pulse' | 'feed' | 'rooms';
+
+export function resolveCommunityHubTab(rawTab?: string | null): CommunityHubTab {
+  const normalized = (rawTab || '').trim().toLowerCase();
+  if (normalized === 'feed' || normalized === 'rooms' || normalized === 'pulse') {
+    return normalized;
+  }
+  return 'pulse';
+}
+
 export type RankTier = 'Genin' | 'Jonin' | 'Hashira' | 'Dub Legend';
 
 export type SquadId =

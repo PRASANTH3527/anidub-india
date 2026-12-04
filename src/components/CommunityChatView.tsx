@@ -5,10 +5,8 @@ import {
   MessageSquare,
   Flame,
   Sparkles,
-  Swords,
   ArrowBigUp,
   Radio,
-  Crown,
   Clock,
   ChevronRight,
   Plus,
@@ -18,8 +16,6 @@ import {
   Eye,
   Trophy,
   CheckCircle2,
-  Mic,
-  Quote,
   Play,
   Pause,
   ExternalLink,
@@ -39,18 +35,16 @@ import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
 import { useUser, useClerk } from '../lib/clerk';
 import {
+  CommunityHubTab,
   CommunityProfile,
   FeedPost,
   FeedPostCategory,
   DubIntelStatus,
-  ArenaPoll,
-  DreamCastCard,
-  IconicDialogueCard,
   WatchPartyRoom,
   SquadId,
   RankTier,
-  REGIONAL_SQUADS_LIST,
   getOwnCommunityProfile,
+  resolveCommunityHubTab,
   saveOwnCommunityProfile,
 } from '../utils/communityHubData';
 import { SocialProfilePage } from './community/social/SocialProfilePage';
@@ -66,19 +60,14 @@ import { isAuthorizedClerkAdmin } from '../utils/auth';
 import {
   CommunityApiError,
   awardBestPickComment,
-  createAdminCommunityPoll,
-  createCommunityDialogue,
   createCommunityPost,
   createPostComment,
   createWatchParty,
   fetchChatMessages,
-  fetchCommunityDialogues,
-  fetchCommunityPolls,
   fetchCommunityPosts,
   fetchCommunityPulse,
   fetchMyProfile,
   fetchPostComments,
-  fetchSquadLeaderboard,
   fetchWatchParties,
   mapApiCommentToFeedComment,
   mapApiPostToFeedPost,
@@ -89,13 +78,8 @@ import {
   syncWatchParty,
   toggleCommunityPostReaction,
   toggleCommunityPostVote,
-  toggleDialogueUpvote,
   unsaveCommunityPost,
   updateAdminIntelStatus,
-  updateMyProfile,
-  voteCommunityPoll,
-  type ApiDialoguePayload,
-  type ApiPollPayload,
   type ApiPulseTopCreator,
   type ApiWatchPartyPayload,
   type CommunityFeedMode,
@@ -103,7 +87,8 @@ import {
   fetchSocialNotifications,
 } from '../services/communityApi';
 
-export type CommunityHubTab = 'pulse' | 'feed' | 'arena' | 'rooms';
+export type { CommunityHubTab };
+export { resolveCommunityHubTab };
 
 export interface CommunityChatViewProps {
   user?: { id?: string; name: string; email: string; avatar?: string; isAdmin?: boolean } | null;
@@ -162,7 +147,6 @@ export const CHAT_ROOMS = [
 const HUB_NAV_TABS: { id: CommunityHubTab; label: string; badge?: string }[] = [
   { id: 'pulse', label: 'Pulse' },
   { id: 'feed', label: 'Feed' },
-  { id: 'arena', label: 'Arena' },
   { id: 'rooms', label: 'Rooms', badge: 'LIVE' },
 ];
 
@@ -226,10 +210,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     if (typeof window === 'undefined') return null;
     try {
       const params = new URLSearchParams(window.location.search);
-      const tabParam = params.get('tab')?.trim().toLowerCase();
-      if (tabParam === 'requests' || tabParam === 'dub-requests') return 'pulse';
-      if (tabParam === 'pulse' || tabParam === 'feed' || tabParam === 'arena' || tabParam === 'rooms') {
-        return tabParam as CommunityHubTab;
+      const tabParam = params.get('tab');
+      if (tabParam !== null && tabParam.trim() !== '') {
+        return resolveCommunityHubTab(tabParam);
       }
     } catch {
       // ignore
@@ -241,8 +224,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(() => {
     if (initialUrlRoom) return 'rooms';
     if (initialUrlTab) return initialUrlTab;
-    if (initialHubTab === ('requests' as any)) return 'pulse';
-    return initialHubTab;
+    return resolveCommunityHubTab(initialHubTab);
   });
   const [roomsMode, setRoomsMode] = useState<'chat' | 'watchparty'>('chat');
   const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'Global');
@@ -389,31 +371,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [newPostTierB, setNewPostTierB] = useState('');
   const [newPostTierC, setNewPostTierC] = useState('');
 
-  // Arena Tab State (Polls, Regional Squads, Dream Cast, Iconic Dialogues — NO fake seeded counts)
-  const [arenaPolls, setArenaPolls] = useState<ArenaPoll[]>([]);
-  const [squads, setSquads] = useState(() =>
-    REGIONAL_SQUADS_LIST.map((sq) => ({
-      ...sq,
-      membersCount: 0,
-      monthlyXp: 0,
-    }))
-  );
-  const [dreamCasts, setDreamCasts] = useState<DreamCastCard[]>([]);
-  const [dialogues, setDialogues] = useState<IconicDialogueCard[]>([]);
+  // Pulse Top Creators State
   const [pulseTopCreators, setPulseTopCreators] = useState<ApiPulseTopCreator[]>([]);
-
-  // Admin Create Poll Modal State
-  const [isAdminPollModalOpen, setIsAdminPollModalOpen] = useState(false);
-  const [adminPollQuestion, setAdminPollQuestion] = useState('');
-  const [adminPollCategory, setAdminPollCategory] = useState<'dub_battle' | 'dream_cast'>('dub_battle');
-  const [adminPollOptionsText, setAdminPollOptionsText] = useState('');
-  const [adminPollFeatured, setAdminPollFeatured] = useState(true);
-
-  // Share Iconic Dialogue Modal State
-  const [isDialogueModalOpen, setIsDialogueModalOpen] = useState(false);
-  const [dialogueAnimeTitle, setDialogueAnimeTitle] = useState('');
-  const [dialogueLanguage, setDialogueLanguage] = useState('Tamil');
-  const [dialogueQuoteDraft, setDialogueQuoteDraft] = useState('');
 
   const reloadFeedAndRequests = React.useCallback(() => {
     setFeedFetchError(false);
@@ -457,63 +416,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   }, [expandedCommentsPostId]);
 
   // Phase 2 Live D1 Mappers
-  const mapApiPollToArenaPoll = (p: ApiPollPayload): ArenaPoll => ({
-    id: p.id,
-    title: p.question,
-    category: p.category === 'dream_cast' ? 'Dream Cast' : 'Dub Battle',
-    languageTag: p.question.toLowerCase().includes('hindi')
-      ? 'Hindi'
-      : p.question.toLowerCase().includes('telugu')
-      ? 'Telugu'
-      : p.question.toLowerCase().includes('malayalam')
-      ? 'Malayalam'
-      : 'Tamil / All',
-    totalVotes: p.totalVotes,
-    votedOptionId:
-      p.votedOptionIndex !== null && p.votedOptionIndex !== undefined
-        ? p.options[p.votedOptionIndex]?.id
-        : undefined,
-    options: p.options.map((o) => ({
-      id: o.id,
-      label: o.label,
-      subtitle: `${o.votes.toLocaleString()} vote${o.votes === 1 ? '' : 's'}`,
-      votes: o.votes,
-    })),
-  });
-
-  const mapApiPollToDreamCast = (p: ApiPollPayload): DreamCastCard => ({
-    id: p.id,
-    characterName: p.question,
-    animeTitle: 'Community Voice Fan-Cast',
-    targetLanguage: p.question.toLowerCase().includes('hindi')
-      ? 'Hindi Dub'
-      : p.question.toLowerCase().includes('telugu')
-      ? 'Telugu Dub'
-      : 'Tamil Dub',
-    votedActorId:
-      p.votedOptionIndex !== null && p.votedOptionIndex !== undefined
-        ? p.options[p.votedOptionIndex]?.id
-        : undefined,
-    options: p.options.map((o) => ({
-      id: o.id,
-      actorName: o.label,
-      knownFor: `${o.percentage}% community vote`,
-      votes: o.votes,
-    })),
-  });
-
-  const mapApiDialogueToCard = (d: ApiDialoguePayload): IconicDialogueCard => ({
-    id: d.id,
-    animeTitle: d.animeTitle,
-    characterName: d.authorName || `@${d.authorHandle}`,
-    language: d.language,
-    platform: 'Official India OTT',
-    quoteNative: `"${d.quoteText}"`,
-    quoteTranslit: `Shared by @${d.authorHandle} • ${d.language} Dub`,
-    submittedByHandle: d.authorHandle,
-    upvotes: d.upvotesCount,
-    upvoted: d.hasUpvoted,
-  });
 
   type ExtendedWatchPartyRoom = Omit<WatchPartyRoom, 'status'> & {
     status: 'LIVE SYNC' | 'STARTING SOON' | 'PAUSED';
@@ -575,7 +477,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [hostPlatform, setHostPlatform] = useState('Crunchyroll');
   const partyChatCursorRef = React.useRef<Record<string, number>>({});
 
-  // Hydrate Phase 2 D1 Data: Pulse, Polls, Squads, Dialogues, Watch Parties
+  // Hydrate Phase 2 D1 Data: Pulse Top Creators & Watch Parties
   useEffect(() => {
     let active = true;
 
@@ -585,49 +487,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         if (Array.isArray(res.topCreators)) {
           setPulseTopCreators(res.topCreators);
         }
-        if (Array.isArray(res.squads) && res.squads.length > 0) {
-          setSquads(
-            res.squads.map((sq) => ({
-              id: sq.id as SquadId,
-              name: sq.name,
-              shortScript: sq.shortScript,
-              language: sq.language,
-              flairLabel: sq.flairLabel,
-              accentColor: sq.accentColor,
-              motto: sq.motto,
-              membersCount: sq.membersCount,
-              monthlyXp: sq.monthlyXp,
-            }))
-          );
-        }
       })
       .catch(() => {
         // Honest 0 state when running without D1
-      });
-
-    fetchCommunityPolls()
-      .then((res) => {
-        if (!active || !Array.isArray(res?.polls)) return;
-        const battlePolls = res.polls
-          .filter((p) => p.category !== 'dream_cast' && p.category !== 'voice_cast')
-          .map(mapApiPollToArenaPoll);
-        const dreamCastPolls = res.polls
-          .filter((p) => p.category === 'dream_cast' || p.category === 'voice_cast')
-          .map(mapApiPollToDreamCast);
-        setArenaPolls(battlePolls);
-        setDreamCasts(dreamCastPolls);
-      })
-      .catch(() => {
-        // Honest empty state when running without D1
-      });
-
-    fetchCommunityDialogues()
-      .then((res) => {
-        if (!active || !Array.isArray(res?.dialogues)) return;
-        setDialogues(res.dialogues.map(mapApiDialogueToCard));
-      })
-      .catch(() => {
-        // Honest empty state when running without D1
       });
 
     fetchWatchParties()
@@ -776,287 +638,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/u/')) {
       window.history.pushState(null, '', '/chat');
     }
-  };
-
-  // Vote on Arena / Pulse Poll (Live D1 + Optimistic UI + +5 XP on first vote)
-  const handleVotePoll = async (pollId: string, optionId: string) => {
-    if (!user?.id) {
-      onShowToast?.('Sign in to vote in Community Arena polls.', 'info');
-      onOpenAuth?.();
-      return;
-    }
-
-    const targetPoll = arenaPolls.find((p) => p.id === pollId);
-    const optionIndex = targetPoll ? targetPoll.options.findIndex((o) => o.id === optionId) : -1;
-    if (optionIndex < 0) return;
-
-    const prevPolls = arenaPolls;
-    setArenaPolls((prev) =>
-      prev.map((poll) => {
-        if (poll.id !== pollId) return poll;
-        if (poll.votedOptionId === optionId) return poll;
-        const alreadyVoted = Boolean(poll.votedOptionId);
-        return {
-          ...poll,
-          votedOptionId: optionId,
-          totalVotes: alreadyVoted ? poll.totalVotes : poll.totalVotes + 1,
-          options: poll.options.map((opt) => {
-            if (opt.id === optionId) return { ...opt, votes: opt.votes + 1 };
-            if (opt.id === poll.votedOptionId)
-              return { ...opt, votes: Math.max(0, opt.votes - 1) };
-            return opt;
-          }),
-        };
-      })
-    );
-
-    if (/^poll_[1-3]$/.test(pollId)) {
-      onShowToast?.('Vote recorded in Arena!', 'success');
-      return;
-    }
-
-    try {
-      const res = await voteCommunityPoll(pollId, optionIndex);
-      if (res?.poll) {
-        const mapped = mapApiPollToArenaPoll(res.poll);
-        setArenaPolls((prev) => prev.map((p) => (p.id === pollId ? mapped : p)));
-      }
-      if (res?.xpAwarded && res.xpAwarded > 0) {
-        applyXpBoost(res.xpAwarded);
-        onShowToast?.(`Vote locked in! (+${res.xpAwarded} XP)`, 'success');
-      } else {
-        onShowToast?.('Vote updated in Arena!', 'success');
-      }
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 401) {
-        setArenaPolls(prevPolls);
-        onShowToast?.('Sign in to vote in Arena polls.', 'info');
-        onOpenAuth?.();
-      } else {
-        onShowToast?.('Vote recorded in Arena!', 'success');
-      }
-    }
-  };
-
-  // Vote on Dream Fan-Cast Poll (Live D1 if poll-backed)
-  const handleVoteDreamCast = async (cardId: string, optionId: string) => {
-    if (!user?.id) {
-      onShowToast?.('Sign in to vote in Voice Fan-Cast polls.', 'info');
-      onOpenAuth?.();
-      return;
-    }
-
-    const card = dreamCasts.find((d) => d.id === cardId);
-    const optionIndex = card ? card.options.findIndex((o) => o.id === optionId) : -1;
-    if (optionIndex < 0) return;
-
-    const prevCasts = dreamCasts;
-    setDreamCasts((prev) =>
-      prev.map((item) => {
-        if (item.id !== cardId || item.votedActorId === optionId) return item;
-        return {
-          ...item,
-          votedActorId: optionId,
-          options: item.options.map((c) => {
-            if (c.id === optionId) return { ...c, votes: c.votes + 1 };
-            if (c.id === item.votedActorId) return { ...c, votes: Math.max(0, c.votes - 1) };
-            return c;
-          }),
-        };
-      })
-    );
-
-    if (/^dc_/.test(cardId)) {
-      onShowToast?.('Fan-Cast vote recorded!', 'success');
-      return;
-    }
-
-    try {
-      const res = await voteCommunityPoll(cardId, optionIndex);
-      if (res?.poll) {
-        const mapped = mapApiPollToDreamCast(res.poll);
-        setDreamCasts((prev) => prev.map((d) => (d.id === cardId ? mapped : d)));
-      }
-      if (res?.xpAwarded && res.xpAwarded > 0) {
-        applyXpBoost(res.xpAwarded);
-        onShowToast?.(`Fan-Cast vote locked! (+${res.xpAwarded} XP)`, 'success');
-      }
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 401) {
-        setDreamCasts(prevCasts);
-        onOpenAuth?.();
-      }
-    }
-  };
-
-  // Admin-Only Create Poll
-  const handleCreateAdminPoll = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user?.isAdmin) return;
-    const question = adminPollQuestion.trim();
-    const options = adminPollOptionsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 6);
-    if (question.length < 5 || options.length < 2) {
-      onShowToast?.('Enter a question and at least 2 options (one per line).', 'error');
-      return;
-    }
-    try {
-      const res = await createAdminCommunityPoll({
-        question,
-        category: adminPollCategory,
-        options,
-        is_featured: adminPollFeatured,
-      });
-      if (res?.poll) {
-        if (res.poll.category === 'dream_cast') {
-          setDreamCasts((prev) => [mapApiPollToDreamCast(res.poll), ...prev]);
-        } else {
-          setArenaPolls((prev) => [mapApiPollToArenaPoll(res.poll), ...prev]);
-        }
-      }
-      setAdminPollQuestion('');
-      setIsAdminPollModalOpen(false);
-      onShowToast?.('New Arena Poll published to D1!', 'success');
-    } catch (err: any) {
-      onShowToast?.(err?.message || 'Failed to publish poll.', 'error');
-    }
-  };
-
-  // Iconic Dub Dialogues: Create + Upvote
-  const handleToggleDialogueUpvote = async (dialogueId: string) => {
-    if (!user?.id) {
-      onShowToast?.('Sign in to upvote iconic dub dialogues.', 'info');
-      onOpenAuth?.();
-      return;
-    }
-    const prevDialogues = dialogues;
-    setDialogues((prev) =>
-      prev.map((d) =>
-        d.id === dialogueId
-          ? {
-              ...d,
-              upvoted: !d.upvoted,
-              upvotes: d.upvoted ? Math.max(0, d.upvotes - 1) : d.upvotes + 1,
-            }
-          : d
-      )
-    );
-    if (/^dlg_[1-3]$/.test(dialogueId)) return;
-
-    try {
-      const res = await toggleDialogueUpvote(dialogueId);
-      setDialogues((prev) =>
-        prev.map((d) =>
-          d.id === dialogueId
-            ? { ...d, upvoted: res.hasUpvoted, upvotes: res.upvotesCount }
-            : d
-        )
-      );
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 401) {
-        setDialogues(prevDialogues);
-        onOpenAuth?.();
-      }
-    }
-  };
-
-  const handleSubmitDialogue = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user?.id) {
-      onShowToast?.('Sign in to share an iconic dub dialogue.', 'info');
-      onOpenAuth?.();
-      return;
-    }
-    const animeClean = dialogueAnimeTitle.trim();
-    const quoteClean = dialogueQuoteDraft.trim();
-    if (!animeClean || quoteClean.length < 4) {
-      onShowToast?.('Enter both anime title and dialogue quote.', 'error');
-      return;
-    }
-
-    const tempId = `local_dlg_${Date.now()}`;
-    const optimistic: IconicDialogueCard = {
-      id: tempId,
-      animeTitle: animeClean,
-      characterName: ownProfile.displayName,
-      language: dialogueLanguage,
-      platform: 'Official India OTT',
-      quoteNative: `"${quoteClean}"`,
-      quoteTranslit: `Shared by @${ownProfile.handle} • ${dialogueLanguage} Dub`,
-      submittedByHandle: ownProfile.handle,
-      upvotes: 1,
-      upvoted: true,
-    };
-    setDialogues((prev) => [optimistic, ...prev]);
-    setDialogueAnimeTitle('');
-    setDialogueQuoteDraft('');
-    setIsDialogueModalOpen(false);
-
-    try {
-      const res = await createCommunityDialogue({
-        anime_title: animeClean,
-        language: dialogueLanguage,
-        quote_text: quoteClean,
-      });
-      if (res?.dialogue) {
-        const liveCard = mapApiDialogueToCard(res.dialogue);
-        setDialogues((prev) => prev.map((d) => (d.id === tempId ? liveCard : d)));
-      }
-      if (res?.xpAwarded) applyXpBoost(res.xpAwarded);
-      onShowToast?.(`Dialogue shared! (+${res?.xpAwarded || 10} XP)`, 'success');
-    } catch (err: any) {
-      if (err instanceof CommunityApiError && err.status === 401) {
-        setDialogues((prev) => prev.filter((d) => d.id !== tempId));
-        onOpenAuth?.();
-      } else {
-        onShowToast?.('Dialogue added to Iconic Wall!', 'success');
-      }
-    }
-  };
-
-  // Join Regional Squad (Updates User Profile Flair & Persists to D1 + refreshes Squad Leaderboard)
-  const handleJoinSquad = async (squadId: SquadId, squadName: string, flairLabel: string) => {
-    const updated = saveOwnCommunityProfile(
-      {
-        squadId,
-        squadName,
-        languageFlair: flairLabel,
-      },
-      user
-    );
-    setOwnProfile(updated);
-    setSquads((prev) =>
-      prev.map((s) =>
-        s.id === squadId ? { ...s, monthlyXp: s.monthlyXp + 25 } : s
-      )
-    );
-    if (user?.id) {
-      try {
-        await updateMyProfile({ squad_id: squadId, language_flair: flairLabel });
-        const sqRes = await fetchSquadLeaderboard();
-        if (Array.isArray(sqRes?.squads) && sqRes.squads.length > 0) {
-          setSquads(
-            sqRes.squads.map((sq) => ({
-              id: sq.id as SquadId,
-              name: sq.name,
-              shortScript: sq.shortScript,
-              language: sq.language,
-              flairLabel: sq.flairLabel,
-              accentColor: sq.accentColor,
-              motto: sq.motto,
-              membersCount: sq.membersCount,
-              monthlyXp: sq.monthlyXp,
-            }))
-          );
-        }
-      } catch {
-        // Silent fallback if D1 unavailable
-      }
-    }
-    onShowToast?.(`Joined ${squadName}! Profile flair updated`, 'success');
   };
 
   // Feed Interactions (Live D1 + Optimistic UI + Guest Sign-In Prompt)
@@ -1699,11 +1280,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
 
 
-  const totalSquadXp = useMemo(
-    () => squads.reduce((acc, s) => acc + s.monthlyXp, 0) || 1,
-    [squads]
-  );
-
   const liveCreatorsList = useMemo(() => {
     if (pulseTopCreators.length > 0) {
       return pulseTopCreators
@@ -1731,8 +1307,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     }
     return [];
   }, [pulseTopCreators, ownProfile.handle]);
-
-  const featuredPoll = arenaPolls[0];
 
   const isMobileFullScreenChatRoom =
     activeHubTab === 'rooms' && roomsMode === 'chat' && isMobileRoomConversationOpen;
@@ -1950,14 +1524,14 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
           </div>
         </header>
 
-        {/* 2. Balanced 44px 4-Tab Bar (Pulse, Feed, Arena, Rooms) with 2px Bottom Underline */}
+        {/* 2. Balanced 44px 3-Tab Bar (Pulse, Feed, Rooms) with 2px Bottom Underline */}
         <nav
           role="tablist"
           aria-label="Community Hub sections"
           data-testid="community-hub-tabs"
           className={`${
             isMobileFullScreenChatRoom ? 'hidden lg:grid' : 'grid'
-          } grid-cols-4 sm:flex sm:items-center sm:gap-8 h-11 px-2 sm:px-4 bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] shrink-0`}
+          } grid-cols-3 sm:flex sm:items-center sm:gap-8 h-11 px-2 sm:px-4 bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] shrink-0`}
         >
           {HUB_NAV_TABS.map((tab) => {
             const active = activeHubTab === tab.id;
@@ -2330,9 +1904,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             )}
           </div>
         ) : (
-          /* SCROLLABLE STAGE FOR PULSE, FEED, ARENA */
+          /* SCROLLABLE STAGE FOR PULSE & FEED */
           <div className="flex-1 min-h-0 overflow-y-auto">
-            {/* TAB 1: PULSE (Clean Creator Strip + Scannable Activity List + Featured Dub Battle) */}
+            {/* TAB 1: PULSE (Clean Creator Strip + Scannable Activity List) */}
             {activeHubTab === 'pulse' && (
               <div data-testid="hub-pulse-view" className="pb-8 max-w-[820px] mx-auto">
                 {/* Active Profile & Verified Creators Strip (No duplicate header buttons) */}
@@ -2426,29 +2000,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
                   </button>
 
-                  {/* Row 3: Regional Squads */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveHubTab('arena')}
-                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                        <Crown className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                          Regional Squads &amp; Dub Arena
-                        </div>
-                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
-                          Active squad: {ownProfile.squadName} · Vote on dub battles &amp; iconic dialogues
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
-                  </button>
-
-                  {/* Row 4: Watch Parties */}
+                  {/* Row 3: Watch Parties */}
                   <button
                     type="button"
                     onClick={() => {
@@ -2473,79 +2025,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
                   </button>
                 </div>
-
-                {/* Featured Dub Battle Quick Poll (if active) */}
-                {featuredPoll && (
-                  <div className="p-4">
-                    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] inline-flex items-center gap-1">
-                            <Swords className="w-3.5 h-3.5" />
-                            <span>Featured Dub Battle</span>
-                          </span>
-                          <span className="text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-                            {featuredPoll.totalVotes.toLocaleString()} votes
-                          </span>
-                        </div>
-                        <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
-                          {featuredPoll.title}
-                        </h3>
-                      </div>
-
-                      <div className="space-y-2">
-                        {(() => {
-                          const maxFeaturedVotes = Math.max(
-                            ...featuredPoll.options.map((o) => o.votes),
-                            1
-                          );
-                          return featuredPoll.options.map((opt) => {
-                            const pct = Math.round(
-                              (opt.votes / Math.max(1, featuredPoll.totalVotes)) * 100
-                            );
-                            const isVoted = featuredPoll.votedOptionId === opt.id;
-                            const isLeading =
-                              opt.votes === maxFeaturedVotes && featuredPoll.totalVotes > 0;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => handleVotePoll(featuredPoll.id, opt.id)}
-                                className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
-                                  isVoted
-                                    ? 'border-[var(--accent-primary)] bg-[var(--bg-elevated)]'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/50'
-                                }`}
-                              >
-                                <div
-                                  className={`absolute inset-y-0 left-0 transition-all duration-500 ${
-                                    isLeading
-                                      ? 'bg-[var(--accent-primary)]/18'
-                                      : 'bg-[var(--accent-primary)]/10'
-                                  }`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                                <div className="relative flex items-center justify-between gap-2 text-[13px]">
-                                  <span className="font-semibold text-[var(--text-primary)] truncate">
-                                    {opt.label}{' '}
-                                    {opt.subtitle && (
-                                      <span className="text-[11.5px] font-normal text-[var(--text-secondary)]">
-                                        · {opt.subtitle}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <span className="font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
-                                    {pct}%
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          });
-                        })()}
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 
@@ -3090,351 +2569,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             )}
 
-            {/* TAB 3: ARENA (Simplified Regional Squad Cards + 44px Poll Options + Iconic Dub Dialogues) */}
-            {activeHubTab === 'arena' && (
-              <div data-testid="hub-arena-view" className="p-4 space-y-6 pb-8 max-w-[1040px] mx-auto">
-                {/* Section 1: Regional Squads Grid (Single Crisp Status Line, No Badge Overload) */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Crown className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
-                        Regional Squads
-                      </h2>
-                    </div>
-                    <span className="text-[12px] text-[var(--text-secondary)]">
-                      Active:{' '}
-                      <strong className="text-[var(--accent-primary)]">
-                        {ownProfile.squadName}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    {squads.map((sq, idx) => {
-                      const joined = ownProfile.squadId === sq.id;
-                      const statusLine =
-                        sq.monthlyXp > 0
-                          ? `#${idx + 1} • ${sq.monthlyXp.toLocaleString()} XP`
-                          : `#${idx + 1} • ${sq.language} Dub`;
-                      return (
-                        <div
-                          key={sq.id}
-                          className={`rounded-xl p-3.5 border flex flex-col justify-between gap-3 transition-colors ${
-                            joined
-                              ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)]'
-                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
-                          }`}
-                        >
-                          <div className="space-y-1">
-                            <h3 className="text-[14.5px] font-bold text-[var(--text-primary)] leading-tight truncate">
-                              {sq.name}
-                            </h3>
-                            <p className="text-[12px] text-[var(--text-secondary)] tabular-nums truncate">
-                              {statusLine}
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            data-testid={`join-squad-${sq.language.toLowerCase()}`}
-                            onClick={() => handleJoinSquad(sq.id, sq.name, sq.flairLabel)}
-                            className={`w-full h-11 min-h-[44px] px-3 rounded-xl text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                              joined
-                                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                                : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                            }`}
-                          >
-                            {joined ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                                <span>Active</span>
-                              </>
-                            ) : (
-                              <span>Join Squad</span>
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Section 2: Dub Battles & Live Polls (44px+ Option Height & 2-Column Desktop Grid) */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Swords className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
-                        Dub Battles &amp; Polls
-                      </h2>
-                    </div>
-                    {user?.isAdmin && (
-                      <button
-                        type="button"
-                        data-testid="admin-create-poll-btn"
-                        onClick={() => setIsAdminPollModalOpen(true)}
-                        className="h-9 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Poll</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {arenaPolls.length === 0 ? (
-                    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
-                      <p className="text-[14px] font-bold text-[var(--text-primary)]">
-                        No Active Dub Battle Polls
-                      </p>
-                      <p className="text-[12.5px] text-[var(--text-secondary)]">
-                        Live community polls appear here when scheduled by moderators.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      {arenaPolls.map((poll) => {
-                        const maxVotes = Math.max(...poll.options.map((o) => o.votes), 1);
-                        return (
-                          <div
-                            key={poll.id}
-                            className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
-                                {poll.category} · {poll.languageTag}
-                              </span>
-                              <span className="text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-                                {poll.totalVotes.toLocaleString()} votes
-                              </span>
-                            </div>
-                            <h3 className="text-[15px] font-bold text-[var(--text-primary)] leading-snug">
-                              {poll.title}
-                            </h3>
-                            <div className="space-y-2">
-                              {poll.options.map((opt) => {
-                                const pct = Math.round(
-                                  (opt.votes / Math.max(1, poll.totalVotes)) * 100
-                                );
-                                const isLeading = opt.votes === maxVotes && poll.totalVotes > 0;
-                                const isVoted = poll.votedOptionId === opt.id;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => handleVotePoll(poll.id, opt.id)}
-                                    className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden transition-all cursor-pointer ${
-                                      isVoted
-                                        ? 'border-[var(--accent-primary)] bg-[var(--bg-elevated)]'
-                                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/50'
-                                    }`}
-                                  >
-                                    <div
-                                      className={`absolute inset-y-0 left-0 transition-all duration-500 ${
-                                        isLeading
-                                          ? 'bg-[var(--accent-primary)]/18'
-                                          : 'bg-[var(--accent-primary)]/10'
-                                      }`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                    <div className="relative flex items-center justify-between gap-2 text-[13px]">
-                                      <div className="min-w-0">
-                                        <div className="font-semibold text-[var(--text-primary)] truncate">
-                                          {opt.label}
-                                        </div>
-                                        {opt.subtitle && (
-                                          <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                                            {opt.subtitle}
-                                          </div>
-                                        )}
-                                      </div>
-                                      <span className="font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
-                                        {pct}%
-                                      </span>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Section 3: Voice Artist Dream Fan-Cast & Iconic Dub Dialogues */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <Mic className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
-                        Dream Fan-Cast
-                      </h2>
-                    </div>
-
-                    {dreamCasts.length === 0 ? (
-                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
-                        <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
-                          No Active Fan-Cast Polls
-                        </p>
-                        <p className="text-[12px] text-[var(--text-secondary)]">
-                          Voice cast polls will appear here when new regional dubs are announced.
-                        </p>
-                      </div>
-                    ) : (
-                      dreamCasts.map((dc) => {
-                        const totalCastVotes =
-                          dc.options.reduce((sum, c) => sum + c.votes, 0) || 1;
-                        const maxCastVotes = Math.max(...dc.options.map((c) => c.votes), 1);
-                        return (
-                          <div
-                            key={dc.id}
-                            className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
-                          >
-                            <div>
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
-                                {dc.targetLanguage} · {dc.animeTitle}
-                              </span>
-                              <h3 className="text-[15px] font-bold text-[var(--text-primary)] mt-0.5">
-                                Who should voice {dc.characterName}?
-                              </h3>
-                            </div>
-
-                            <div className="space-y-2">
-                              {dc.options.map((cand) => {
-                                const isPicked = dc.votedActorId === cand.id;
-                                const isLeading = cand.votes === maxCastVotes;
-                                const pct = Math.round((cand.votes / totalCastVotes) * 100);
-                                return (
-                                  <button
-                                    key={cand.id}
-                                    type="button"
-                                    onClick={() => handleVoteDreamCast(dc.id, cand.id)}
-                                    className={`relative w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left overflow-hidden flex items-center justify-between text-[13px] transition-all cursor-pointer ${
-                                      isPicked
-                                        ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)]'
-                                        : 'bg-[var(--bg-elevated)]/60 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
-                                    }`}
-                                  >
-                                    <div
-                                      className={`absolute inset-y-0 left-0 transition-all duration-500 ${
-                                        isLeading
-                                          ? 'bg-[var(--accent-primary)]/18'
-                                          : 'bg-[var(--accent-primary)]/10'
-                                      }`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                    <div className="relative min-w-0 pr-2">
-                                      <div className="font-semibold text-[var(--text-primary)] truncate">
-                                        {cand.actorName}
-                                      </div>
-                                      {cand.knownFor && (
-                                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                          {cand.knownFor}
-                                        </div>
-                                      )}
-                                    </div>
-                                    <span className="relative font-bold text-[var(--accent-primary)] tabular-nums shrink-0">
-                                      {pct}%
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {/* Iconic Dub Dialogues Wall */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Quote className="w-4 h-4 text-[var(--accent-primary)]" />
-                        <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
-                          Iconic Dub Dialogues
-                        </h2>
-                      </div>
-                      <button
-                        type="button"
-                        data-testid="share-dialogue-btn"
-                        onClick={() => {
-                          if (!user?.id) {
-                            onShowToast?.('Sign in to share an iconic dub dialogue.', 'info');
-                            onOpenAuth?.();
-                            return;
-                          }
-                          setIsDialogueModalOpen(true);
-                        }}
-                        className="h-9 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 text-[12px] font-semibold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Share Quote</span>
-                      </button>
-                    </div>
-
-                    {dialogues.length === 0 ? (
-                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-1">
-                        <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
-                          No Iconic Dub Dialogues Shared Yet
-                        </p>
-                        <p className="text-[12px] text-[var(--text-secondary)]">
-                          Share your favorite localized Tamil, Hindi, Telugu, or Malayalam anime dub lines.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {dialogues.map((dlg) => (
-                          <div
-                            key={dlg.id}
-                            className="border-l-2 border-[var(--accent-primary)] rounded-r-xl bg-[var(--bg-surface)] border-y border-r border-y-[var(--border-subtle)] border-r-[var(--border-subtle)] pl-3.5 pr-3 py-3 space-y-1.5"
-                          >
-                            <p className="text-[13.5px] font-bold italic text-[var(--text-primary)] leading-relaxed">
-                              &ldquo;{dlg.quoteNative}&rdquo;
-                            </p>
-                            {dlg.quoteTranslit && (
-                              <p className="text-[12px] text-[var(--text-secondary)]">
-                                {dlg.quoteTranslit}
-                              </p>
-                            )}
-                            <div className="pt-1 flex items-center justify-between gap-2 text-[11.5px]">
-                              <div className="text-[var(--text-secondary)] min-w-0 truncate">
-                                <strong className="text-[var(--text-primary)]">
-                                  {dlg.characterName}
-                                </strong>{' '}
-                                · {dlg.animeTitle} ({dlg.language}) ·{' '}
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenProfile(dlg.submittedByHandle)}
-                                  className="font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                                >
-                                  @{dlg.submittedByHandle}
-                                </button>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => handleToggleDialogueUpvote(dlg.id)}
-                                className={`h-8 px-2.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
-                                  dlg.upvoted
-                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                }`}
-                              >
-                                <ArrowBigUp className="w-3.5 h-3.5" />
-                                <span className="tabular-nums">{dlg.upvotes}</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -3811,191 +2945,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         </div>
       )}
 
-      {/* Share Iconic Dub Dialogue Modal */}
-      {isDialogueModalOpen && (
-        <div
-          className="fixed inset-0 z-[105] bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-center justify-center p-3"
-          onClick={() => setIsDialogueModalOpen(false)}
-        >
-          <form
-            onSubmit={handleSubmitDialogue}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
-          >
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h2 className="text-[14px] font-extrabold text-[var(--text-primary)]">
-                Share Iconic Dub Dialogue (+10 XP)
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsDialogueModalOpen(false)}
-                aria-label="Close dialogue modal"
-                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Anime Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={dialogueAnimeTitle}
-                  onChange={(e) => setDialogueAnimeTitle(e.target.value)}
-                  placeholder="e.g., Solo Leveling, Demon Slayer"
-                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Dub Language
-                </label>
-                <select
-                  value={dialogueLanguage}
-                  onChange={(e) => setDialogueLanguage(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                >
-                  <option value="Tamil">Tamil</option>
-                  <option value="Hindi">Hindi</option>
-                  <option value="Telugu">Telugu</option>
-                  <option value="Malayalam">Malayalam</option>
-                  <option value="Bengali">Bengali</option>
-                  <option value="Kannada">Kannada</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Memorable Dub Line
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={dialogueQuoteDraft}
-                  onChange={(e) => setDialogueQuoteDraft(e.target.value)}
-                  placeholder="Write the iconic regional dubbed line..."
-                  className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] resize-none"
-                />
-              </div>
-            </div>
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsDialogueModalOpen(false)}
-                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12.5px] font-bold cursor-pointer"
-              >
-                Post Quote
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Admin-Only Create Arena Poll Modal */}
-      {isAdminPollModalOpen && user?.isAdmin && (
-        <div
-          className="fixed inset-0 z-[105] bg-[var(--bg-canvas)]/80 backdrop-blur-sm flex items-center justify-center p-3"
-          onClick={() => setIsAdminPollModalOpen(false)}
-        >
-          <form
-            onSubmit={handleCreateAdminPoll}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
-          >
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h2 className="text-[14px] font-extrabold text-[var(--text-primary)]">
-                Create Arena Poll (Admin)
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsAdminPollModalOpen(false)}
-                aria-label="Close admin poll modal"
-                className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Poll Question
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={adminPollQuestion}
-                  onChange={(e) => setAdminPollQuestion(e.target.value)}
-                  placeholder="e.g., Best Tamil Dub Action Scene of 2026?"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={adminPollCategory}
-                    onChange={(e) =>
-                      setAdminPollCategory(e.target.value as 'dub_battle' | 'dream_cast')
-                    }
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                  >
-                    <option value="dub_battle">Dub Battle</option>
-                    <option value="dream_cast">Dream Voice Cast</option>
-                  </select>
-                </div>
-                <div className="flex items-end pb-2">
-                  <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-[var(--text-primary)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={adminPollFeatured}
-                      onChange={(e) => setAdminPollFeatured(e.target.checked)}
-                    />
-                    <span>Feature in Pulse</span>
-                  </label>
-                </div>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-                  Options (one per line, 2–6 options)
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={adminPollOptionsText}
-                  onChange={(e) => setAdminPollOptionsText(e.target.value)}
-                  className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] resize-none"
-                />
-              </div>
-            </div>
-            <div className="px-4 py-3 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsAdminPollModalOpen(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold cursor-pointer"
-              >
-                Publish Poll
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {/* Phase B Modal: Private 1-to-1 Direct Messages & Message Requests Inbox */}
       <DMInbox
         isOpen={isDmInboxOpen}
@@ -4040,7 +2989,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
           } else if (target === 'parties') {
             setActiveHubTab('rooms');
             setRoomsMode('watchparty');
-          } else if (target === 'arena') setActiveHubTab('arena');
+          } else {
+            setActiveHubTab('pulse');
+          }
         }}
         onUnreadCountChange={(count) => setActivityUnreadCount(count)}
       />

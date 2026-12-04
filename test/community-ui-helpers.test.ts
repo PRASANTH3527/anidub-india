@@ -130,3 +130,43 @@ test('Step 1 Chat 3.0: resolveCanonicalRoomConfig preserves existing D1 room IDs
   assert.equal(formatMessageDateSeparator(new Date().toISOString()), 'Today');
 });
 
+test('Community Hub 3-tab removal of Arena: stale ?tab=arena falls back safely to pulse and zero Arena endpoints are fetched', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { resolveCommunityHubTab } = await import('../src/utils/communityHubData');
+
+  // Valid tabs resolve directly
+  assert.equal(resolveCommunityHubTab('pulse'), 'pulse');
+  assert.equal(resolveCommunityHubTab('feed'), 'feed');
+  assert.equal(resolveCommunityHubTab('rooms'), 'rooms');
+  assert.equal(resolveCommunityHubTab(' FEED '), 'feed');
+
+  // Removed or unknown tabs safely fall back to pulse
+  assert.equal(resolveCommunityHubTab('arena'), 'pulse');
+  assert.equal(resolveCommunityHubTab('ARENA'), 'pulse');
+  assert.equal(resolveCommunityHubTab('requests'), 'pulse');
+  assert.equal(resolveCommunityHubTab('dub-requests'), 'pulse');
+  assert.equal(resolveCommunityHubTab(null), 'pulse');
+  assert.equal(resolveCommunityHubTab(undefined), 'pulse');
+
+  const viewSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CommunityChatView.tsx'),
+    'utf8'
+  );
+
+  // Evenly spaced 3-tab bar with 44px height & 2px underline preserved
+  assert.match(viewSource, /grid-cols-3 sm:flex sm:items-center sm:gap-8 h-11/);
+  assert.doesNotMatch(viewSource, /id:\s*['"]arena['"]/);
+  assert.doesNotMatch(viewSource, /hub-arena-view/);
+  assert.doesNotMatch(viewSource, /hub-tab-arena/);
+  assert.doesNotMatch(viewSource, /Regional Squads &amp; Dub Arena/);
+  assert.doesNotMatch(viewSource, /Featured Dub Battle/);
+
+  // Zero Arena-only API fetches on Community Hub mount
+  assert.doesNotMatch(viewSource, /fetchCommunityPolls/);
+  assert.doesNotMatch(viewSource, /fetchCommunityDialogues/);
+  assert.doesNotMatch(viewSource, /fetchSquadLeaderboard/);
+  assert.doesNotMatch(viewSource, /voteCommunityPoll/);
+  assert.doesNotMatch(viewSource, /createAdminCommunityPoll/);
+  assert.doesNotMatch(viewSource, /createCommunityDialogue/);
+});

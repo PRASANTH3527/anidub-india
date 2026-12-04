@@ -28,7 +28,7 @@ export interface ActivityCenterProps {
   onRequireAuth?: () => void;
   onOpenProfile?: (handle: string) => void;
   onOpenDmWithHandle?: (handle: string) => void;
-  onNavigateTab?: (tab: 'feed' | 'chat' | 'arena' | 'parties') => void;
+  onNavigateTab?: (tab: 'feed' | 'chat' | 'parties') => void;
   onUnreadCountChange?: (unreadCount: number) => void;
 }
 
