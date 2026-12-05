@@ -4,6 +4,8 @@
  * Shared across Cloudflare Pages Functions (/api/admin/*), React Admin Workspace components, and unit tests.
  */
 
+import { isTvBroadcastPlatformName } from './ottHub';
+
 export type DubAvailabilityStatus =
   | 'complete'
   | 'partial'
@@ -1158,10 +1160,17 @@ export function runAdminEditorCrossFieldChecks(
   const warnings: AdminCrossFieldWarning[] = [];
 
   // 1. Platform name vs URL domain match check
-  const checkPlatformUrl = (platformName: string, url: string, keyPrefix: string) => {
+  // Skip completely for Indian TV broadcast channels when URL is blank (no watch link required).
+  const checkPlatformUrl = (
+    platformName: string,
+    url: string,
+    keyPrefix: string,
+    explicitTvBroadcast = false
+  ) => {
     const cleanPlatform = String(platformName || '').trim();
     const cleanUrl = String(url || '').trim();
     if (!cleanPlatform || !cleanUrl) return;
+    if (explicitTvBroadcast || isTvBroadcastPlatformName(cleanPlatform)) return;
     const expectedDomains = PLATFORM_EXPECTED_DOMAINS[cleanPlatform.toLowerCase()];
     if (!expectedDomains || expectedDomains.length === 0) return;
 
@@ -1187,7 +1196,12 @@ export function runAdminEditorCrossFieldChecks(
   if (Array.isArray(input.partners)) {
     input.partners.forEach((partner, idx) => {
       if (partner?.name && partner?.url) {
-        checkPlatformUrl(partner.name, partner.url, `partner-${idx}`);
+        checkPlatformUrl(
+          partner.name,
+          partner.url,
+          `partner-${idx}`,
+          Boolean((partner as any).isTvBroadcast)
+        );
       }
     });
   }

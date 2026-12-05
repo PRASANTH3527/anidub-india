@@ -35,6 +35,7 @@ import {
   deriveOfficialSourceUrlFromPartners,
 } from '../utils/dataNormalization';
 import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
+import { isTvBroadcastPlatformName } from '../utils/ottHub';
 import { SEASON_ENTRY_TYPE_OPTIONS, normalizeSeasonEntryType } from '../utils/animeContentType';
 import { useTranslation } from 'react-i18next';
 
@@ -1146,7 +1147,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                 type="url"
                                 value={partner.url}
                                 onChange={(e) => updateStreamingPartner(idx, 'url', e.target.value)}
-                                placeholder="Link (e.g. https://www.crunchyroll.com/...)"
+                                placeholder={
+                                  isTvBroadcastPlatformName(partner.name)
+                                    ? 'Optional — not required for TV broadcast channels'
+                                    : 'Link (e.g. https://www.crunchyroll.com/...)'
+                                }
                                 className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-3 py-2 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                               />
                             </div>

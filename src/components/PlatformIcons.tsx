@@ -6,9 +6,14 @@ export interface PlatformIconProps {
   className?: string;
 }
 
+import { isTvBroadcastPlatformName } from '../utils/ottHub';
+
 export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className = 'w-4 h-4' }) => {
   const lower = (platform || '').toLowerCase();
 
+  if (isTvBroadcastPlatformName(platform)) {
+    return <Tv className={className} />;
+  }
   if (lower.includes('youtube') || lower.includes('muse') || lower.includes('ani-one')) {
     return <Youtube className={className} />;
   }

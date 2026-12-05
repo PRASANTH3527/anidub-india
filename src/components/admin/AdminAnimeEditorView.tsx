@@ -22,6 +22,7 @@ import {
   History,
   RotateCcw,
   RefreshCw,
+  Tv,
 } from 'lucide-react';
 import { cloudflareApi, type AnimeRevisionRecord } from '../../services/cloudflareApi';
 import {
@@ -35,6 +36,7 @@ import {
   SEASON_ENTRY_TYPE_OPTIONS,
   normalizeSeasonEntryType,
 } from '../../utils/animeContentType';
+import { isTvBroadcastPlatformName } from '../../utils/ottHub';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
@@ -54,6 +56,7 @@ interface PartnerDraft {
   url: string;
   languages: string[];
   episodeCount: string;
+  isTvBroadcast?: boolean;
 }
 
 interface SeasonEntryDraft {
@@ -98,8 +101,15 @@ const OTT_PRESETS = [
   'Prime Video',
   'Muse India (YouTube)',
   'Ani-One India (YouTube)',
-  'Sony YAY!',
+  'Cartoon Network India',
   'Hungama TV',
+  'Super Hungama',
+  'Sony YAY!',
+  'Pogo',
+  'Disney Channel',
+  'Sonic',
+  'Marvel HQ',
+  'ETV Bal Bharat',
 ];
 
 export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
@@ -312,22 +322,30 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     if (Array.isArray(rawPartners)) {
       parsedPartners = rawPartners
         .filter((p) => p && typeof p === 'object')
-        .map((p: any) => ({
-          name: String(p.name || p.platform || '').trim(),
-          url: String(p.url || '').trim(),
-          languages: Array.isArray(p.languages) ? p.languages : [],
-          episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
-        }));
+        .map((p: any) => {
+          const pName = String(p.name || p.platform || '').trim();
+          return {
+            name: pName,
+            url: String(p.url || '').trim(),
+            languages: Array.isArray(p.languages) ? p.languages : [],
+            episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
+            isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
+          };
+        });
     } else if (typeof rawPartners === 'string' && rawPartners.trim().startsWith('[')) {
       try {
         const arr = JSON.parse(rawPartners);
         if (Array.isArray(arr)) {
-          parsedPartners = arr.map((p: any) => ({
-            name: String(p.name || p.platform || '').trim(),
-            url: String(p.url || '').trim(),
-            languages: Array.isArray(p.languages) ? p.languages : [],
-            episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
-          }));
+          parsedPartners = arr.map((p: any) => {
+            const pName = String(p.name || p.platform || '').trim();
+            return {
+              name: pName,
+              url: String(p.url || '').trim(),
+              languages: Array.isArray(p.languages) ? p.languages : [],
+              episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
+              isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
+            };
+          });
         }
       } catch {
         parsedPartners = [];
@@ -394,7 +412,11 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         type: animeType,
         primaryPlatform,
         watchUrl,
-        partners: partners.map((p) => ({ name: p.name, url: p.url })),
+        partners: partners.map((p) => ({
+          name: p.name,
+          url: p.url,
+          isTvBroadcast: Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(p.name)),
+        })),
         seasonEntries: seasonEntries.map((s) => ({
           type: s.type,
           entryType: s.type,
@@ -405,6 +427,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       }),
     [initialAnime, title, slug, animeType, primaryPlatform, watchUrl, partners, seasonEntries, existingCatalog]
   );
+
+  const isPrimaryTvBroadcast = isTvBroadcastPlatformName(primaryPlatform);
 
   // Field-level validation & missing field indicators per tab
   const tabValidation = useMemo(() => {
@@ -427,7 +451,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
 
     const dubsMissing: string[] = [];
     if (selectedLanguages.length > 0 && !primaryPlatform.trim() && partners.length === 0) {
-      dubsMissing.push('Dub languages claimed without an OTT platform');
+      dubsMissing.push('Dub languages claimed without an OTT platform or TV channel');
     }
     if (dubVerificationStatus === 'complete' && (!episodesCount.trim() || Number(episodesCount) <= 0)) {
       dubsMissing.push('Complete Dub requires a positive episode count');
@@ -645,13 +669,18 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     try {
       const normalizedPartners = partners
         .filter((p) => p.name.trim())
-        .map((p) => ({
-          name: p.name.trim(),
-          platform: p.name.trim(),
-          url: p.url.trim(),
-          languages: p.languages,
-          episodeCount: p.episodeCount.trim() ? Number(p.episodeCount) : null,
-        }));
+        .map((p) => {
+          const cleanName = p.name.trim();
+          const tvChannel = Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(cleanName));
+          return {
+            name: cleanName,
+            platform: cleanName,
+            url: p.url.trim(),
+            languages: p.languages,
+            episodeCount: p.episodeCount.trim() ? Number(p.episodeCount) : null,
+            ...(tvChannel ? { isTvBroadcast: true, deliveryType: 'tv' } : {}),
+          };
+        });
 
       const normalizedMixed = seasonEntries
         .filter((s) => s.displayTitle.trim() || s.name.trim() || s.episodes.trim())
@@ -1403,7 +1432,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-[var(--text-primary)] mb-1.5">
-                    Primary Indian OTT Platform
+                    Primary Indian OTT Platform / TV Channel
                   </label>
                   <input
                     type="text"
@@ -1413,7 +1442,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       setPrimaryPlatform(e.target.value);
                       setIsDirty(true);
                     }}
-                    placeholder="e.g., Crunchyroll, Netflix, JioHotstar"
+                    placeholder="e.g., Crunchyroll, Netflix, Cartoon Network India"
                     className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
                   />
                   <datalist id="ott-platform-presets">
@@ -1424,9 +1453,20 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[var(--text-primary)] mb-1.5">
-                    Primary Watch / Stream URL
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-bold text-[var(--text-primary)]">
+                      Primary Watch / Stream URL
+                    </label>
+                    {isPrimaryTvBroadcast && (
+                      <span
+                        data-testid="editor-tv-url-optional-badge"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-secondary)]"
+                      >
+                        <Tv className="w-3 h-3" />
+                        Optional for TV Broadcast
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="url"
                     value={watchUrl}
@@ -1434,9 +1474,18 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       setWatchUrl(e.target.value);
                       setIsDirty(true);
                     }}
-                    placeholder="https://www.crunchyroll.com/series/..."
+                    placeholder={
+                      isPrimaryTvBroadcast
+                        ? 'Optional — leave blank for Indian TV broadcast channels'
+                        : 'https://www.crunchyroll.com/series/...'
+                    }
                     className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
                   />
+                  {isPrimaryTvBroadcast && !watchUrl.trim() && (
+                    <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                      TV broadcast channel detected — no external stream URL required.
+                    </p>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -1456,88 +1505,129 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                 </div>
               </div>
 
-              {/* Per-Platform Streaming Partners List */}
+              {/* Per-Platform Streaming Partners / TV Channels List */}
               <div className="space-y-3 pt-3 border-t border-[var(--border-subtle)]">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Platform-Specific Dub Breakdown ({partners.length})
+                    Platform / TV Channel Dub Breakdown ({partners.length})
                   </h4>
                   <button
                     type="button"
                     onClick={() => {
                       setPartners((prev) => [
                         ...prev,
-                        { name: '', url: '', languages: [], episodeCount: '' },
+                        { name: '', url: '', languages: [], episodeCount: '', isTvBroadcast: false },
                       ]);
                       setIsDirty(true);
                     }}
                     className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add OTT Partner</span>
+                    <span>Add OTT / TV Channel</span>
                   </button>
                 </div>
 
-                {partners.map((partner, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                      <input
-                        type="text"
-                        value={partner.name}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPartners((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
-                          );
-                          setIsDirty(true);
-                        }}
-                        placeholder="Platform (e.g., Crunchyroll)"
-                        className="sm:col-span-4 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                      <input
-                        type="url"
-                        value={partner.url}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPartners((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, url: val } : item))
-                          );
-                          setIsDirty(true);
-                        }}
-                        placeholder="https://..."
-                        className="sm:col-span-5 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        value={partner.episodeCount}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPartners((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, episodeCount: val } : item))
-                          );
-                          setIsDirty(true);
-                        }}
-                        placeholder="Dubbed Eps"
-                        className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPartners((prev) => prev.filter((_, i) => i !== idx));
-                          setIsDirty(true);
-                        }}
-                        className="sm:col-span-1 min-h-[40px] rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-500 flex items-center justify-center cursor-pointer"
-                        aria-label="Remove OTT partner"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                {partners.map((partner, idx) => {
+                  const isPartnerTv = Boolean(
+                    partner.isTvBroadcast || isTvBroadcastPlatformName(partner.name)
+                  );
+                  return (
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <input
+                          type="text"
+                          list="ott-platform-presets"
+                          value={partner.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      name: val,
+                                      isTvBroadcast: isTvBroadcastPlatformName(val)
+                                        ? true
+                                        : item.isTvBroadcast,
+                                    }
+                                  : item
+                              )
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder="Platform or TV Channel (e.g., Cartoon Network India)"
+                          className="sm:col-span-4 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        />
+                        <input
+                          type="url"
+                          value={partner.url}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, url: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder={
+                            isPartnerTv
+                              ? 'Optional for TV Broadcast (leave blank)'
+                              : 'https://...'
+                          }
+                          className="sm:col-span-5 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={partner.episodeCount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, episodeCount: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder="Dubbed Eps"
+                          className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPartners((prev) => prev.filter((_, i) => i !== idx));
+                            setIsDirty(true);
+                          }}
+                          className="sm:col-span-1 min-h-[40px] rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-500 flex items-center justify-center cursor-pointer"
+                          aria-label="Remove OTT partner"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={isPartnerTv}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setPartners((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, isTvBroadcast: checked } : item
+                                )
+                              );
+                              setIsDirty(true);
+                            }}
+                            className="rounded border-[var(--border-subtle)] accent-[var(--accent-primary)]"
+                          />
+                          <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                          <span>TV Broadcast (Watch URL optional)</span>
+                        </label>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {crossFieldWarnings.filter((w) => w.tab === 'dubs').length > 0 && (

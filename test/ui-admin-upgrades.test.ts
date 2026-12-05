@@ -13,7 +13,13 @@ import {
   buildDubProgressBreakdown,
   normalizeDubSeasonBreakdowns,
 } from '../src/utils/dubProgress';
-import { isTvBroadcastOnly } from '../src/utils/ottHub';
+import {
+  isTvBroadcastOnly,
+  isTvBroadcastPlatformName,
+  hasValidExternalStreamUrl,
+  resolvePlatformWatchEntry,
+  formatWhereToWatchCtaBadge,
+} from '../src/utils/ottHub';
 import {
   applySmartFilters,
   buildActiveFilterChips,
@@ -271,3 +277,101 @@ describe('5. Structured Correction Report Metadata (ReportModal -> Admin Moderat
     assert.equal(parsed.cleanDescription, 'Tamil dub now has all 13 episodes on Crunchyroll India.');
   });
 });
+
+describe('6. TV Broadcast Channel Handling (No Watch URL Required)', () => {
+  it('detects all major Indian TV channels and explicit TV Broadcast markers', () => {
+    for (const ch of [
+      'Cartoon Network India',
+      'Hungama TV',
+      'Super Hungama',
+      'Sony YAY!',
+      'Pogo',
+      'Disney Channel',
+      'Sonic',
+      'Marvel HQ',
+      'ETV Bal Bharat',
+      'Regional TV Broadcast',
+    ]) {
+      assert.equal(isTvBroadcastPlatformName(ch), true, `Expected ${ch} to be TV Broadcast`);
+    }
+    assert.equal(isTvBroadcastPlatformName('Crunchyroll'), false);
+    assert.equal(isTvBroadcastPlatformName('Netflix'), false);
+    assert.equal(isTvBroadcastPlatformName('Sony LIV'), false);
+  });
+
+  it('resolves TV channels and URL-less entries as non-clickable TV Broadcast entries while preserving valid OTT links', () => {
+    assert.equal(hasValidExternalStreamUrl('https://www.crunchyroll.com/series/123'), true);
+    assert.equal(hasValidExternalStreamUrl(''), false);
+    assert.equal(hasValidExternalStreamUrl('not-a-url'), false);
+
+    const cnEntry = resolvePlatformWatchEntry('Cartoon Network India', {
+      platform: 'Cartoon Network India',
+      watch_url: '',
+      streamingLinks: {},
+    });
+    assert.equal(cnEntry.isTvBroadcast, true);
+    assert.equal(cnEntry.directUrl, null);
+
+    const urlLessEntry = resolvePlatformWatchEntry('Custom Regional Channel', {
+      platform: 'Custom Regional Channel',
+      watch_url: '',
+      streamingLinks: {},
+    });
+    assert.equal(urlLessEntry.isTvBroadcast, true);
+    assert.equal(urlLessEntry.directUrl, null);
+
+    const crEntry = resolvePlatformWatchEntry('Crunchyroll', {
+      platform: 'Crunchyroll',
+      watch_url: 'https://www.crunchyroll.com/series/GY5P48XEY',
+      streamingLinks: {},
+    });
+    assert.equal(crEntry.isTvBroadcast, false);
+    assert.equal(crEntry.directUrl, 'https://www.crunchyroll.com/series/GY5P48XEY');
+
+    const mixedAnime = {
+      platform: 'Sony YAY! | Crunchyroll',
+      platforms_data: [
+        { name: 'Sony YAY!', url: '' },
+        { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/series/GY9PJ5KWR' },
+      ],
+    };
+    const sonyYay = resolvePlatformWatchEntry('Sony YAY!', mixedAnime, ['Sony YAY!', 'Crunchyroll']);
+    const crMixed = resolvePlatformWatchEntry('Crunchyroll', mixedAnime, ['Sony YAY!', 'Crunchyroll']);
+    assert.equal(sonyYay.isTvBroadcast, true);
+    assert.equal(crMixed.isTvBroadcast, false);
+    assert.equal(crMixed.directUrl, 'https://www.crunchyroll.com/series/GY9PJ5KWR');
+  });
+
+  it('formats hero Where to Watch CTA badge accurately for TV-only, OTT-only, and mixed platforms', () => {
+    assert.equal(formatWhereToWatchCtaBadge([{ isTvBroadcast: true }]), '1 TV Channel');
+    assert.equal(
+      formatWhereToWatchCtaBadge([{ isTvBroadcast: true }, { isTvBroadcast: true }]),
+      '2 TV Channels'
+    );
+    assert.equal(formatWhereToWatchCtaBadge([{ isTvBroadcast: false }]), '1 OTT');
+    assert.equal(
+      formatWhereToWatchCtaBadge([{ isTvBroadcast: false }, { isTvBroadcast: false }]),
+      '2 OTT'
+    );
+    assert.equal(
+      formatWhereToWatchCtaBadge([{ isTvBroadcast: true }, { isTvBroadcast: false }]),
+      '2 Platforms'
+    );
+    assert.equal(formatWhereToWatchCtaBadge([]), null);
+  });
+
+  it('skips platform URL mismatch warnings for TV broadcast channels with blank URLs in Admin Editor', () => {
+    const warnings = runAdminEditorCrossFieldChecks({
+      title: 'Shinchan Classic',
+      slug: 'shinchan-classic',
+      primaryPlatform: 'Hungama TV',
+      watchUrl: '',
+      partners: [
+        { name: 'Cartoon Network India', url: '' },
+        { name: 'Sony YAY!', url: '' },
+      ],
+    });
+    assert.equal(warnings.length, 0);
+  });
+});
+

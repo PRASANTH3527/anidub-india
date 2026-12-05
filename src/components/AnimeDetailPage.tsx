@@ -15,6 +15,10 @@ import { PlatformIcon } from './PlatformIcons';
 import { ReportModal } from './ReportModal';
 import { cloudflareApi, type AnimeTranslationItem } from '../services/cloudflareApi';
 import { generateOttUrl } from '../utils/ottRedirect';
+import {
+  formatWhereToWatchCtaBadge,
+  resolvePlatformWatchEntry,
+} from '../utils/ottHub';
 import { OptimizedImage } from './OptimizedImage';
 import {
   buildDubProgressBreakdown,
@@ -1032,10 +1036,23 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     onClose();
   };
 
-  // Strict Data Honesty: Only verified OTT platforms from the record; NEVER default to Crunchyroll
+  // Strict Data Honesty: Only verified platforms/channels from the record; NEVER default to Crunchyroll
   const verifiedPlatforms = Array.isArray(anime.platforms)
     ? anime.platforms.filter((p) => Boolean(p && p.trim().length > 0))
     : [];
+
+  const resolvedWatchPlatforms = useMemo(
+    () =>
+      verifiedPlatforms.map((platform) =>
+        resolvePlatformWatchEntry(platform, anime as any, verifiedPlatforms)
+      ),
+    [verifiedPlatforms, anime]
+  );
+
+  const allTvBroadcastOnly =
+    resolvedWatchPlatforms.length > 0 &&
+    resolvedWatchPlatforms.every((entry) => entry.isTvBroadcast);
+  const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(resolvedWatchPlatforms);
 
   const getLanguagesForPlatform = (platformName: string): string[] => {
     const pLower = platformName.toLowerCase();
@@ -1185,11 +1202,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         data-testid="hero-where-to-watch-cta"
         className="w-full min-h-[46px] px-5 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors duration-180 motion-reduce:transition-none shadow-md cursor-pointer"
       >
-        <Play className="w-4 h-4 fill-current shrink-0" />
+        {allTvBroadcastOnly ? (
+          <Tv className="w-4 h-4 shrink-0" />
+        ) : (
+          <Play className="w-4 h-4 fill-current shrink-0" />
+        )}
         <span className="truncate">{t('animeDetails:whereToWatch', 'Where to Watch')}</span>
-        {verifiedPlatforms.length > 0 && (
-          <span className="px-2 py-0.5 rounded-[6px] bg-black/15 text-[var(--accent-on-primary)] text-[11px] font-extrabold tabular-nums shrink-0">
-            {verifiedPlatforms.length} OTT
+        {whereToWatchCtaBadge && (
+          <span
+            data-testid="hero-where-to-watch-badge"
+            className="px-2 py-0.5 rounded-[6px] bg-black/15 text-[var(--accent-on-primary)] text-[11px] font-extrabold tabular-nums shrink-0"
+          >
+            {whereToWatchCtaBadge}
           </span>
         )}
       </button>
@@ -1713,14 +1737,26 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
                       <div className="flex items-center gap-2.5">
                         <div className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
-                          <Play className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current" />
+                          {allTvBroadcastOnly ? (
+                            <Tv className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current" />
+                          )}
                         </div>
                         <div>
                           <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)]">
                             {t('animeDetails:whereToWatchIndia', 'Where to Watch (India)')}
                           </h2>
-                          <p className="text-[11px] text-[var(--text-secondary)]">
-                            {t('animeDetails:streamingNote', 'Official streaming platforms available in India')}
+                          <p
+                            data-testid="where-to-watch-subtitle"
+                            className="text-[11px] text-[var(--text-secondary)]"
+                          >
+                            {allTvBroadcastOnly
+                              ? 'Broadcast on Indian TV channels — no official OTT stream.'
+                              : t(
+                                  'animeDetails:streamingNote',
+                                  'Official Indian streaming platforms and TV broadcasts.'
+                                )}
                           </p>
                         </div>
                       </div>
@@ -1733,19 +1769,75 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       )}
                     </div>
 
-                    {verifiedPlatforms.length > 0 ? (
+                    {resolvedWatchPlatforms.length > 0 ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {verifiedPlatforms.map((platform) => {
-                          const ottUrl = generateOttUrl(
-                            platform,
-                            anime.title,
-                            anime.streamingLinks?.[platform]
-                          );
+                        {resolvedWatchPlatforms.map((entry) => {
+                          const platform = entry.name;
                           const platformLanguages = getLanguagesForPlatform(platform);
                           const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
                             anime,
                             platform
                           );
+
+                          if (entry.isTvBroadcast) {
+                            return (
+                              <div
+                                key={platform}
+                                data-testid="platform-tv-broadcast-card"
+                                className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-start justify-between gap-3"
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
+                                    <PlatformIcon
+                                      platform={platform}
+                                      className="w-4 h-4 text-[var(--text-primary)]"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[14px] font-bold text-[var(--text-primary)] break-words">
+                                        {platform}
+                                      </span>
+                                      {isPlatformExplicitlyVerified && (
+                                        <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
+                                          Verified India
+                                        </span>
+                                      )}
+                                    </div>
+                                    {platformLanguages.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {platformLanguages.map((lang) => (
+                                          <span
+                                            key={lang}
+                                            className="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]"
+                                          >
+                                            {lang}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <p
+                                      data-testid="tv-broadcast-helper-note"
+                                      className="text-[11px] text-[var(--text-muted)] leading-snug pt-0.5"
+                                    >
+                                      Broadcast on Indian TV • No official OTT stream
+                                    </p>
+                                  </div>
+                                </div>
+                                <span
+                                  data-testid="tv-broadcast-badge"
+                                  className="min-h-[30px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] inline-flex items-center gap-1 text-[11px] font-bold shrink-0"
+                                >
+                                  <Tv className="w-3 h-3 shrink-0" />
+                                  TV Broadcast
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          const ottUrl =
+                            entry.directUrl ||
+                            generateOttUrl(platform, anime.title, anime.streamingLinks?.[platform]);
                           return (
                             <a
                               key={platform}
@@ -1868,12 +1960,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </div>
                         </div>
 
-                        <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                          <div className="min-w-0">
+                        <div
+                          data-testid="movie-watched-status-card"
+                          className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col items-start gap-2"
+                        >
+                          <div className="w-full">
                             <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                               WATCHED STATUS
                             </div>
-                            <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
+                            <div
+                              data-testid="movie-watched-status-label"
+                              className="mt-1 text-[13px] font-bold text-[var(--text-primary)] leading-snug"
+                            >
                               {personalWatchStatus === 'Completed'
                                 ? 'Watched'
                                 : getLocalizedStatusLabel(personalWatchStatus)}
@@ -1887,7 +1985,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 personalWatchStatus === 'Completed' ? 'Plan to Watch' : 'Completed'
                               )
                             }
-                            className={`shrink-0 min-h-[32px] px-2.5 rounded-[8px] text-[11px] font-bold border transition-colors cursor-pointer ${
+                            className={`w-full sm:w-auto min-h-[34px] px-3 rounded-[8px] text-[11px] font-bold border transition-colors cursor-pointer ${
                               personalWatchStatus === 'Completed'
                                 ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#059669] dark:text-[#34D399]'
                                 : 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-on-primary)]'
@@ -1898,7 +1996,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
                         <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                           <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                             {isSpecialOrOva ? <>FORMAT &amp; EPISODES</> : <>SEASONS &amp; EPISODES</>}
@@ -1919,7 +2017,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </div>
                         </div>
 
-                        <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <div className="col-span-2 md:col-span-1 p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                           <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                             OFFICIAL SOURCE
                           </div>
@@ -1939,17 +2037,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             ) : (
                               'Source not verified'
                             )}
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                          <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                            STATUS &amp; UPDATED
-                          </div>
-                          <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
-                            {updatedDateDisplay
-                              ? `Updated ${updatedDateDisplay}`
-                              : publicationStatusLabel || 'Verified'}
                           </div>
                         </div>
                       </div>

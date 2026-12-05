@@ -323,6 +323,186 @@ export function isFreeLegalStreaming(anime: {
 }
 
 /**
+ * Returns true if the given platform/channel name is an Indian TV broadcast channel
+ * (e.g. Cartoon Network India, Hungama TV, Sony YAY!, Pogo, Disney Channel, Super Hungama,
+ * Sonic, Marvel HQ, ETV Bal Bharat, Animax) or explicitly marked as TV Broadcast.
+ */
+export function isTvBroadcastPlatformName(platformName: unknown): boolean {
+  const lower = String(platformName || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.includes('tv broadcast') || lower.includes('tv channel') || lower === 'tv') {
+    return true;
+  }
+  return TV_BROADCAST_PLATFORM_PATTERNS.some((pat) => lower.includes(pat));
+}
+
+/**
+ * Validates whether a candidate stream URL is a real external http(s) URL with a valid hostname.
+ */
+export function hasValidExternalStreamUrl(url: unknown): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      Boolean(parsed.hostname) &&
+      parsed.hostname.includes('.')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface ResolvedPlatformWatchEntry {
+  name: string;
+  directUrl: string | null;
+  isTvBroadcast: boolean;
+  isExplicitTvChannel: boolean;
+  hasValidUrl: boolean;
+}
+
+const PLATFORM_DOMAIN_HINTS: Array<{ match: string; domains: string[] }> = [
+  { match: 'crunchyroll', domains: ['crunchyroll.com'] },
+  { match: 'netflix', domains: ['netflix.com'] },
+  { match: 'hotstar', domains: ['hotstar.com', 'jiohotstar.com', 'jiocinema.com'] },
+  { match: 'jio', domains: ['hotstar.com', 'jiohotstar.com', 'jiocinema.com'] },
+  { match: 'prime', domains: ['primevideo.com', 'amazon.in', 'amazon.com'] },
+  { match: 'anime times', domains: ['primevideo.com', 'amazon.in', 'amazon.com', 'animetimes.com'] },
+  { match: 'muse', domains: ['youtube.com', 'youtu.be'] },
+  { match: 'ani-one', domains: ['youtube.com', 'youtu.be'] },
+  { match: 'youtube', domains: ['youtube.com', 'youtu.be'] },
+  { match: 'sony liv', domains: ['sonyliv.com'] },
+  { match: 'sonyliv', domains: ['sonyliv.com'] },
+  { match: 'zee5', domains: ['zee5.com'] },
+  { match: 'bilibili', domains: ['bilibili.tv', 'bilibili.com'] },
+];
+
+function urlMatchesPlatformHint(platformName: string, url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    const lower = platformName.toLowerCase();
+    const hint = PLATFORM_DOMAIN_HINTS.find((h) => lower.includes(h.match));
+    if (!hint) return false;
+    return hint.domains.some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves whether a platform entry on an anime record is an OTT streaming link or a TV Broadcast entry.
+ * Treats Indian TV channels, entries explicitly marked as TV Broadcast, and entries without a valid
+ * external stream URL as TV Broadcast entries rather than clickable OTT streaming links.
+ */
+export function resolvePlatformWatchEntry(
+  platformName: string,
+  anime: Record<string, any> | null | undefined,
+  allPlatformNames?: string[]
+): ResolvedPlatformWatchEntry {
+  const cleanName = String(platformName || '').trim();
+  const lowerName = cleanName.toLowerCase();
+  const isExplicitTvChannel = isTvBroadcastPlatformName(cleanName);
+
+  let directUrl: string | null = null;
+  let explicitTvFlag = false;
+
+  if (anime && typeof anime === 'object') {
+    // 1. Check anime.streamingLinks map (exact or case-insensitive)
+    if (anime.streamingLinks && typeof anime.streamingLinks === 'object') {
+      const exact = anime.streamingLinks[cleanName];
+      if (hasValidExternalStreamUrl(exact)) {
+        directUrl = String(exact).trim();
+      } else {
+        for (const [k, v] of Object.entries(anime.streamingLinks)) {
+          if (k.trim().toLowerCase() === lowerName && hasValidExternalStreamUrl(v)) {
+            directUrl = String(v).trim();
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Check structured partner lists (platforms_data / streaming_partners / streamingPartners)
+    const partnerSources = [
+      anime.platforms_data,
+      anime.streaming_partners,
+      anime.streamingPartners,
+    ];
+    for (const src of partnerSources) {
+      let arr: any = src;
+      if (typeof src === 'string' && src.trim().startsWith('[')) {
+        try {
+          arr = JSON.parse(src);
+        } catch {
+          arr = [];
+        }
+      }
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        if (!item || typeof item !== 'object') continue;
+        const itemName = String(item.name || item.platform || '').trim().toLowerCase();
+        if (!itemName || itemName !== lowerName) continue;
+        if (
+          item.isTvBroadcast === true ||
+          item.is_tv_broadcast === true ||
+          String(item.deliveryType || item.delivery_type || '').toLowerCase().includes('tv')
+        ) {
+          explicitTvFlag = true;
+        }
+        if (!directUrl && hasValidExternalStreamUrl(item.url)) {
+          directUrl = String(item.url).trim();
+        }
+      }
+    }
+
+    // 3. Fall back to top-level watch_url / streamUrl ONLY for non-TV platforms
+    if (!directUrl && !isExplicitTvChannel && !explicitTvFlag) {
+      const topUrl = String(anime.watch_url || anime.streamUrl || anime.watchUrl || '').trim();
+      if (hasValidExternalStreamUrl(topUrl)) {
+        const nonTvPlatforms = (allPlatformNames || [cleanName]).filter(
+          (p) => !isTvBroadcastPlatformName(p)
+        );
+        if (nonTvPlatforms.length <= 1 || urlMatchesPlatformHint(cleanName, topUrl)) {
+          directUrl = topUrl;
+        }
+      }
+    }
+  }
+
+  const hasValidUrl = hasValidExternalStreamUrl(directUrl);
+  const isTvBroadcast = isExplicitTvChannel || explicitTvFlag || !hasValidUrl;
+
+  return {
+    name: cleanName,
+    directUrl: isTvBroadcast ? null : directUrl,
+    isTvBroadcast,
+    isExplicitTvChannel: isExplicitTvChannel || explicitTvFlag,
+    hasValidUrl,
+  };
+}
+
+/**
+ * Formats the badge text inside the hero "Where to Watch" CTA button based on
+ * the breakdown of OTT streaming platforms vs TV Broadcast channels.
+ */
+export function formatWhereToWatchCtaBadge(
+  entries: Array<{ isTvBroadcast: boolean }>
+): string | null {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const tvCount = entries.filter((e) => e.isTvBroadcast).length;
+  const ottCount = entries.length - tvCount;
+
+  if (ottCount === 0 && tvCount > 0) {
+    return tvCount === 1 ? '1 TV Channel' : `${tvCount} TV Channels`;
+  }
+  if (tvCount === 0 && ottCount > 0) {
+    return `${ottCount} OTT`;
+  }
+  return `${entries.length} Platforms`;
+}
+
+/**
  * Returns true when an anime is available exclusively on Indian TV broadcast channels
  * (e.g. Sony YAY!, Cartoon Network India, ETV Bal Bharat, Hungama TV) and NOT on OTT streaming.
  */
@@ -334,10 +514,7 @@ export function isTvBroadcastOnly(anime: {
 }): boolean {
   const platforms = extractAnimePlatformsNormalized(anime);
   if (platforms.length === 0) return false;
-  return platforms.every((p) => {
-    const lower = p.toLowerCase();
-    return TV_BROADCAST_PLATFORM_PATTERNS.some((pat) => lower.includes(pat));
-  });
+  return platforms.every((p) => isTvBroadcastPlatformName(p));
 }
 
 export function computeOttHubStats<
