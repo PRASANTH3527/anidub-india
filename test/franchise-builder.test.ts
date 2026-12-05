@@ -7,7 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { onRequest } from '../functions/api/[[route]].ts';
-import { AnimeUniverseSection } from '../src/components/details/AnimeUniverseSection';
+import {
+  AnimeUniverseSection,
+  classifyUniverseEntry,
+  resolveUniverseTimelineMeta,
+} from '../src/components/details/AnimeUniverseSection';
 
 function signClerkAdminJwt(claims: Record<string, any>, privateKeyPem: string): string {
   const header = Buffer.from(
@@ -424,4 +428,248 @@ test('Public AnimeUniverseSection renders nothing when fewer than 2 entries exis
   assert.match(multiMarkup, /#2/);
   assert.match(multiMarkup, /Current/);
   assert.match(multiMarkup, /Demon Slayer: Mugen Train/);
+  assert.doesNotMatch(
+    multiMarkup,
+    /universe-filter-tabs/,
+    '2-entry franchise must NOT show filter tabs so simple franchises stay minimal'
+  );
+});
+
+test('Anime Universe 2.0 classifyUniverseEntry accurately classifies Main Story, Optional, Recap, Spin-off, and Separate Timeline entries', () => {
+  // Main Story cases
+  assert.deepEqual(classifyUniverseEntry({ relationLabel: 'Main Series', note: null }), {
+    category: 'main',
+    badgeKind: 'Main Story',
+    isAlternateTimeline: false,
+  });
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Sequel', note: 'Direct continuation' }),
+    {
+      category: 'main',
+      badgeKind: 'Main Story',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Movie', note: 'Canon continuation after Season 2' }),
+    {
+      category: 'main',
+      badgeKind: 'Main Story',
+      isAlternateTimeline: false,
+    }
+  );
+
+  // Extras: Movie with optional / recap / remake in note
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Movie', note: 'Optional standalone theatrical story' }),
+    {
+      category: 'extras',
+      badgeKind: 'Optional',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Movie', note: 'Recap of Season 1' }),
+    {
+      category: 'extras',
+      badgeKind: 'Recap',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Movie', note: 'Modern remake of Episode 1' }),
+    {
+      category: 'extras',
+      badgeKind: 'Optional',
+      isAlternateTimeline: false,
+    }
+  );
+
+  // Extras: Spin-off / Prequel / Side Story / Recap / Crossover / Alternate
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Spin-off', note: null }),
+    {
+      category: 'extras',
+      badgeKind: 'Spin-off',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Prequel Spin-off', note: 'Watch anytime' }),
+    {
+      category: 'extras',
+      badgeKind: 'Spin-off',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Recap Special', note: null }),
+    {
+      category: 'extras',
+      badgeKind: 'Recap',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Crossover Movie', note: null }),
+    {
+      category: 'extras',
+      badgeKind: 'Optional',
+      isAlternateTimeline: false,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Alternate Continuity', note: 'Independent timeline' }),
+    {
+      category: 'extras',
+      badgeKind: 'Separate Timeline',
+      isAlternateTimeline: true,
+    }
+  );
+  assert.deepEqual(
+    classifyUniverseEntry({ relationLabel: 'Alternate Adaptation', note: null }),
+    {
+      category: 'extras',
+      badgeKind: 'Separate Timeline',
+      isAlternateTimeline: true,
+    }
+  );
+});
+
+test('Anime Universe 2.0 renders Smart Filter Tabs ONLY when >= 4 entries AND both Main Story and Extras exist, and defaults to All', () => {
+  // 4 entries but all Main Story -> NO filter tabs
+  const allMainMeta = resolveUniverseTimelineMeta([
+    { relationLabel: 'Main Series', note: null },
+    { relationLabel: 'Sequel', note: null },
+    { relationLabel: 'Sequel Movie', note: 'Canon movie' },
+    { relationLabel: 'Sequel Series', note: null },
+  ]);
+  assert.equal(allMainMeta.showFilterTabs, false);
+
+  // 4 entries with 2 Main Story + 2 Extras -> SHOW filter tabs, defaultTab = 'all'
+  const mixedEntries = [
+    {
+      id: 1,
+      franchise_key: 'my-hero-academia',
+      anime_id: '301',
+      relation_label: 'Main Series',
+      watch_order: 1,
+      note: 'Start here',
+      title: 'My Hero Academia',
+      is_current: false,
+    },
+    {
+      id: 2,
+      franchise_key: 'my-hero-academia',
+      anime_id: '302',
+      relation_label: 'Movie',
+      watch_order: 2,
+      note: 'Optional side movie after S2',
+      title: 'My Hero Academia: Two Heroes',
+      is_current: false,
+    },
+    {
+      id: 3,
+      franchise_key: 'my-hero-academia',
+      anime_id: '303',
+      relation_label: 'Spin-off',
+      watch_order: 3,
+      note: 'Prequel spin-off series',
+      title: 'My Hero Academia: Vigilantes',
+      is_current: true, // currently open anime belongs to Extras
+    },
+    {
+      id: 4,
+      franchise_key: 'my-hero-academia',
+      anime_id: '304',
+      relation_label: 'Sequel Movie',
+      watch_order: 4,
+      note: 'Canon movie',
+      title: 'My Hero Academia: You Are Next',
+      is_current: false,
+    },
+  ];
+
+  const mixedMarkup = renderToStaticMarkup(
+    React.createElement(AnimeUniverseSection, {
+      d1Entries: mixedEntries,
+      fallbackEntries: [],
+      currentAnimeId: '303',
+      allAnime: [],
+    })
+  );
+
+  assert.match(mixedMarkup, /data-testid="universe-filter-tabs"/);
+  assert.match(mixedMarkup, /data-testid="universe-tab-all"/);
+  assert.match(mixedMarkup, /data-testid="universe-tab-main"/);
+  assert.match(mixedMarkup, /data-testid="universe-tab-extras"/);
+  // Default tab is All so the current entry highlight on an Extra is immediately visible
+  assert.match(mixedMarkup, /Current/);
+  assert.match(mixedMarkup, /My Hero Academia: Vigilantes/);
+  assert.match(mixedMarkup, /Main Story/);
+  assert.match(mixedMarkup, /Optional/);
+  assert.match(mixedMarkup, /Spin-off/);
+});
+
+test('Anime Universe 2.0 Separate Timeline mode hides sequential #N badges on alternate branches and displays independent timelines helper text', () => {
+  const independentBranches = [
+    {
+      id: 1,
+      franchise_key: 'fullmetal-alchemist',
+      anime_id: '401',
+      relation_label: 'Main Series',
+      watch_order: 1,
+      note: '2003 adaptation',
+      title: 'Fullmetal Alchemist (2003)',
+      is_current: true,
+    },
+    {
+      id: 2,
+      franchise_key: 'fullmetal-alchemist',
+      anime_id: '402',
+      relation_label: 'Alternate Adaptation',
+      watch_order: 2,
+      note: '2009 faithful manga adaptation',
+      title: 'Fullmetal Alchemist: Brotherhood',
+      is_current: false,
+    },
+    {
+      id: 3,
+      franchise_key: 'fullmetal-alchemist',
+      anime_id: '403',
+      relation_label: 'Alternate Continuity',
+      watch_order: 3,
+      note: 'Standalone alternate timeline',
+      title: 'Fullmetal Alchemist: Sacred Star of Milos',
+      is_current: false,
+    },
+  ];
+
+  const timelineMeta = resolveUniverseTimelineMeta(
+    independentBranches.map((e) => ({
+      relationLabel: e.relation_label,
+      note: e.note,
+      isCurrent: e.is_current,
+    }))
+  );
+  assert.equal(timelineMeta.isPureIndependentTimelines, true);
+
+  const branchMarkup = renderToStaticMarkup(
+    React.createElement(AnimeUniverseSection, {
+      d1Entries: independentBranches,
+      fallbackEntries: [],
+      currentAnimeId: '401',
+      allAnime: [],
+    })
+  );
+
+  assert.match(
+    branchMarkup,
+    /Independent timelines — you can start with any branch\./
+  );
+  assert.match(branchMarkup, /data-testid="universe-branch-icon-1"/);
+  assert.match(branchMarkup, /data-testid="universe-branch-icon-2"/);
+  assert.match(branchMarkup, /data-testid="universe-branch-icon-3"/);
+  assert.doesNotMatch(branchMarkup, /data-testid="universe-order-badge-2"/);
+  assert.match(branchMarkup, /Separate Timeline/);
 });

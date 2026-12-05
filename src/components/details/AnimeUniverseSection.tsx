@@ -1,5 +1,5 @@
 import React from 'react';
-import { Layers, ArrowRight, ChevronRight, Compass } from 'lucide-react';
+import { Layers, ArrowRight, ChevronRight, Compass, GitBranch } from 'lucide-react';
 import { OptimizedImage } from '../OptimizedImage';
 import type { FranchiseLinkItem } from '../../utils/animeDetailsV2';
 import type { FranchiseEntry } from '../AnimeDetailPage';
@@ -14,6 +14,187 @@ export interface AnimeUniverseSectionProps {
   'data-testid'?: string;
 }
 
+export type UniverseFilterTab = 'all' | 'main' | 'extras';
+
+export type UniverseCategory = 'main' | 'extras';
+
+export type UniverseBadgeKind =
+  | 'Main Story'
+  | 'Optional'
+  | 'Recap'
+  | 'Spin-off'
+  | 'Separate Timeline';
+
+export interface UniverseEntryClassification {
+  category: UniverseCategory;
+  badgeKind: UniverseBadgeKind;
+  isAlternateTimeline: boolean;
+}
+
+/**
+ * Pure classifier for Anime Universe 2.0 entries using `relation_label` and `note` (case-insensitive)
+ * with ZERO database schema changes:
+ * - Main Story: `Main Series`, `Sequel`, `Sequel Series`, `Sequel Movie`, or `Movie` entries
+ *   whose `note` does NOT contain "optional", "recap", or "remake".
+ * - Extras: `Spin-off`, `Prequel Spin-off`, `Side Story Movie`, `TV Special`, `Crossover Movie`,
+ *   `Recap Movie`, `Recap Special`, `Alternate Continuity`, `Alternate Adaptation`, or any `Movie`
+ *   whose `note` contains "optional", "recap", or "remake".
+ */
+export function classifyUniverseEntry(input: {
+  relationLabel?: string | null;
+  note?: string | null;
+}): UniverseEntryClassification {
+  const label = String(input.relationLabel || 'Main Series').trim().toLowerCase();
+  const note = String(input.note || '').trim().toLowerCase();
+
+  const isAlternateTimeline =
+    label.includes('alternate continuity') ||
+    label.includes('alternate adaptation') ||
+    label.includes('alternate timeline') ||
+    label === 'alternate';
+
+  if (isAlternateTimeline) {
+    return {
+      category: 'extras',
+      badgeKind: 'Separate Timeline',
+      isAlternateTimeline: true,
+    };
+  }
+
+  const hasRecapKeyword = label.includes('recap') || note.includes('recap');
+  const hasOptionalOrRemakeInNote =
+    note.includes('optional') || note.includes('recap') || note.includes('remake');
+  const hasOptionalBadgeHint =
+    note.includes('optional') ||
+    note.includes('crossover') ||
+    note.includes('remake') ||
+    label.includes('crossover');
+
+  const isMainRelationLabel =
+    label === 'main series' ||
+    label === 'sequel' ||
+    label === 'sequel series' ||
+    label === 'sequel movie' ||
+    label === 'movie' ||
+    label === 'main story';
+
+  const isExplicitExtraLabel =
+    label.includes('spin-off') ||
+    label.includes('spinoff') ||
+    label.includes('prequel') ||
+    label.includes('side story') ||
+    label.includes('tv special') ||
+    label.includes('special') ||
+    label.includes('ova') ||
+    label.includes('crossover') ||
+    label.includes('recap');
+
+  const isMainStory =
+    isMainRelationLabel && !isExplicitExtraLabel && !hasOptionalOrRemakeInNote;
+
+  if (isMainStory) {
+    return {
+      category: 'main',
+      badgeKind: 'Main Story',
+      isAlternateTimeline: false,
+    };
+  }
+
+  let badgeKind: UniverseBadgeKind = 'Spin-off';
+  if (hasRecapKeyword) {
+    badgeKind = 'Recap';
+  } else if (hasOptionalBadgeHint) {
+    badgeKind = 'Optional';
+  } else if (
+    label.includes('spin-off') ||
+    label.includes('spinoff') ||
+    label.includes('prequel') ||
+    label.includes('side story')
+  ) {
+    badgeKind = 'Spin-off';
+  } else {
+    badgeKind = 'Optional';
+  }
+
+  return {
+    category: 'extras',
+    badgeKind,
+    isAlternateTimeline: false,
+  };
+}
+
+/**
+ * Computes franchise-level Anime Universe 2.0 metadata:
+ * - Whether to show filter tabs (`All` | `Main Story` | `Extras`): ONLY when total entries >= 4
+ *   AND the franchise contains both Main Story and Extras.
+ * - Default tab: always `all` (especially guaranteed when the currently open anime is in `Extras`).
+ * - Whether the franchise consists purely of independent timelines (e.g. Gundam, Fullmetal Alchemist,
+ *   Ghost in the Shell where every non-root entry is an alternate continuity/adaptation).
+ */
+export function resolveUniverseTimelineMeta(
+  entries: Array<{
+    relationLabel?: string | null;
+    note?: string | null;
+    isCurrent?: boolean;
+  }>
+): {
+  mainCount: number;
+  extrasCount: number;
+  alternateCount: number;
+  showFilterTabs: boolean;
+  defaultTab: UniverseFilterTab;
+  isPureIndependentTimelines: boolean;
+} {
+  let mainCount = 0;
+  let extrasCount = 0;
+  let alternateCount = 0;
+
+  entries.forEach((entry) => {
+    const c = classifyUniverseEntry(entry);
+    if (c.category === 'main') mainCount += 1;
+    else extrasCount += 1;
+    if (c.isAlternateTimeline) alternateCount += 1;
+  });
+
+  const showFilterTabs = entries.length >= 4 && mainCount > 0 && extrasCount > 0;
+  const nonAlternateMainCount = entries.filter((e) => {
+    const c = classifyUniverseEntry(e);
+    return c.category === 'main' && !c.isAlternateTimeline;
+  }).length;
+
+  // Purely independent timelines: either all entries are alternate timelines, or 1 anchor Main Series
+  // alongside exclusively Alternate Continuity / Alternate Adaptation branches (0 sequels/movies).
+  const isPureIndependentTimelines =
+    entries.length >= 2 &&
+    alternateCount > 0 &&
+    alternateCount + (nonAlternateMainCount === 1 ? 1 : 0) === entries.length &&
+    extrasCount === alternateCount;
+
+  return {
+    mainCount,
+    extrasCount,
+    alternateCount,
+    showFilterTabs,
+    defaultTab: 'all',
+    isPureIndependentTimelines,
+  };
+}
+
+function getClassificationBadgeStyles(badgeKind: UniverseBadgeKind): string {
+  switch (badgeKind) {
+    case 'Main Story':
+      return 'bg-emerald-500/12 text-emerald-400 border-emerald-500/30';
+    case 'Optional':
+      return 'bg-amber-500/12 text-amber-300 border-amber-500/30';
+    case 'Recap':
+      return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+    case 'Spin-off':
+      return 'bg-sky-500/12 text-sky-300 border-sky-500/30';
+    case 'Separate Timeline':
+      return 'bg-fuchsia-500/12 text-fuchsia-300 border-fuchsia-500/30';
+  }
+}
+
 interface UnifiedUniverseCard {
   id: string;
   title: string;
@@ -26,13 +207,14 @@ interface UnifiedUniverseCard {
   isCurrent: boolean;
   slug?: string;
   languages?: string[];
+  classification: UniverseEntryClassification;
 }
 
 /**
- * Public Anime Details "Franchise Navigator" & Watch Order Card.
+ * Public Anime Details "Anime Universe 2.0" Franchise Navigator & Watch Order Card.
  * Prefers verified D1 anime_franchise_links joined with approved/published catalog records,
  * gracefully falls back to verified catalog-matched franchise entries, and renders NOTHING
- * when no related franchise entries exist.
+ * when fewer than 2 entries exist.
  */
 export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
   d1Entries,
@@ -53,11 +235,16 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
       return d1Entries.map((entry, idx) => {
         const matchedCatalog = allAnime.find((a) => String(a.id) === String(entry.anime_id));
         const rawType = String((entry as any).type || matchedCatalog?.type || '').trim();
+        const relationLabel = entry.relation_label || 'Main Series';
+        const classification = classifyUniverseEntry({
+          relationLabel,
+          note: entry.note,
+        });
         return {
           id: String(entry.anime_id),
           title: entry.title,
           watchOrder: entry.watch_order || idx + 1,
-          relationLabel: entry.relation_label || 'Main Series',
+          relationLabel,
           contentType: rawType || undefined,
           releaseYear: entry.release_year,
           poster: entry.poster,
@@ -65,6 +252,7 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
           isCurrent: Boolean(entry.is_current) || String(entry.anime_id) === String(currentAnimeId),
           slug: entry.slug,
           languages: entry.languages,
+          classification,
         };
       });
     }
@@ -73,11 +261,16 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
       return fallbackEntries.map((entry, idx) => {
         const matchedCatalog = allAnime.find((a) => String(a.id) === String(entry.id));
         const rawType = String(matchedCatalog?.type || '').trim();
+        const relationLabel = entry.relationType || 'Main Series';
+        const classification = classifyUniverseEntry({
+          relationLabel,
+          note: null,
+        });
         return {
           id: String(entry.id),
           title: entry.title,
           watchOrder: entry.seasonNumber || idx + 1,
-          relationLabel: entry.relationType,
+          relationLabel,
           contentType: rawType || undefined,
           releaseYear: entry.releaseYear,
           poster: entry.poster,
@@ -92,6 +285,7 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                   .map((s: string) => s.trim())
                   .filter(Boolean)
               : undefined,
+          classification,
         };
       });
     }
@@ -99,13 +293,38 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
     return [];
   }, [d1Entries, fallbackEntries, currentAnimeId, allAnime]);
 
+  const timelineMeta = React.useMemo(
+    () => resolveUniverseTimelineMeta(unifiedEntries),
+    [unifiedEntries]
+  );
+
+  const [activeTab, setActiveTab] = React.useState<UniverseFilterTab>(timelineMeta.defaultTab);
+
+  // Reset active filter tab to 'all' whenever currentAnimeId changes (especially if current anime is in Extras)
+  React.useEffect(() => {
+    setActiveTab('all');
+  }, [currentAnimeId]);
+
+  const filteredEntries = React.useMemo(() => {
+    if (!timelineMeta.showFilterTabs || activeTab === 'all') {
+      return unifiedEntries;
+    }
+    return unifiedEntries.filter((entry) => entry.classification.category === activeTab);
+  }, [unifiedEntries, timelineMeta.showFilterTabs, activeTab]);
+
   // Hide completely when no related entries exist
   if (unifiedEntries.length === 0) return null;
 
   const currentIdx = unifiedEntries.findIndex((e) => e.isCurrent);
-  const nextEntry =
+  const candidateNext =
     currentIdx >= 0 && currentIdx + 1 < unifiedEntries.length
       ? unifiedEntries[currentIdx + 1]
+      : null;
+  const nextEntry =
+    candidateNext &&
+    !candidateNext.classification.isAlternateTimeline &&
+    !timelineMeta.isPureIndependentTimelines
+      ? candidateNext
       : null;
 
   const resolveClickableTarget = (entry: UnifiedUniverseCard) => {
@@ -136,8 +355,13 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
             <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)] truncate">
               {titleLabel}
             </h2>
-            <p className="text-[11px] text-[var(--text-secondary)] truncate">
-              Jump between related series, movies &amp; spin-offs
+            <p
+              data-testid="universe-header-subtitle"
+              className="text-[11px] text-[var(--text-secondary)] truncate"
+            >
+              {timelineMeta.isPureIndependentTimelines
+                ? 'Independent timelines — you can start with any branch.'
+                : 'Jump between related series, movies & spin-offs'}
             </p>
           </div>
         </div>
@@ -147,7 +371,53 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
         </span>
       </div>
 
-      {/* Smart "Watch Next" guidance bar when a verified next title follows the current entry */}
+      {/* Smart Filter Tabs ("All" | "Main Story" | "Extras") — shown ONLY when >= 4 entries AND both Main Story & Extras exist */}
+      {timelineMeta.showFilterTabs && (
+        <div
+          role="tablist"
+          aria-label="Filter franchise entries"
+          data-testid="universe-filter-tabs"
+          className="mb-3 flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              { id: 'all' as const, label: 'All', count: unifiedEntries.length },
+              { id: 'main' as const, label: 'Main Story', count: timelineMeta.mainCount },
+              { id: 'extras' as const, label: 'Extras', count: timelineMeta.extrasCount },
+            ] as const
+          ).map((tab) => {
+            const isSelected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                data-testid={`universe-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-[9px] text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-[5px] text-[10px] font-extrabold tabular-nums ${
+                    isSelected
+                      ? 'bg-black/20 text-[var(--accent-on-primary)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Smart "Watch Next" guidance bar when a verified linear next title follows the current entry */}
       {nextEntry && onSelectAnime && (
         <div
           data-testid="smart-watch-next-banner"
@@ -178,12 +448,14 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
 
       {/* Compact Vertical Watch Order Timeline (0px horizontal overflow on mobile & all 12 themes) */}
       <ol className="space-y-2">
-        {unifiedEntries.map((entry, idx) => {
+        {filteredEntries.map((entry, idx) => {
           const targetAnime = resolveClickableTarget(entry);
           const isClickable = !entry.isCurrent && Boolean(targetAnime) && Boolean(onSelectAnime);
           const showTypeBadge =
             Boolean(entry.contentType) &&
             entry.contentType!.toLowerCase() !== entry.relationLabel.toLowerCase();
+          const showBranchIcon =
+            entry.classification.isAlternateTimeline || timelineMeta.isPureIndependentTimelines;
 
           return (
             <li key={`${entry.id}-${entry.watchOrder}`}>
@@ -204,15 +476,26 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                       : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] opacity-90 cursor-default'
                 }`}
               >
-                {/* Order Number */}
+                {/* Left Badge Slot: Sequential Order Number OR Separate Timeline Branch Icon */}
                 <span
+                  data-testid={
+                    showBranchIcon
+                      ? `universe-branch-icon-${entry.watchOrder}`
+                      : `universe-order-badge-${entry.watchOrder}`
+                  }
                   className={`w-8 h-8 rounded-[8px] text-[12px] font-extrabold flex items-center justify-center shrink-0 tabular-nums ${
                     entry.isCurrent
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
-                      : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]'
+                      : showBranchIcon
+                        ? 'bg-fuchsia-500/12 border border-fuchsia-500/30 text-fuchsia-300'
+                        : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]'
                   }`}
                 >
-                  #{entry.watchOrder || idx + 1}
+                  {showBranchIcon ? (
+                    <GitBranch className="w-4 h-4" aria-label="Separate timeline branch" />
+                  ) : (
+                    `#${entry.watchOrder || idx + 1}`
+                  )}
                 </span>
 
                 {/* Poster Thumbnail */}
@@ -227,6 +510,8 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                       className="w-full h-full object-cover"
                       aspectRatio="portrait"
                     />
+                  ) : showBranchIcon ? (
+                    <GitBranch className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                   ) : (
                     <span className="text-[11px] font-bold text-[var(--text-muted)] tabular-nums">
                       #{entry.watchOrder}
@@ -234,7 +519,7 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                   )}
                 </div>
 
-                {/* Title, Relation & Format Badges, Dubs & Optional Note */}
+                {/* Title, Relation & Classification Badges, Dubs & Optional Note */}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-[13px] sm:text-[14px] font-bold text-[var(--text-primary)] truncate">
@@ -250,6 +535,14 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                     <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--text-secondary)]">
                       {entry.relationLabel}
+                    </span>
+                    <span
+                      data-testid={`universe-classification-badge-${entry.watchOrder}`}
+                      className={`px-1.5 py-0.5 rounded-[6px] border font-semibold ${getClassificationBadgeStyles(
+                        entry.classification.badgeKind
+                      )}`}
+                    >
+                      {entry.classification.badgeKind}
                     </span>
                     {showTypeBadge && (
                       <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--accent-primary)]">
