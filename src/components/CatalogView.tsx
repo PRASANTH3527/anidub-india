@@ -702,14 +702,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         platform: item.platform || '',
         type: item.type || 'TV Series',
       }));
-      return verifiedOnly
-        ? normalized.filter((item: any) => {
-            const p = String(item.platform || '').trim();
-            return Boolean(p && p.toLowerCase() !== 'not verified' && p.toLowerCase() !== 'none');
-          })
-        : normalized;
+      return normalized;
     },
-    [verifiedOnly]
+    []
   );
 
   const fetchCatalogBatch = useCallback(
@@ -748,6 +743,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           episodeLength,
           minRating,
           fullyDubbed: fullyDubbedOnly,
+          verifiedOnly,
           freeLegal: freeLegalOnly,
           tvBroadcast: tvBroadcastOnly,
           platforms: activeSubscriptionPlatforms,
@@ -871,6 +867,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       episodeLength,
       minRating,
       fullyDubbedOnly,
+      verifiedOnly,
       freeLegalOnly,
       tvBroadcastOnly,
       activeSubscriptionPlatforms,

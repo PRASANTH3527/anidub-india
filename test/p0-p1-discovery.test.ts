@@ -222,6 +222,12 @@ test('P0-1, P0-2, P0-3 & Discovery Smart Filters on live SQLite-backed /api/anim
     'TV Series'
   );
 
+  // Seed verified complete dub matrix row for Catalog Anime 26 (12/12 eps complete)
+  db.prepare(
+    `INSERT INTO anime_dub_matrix (anime_id, season_number, language_code, dubbed_episodes, total_episodes, availability_status, platform_name, source_url)
+     VALUES ('26', 1, 'hi', 12, 12, 'complete', 'YouTube (Muse India)', 'https://www.youtube.com/@MuseIndiaChannel')`
+  ).run();
+
   const env = { DB: createSqliteD1Wrapper(db) };
 
   // 1. P0-2: GET /api/anime/index returns ALL 27 published titles with Cache-Control header

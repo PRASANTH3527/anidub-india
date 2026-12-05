@@ -12,7 +12,20 @@ import {
 import {
   buildDubProgressBreakdown,
   normalizeDubSeasonBreakdowns,
+  formatSeasonDubEpisodeBadge,
+  dubMatrixLanguageCodeToName,
 } from '../src/utils/dubProgress';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { handleAnimeRoutes } from '../src/server/routes/animeRoutes';
+import {
+  type CloudflareEnv,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+  type RouteContext,
+  createJsonResponder,
+} from '../src/server/routes/shared';
 import {
   isTvBroadcastOnly,
   isTvBroadcastPlatformName,
@@ -374,4 +387,351 @@ describe('6. TV Broadcast Channel Handling (No Watch URL Required)', () => {
     assert.equal(warnings.length, 0);
   });
 });
+
+describe('7. anime_dub_matrix End-to-End Wiring (Detail API, 1-Based mixed_entries Slot Mapping & Smart Filter SQL)', () => {
+  it('converts lowercase language_code values (ta, hi, te, ml, kn, bn, mr, gu) to readable Indian language names', () => {
+    assert.equal(dubMatrixLanguageCodeToName('ta'), 'Tamil');
+    assert.equal(dubMatrixLanguageCodeToName('hi'), 'Hindi');
+    assert.equal(dubMatrixLanguageCodeToName('te'), 'Telugu');
+    assert.equal(dubMatrixLanguageCodeToName('ml'), 'Malayalam');
+    assert.equal(dubMatrixLanguageCodeToName('kn'), 'Kannada');
+    assert.equal(dubMatrixLanguageCodeToName('bn'), 'Bengali');
+    assert.equal(dubMatrixLanguageCodeToName('mr'), 'Marathi');
+    assert.equal(dubMatrixLanguageCodeToName('gu'), 'Gujarati');
+  });
+
+  it('maps anime.dub_matrix rows onto 5 mixed_entries custom arc slots using 1-based season_number === idx + 1 and formats verified badges', () => {
+    const demonSlayerRecord = {
+      id: 21,
+      title: 'Demon Slayer: Kimetsu no Yaiba',
+      type: 'TV Series',
+      languages: 'Tamil, Hindi, Telugu',
+      platforms: ['Crunchyroll', 'Netflix'],
+      mixed_entries: [
+        { title: 'Unwavering Resolve Arc', episodes: 26, releaseYear: 2019, entryType: 'TV Season' },
+        { title: 'Mugen Train Arc', episodes: 7, releaseYear: 2021, entryType: 'TV Season' },
+        { title: 'Entertainment District Arc', episodes: 11, releaseYear: 2021, entryType: 'TV Season' },
+        { title: 'Swordsmith Village Arc', episodes: 11, releaseYear: 2023, entryType: 'TV Season' },
+        { title: 'Hashira Training Arc', episodes: 8, releaseYear: 2024, entryType: 'TV Season' },
+      ],
+      dub_matrix: [
+        {
+          anime_id: '21',
+          season_number: 1,
+          language_code: 'hi',
+          dubbed_episodes: 26,
+          total_episodes: 26,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+        },
+        {
+          anime_id: '21',
+          season_number: 1,
+          language_code: 'ta',
+          dubbed_episodes: 26,
+          total_episodes: 26,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+        },
+        {
+          anime_id: '21',
+          season_number: 1,
+          language_code: 'te',
+          dubbed_episodes: 18,
+          total_episodes: 26,
+          availability_status: 'partial',
+          platform_name: 'Crunchyroll',
+        },
+        {
+          anime_id: '21',
+          season_number: 1,
+          language_code: 'ml',
+          dubbed_episodes: 0,
+          total_episodes: 26,
+          availability_status: 'announced',
+          platform_name: 'Crunchyroll',
+        },
+        {
+          anime_id: '21',
+          season_number: 1,
+          language_code: 'kn',
+          dubbed_episodes: 0,
+          total_episodes: 26,
+          availability_status: 'unverified',
+          platform_name: '',
+        },
+        {
+          anime_id: '21',
+          season_number: 5,
+          language_code: 'ta',
+          dubbed_episodes: 8,
+          total_episodes: 8,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+        },
+      ],
+    };
+
+    const seasons = normalizeDubSeasonBreakdowns(demonSlayerRecord);
+    assert.equal(seasons.length, 5);
+    assert.equal(seasons[0].seasonNumber, 1);
+    assert.equal(seasons[0].displayTitle, 'Unwavering Resolve Arc');
+    assert.equal(seasons[0].hasMatrixRows, true);
+
+    const s1Tamil = seasons[0].languages.find((l) => l.language === 'Tamil');
+    const s1Telugu = seasons[0].languages.find((l) => l.language === 'Telugu');
+    const s1Malayalam = seasons[0].languages.find((l) => l.language === 'Malayalam');
+    const s1Kannada = seasons[0].languages.find((l) => l.language === 'Kannada');
+
+    assert.ok(s1Tamil);
+    assert.equal(s1Tamil.isVerified, true);
+    assert.deepEqual(formatSeasonDubEpisodeBadge(s1Tamil), {
+      text: '26/26 eps · Complete',
+      tone: 'complete',
+    });
+
+    assert.ok(s1Telugu);
+    assert.equal(s1Telugu.isVerified, true);
+    assert.deepEqual(formatSeasonDubEpisodeBadge(s1Telugu), {
+      text: '18/26 eps · Partial',
+      tone: 'partial',
+    });
+
+    assert.ok(s1Malayalam);
+    assert.equal(s1Malayalam.isVerified, true);
+    assert.deepEqual(formatSeasonDubEpisodeBadge(s1Malayalam), {
+      text: 'Announced',
+      tone: 'announced',
+    });
+
+    assert.ok(s1Kannada);
+    assert.equal(s1Kannada.isVerified, false);
+    assert.deepEqual(formatSeasonDubEpisodeBadge(s1Kannada), {
+      text: 'Available',
+      tone: 'available',
+    });
+
+    // Slot 5 (Hashira Training Arc) matched via season_number === 5
+    assert.equal(seasons[4].seasonNumber, 5);
+    assert.equal(seasons[4].displayTitle, 'Hashira Training Arc');
+    assert.equal(seasons[4].hasMatrixRows, true);
+    const s5Tamil = seasons[4].languages.find((l) => l.language === 'Tamil');
+    assert.ok(s5Tamil);
+    assert.equal(s5Tamil.isVerified, true);
+    assert.deepEqual(formatSeasonDubEpisodeBadge(s5Tamil), {
+      text: '8/8 eps · Complete',
+      tone: 'complete',
+    });
+
+    // Slot 2 (Mugen Train Arc) has no matrix rows yet -> fallback language pills stay 'Available' and isVerified: false
+    assert.equal(seasons[1].seasonNumber, 2);
+    assert.equal(seasons[1].displayTitle, 'Mugen Train Arc');
+    assert.equal(seasons[1].hasMatrixRows, false);
+    for (const row of seasons[1].languages) {
+      assert.equal(row.isVerified, false);
+      assert.deepEqual(formatSeasonDubEpisodeBadge(row), {
+        text: 'Available',
+        tone: 'available',
+      });
+    }
+  });
+
+  it('keeps fallback language pills labeled as Available without Verified indicator when anime has NO anime_dub_matrix rows', () => {
+    const fallbackAnime = {
+      id: 99,
+      title: 'Fallback Series',
+      type: 'TV Series',
+      episodes_count: 12,
+      languages: 'Tamil, Hindi, Bengali',
+      platforms: ['Crunchyroll'],
+    };
+
+    const seasons = normalizeDubSeasonBreakdowns(fallbackAnime);
+    assert.equal(seasons.length, 1);
+    for (const row of seasons[0].languages) {
+      assert.equal(row.isVerified, false);
+      assert.deepEqual(formatSeasonDubEpisodeBadge(row), {
+        text: 'Available',
+        tone: 'available',
+      });
+    }
+
+    // Client-side smartFilters also respect anime.dub_matrix when present
+    const itemsWithMatrix = [
+      {
+        id: 1,
+        title: 'Verified Complete Title',
+        platform: 'Crunchyroll',
+        languages: 'Tamil, Hindi',
+        dub_matrix: [
+          {
+            anime_id: '1',
+            season_number: 1,
+            language_code: 'ta',
+            dubbed_episodes: 12,
+            total_episodes: 12,
+            availability_status: 'complete',
+          },
+        ],
+      },
+      {
+        id: 2,
+        title: 'Partial Title',
+        platform: 'Crunchyroll',
+        languages: 'Tamil, Hindi',
+        dub_matrix: [
+          {
+            anime_id: '2',
+            season_number: 1,
+            language_code: 'ta',
+            dubbed_episodes: 8,
+            total_episodes: 12,
+            availability_status: 'partial',
+          },
+        ],
+      },
+      {
+        id: 3,
+        title: 'Unverified Matrix Title',
+        platform: 'Crunchyroll',
+        languages: 'Tamil',
+        dub_matrix: [],
+      },
+    ];
+
+    assert.deepEqual(
+      applySmartFilters(itemsWithMatrix, { verifiedOnly: true }).map((i) => i.id),
+      [1, 2]
+    );
+    assert.deepEqual(
+      applySmartFilters(itemsWithMatrix, { fullyDubbedOnly: true }).map((i) => i.id),
+      [1]
+    );
+    assert.deepEqual(
+      applySmartFilters(itemsWithMatrix, {
+        fullyDubbedOnly: true,
+        selectedLanguage: 'Hindi',
+      }).map((i) => i.id),
+      []
+    );
+  });
+
+  it('returns dub_matrix on GET /api/anime/:id and filters GET /api/anime with verifiedOnly and fullyDubbed SQL EXISTS subqueries on anime_dub_matrix', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    const migrationsDir = path.resolve(process.cwd(), 'migrations');
+    for (const file of fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
+      for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
+        try {
+          sqlite.exec(stmt);
+        } catch {
+          // ignore duplicate column/table in test bootstrap
+        }
+      }
+    }
+
+    const d1: D1DatabaseLike = {
+      prepare(sql: string): D1PreparedStatementLike {
+        let boundValues: unknown[] = [];
+        const stmt: D1PreparedStatementLike = {
+          bind(...values: unknown[]) {
+            boundValues = values.map((v) => (v === undefined ? null : v));
+            return stmt;
+          },
+          async first<T = Record<string, unknown>>() {
+            const row = sqlite.prepare(sql).get(...(boundValues as any[])) as T | undefined;
+            return row ?? null;
+          },
+          async all<T = Record<string, unknown>>() {
+            const rows = sqlite.prepare(sql).all(...(boundValues as any[])) as T[];
+            return { results: rows };
+          },
+          async run() {
+            const info = sqlite.prepare(sql).run(...(boundValues as any[]));
+            return {
+              success: true,
+              meta: {
+                last_row_id: Number(info.lastInsertRowid || 0),
+                changes: Number(info.changes || 0),
+              },
+            };
+          },
+        };
+        return stmt;
+      },
+      async batch(statements: D1PreparedStatementLike[]) {
+        const out = [];
+        for (const s of statements) out.push(await s.run());
+        return out;
+      },
+    };
+
+    const callRoute = async (urlPath: string) => {
+      const request = new Request(`https://anidub.in${urlPath}`, { method: 'GET' });
+      const url = new URL(request.url);
+      const env: CloudflareEnv = { DB: d1 };
+      const ctx: RouteContext = {
+        request,
+        env,
+        url,
+        path: url.pathname,
+        method: 'GET',
+        jsonResponse: createJsonResponder(request, env),
+      };
+      const res = await handleAnimeRoutes(ctx);
+      assert.ok(res);
+      assert.equal(res.status, 200);
+      return (await res.json()) as Record<string, any>;
+    };
+
+    sqlite.exec(`
+      INSERT INTO anime (id, title, slug, cover_image, banner_image, year, rating, popularity, languages, platform, is_published, status, airing_status)
+      VALUES
+        (201, 'Solo Leveling', 'solo-leveling', 'https://example.com/sl.jpg', 'https://example.com/sl-b.jpg', 2024, 9.2, 500, 'Tamil, Hindi, Telugu', 'Crunchyroll', 1, 'Completed', 'Completed'),
+        (202, 'Ongoing Partial Anime', 'ongoing-partial', 'https://example.com/op.jpg', 'https://example.com/op-b.jpg', 2024, 8.8, 420, 'Tamil, Hindi', 'Crunchyroll', 1, 'Ongoing', 'Ongoing'),
+        (203, 'Unverified Platform Anime', 'unverified-platform', 'https://example.com/up.jpg', 'https://example.com/up-b.jpg', 2023, 8.5, 380, 'Tamil, Hindi', 'Netflix', 1, 'Completed', 'Completed');
+
+      INSERT INTO anime_dub_matrix (anime_id, season_number, language_code, dubbed_episodes, total_episodes, availability_status, platform_name, source_url)
+      VALUES
+        ('201', 1, 'ta', 12, 12, 'complete', 'Crunchyroll', 'https://www.crunchyroll.com/series/solo-leveling'),
+        ('201', 1, 'hi', 8, 12, 'partial', 'Crunchyroll', 'https://www.crunchyroll.com/series/solo-leveling'),
+        ('202', 1, 'ta', 6, 12, 'partial', 'Crunchyroll', 'https://www.crunchyroll.com/series/ongoing-partial');
+    `);
+
+    // 1. Detail API returns dub_matrix ordered by season_number ASC, language_code ASC
+    const detailPayload = await callRoute('/api/anime/201');
+    assert.ok(Array.isArray(detailPayload.dub_matrix));
+    assert.equal(detailPayload.dub_matrix.length, 2);
+    assert.equal(detailPayload.dub_matrix[0].language_code, 'hi');
+    assert.equal(detailPayload.dub_matrix[0].dubbed_episodes, 8);
+    assert.equal(detailPayload.dub_matrix[0].availability_status, 'partial');
+    assert.equal(detailPayload.dub_matrix[1].language_code, 'ta');
+    assert.equal(detailPayload.dub_matrix[1].dubbed_episodes, 12);
+    assert.equal(detailPayload.dub_matrix[1].availability_status, 'complete');
+
+    // 2. verifiedOnly checks anime_dub_matrix instead of non-empty anime.platform
+    const verifiedRes = await callRoute('/api/anime?verifiedOnly=true');
+    const verifiedIds = (verifiedRes.data as any[]).map((a) => a.id).sort();
+    assert.deepEqual(verifiedIds, [201, 202]); // 203 has platform='Netflix' but no anime_dub_matrix row
+
+    // 3. fullyDubbed checks anime_dub_matrix complete + dubbed_episodes = total_episodes > 0
+    const fullyDubbedRes = await callRoute('/api/anime?fullyDubbed=true');
+    const fullyDubbedIds = (fullyDubbedRes.data as any[]).map((a) => a.id);
+    assert.deepEqual(fullyDubbedIds, [201]);
+
+    // 4. Combining fullyDubbed + language filter checks m.language_code in the EXISTS subquery
+    const fullyDubbedTamil = await callRoute('/api/anime?fullyDubbed=true&language=Tamil');
+    assert.deepEqual(
+      (fullyDubbedTamil.data as any[]).map((a) => a.id),
+      [201]
+    );
+
+    const fullyDubbedHindi = await callRoute('/api/anime?fullyDubbed=true&language=Hindi');
+    assert.deepEqual(
+      (fullyDubbedHindi.data as any[]).map((a) => a.id),
+      [] // 201 is only partial (8/12) in Hindi!
+    );
+  });
+});
+
 

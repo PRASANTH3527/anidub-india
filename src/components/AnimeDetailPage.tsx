@@ -260,6 +260,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     const rawTarget = animeProp || initialAnime;
     if (animeId !== null && animeId !== undefined && !animeProp) {
       let cancelled = false;
+      setFetchedRecord(null);
       if (!rawTarget) setFetchingDetail(true);
       cloudflareApi
         .getAnimeById(animeId, undefined, { locale: uiLocale })
@@ -438,8 +439,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const lastTrackedOttImpressionAnimeIdRef = useRef<string | null>(null);
 
   const mergedAnimeRecord = useMemo(
-    () => (anime ? { ...(rawAnimeRecord || {}), ...anime } : null),
-    [anime, rawAnimeRecord]
+    () =>
+      anime
+        ? {
+            ...(initialAnime || {}),
+            ...(fetchedRecord || {}),
+            ...(rawAnimeRecord || {}),
+            ...anime,
+          }
+        : null,
+    [anime, fetchedRecord, initialAnime, rawAnimeRecord]
   );
   const dubProgress = useMemo(
     () => (mergedAnimeRecord ? buildDubProgressBreakdown(mergedAnimeRecord) : null),
@@ -2181,74 +2190,123 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     )}
 
                     {/* Compact 1-Line Language Cards for Active Entry / Movie */}
-                    {indianDubCards.length > 0 ? (
-                      <div className="space-y-2">
-                        {indianDubCards.map((card) => {
-                          const seasonLangRow = activeMatrixSeason?.languages.find(
-                            (l) => l.language.toLowerCase() === card.language.toLowerCase()
-                          );
-                          const badgeInfo = isMovie
-                            ? { text: 'Available', tone: 'complete' as const }
-                            : formatSeasonDubEpisodeBadge({
-                                dubbedEpisodes:
-                                  seasonLangRow?.dubbedEpisodes ?? card.episodesDubbed,
-                                totalEpisodes:
-                                  seasonLangRow?.totalEpisodes ??
-                                  activeMatrixSeason?.totalEpisodes ??
-                                  card.totalEpisodes,
-                                isComplete:
-                                  seasonLangRow?.isComplete ?? card.status === 'Complete',
-                              });
-                          const platformText =
-                            card.platforms.length > 0
-                              ? card.platforms.join(', ')
-                              : verifiedPlatforms.length > 0
-                                ? verifiedPlatforms.join(', ')
-                                : 'OTT not verified';
+                    {(() => {
+                      const cardByLanguage = new Map(
+                        indianDubCards.map((c) => [c.language.toLowerCase(), c])
+                      );
+                      const seasonLanguageRows =
+                        activeMatrixSeason && activeMatrixSeason.languages.length > 0
+                          ? activeMatrixSeason.languages.map((seasonLangRow) => {
+                              const matchedCard = cardByLanguage.get(
+                                seasonLangRow.language.toLowerCase()
+                              );
+                              return {
+                                language: seasonLangRow.language,
+                                platforms: seasonLangRow.platformName
+                                  ? [seasonLangRow.platformName]
+                                  : matchedCard?.platforms || [],
+                                fallbackStatus:
+                                  matchedCard?.status || ('Listed' as IndianDubStatus),
+                                seasonLangRow,
+                              };
+                            })
+                          : indianDubCards.map((card) => ({
+                              language: card.language,
+                              platforms: card.platforms,
+                              fallbackStatus: card.status,
+                              seasonLangRow: undefined,
+                            }));
 
-                          return (
-                            <div
-                              key={card.language}
-                              data-testid={`dub-intel-card-${card.language.toLowerCase()}`}
-                              className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">
-                                  {getLanguageScriptBadge(card.language)}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
-                                      {card.language}
+                      if (seasonLanguageRows.length === 0) {
+                        return (
+                          <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-[13px] text-[var(--text-secondary)]">
+                            No verified Indian dub language records are available for this title yet.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="space-y-2">
+                          {seasonLanguageRows.map(
+                            ({ language, platforms, fallbackStatus, seasonLangRow }) => {
+                              const isVerifiedMatrixRow = Boolean(
+                                seasonLangRow?.isVerified &&
+                                  (seasonLangRow.availabilityStatus === 'complete' ||
+                                    seasonLangRow.availabilityStatus === 'partial' ||
+                                    seasonLangRow.availabilityStatus === 'announced')
+                              );
+                              const badgeInfo =
+                                isMovie && !seasonLangRow?.availabilityStatus
+                                  ? { text: 'Available', tone: 'available' as const }
+                                  : formatSeasonDubEpisodeBadge({
+                                      dubbedEpisodes: seasonLangRow?.dubbedEpisodes ?? null,
+                                      totalEpisodes:
+                                        seasonLangRow?.totalEpisodes ??
+                                        activeMatrixSeason?.totalEpisodes ??
+                                        null,
+                                      isComplete: Boolean(seasonLangRow?.isComplete),
+                                      availabilityStatus: seasonLangRow?.availabilityStatus,
+                                    });
+                              const platformText =
+                                platforms.length > 0
+                                  ? platforms.join(', ')
+                                  : verifiedPlatforms.length > 0
+                                    ? verifiedPlatforms.join(', ')
+                                    : 'OTT not verified';
+                              const langKey = language.toLowerCase();
+
+                              return (
+                                <div
+                                  key={language}
+                                  data-testid={`dub-intel-card-${langKey}`}
+                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">
+                                      {getLanguageScriptBadge(language)}
                                     </span>
-                                    <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
-                                      • {platformText}
-                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+                                          {language}
+                                        </span>
+                                        {isVerifiedMatrixRow && (
+                                          <span
+                                            data-testid={`dub-verified-${langKey}`}
+                                            className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/10 text-[#059669] dark:text-[#34D399] border border-[#34D399]/30 inline-flex items-center gap-1 text-[10px] font-bold shrink-0"
+                                          >
+                                            <CheckCircle className="w-2.5 h-2.5" />
+                                            <span>Verified</span>
+                                          </span>
+                                        )}
+                                        <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                                          • {platformText}
+                                        </span>
+                                      </div>
+                                    </div>
                                   </div>
-                                </div>
-                              </div>
 
-                              <span
-                                data-testid={`dub-status-${card.language.toLowerCase()}`}
-                                className={`px-2.5 py-1 rounded-[8px] text-[11px] font-bold border shrink-0 tabular-nums ${
-                                  badgeInfo.tone === 'complete'
-                                    ? getDubStatusBadgeClasses('Complete')
-                                    : badgeInfo.tone === 'partial'
-                                      ? getDubStatusBadgeClasses('Partial')
-                                      : getDubStatusBadgeClasses(card.status)
-                                }`}
-                              >
-                                {badgeInfo.text}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-[13px] text-[var(--text-secondary)]">
-                        No verified Indian dub language records are available for this title yet.
-                      </div>
-                    )}
+                                  <span
+                                    data-testid={`dub-status-${langKey}`}
+                                    className={`px-2.5 py-1 rounded-[8px] text-[11px] font-bold border shrink-0 tabular-nums ${
+                                      badgeInfo.tone === 'complete'
+                                        ? getDubStatusBadgeClasses('Complete')
+                                        : badgeInfo.tone === 'partial'
+                                          ? getDubStatusBadgeClasses('Partial')
+                                          : badgeInfo.tone === 'announced'
+                                            ? getDubStatusBadgeClasses('Announced')
+                                            : getDubStatusBadgeClasses(fallbackStatus)
+                                    }`}
+                                  >
+                                    {badgeInfo.text}
+                                  </span>
+                                </div>
+                              );
+                            }
+                          )}
+                        </div>
+                      );
+                    })()}
                   </section>
                 </div>
               )}

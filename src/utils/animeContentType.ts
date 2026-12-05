@@ -158,6 +158,7 @@ export function formatSeasonEntryDisplayTitle(
     arc_name?: unknown;
     name?: unknown;
     label?: unknown;
+    title?: unknown;
     seasonNumber?: unknown;
     season?: unknown;
     entryType?: unknown;
@@ -172,7 +173,7 @@ export function formatSeasonEntryDisplayTitle(
   if (custom) return custom;
 
   const entryType = normalizeSeasonEntryType(entry.entryType ?? entry.entry_type ?? entry.type);
-  const rawName = String(entry.name ?? entry.label ?? '').trim();
+  const rawName = String(entry.name ?? entry.label ?? entry.title ?? '').trim();
 
   if (rawName) {
     // If rawName is a bare number like "1" or "2", format cleanly using entryType

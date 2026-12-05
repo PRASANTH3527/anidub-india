@@ -295,6 +295,7 @@ export interface FetchCatalogOptions {
   episodeLength?: string;
   minRating?: number;
   fullyDubbed?: boolean;
+  verifiedOnly?: boolean;
   freeLegal?: boolean;
   tvBroadcast?: boolean;
   sort?: string;
@@ -631,6 +632,7 @@ class CloudflareApiService {
     if (options.episodeLength && options.episodeLength !== 'any') queryParams.set('episodeLength', options.episodeLength);
     if (options.minRating && options.minRating > 0) queryParams.set('minRating', String(options.minRating));
     if (options.fullyDubbed) queryParams.set('fullyDubbed', 'true');
+    if (options.verifiedOnly) queryParams.set('verifiedOnly', 'true');
     if (options.freeLegal) queryParams.set('freeLegal', 'true');
     if (options.tvBroadcast) queryParams.set('tvBroadcast', 'true');
     if (options.sort) queryParams.set('sort', options.sort);

@@ -8,6 +8,7 @@ import { resolveCanonicalAnimeStatus, isPendingSubmission } from './animeStatus'
 import { resolveAnimeContentMode } from './animeContentType';
 import { isFreeLegalStreaming, isTvBroadcastOnly, matchesSelectedPlatforms } from './ottHub';
 import { normalizeLanguageName } from './languages';
+import { languageNameToCode } from './adminOpsPro';
 
 export type EpisodeLengthBucket = 'any' | '1-13' | '14-26' | '27-100' | '100+';
 
@@ -58,14 +59,36 @@ export interface ActiveFilterChip {
     | 'mySubscriptions';
 }
 
-export function hasVerifiedOttAvailability(anime: {
-  platform?: unknown;
-  platforms?: unknown;
-  platforms_data?: unknown;
-  streaming_partners?: unknown;
-  streamUrl?: unknown;
-  watch_url?: unknown;
-}): boolean {
+export function hasVerifiedOttAvailability(
+  anime: {
+    platform?: unknown;
+    platforms?: unknown;
+    platforms_data?: unknown;
+    streaming_partners?: unknown;
+    streamUrl?: unknown;
+    watch_url?: unknown;
+    dub_matrix?: unknown;
+  },
+  selectedLanguage?: string | null
+): boolean {
+  const targetLangCode =
+    selectedLanguage && selectedLanguage !== 'All' && selectedLanguage !== 'All Languages'
+      ? languageNameToCode(selectedLanguage).toLowerCase()
+      : '';
+
+  if (Array.isArray(anime.dub_matrix)) {
+    return anime.dub_matrix.some((row: any) => {
+      if (!row || typeof row !== 'object') return false;
+      const status = String(row.availability_status || '').trim().toLowerCase();
+      if (!['complete', 'partial', 'announced'].includes(status)) return false;
+      if (targetLangCode) {
+        const rowCode = languageNameToCode(String(row.language_code || row.language || '')).toLowerCase();
+        return rowCode === targetLangCode;
+      }
+      return true;
+    });
+  }
+
   const platStr = Array.isArray(anime.platform)
     ? anime.platform.map(String).join(',').trim()
     : String(anime.platform || '').trim();
@@ -122,6 +145,28 @@ export function isFullyDubbedInLanguage(
   },
   selectedLanguage?: string | null
 ): boolean {
+  const targetLangCode =
+    selectedLanguage && selectedLanguage !== 'All' && selectedLanguage !== 'All Languages'
+      ? languageNameToCode(selectedLanguage).toLowerCase()
+      : '';
+
+  if (Array.isArray(anime.dub_matrix)) {
+    return anime.dub_matrix.some((row: any) => {
+      if (!row || typeof row !== 'object') return false;
+      const status = String(row.availability_status || '').trim().toLowerCase();
+      const dubbed = Number(row.dubbed_episodes ?? row.episodes_dubbed);
+      const total = Number(row.total_episodes ?? row.totalEpisodes);
+      if (status !== 'complete' || !Number.isFinite(dubbed) || !Number.isFinite(total) || total <= 0 || dubbed !== total) {
+        return false;
+      }
+      if (targetLangCode) {
+        const rowCode = languageNameToCode(String(row.language_code || row.language || '')).toLowerCase();
+        return rowCode === targetLangCode;
+      }
+      return true;
+    });
+  }
+
   const canonical = resolveCanonicalAnimeStatus(anime);
   if (canonical === 'Upcoming') return false;
 
@@ -225,7 +270,7 @@ export function applySmartFilters<
     }
 
     if (options.verifiedOnly) {
-      if (!hasVerifiedOttAvailability(anime)) return false;
+      if (!hasVerifiedOttAvailability(anime, options.selectedLanguage)) return false;
     }
 
     if (options.freeLegalOnly) {

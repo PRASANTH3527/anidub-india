@@ -28,6 +28,7 @@ import {
 } from '../../utils/ottHub';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
+import { languageNameToCode } from '../../utils/adminOpsPro';
 import { fetchPublishedTranslationsMap } from './translationRoutes';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin, recordAnimeRevision } from './adminPhase35Routes';
@@ -417,12 +418,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const episodeLength = url.searchParams.get('episodeLength');
       const minRatingRaw = url.searchParams.get('minRating');
       const minRating = minRatingRaw !== null && minRatingRaw !== '' ? Number(minRatingRaw) : 0;
-      const fullyDubbed = url.searchParams.get('fullyDubbed') === 'true';
+      const fullyDubbed =
+        url.searchParams.get('fullyDubbed') === 'true' ||
+        url.searchParams.get('fullyDubbedOnly') === 'true';
+      const verifiedOnly =
+        url.searchParams.get('verifiedOnly') === 'true' ||
+        url.searchParams.get('verified') === 'true';
       const freeLegal = url.searchParams.get('freeLegal') === 'true';
       const tvBroadcast = url.searchParams.get('tvBroadcast') === 'true';
       const rawSearch = url.searchParams.get('search');
       const search = rawSearch && !rawSearch.trim().toLowerCase().startsWith('/admin') ? rawSearch.trim() : '';
       const sort = url.searchParams.get('sort') || 'popularity';
+      const selectedMatrixLangCode =
+        language &&
+        language !== 'All' &&
+        language !== 'All Languages' &&
+        language.trim().toLowerCase() !== 'unverified'
+          ? languageNameToCode(language).toLowerCase()
+          : '';
 
       if (env.DB) {
         try {
@@ -486,7 +499,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (language && language !== 'All' && language !== 'All Languages') {
             if (language.trim().toLowerCase() === 'unverified') {
               whereClauses.push("TRIM(COALESCE(languages, '')) = ''");
-            } else {
+            } else if (!verifiedOnly && !fullyDubbed) {
               const langPatterns = buildLanguageLikePatterns(language);
               if (langPatterns.length > 0) {
                 const langOr = langPatterns.map(() => "LOWER(COALESCE(languages, '')) LIKE ?").join(' OR ');
@@ -575,8 +588,30 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             params.push(minRating);
           }
 
+          if (verifiedOnly) {
+            if (selectedMatrixLangCode) {
+              whereClauses.push(
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'announced') AND m.language_code = ?)"
+              );
+              params.push(selectedMatrixLangCode);
+            } else {
+              whereClauses.push(
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'announced'))"
+              );
+            }
+          }
+
           if (fullyDubbed) {
-            whereClauses.push(`${SQL_IS_CANONICAL_COMPLETED} AND TRIM(COALESCE(languages, '')) != ''`);
+            if (selectedMatrixLangCode) {
+              whereClauses.push(
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status = 'complete' AND m.dubbed_episodes = m.total_episodes AND m.total_episodes > 0 AND m.language_code = ?)"
+              );
+              params.push(selectedMatrixLangCode);
+            } else {
+              whereClauses.push(
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status = 'complete' AND m.dubbed_episodes = m.total_episodes AND m.total_episodes > 0)"
+              );
+            }
           }
 
           if (freeLegal) {
@@ -1210,34 +1245,43 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               defaultWhenEmpty: false,
               includePlatformNamesFallback: false,
             });
-            if (streamingPartners.length === 0 || streamingPartners.some((p) => !p.url)) {
-              try {
-                const matrixRes = await env.DB.prepare(
-                  'SELECT platform_name, source_url FROM anime_dub_matrix WHERE anime_id = ?'
-                )
-                  .bind(String(anime.id))
-                  .all<{ platform_name?: string; source_url?: string }>();
-                for (const mRow of matrixRes.results || []) {
-                  const mPlat = matchCanonicalPlatformName(mRow.platform_name);
-                  const mUrl = String(mRow.source_url || '').trim();
-                  if (!mPlat || !mUrl) continue;
-                  const existing = streamingPartners.find(
-                    (p) =>
-                      matchCanonicalPlatformName(p.name).toLowerCase() === mPlat.toLowerCase()
-                  );
-                  if (existing && !existing.url) {
-                    existing.url = mUrl;
-                  } else if (!existing) {
-                    streamingPartners.push({
-                      name: mPlat,
-                      platform: mPlat,
-                      url: mUrl,
-                      languages: [],
-                    });
-                  }
+            let dubMatrixRows: Record<string, unknown>[] = [];
+            try {
+              const matrixRes = await env.DB.prepare(
+                'SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY season_number ASC, language_code ASC'
+              )
+                .bind(String(anime.id))
+                .all<Record<string, unknown>>();
+              dubMatrixRows = matrixRes.results || [];
+            } catch {
+              // Safe fallback if anime_dub_matrix table does not exist
+              dubMatrixRows = [];
+            }
+
+            if (
+              dubMatrixRows.length > 0 &&
+              (streamingPartners.length === 0 || streamingPartners.some((p) => !p.url))
+            ) {
+              for (const mRow of dubMatrixRows) {
+                const mPlat = matchCanonicalPlatformName(
+                  typeof mRow.platform_name === 'string' ? mRow.platform_name : undefined
+                );
+                const mUrl = String(mRow.source_url || '').trim();
+                if (!mPlat || !mUrl) continue;
+                const existing = streamingPartners.find(
+                  (p) =>
+                    matchCanonicalPlatformName(p.name).toLowerCase() === mPlat.toLowerCase()
+                );
+                if (existing && !existing.url) {
+                  existing.url = mUrl;
+                } else if (!existing) {
+                  streamingPartners.push({
+                    name: mPlat,
+                    platform: mPlat,
+                    url: mUrl,
+                    languages: [],
+                  });
                 }
-              } catch {
-                // Safe fallback if anime_dub_matrix table does not exist
               }
             }
             let mixedEntries: MixedEntry[] = [];
@@ -1349,6 +1393,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               streaming_partners: streamingPartners,
               platforms_data: streamingPartners,
               watch_providers: streamingPartners,
+              dub_matrix: dubMatrixRows,
               mixed_entries: mixedEntries,
               mixedEntries,
               episodes: episodes.results || [],

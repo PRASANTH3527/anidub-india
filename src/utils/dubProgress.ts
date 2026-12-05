@@ -23,25 +23,59 @@ export const CORE_INDIAN_DUB_LANGUAGES = [
   'Kannada',
 ] as const;
 
-export type DubProgressStatus = 'complete' | 'partial' | 'available' | 'unavailable';
+export type DubProgressStatus = 'complete' | 'partial' | 'announced' | 'available' | 'unavailable';
+
+export type DubMatrixAvailabilityStatus =
+  | 'complete'
+  | 'partial'
+  | 'announced'
+  | 'unavailable'
+  | 'unverified';
+
+const DUB_MATRIX_CODE_TO_LANGUAGE: Record<string, string> = {
+  ta: 'Tamil',
+  hi: 'Hindi',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  bn: 'Bengali',
+  mr: 'Marathi',
+  gu: 'Gujarati',
+};
+
+export function dubMatrixLanguageCodeToName(codeOrName: unknown): string {
+  const raw = String(codeOrName || '').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (DUB_MATRIX_CODE_TO_LANGUAGE[lower]) {
+    return DUB_MATRIX_CODE_TO_LANGUAGE[lower];
+  }
+  return normalizeLanguageName(raw);
+}
 
 export interface LanguageDubProgress {
   language: string;
+  languageCode?: string;
   status: DubProgressStatus;
+  availabilityStatus?: DubMatrixAvailabilityStatus;
   episodesDubbed: number | null;
   totalEpisodes: number | null;
   percent: number;
   label: string;
   badgeText: string;
+  isVerified?: boolean;
+  platformName?: string | null;
 }
 
 export interface SeasonDubProgress {
   seasonKey: string;
+  seasonNumber?: number;
   seasonLabel: string;
   displayTitle?: string | null;
   entryType?: SeasonEntryType | null;
   releaseYear?: number | null;
   totalEpisodes: number | null;
+  hasMatrixRows?: boolean;
   languages: LanguageDubProgress[];
 }
 
@@ -144,6 +178,50 @@ interface VerifiedLangCount {
   totalEpisodes: number | null;
   available: boolean;
   verified: boolean;
+  availabilityStatus?: DubMatrixAvailabilityStatus;
+  platformName?: string | null;
+}
+
+interface RawD1DubMatrixRow {
+  id?: number;
+  anime_id?: string | number;
+  season_number?: number | string;
+  season?: number | string;
+  language_code?: string;
+  language?: string;
+  platform_name?: string | null;
+  platform?: string | null;
+  region?: string | null;
+  dubbed_episodes?: number | string | null;
+  episodes_dubbed?: number | string | null;
+  episodesDubbed?: number | string | null;
+  total_episodes?: number | string | null;
+  totalEpisodes?: number | string | null;
+  availability_status?: string | null;
+  source_url?: string | null;
+  evidence_note?: string | null;
+  verified_at?: string | null;
+  verified_by?: string | null;
+}
+
+function isD1DubMatrixRowArray(candidate: unknown): candidate is RawD1DubMatrixRow[] {
+  return (
+    Array.isArray(candidate) &&
+    candidate.length > 0 &&
+    candidate.some(
+      (item) =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            ('language_code' in item ||
+              'availability_status' in item ||
+              'season_number' in item ||
+              'dubbed_episodes' in item) &&
+            !('languages' in item) &&
+            !('dubs' in item)
+        )
+    )
+  );
 }
 
 function parseLanguageMap(
@@ -244,7 +322,7 @@ function parseLanguageMap(
 function buildLanguageRows(
   langMap: Map<string, VerifiedLangCount>,
   fallbackTotal: number | null,
-  hasOfficialEvidence: boolean
+  _hasOfficialEvidence: boolean
 ): LanguageDubProgress[] {
   const orderedLanguages: string[] = [...CORE_INDIAN_DUB_LANGUAGES];
   for (const lang of langMap.keys()) {
@@ -259,18 +337,107 @@ function buildLanguageRows(
       return {
         language,
         status: 'unavailable',
+        availabilityStatus: info?.availabilityStatus,
         episodesDubbed: null,
         totalEpisodes: fallbackTotal,
         percent: 0,
         label: 'Unavailable',
         badgeText: 'Unavailable',
+        isVerified: false,
+        platformName: info?.platformName ?? null,
       };
     }
 
     const total = info.totalEpisodes ?? fallbackTotal;
     const dubbed = info.episodesDubbed;
+    const matrixStatus = info.availabilityStatus;
 
-    // Only show episode ratios when verified dubbed count exists
+    // Explicit D1 anime_dub_matrix availability_status handling
+    if (matrixStatus) {
+      const isVerifiedStatus =
+        matrixStatus === 'complete' ||
+        matrixStatus === 'partial' ||
+        matrixStatus === 'announced';
+
+      if (matrixStatus === 'complete') {
+        const effTotal = total ?? (dubbed !== null && dubbed > 0 ? dubbed : null);
+        const effDubbed = dubbed !== null && dubbed > 0 ? dubbed : effTotal;
+        const badgeText =
+          effDubbed !== null && effTotal !== null && effTotal > 0
+            ? `${effDubbed}/${effTotal} eps · Complete`
+            : 'Complete';
+        return {
+          language,
+          status: 'complete',
+          availabilityStatus: 'complete',
+          episodesDubbed: effDubbed,
+          totalEpisodes: effTotal,
+          percent: 100,
+          label: badgeText,
+          badgeText,
+          isVerified: isVerifiedStatus,
+          platformName: info.platformName ?? null,
+        };
+      }
+
+      if (matrixStatus === 'partial') {
+        const effDubbed = dubbed !== null && dubbed >= 0 ? dubbed : null;
+        const effTotal = total !== null && total > 0 ? total : null;
+        const pct =
+          effDubbed !== null && effTotal !== null
+            ? Math.round((Math.min(effDubbed, effTotal) / effTotal) * 100)
+            : 50;
+        const badgeText =
+          effDubbed !== null && effTotal !== null
+            ? `${effDubbed}/${effTotal} eps · Partial`
+            : effDubbed !== null
+              ? `${effDubbed} eps · Partial`
+              : 'Partial';
+        return {
+          language,
+          status: 'partial',
+          availabilityStatus: 'partial',
+          episodesDubbed: effDubbed,
+          totalEpisodes: effTotal,
+          percent: pct,
+          label: badgeText,
+          badgeText,
+          isVerified: isVerifiedStatus,
+          platformName: info.platformName ?? null,
+        };
+      }
+
+      if (matrixStatus === 'announced') {
+        return {
+          language,
+          status: 'announced',
+          availabilityStatus: 'announced',
+          episodesDubbed: null,
+          totalEpisodes: total,
+          percent: 0,
+          label: 'Announced',
+          badgeText: 'Announced',
+          isVerified: isVerifiedStatus,
+          platformName: info.platformName ?? null,
+        };
+      }
+
+      // 'unverified' status from matrix
+      return {
+        language,
+        status: 'available',
+        availabilityStatus: 'unverified',
+        episodesDubbed: null,
+        totalEpisodes: total,
+        percent: 100,
+        label: 'Available',
+        badgeText: 'Available',
+        isVerified: false,
+        platformName: info.platformName ?? null,
+      };
+    }
+
+    // Legacy / inline episode ratios when verified dubbed count exists
     if (dubbed !== null && total !== null && total > 0) {
       const clampedDubbed = Math.min(dubbed, total);
       const percent = Math.round((clampedDubbed / total) * 100);
@@ -283,6 +450,8 @@ function buildLanguageRows(
           percent: 100,
           label: `${clampedDubbed}/${total} episodes`,
           badgeText: 'Fully Dubbed',
+          isVerified: Boolean(info.verified),
+          platformName: info.platformName ?? null,
         };
       }
       if (clampedDubbed > 0) {
@@ -294,6 +463,8 @@ function buildLanguageRows(
           percent,
           label: `${clampedDubbed}/${total} episodes`,
           badgeText: 'In Progress',
+          isVerified: Boolean(info.verified),
+          platformName: info.platformName ?? null,
         };
       }
       return {
@@ -304,6 +475,8 @@ function buildLanguageRows(
         percent: 0,
         label: 'Unavailable',
         badgeText: 'Unavailable',
+        isVerified: false,
+        platformName: info.platformName ?? null,
       };
     }
 
@@ -316,19 +489,22 @@ function buildLanguageRows(
         percent: 65,
         label: `${dubbed} ${dubbed === 1 ? 'episode' : 'episodes'} dubbed`,
         badgeText: 'Dubbed',
+        isVerified: Boolean(info.verified),
+        platformName: info.platformName ?? null,
       };
     }
 
-    // Strict Honesty: language is listed without verified episode count
-    const honestStatus = info.verified || hasOfficialEvidence ? 'Verified' : 'Available';
+    // Fallback: language is listed without anime_dub_matrix rows -> always "Available" (never "Verified")
     return {
       language,
       status: 'available',
       episodesDubbed: null,
       totalEpisodes: total,
       percent: 100,
-      label: honestStatus,
-      badgeText: honestStatus,
+      label: 'Available',
+      badgeText: 'Available',
+      isVerified: false,
+      platformName: info.platformName ?? null,
     };
   });
 }
@@ -375,7 +551,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
       episodesDubbed: null,
       totalEpisodes,
       available: true,
-      verified: hasOfficialEvidence || platformHasVerifiedUrl,
+      verified: false,
     });
   }
 
@@ -394,85 +570,300 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     }
   }
 
-  // 2. Inspect optional `dub_matrix` (can be per-language object OR array of season objects)
+  const fallbackBaseLangMap = new Map(baseLangMap);
+
+  // 2. Inspect optional `dub_matrix` (D1 `anime_dub_matrix` rows, per-language object, OR array of season objects)
   const rawDubMatrix = safeJsonParse(anime.dub_matrix ?? anime.dubProgress ?? anime.dub_progress);
+  const rawSeasons = safeJsonParse(
+    anime.seasons ?? anime.mixed_entries ?? anime.mixedEntries ?? anime.seasonsList
+  );
   const seasonEntries: SeasonDubProgress[] = [];
 
-  const extractSeasonList = (candidate: unknown): RawSeasonDubEntry[] => {
-    if (!candidate) return [];
-    if (Array.isArray(candidate)) {
-      return candidate.filter(
-        (item): item is RawSeasonDubEntry =>
-          Boolean(item && typeof item === 'object' && ('season' in item || 'languages' in item || 'dubs' in item || 'name' in item))
-      );
+  if (isD1DubMatrixRowArray(rawDubMatrix)) {
+    const matrixRowsBySeason = new Map<number, RawD1DubMatrixRow[]>();
+    for (const mRow of rawDubMatrix) {
+      if (!mRow || typeof mRow !== 'object') continue;
+      const sNum = Math.max(1, parsePositiveInt(mRow.season_number ?? mRow.season) ?? 1);
+      const bucket = matrixRowsBySeason.get(sNum) || [];
+      bucket.push(mRow);
+      matrixRowsBySeason.set(sNum, bucket);
     }
-    if (typeof candidate === 'object') {
-      const obj = candidate as Record<string, unknown>;
-      if (Array.isArray(obj.seasons)) {
-        return extractSeasonList(obj.seasons);
-      }
-      // Check if keys look like season identifiers (e.g. "Season 1", "S1", "season_1")
-      const keys = Object.keys(obj);
-      const looksLikeSeasonKeys =
-        keys.length > 0 &&
-        keys.every((k) => /^(season\s*\d+|s\d+|season_\d+|movie|ova|part\s*\d+)$/i.test(k.trim()));
-      if (looksLikeSeasonKeys) {
-        return keys.map((k) => {
-          const val = obj[k];
-          if (val && typeof val === 'object' && !Array.isArray(val)) {
-            const vObj = val as Record<string, unknown>;
-            if ('languages' in vObj || 'dubs' in vObj) {
-              return { name: k, ...(vObj as RawSeasonDubEntry) };
-            }
-            return { name: k, languages: vObj };
-          }
-          return { name: k, languages: val as RawSeasonDubEntry['languages'] };
-        });
-      }
-    }
-    return [];
-  };
 
-  const dubMatrixSeasons = extractSeasonList(rawDubMatrix);
-  if (dubMatrixSeasons.length > 0) {
-    dubMatrixSeasons.forEach((s, idx) => {
-      const entryType =
-        s.entryType || s.entry_type || s.type
-          ? normalizeSeasonEntryType(s.entryType ?? s.entry_type ?? s.type)
-          : null;
-      const customDisplayTitle = String(
-        s.displayTitle ?? s.display_title ?? s.arcName ?? s.arc_name ?? ''
-      ).trim() || null;
-      const seasonLabel = formatSeasonEntryDisplayTitle(s, idx);
-      const releaseYear = parsePositiveInt(s.releaseYear ?? s.release_year ?? s.year);
-      const sTotal = parsePositiveInt(s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count);
-      const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
-      seasonEntries.push({
-        seasonKey: `season_${idx + 1}`,
-        seasonLabel,
-        displayTitle: customDisplayTitle,
-        entryType,
-        releaseYear,
-        totalEpisodes: sTotal,
-        languages: buildLanguageRows(langMap, sTotal, hasOfficialEvidence || platformHasVerifiedUrl),
+    const buildSlotMapFromMatrixRows = (
+      rows: RawD1DubMatrixRow[],
+      slotTotal: number | null
+    ): { langMap: Map<string, VerifiedLangCount>; resolvedSlotTotal: number | null } => {
+      const slotMap = new Map<string, VerifiedLangCount>();
+      let maxMatrixTotal: number | null = null;
+      for (const r of rows) {
+        const t = parsePositiveInt(r.total_episodes ?? r.totalEpisodes);
+        if (t !== null && (maxMatrixTotal === null || t > maxMatrixTotal)) {
+          maxMatrixTotal = t;
+        }
+      }
+      const resolvedSlotTotal = slotTotal ?? maxMatrixTotal;
+
+      for (const mRow of rows) {
+        const langName = dubMatrixLanguageCodeToName(mRow.language_code ?? mRow.language);
+        if (!langName || isExcludedLanguage(langName)) continue;
+
+        const rawStatus = String(mRow.availability_status || '')
+          .trim()
+          .toLowerCase();
+        const dubbed = parseNonNegativeInt(
+          mRow.dubbed_episodes ?? mRow.episodes_dubbed ?? mRow.episodesDubbed
+        );
+        const rowTotal =
+          parsePositiveInt(mRow.total_episodes ?? mRow.totalEpisodes) ?? resolvedSlotTotal;
+
+        let availabilityStatus: DubMatrixAvailabilityStatus = 'unverified';
+        if (
+          rawStatus === 'complete' ||
+          rawStatus === 'partial' ||
+          rawStatus === 'announced' ||
+          rawStatus === 'unavailable' ||
+          rawStatus === 'unverified'
+        ) {
+          availabilityStatus = rawStatus;
+        } else if (dubbed !== null && rowTotal !== null && rowTotal > 0 && dubbed >= rowTotal) {
+          availabilityStatus = 'complete';
+        } else if (dubbed !== null && dubbed > 0) {
+          availabilityStatus = 'partial';
+        }
+
+        const isVerified =
+          availabilityStatus === 'complete' ||
+          availabilityStatus === 'partial' ||
+          availabilityStatus === 'announced';
+        const isAvailable = availabilityStatus !== 'unavailable';
+        const platformName =
+          typeof (mRow.platform_name ?? mRow.platform) === 'string' &&
+          String(mRow.platform_name ?? mRow.platform).trim()
+            ? String(mRow.platform_name ?? mRow.platform).trim()
+            : null;
+
+        slotMap.set(langName, {
+          episodesDubbed: dubbed,
+          totalEpisodes: rowTotal,
+          available: isAvailable,
+          verified: isVerified,
+          availabilityStatus,
+          platformName,
+        });
+
+        // Also update anime-wide baseLangMap for overall summary
+        if (isAvailable) {
+          const prev = baseLangMap.get(langName);
+          const nextDubbed =
+            dubbed !== null && prev?.episodesDubbed !== null && prev?.episodesDubbed !== undefined
+              ? prev.episodesDubbed + dubbed
+              : dubbed ?? prev?.episodesDubbed ?? null;
+          const nextTotal =
+            rowTotal !== null && prev?.totalEpisodes !== null && prev?.totalEpisodes !== undefined && prev?.availabilityStatus
+              ? prev.totalEpisodes + rowTotal
+              : rowTotal ?? prev?.totalEpisodes ?? totalEpisodes;
+          baseLangMap.set(langName, {
+            episodesDubbed: nextDubbed,
+            totalEpisodes: nextTotal,
+            available: true,
+            verified: isVerified || Boolean(prev?.verified),
+            availabilityStatus:
+              prev?.availabilityStatus === 'partial' || availabilityStatus === 'partial'
+                ? 'partial'
+                : availabilityStatus,
+            platformName: platformName ?? prev?.platformName ?? null,
+          });
+        }
+      }
+
+      return { langMap: slotMap, resolvedSlotTotal };
+    };
+
+    const coveredSeasons = new Set<number>();
+
+    if (Array.isArray(rawSeasons) && rawSeasons.length > 0) {
+      rawSeasons.forEach((entry: unknown, idx: number) => {
+        const slotNumber = idx + 1;
+        coveredSeasons.add(slotNumber);
+        const sObj =
+          entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+        const entryType =
+          sObj.entryType || sObj.entry_type || sObj.type
+            ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
+            : null;
+        const customDisplayTitle =
+          String(
+            sObj.displayTitle ??
+              sObj.display_title ??
+              sObj.arcName ??
+              sObj.arc_name ??
+              sObj.title ??
+              sObj.name ??
+              ''
+          ).trim() || null;
+        const seasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
+        const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
+        const rawSlotTotal = parsePositiveInt(
+          sObj.episodes ??
+            sObj.episode_count ??
+            sObj.episodeCount ??
+            sObj.total_episodes ??
+            sObj.totalEpisodes
+        );
+
+        const matchingRows = matrixRowsBySeason.get(slotNumber) || [];
+        if (matchingRows.length > 0) {
+          const { langMap, resolvedSlotTotal } = buildSlotMapFromMatrixRows(
+            matchingRows,
+            rawSlotTotal ?? (rawSeasons.length === 1 ? totalEpisodes : null)
+          );
+          seasonEntries.push({
+            seasonKey: `season_${slotNumber}`,
+            seasonNumber: slotNumber,
+            seasonLabel,
+            displayTitle: customDisplayTitle,
+            entryType,
+            releaseYear,
+            totalEpisodes: resolvedSlotTotal,
+            hasMatrixRows: true,
+            languages: buildLanguageRows(langMap, resolvedSlotTotal, false),
+          });
+        } else {
+          const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
+          const sLangMap = sLangsRaw
+            ? parseLanguageMap(sLangsRaw, rawSlotTotal)
+            : new Map(fallbackBaseLangMap);
+          seasonEntries.push({
+            seasonKey: `season_${slotNumber}`,
+            seasonNumber: slotNumber,
+            seasonLabel,
+            displayTitle: customDisplayTitle,
+            entryType,
+            releaseYear,
+            totalEpisodes: rawSlotTotal,
+            hasMatrixRows: false,
+            languages: buildLanguageRows(sLangMap, rawSlotTotal, false),
+          });
+        }
       });
-    });
-  } else if (rawDubMatrix && typeof rawDubMatrix === 'object') {
-    const flatMap = parseLanguageMap(rawDubMatrix, totalEpisodes);
-    for (const [k, v] of flatMap.entries()) {
-      baseLangMap.set(k, v);
+    }
+
+    const sortedMatrixSeasons = Array.from(matrixRowsBySeason.keys()).sort((a, b) => a - b);
+    for (const sNum of sortedMatrixSeasons) {
+      if (coveredSeasons.has(sNum)) continue;
+      const rows = matrixRowsBySeason.get(sNum) || [];
+      const fallbackSlotTotal = sortedMatrixSeasons.length === 1 ? totalEpisodes : null;
+      const { langMap, resolvedSlotTotal } = buildSlotMapFromMatrixRows(rows, fallbackSlotTotal);
+      seasonEntries.push({
+        seasonKey: `season_${sNum}`,
+        seasonNumber: sNum,
+        seasonLabel: `Season ${sNum}`,
+        displayTitle: null,
+        entryType: 'TV Season',
+        releaseYear: null,
+        totalEpisodes: resolvedSlotTotal,
+        hasMatrixRows: true,
+        languages: buildLanguageRows(langMap, resolvedSlotTotal, false),
+      });
+    }
+  } else {
+    const extractSeasonList = (candidate: unknown): RawSeasonDubEntry[] => {
+      if (!candidate) return [];
+      if (Array.isArray(candidate)) {
+        return candidate.filter(
+          (item): item is RawSeasonDubEntry =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                ('season' in item || 'languages' in item || 'dubs' in item || 'name' in item)
+            )
+        );
+      }
+      if (typeof candidate === 'object') {
+        const obj = candidate as Record<string, unknown>;
+        if (Array.isArray(obj.seasons)) {
+          return extractSeasonList(obj.seasons);
+        }
+        const keys = Object.keys(obj);
+        const looksLikeSeasonKeys =
+          keys.length > 0 &&
+          keys.every((k) =>
+            /^(season\s*\d+|s\d+|season_\d+|movie|ova|part\s*\d+)$/i.test(k.trim())
+          );
+        if (looksLikeSeasonKeys) {
+          return keys.map((k) => {
+            const val = obj[k];
+            if (val && typeof val === 'object' && !Array.isArray(val)) {
+              const vObj = val as Record<string, unknown>;
+              if ('languages' in vObj || 'dubs' in vObj) {
+                return { name: k, ...(vObj as RawSeasonDubEntry) };
+              }
+              return { name: k, languages: vObj };
+            }
+            return { name: k, languages: val as RawSeasonDubEntry['languages'] };
+          });
+        }
+      }
+      return [];
+    };
+
+    const dubMatrixSeasons = extractSeasonList(rawDubMatrix);
+    if (dubMatrixSeasons.length > 0) {
+      dubMatrixSeasons.forEach((s, idx) => {
+        const entryType =
+          s.entryType || s.entry_type || s.type
+            ? normalizeSeasonEntryType(s.entryType ?? s.entry_type ?? s.type)
+            : null;
+        const customDisplayTitle =
+          String(
+            s.displayTitle ?? s.display_title ?? s.arcName ?? s.arc_name ?? ''
+          ).trim() || null;
+        const seasonLabel = formatSeasonEntryDisplayTitle(s, idx);
+        const releaseYear = parsePositiveInt(s.releaseYear ?? s.release_year ?? s.year);
+        const sTotal = parsePositiveInt(
+          s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count
+        );
+        const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
+        seasonEntries.push({
+          seasonKey: `season_${idx + 1}`,
+          seasonNumber: idx + 1,
+          seasonLabel,
+          displayTitle: customDisplayTitle,
+          entryType,
+          releaseYear,
+          totalEpisodes: sTotal,
+          hasMatrixRows: true,
+          languages: buildLanguageRows(
+            langMap,
+            sTotal,
+            hasOfficialEvidence || platformHasVerifiedUrl
+          ),
+        });
+      });
+    } else if (rawDubMatrix && typeof rawDubMatrix === 'object' && !Array.isArray(rawDubMatrix)) {
+      const flatMap = parseLanguageMap(rawDubMatrix, totalEpisodes);
+      for (const [k, v] of flatMap.entries()) {
+        baseLangMap.set(k, v);
+      }
     }
   }
 
   // 3. Also check `seasons` / `mixed_entries` if no dub_matrix seasons existed
   if (seasonEntries.length === 0) {
-    const rawSeasons = safeJsonParse(anime.seasons ?? anime.mixed_entries ?? anime.mixedEntries ?? anime.seasonsList);
     if (Array.isArray(rawSeasons) && rawSeasons.length > 0) {
       const hasCustomMeta = rawSeasons.some((entry: unknown) => {
         if (!entry || typeof entry !== 'object') return false;
         const obj = entry as Record<string, unknown>;
         return Boolean(
-          String(obj.displayTitle ?? obj.display_title ?? obj.arcName ?? obj.arc_name ?? '').trim() ||
+          String(
+            obj.displayTitle ??
+              obj.display_title ??
+              obj.arcName ??
+              obj.arc_name ??
+              obj.title ??
+              obj.name ??
+              ''
+          ).trim() ||
             String(obj.entryType ?? obj.entry_type ?? obj.type ?? '').trim() ||
             parsePositiveInt(obj.releaseYear ?? obj.release_year ?? obj.year)
         );
@@ -487,21 +878,32 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
               : null;
           const customDisplayTitle =
             String(
-              sObj.displayTitle ?? sObj.display_title ?? sObj.arcName ?? sObj.arc_name ?? ''
+              sObj.displayTitle ??
+                sObj.display_title ??
+                sObj.arcName ??
+                sObj.arc_name ??
+                sObj.title ??
+                ''
             ).trim() || null;
           const seasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
           const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
-          const sTotal = parsePositiveInt(sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount);
+          const sTotal = parsePositiveInt(
+            sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount
+          );
           const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
-          const sLangMap = sLangsRaw ? parseLanguageMap(sLangsRaw, sTotal) : new Map(baseLangMap);
+          const sLangMap = sLangsRaw
+            ? parseLanguageMap(sLangsRaw, sTotal)
+            : new Map(fallbackBaseLangMap);
           seasonEntries.push({
             seasonKey: `season_${idx + 1}`,
+            seasonNumber: idx + 1,
             seasonLabel,
             displayTitle: customDisplayTitle,
             entryType,
             releaseYear,
             totalEpisodes: sTotal,
-            languages: buildLanguageRows(sLangMap, sTotal, hasOfficialEvidence || platformHasVerifiedUrl),
+            hasMatrixRows: false,
+            languages: buildLanguageRows(sLangMap, sTotal, false),
           });
         });
       }
@@ -512,7 +914,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     seasonKey: 'overall',
     seasonLabel: 'Overview',
     totalEpisodes,
-    languages: buildLanguageRows(baseLangMap, totalEpisodes, hasOfficialEvidence || platformHasVerifiedUrl),
+    hasMatrixRows: isD1DubMatrixRowArray(rawDubMatrix),
+    languages: buildLanguageRows(baseLangMap, totalEpisodes, false),
   };
 
   if (seasonEntries.length > 1) {
@@ -549,6 +952,9 @@ export interface NormalizedSeasonLanguageRow {
   dubbedEpisodes: number | null;
   totalEpisodes: number | null;
   isComplete: boolean;
+  availabilityStatus?: DubMatrixAvailabilityStatus;
+  isVerified?: boolean;
+  platformName?: string | null;
 }
 
 export interface NormalizedSeasonBreakdown {
@@ -558,6 +964,7 @@ export interface NormalizedSeasonBreakdown {
   entryType?: SeasonEntryType | null;
   releaseYear?: number | null;
   totalEpisodes: number | null;
+  hasMatrixRows?: boolean;
   languages: NormalizedSeasonLanguageRow[];
 }
 
@@ -565,9 +972,10 @@ export function formatSeasonDubEpisodeBadge(row: {
   dubbedEpisodes: number | null;
   totalEpisodes: number | null;
   isComplete?: boolean;
-}): { text: string; tone: 'complete' | 'partial' | 'available' } {
+  availabilityStatus?: DubMatrixAvailabilityStatus;
+}): { text: string; tone: 'complete' | 'partial' | 'announced' | 'available' } {
   const dubbed =
-    typeof row.dubbedEpisodes === 'number' && row.dubbedEpisodes > 0
+    typeof row.dubbedEpisodes === 'number' && row.dubbedEpisodes >= 0
       ? row.dubbedEpisodes
       : null;
   const total =
@@ -575,23 +983,68 @@ export function formatSeasonDubEpisodeBadge(row: {
       ? row.totalEpisodes
       : null;
 
-  if (row.isComplete || (dubbed !== null && total !== null && dubbed >= total)) {
+  // Explicit D1 anime_dub_matrix availability_status formatting
+  if (row.availabilityStatus) {
+    if (row.availabilityStatus === 'complete') {
+      const effTotal = total ?? (dubbed !== null && dubbed > 0 ? dubbed : null);
+      const effDubbed = dubbed !== null && dubbed > 0 ? dubbed : effTotal;
+      return {
+        text:
+          effDubbed !== null && effTotal !== null
+            ? `${effDubbed}/${effTotal} eps · Complete`
+            : 'Complete',
+        tone: 'complete',
+      };
+    }
+    if (row.availabilityStatus === 'partial') {
+      if (dubbed !== null && dubbed > 0 && total !== null) {
+        return {
+          text: `${dubbed}/${total} eps · Partial`,
+          tone: 'partial',
+        };
+      }
+      if (dubbed !== null && dubbed > 0) {
+        return {
+          text: `${dubbed} eps · Partial`,
+          tone: 'partial',
+        };
+      }
+      return {
+        text: 'Partial',
+        tone: 'partial',
+      };
+    }
+    if (row.availabilityStatus === 'announced') {
+      return {
+        text: 'Announced',
+        tone: 'announced',
+      };
+    }
+    return {
+      text: 'Available',
+      tone: 'available',
+    };
+  }
+
+  const positiveDubbed = dubbed !== null && dubbed > 0 ? dubbed : null;
+
+  if (row.isComplete || (positiveDubbed !== null && total !== null && positiveDubbed >= total)) {
     return {
       text: total !== null ? `Complete Dub • ${total} eps` : 'Complete Dub',
       tone: 'complete',
     };
   }
 
-  if (dubbed !== null && total !== null && dubbed < total) {
+  if (positiveDubbed !== null && total !== null && positiveDubbed < total) {
     return {
-      text: `${dubbed} / ${total} eps dubbed`,
+      text: `${positiveDubbed} / ${total} eps dubbed`,
       tone: 'partial',
     };
   }
 
-  if (dubbed !== null) {
+  if (positiveDubbed !== null) {
     return {
-      text: `${dubbed} eps dubbed`,
+      text: `${positiveDubbed} eps dubbed`,
       tone: 'partial',
     };
   }
@@ -607,12 +1060,13 @@ export function normalizeDubSeasonBreakdowns(
 ): NormalizedSeasonBreakdown[] {
   const breakdown = buildDubProgressBreakdown(anime);
   return breakdown.seasons.map((s, idx) => ({
-    seasonNumber: idx + 1,
+    seasonNumber: s.seasonNumber ?? idx + 1,
     title: s.seasonKey === 'overall' ? 'Season 1' : s.seasonLabel,
     displayTitle: s.displayTitle ?? null,
     entryType: s.entryType ?? null,
     releaseYear: s.releaseYear ?? null,
     totalEpisodes: s.totalEpisodes,
+    hasMatrixRows: Boolean(s.hasMatrixRows),
     languages: s.languages
       .filter((l) => l.status !== 'unavailable')
       .map((l) => ({
@@ -623,6 +1077,9 @@ export function normalizeDubSeasonBreakdowns(
             : null,
         totalEpisodes: l.totalEpisodes,
         isComplete: l.status === 'complete',
+        availabilityStatus: l.availabilityStatus,
+        isVerified: Boolean(l.isVerified),
+        platformName: l.platformName ?? null,
       })),
   }));
 }
