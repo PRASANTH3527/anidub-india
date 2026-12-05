@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { cloudflareApi, type DubUpdateRecord } from '../services/cloudflareApi';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleDate, type SupportedLanguageCode } from '../i18n/languageRegistry';
+import { deduplicateDubUpdates } from '../utils/dubUpdates';
 
 interface LatestDubUpdatesCardProps {
   onSelectAnime?: (animeId: number | string) => void;
@@ -58,8 +59,11 @@ export const LatestDubUpdatesCard: React.FC<LatestDubUpdatesCardProps> = ({
   const loadUpdates = async () => {
     setLoading(true);
     try {
-      const rows = await cloudflareApi.fetchDubUpdates(limit);
-      setUpdates(rows);
+      // Fetch extra rows so deduplicating multiple consecutive edits to the same
+      // anime still fills up to `limit` distinct titles cleanly.
+      const fetchLimit = Math.min(50, Math.max(limit * 3, 18));
+      const rows = await cloudflareApi.fetchDubUpdates(fetchLimit);
+      setUpdates(deduplicateDubUpdates(rows, limit));
     } finally {
       setLoading(false);
     }

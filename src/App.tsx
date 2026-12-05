@@ -144,6 +144,8 @@ export default function App() {
   const [compareInitialAnime, setCompareInitialAnime] = useState<any | null>(null);
   const [catalogList, setCatalogList] = useState<any[]>([]);
   const [fullCatalogIndex, setFullCatalogIndex] = useState<any[]>([]);
+  const [isFullCatalogIndexLoading, setIsFullCatalogIndexLoading] = useState<boolean>(false);
+  const [fullCatalogIndexError, setFullCatalogIndexError] = useState<boolean>(false);
   const fullCatalogFetchStartedRef = useRef(false);
   const [hydratedByIdList, setHydratedByIdList] = useState<any[]>([]);
   const hydratedByIdFetchedRef = useRef<Set<number>>(new Set());
@@ -182,15 +184,21 @@ export default function App() {
   const ensureFullCatalogIndex = useCallback(async () => {
     if (fullCatalogFetchStartedRef.current) return;
     fullCatalogFetchStartedRef.current = true;
+    setIsFullCatalogIndexLoading(true);
+    setFullCatalogIndexError(false);
     try {
       const items = await cloudflareApi.fetchCatalogIndex();
       if (Array.isArray(items) && items.length > 0) {
         setFullCatalogIndex(items);
       } else {
         fullCatalogFetchStartedRef.current = false;
+        setFullCatalogIndexError(true);
       }
     } catch {
       fullCatalogFetchStartedRef.current = false;
+      setFullCatalogIndexError(true);
+    } finally {
+      setIsFullCatalogIndexLoading(false);
     }
   }, []);
 
@@ -1402,7 +1410,9 @@ export default function App() {
               <CatalogView
                 mode="explore"
                 catalogList={catalogList}
-                fullCatalogIndex={effectiveFullCatalog}
+                fullCatalogIndex={fullCatalogIndex}
+                isFullCatalogIndexLoading={isFullCatalogIndexLoading}
+                fullCatalogIndexError={fullCatalogIndexError}
                 onSelectAnime={(anime) => {
                   handleOpenAnime(anime);
                   addToRecentlyViewed(anime);

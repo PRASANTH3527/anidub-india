@@ -547,7 +547,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
               </div>
             </button>
 
-            {/* Footer Bar: Compact 12px Star Rating + Verified OTT Platform + 44x44px Overflow (...) Menu */}
+            {/* Footer Bar: Verified OTT Platform + 44x44px Overflow (...) Menu (rating shown once on poster top-left) */}
             <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5 text-[12px] min-h-[38px]">
               <button
                 type="button"
@@ -556,13 +556,6 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                 aria-hidden="true"
                 className="min-w-0 flex items-center gap-1.5 truncate text-left cursor-pointer"
               >
-                {hasRating && (
-                  <span className="inline-flex items-center gap-0.5 text-[12px] font-bold text-[#F9C876] tabular-nums shrink-0">
-                    <Star className="w-3 h-3 fill-[#F9C876] text-[#F9C876]" />
-                    <span>{numericRating.toFixed(1)}</span>
-                    <span className="text-[var(--border-subtle)] mx-0.5">·</span>
-                  </span>
-                )}
                 <span
                   data-testid="anime-card-platform"
                   className={`text-[11px] sm:text-[12px] font-medium truncate ${

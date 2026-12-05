@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   Clock,
@@ -91,6 +90,8 @@ export interface Anime {
 export interface CatalogViewProps {
   catalogList?: any[];
   fullCatalogIndex?: any[];
+  isFullCatalogIndexLoading?: boolean;
+  fullCatalogIndexError?: boolean;
   onSelectAnime: (anime: Anime) => void;
   searchQuery: string;
   setSearchQuery?: (query: string) => void;
@@ -231,6 +232,8 @@ export const NATIVE_LANGUAGE_SCRIPT: Record<string, string> = {
 const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   catalogList,
   fullCatalogIndex = [],
+  isFullCatalogIndexLoading = false,
+  fullCatalogIndexError = false,
   onSelectAnime,
   searchQuery,
   setSearchQuery,
@@ -1090,18 +1093,24 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     return [...orderedCore, ...remaining];
   }, [dynamicLanguageFilters]);
 
-  const statsSourceList = useMemo(() => {
-    return (catalogList && catalogList.length > 0) ? catalogList : rawAnimeList;
-  }, [catalogList, rawAnimeList]);
+  const hasFullCatalogIndex = Array.isArray(fullCatalogIndex) && fullCatalogIndex.length > 0;
 
-  const ottCatalogIndex = useMemo(() => {
-    return fullCatalogIndex && fullCatalogIndex.length > 0 ? fullCatalogIndex : statsSourceList;
-  }, [fullCatalogIndex, statsSourceList]);
+  // Never fall back to partial page batches for OTT Coverage Calculator numbers.
+  const ottCatalogIndex = useMemo(
+    () => (hasFullCatalogIndex ? fullCatalogIndex : []),
+    [hasFullCatalogIndex, fullCatalogIndex]
+  );
+
+  const isOttCoverageLoading = Boolean(
+    !hasFullCatalogIndex &&
+      (isFullCatalogIndexLoading || (isOttHubOpen && !fullCatalogIndexError))
+  );
 
   const ottSummaryCoverage = useMemo(() => {
+    if (!hasFullCatalogIndex) return null;
     const coverageLang = selectedLanguage && selectedLanguage !== 'All' ? selectedLanguage : 'All';
     return calculateSubscriptionCoverage(ottCatalogIndex, mySubscriptions, coverageLang);
-  }, [ottCatalogIndex, mySubscriptions, selectedLanguage]);
+  }, [hasFullCatalogIndex, ottCatalogIndex, mySubscriptions, selectedLanguage]);
 
   const filteredGenreOptions = useMemo(() => {
     const q = genreSearchQuery.trim().toLowerCase();
@@ -1418,12 +1427,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#34D399] tabular-nums">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
                 <span className="sm:hidden">
-                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'} ·{' '}
-                  {ottSummaryCoverage.percentage}%
+                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'}
+                  {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}%` : ' active'}
                 </span>
                 <span className="hidden sm:inline">
-                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'} active ·{' '}
-                  {ottSummaryCoverage.percentage}% coverage
+                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'} active
+                  {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}% coverage` : ''}
                 </span>
               </span>
             ) : mySubscriptions.length > 0 ? (
@@ -1984,6 +1993,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 <OttHubSection
                   mode="sheet"
                   catalogIndex={ottCatalogIndex}
+                  isLoadingCatalogIndex={isOttCoverageLoading}
+                  catalogIndexError={Boolean(fullCatalogIndexError && !hasFullCatalogIndex)}
+                  onRetryCatalogIndex={() => onRequestFullCatalogIndex?.()}
                   selectedPlatform={selectedPlatform}
                   activeLanguage={selectedLanguage}
                   onCloseSheet={() => setIsOttHubOpen(false)}
@@ -2084,43 +2096,30 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
       {/* 2. POSTER-FIRST ANIME CATALOG GRID (Hybrid Infinite Scroll) */}
       <div ref={gridTopRef} className="pt-3 sm:pt-5">
-        {/* Compact Grid Status Row */}
+        {/* Single Clean Catalog Count Indicator */}
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center space-x-1.5 text-xs min-w-0">
-            <span className="text-[var(--text-secondary)] truncate">
+            <span
+              data-testid="catalog-count-indicator"
+              className="text-[var(--text-secondary)] truncate"
+            >
               {catalogStatus === 'error' || catalogStatus === 'offline' ? (
                 <span className="text-[#F87171] font-semibold">
                   {catalogStatus === 'offline' ? 'Offline — unable to reach catalog' : 'Unable to load catalog'}
                 </span>
               ) : displayedAnime.length > 0 ? (
                 <span className="tabular-nums font-medium">
-                  {t('explore:showingTitlesOf', {
-                    shown: formatLocaleNumber(displayedAnime.length, uiLocale),
-                    total: formatLocaleNumber(totalCatalogCount, uiLocale),
-                    defaultValue: `Showing ${displayedAnime.length} of ${totalCatalogCount} Titles`,
-                  })}
+                  {`Showing ${formatLocaleNumber(displayedAnime.length, uiLocale)} of ${formatLocaleNumber(totalCatalogCount, uiLocale)} titles`}
                 </span>
               ) : loading ? (
                 <span>{t('explore:loadingCatalog', 'Loading catalog...')}</span>
               ) : (
                 <span className="tabular-nums">
-                  {t('explore:showingTitles', {
-                    count: formatLocaleNumber(0, uiLocale),
-                    defaultValue: 'Showing 0 Titles',
-                  })}
+                  {`Showing ${formatLocaleNumber(0, uiLocale)} titles`}
                 </span>
               )}
             </span>
           </div>
-          {catalogStatus !== 'error' && catalogStatus !== 'offline' && (
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums shrink-0">
-              {t('explore:batchIndicator', {
-                current: formatLocaleNumber(paginationMeta.currentPage, uiLocale),
-                total: formatLocaleNumber(Math.max(1, paginationMeta.totalPages), uiLocale),
-                defaultValue: `Batch ${paginationMeta.currentPage} of ${Math.max(1, paginationMeta.totalPages)}`,
-              })}
-            </span>
-          )}
         </div>
 
         {loading && displayedAnime.length === 0 ? (
@@ -2288,24 +2287,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 </div>
               )}
 
-              {/* Screen-reader / keyboard pagination fallback landmarks */}
-              <div className="sr-only" aria-hidden="true">
-                <button type="button" aria-label="Previous page" disabled={!paginationMeta.hasPrevPage}>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span>
-                  Page {paginationMeta.currentPage} of {paginationMeta.totalPages}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Next page"
-                  disabled={!paginationMeta.hasNextPage}
-                  onClick={handleLoadMoreManual}
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-
               {/* IntersectionObserver Sentinel (500px rootMargin prefetch trigger) */}
               <div
                 ref={loadMoreSentinelRef}
@@ -2313,6 +2294,33 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 className="w-full h-1 pointer-events-none"
                 aria-hidden="true"
               />
+
+              {/* Screen-reader accessible keyboard pagination fallback (no visible counter) */}
+              {paginationMeta.totalPages > 1 && (
+                <nav aria-label="Catalog pagination" className="sr-only">
+                  <button
+                    type="button"
+                    aria-label="Previous page"
+                    disabled={paginationMeta.currentPage <= 1}
+                    onClick={() => fetchCatalogBatch(Math.max(1, paginationMeta.currentPage - 1), 'reset')}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next page"
+                    disabled={paginationMeta.currentPage >= paginationMeta.totalPages}
+                    onClick={() =>
+                      fetchCatalogBatch(
+                        Math.min(paginationMeta.totalPages, paginationMeta.currentPage + 1),
+                        'manual'
+                      )
+                    }
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
             </div>
           </>
         )}

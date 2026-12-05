@@ -11,15 +11,19 @@ import {
 } from 'lucide-react';
 import {
   MAJOR_INDIAN_OTTS,
+  OTT_COVERAGE_LANGUAGES,
   computeOttHubStats,
   calculateSubscriptionCoverage,
   type OttHubItemStat,
 } from '../utils/ottHub';
 
-const COVERAGE_LANGUAGES = ['All', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Kannada'] as const;
+const COVERAGE_LANGUAGES = OTT_COVERAGE_LANGUAGES;
 
 export interface OttHubSectionProps {
   catalogIndex: any[];
+  isLoadingCatalogIndex?: boolean;
+  catalogIndexError?: boolean;
+  onRetryCatalogIndex?: () => void;
   selectedPlatform: string;
   onSelectPlatform: (platformName: string) => void;
   mySubscriptions: string[];
@@ -35,6 +39,9 @@ export interface OttHubSectionProps {
 
 export const OttHubSection: React.FC<OttHubSectionProps> = ({
   catalogIndex,
+  isLoadingCatalogIndex = false,
+  catalogIndexError = false,
+  onRetryCatalogIndex,
   selectedPlatform,
   onSelectPlatform,
   mySubscriptions,
@@ -51,6 +58,8 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
   const [coverageLanguage, setCoverageLanguage] = useState<string>(() =>
     COVERAGE_LANGUAGES.includes(activeLanguage as any) ? activeLanguage : 'Tamil'
   );
+  const hasCatalogData = Array.isArray(catalogIndex) && catalogIndex.length > 0;
+  const showCoverageLoading = Boolean(isLoadingCatalogIndex || (!hasCatalogData && !catalogIndexError));
 
   const hubStats: OttHubItemStat[] = useMemo(
     () => computeOttHubStats(catalogIndex),
@@ -181,7 +190,7 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
                       )}
                     </div>
                     <div className="text-[11px] text-[var(--text-secondary)] tabular-nums truncate">
-                      {titleCount > 0
+                      {!showCoverageLoading && hasCatalogData && titleCount > 0
                         ? `${titleCount} ${titleCount === 1 ? 'title' : 'titles'}`
                         : ott.badgeText}
                     </div>
@@ -213,7 +222,7 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
           <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             Dub Coverage Calculator
           </span>
-          {mySubscriptions.length > 0 && (
+          {!showCoverageLoading && hasCatalogData && mySubscriptions.length > 0 && (
             <span className="text-sm font-extrabold text-[#34D399] tabular-nums">
               {coverage.percentage}%
             </span>
@@ -242,7 +251,39 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
           })}
         </div>
 
-        {mySubscriptions.length === 0 ? (
+        {showCoverageLoading ? (
+          <div
+            data-testid="ott-coverage-loading"
+            role="status"
+            aria-live="polite"
+            className="space-y-2.5 py-0.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Calculating coverage...
+              </span>
+              <span className="h-3.5 w-10 rounded bg-[var(--bg-surface)] animate-pulse motion-reduce:animate-none" />
+            </div>
+            <div className="w-full h-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+              <div className="h-full w-2/5 rounded-full bg-[var(--accent-primary)]/45 animate-pulse motion-reduce:animate-none" />
+            </div>
+          </div>
+        ) : catalogIndexError && !hasCatalogData ? (
+          <div className="flex items-center justify-between gap-3 py-0.5">
+            <span className="text-xs text-[var(--text-secondary)]">
+              Unable to load full catalog index for coverage calculation.
+            </span>
+            {onRetryCatalogIndex && (
+              <button
+                type="button"
+                onClick={onRetryCatalogIndex}
+                className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : mySubscriptions.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
             Tap your OTT apps above to calculate what share of{' '}
             <strong className="text-[var(--text-primary)]">{coverage.language}</strong> dubbed anime they cover
@@ -296,7 +337,19 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
             data-testid="ott-intelligence-hub"
             className="p-3.5 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-3"
           >
-            {hubStats.map(({ platform, count, exclusiveCount, highlights }) => {
+            {showCoverageLoading ? (
+              Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={`ott_hub_skel_${idx}`}
+                  className="h-32 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3.5 space-y-2.5 animate-pulse motion-reduce:animate-none"
+                >
+                  <div className="h-4 w-1/2 rounded bg-[var(--bg-elevated)]" />
+                  <div className="h-3 w-5/6 rounded bg-[var(--bg-elevated)]" />
+                  <div className="h-3 w-2/3 rounded bg-[var(--bg-elevated)]" />
+                </div>
+              ))
+            ) : (
+              hubStats.map(({ platform, count, exclusiveCount, highlights }) => {
               const isActivePlatform =
                 selectedPlatform.toLowerCase() === platform.id.toLowerCase() ||
                 selectedPlatform.toLowerCase() === platform.name.toLowerCase();
@@ -399,7 +452,8 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
           </div>
         )}
       </div>

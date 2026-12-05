@@ -57,6 +57,7 @@ import { OfficialTrailerCard } from './details/OfficialTrailerCard';
 import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
 import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
+import { hasExplicitPlatformVerification } from '../utils/ottHub';
 
 export interface FranchiseEntry {
   id: string;
@@ -1681,7 +1682,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     )}
                   </section>
 
-                  {/* Where to Watch (India) Card with Verified India badge & per-platform dub language pills */}
+                  {/* Where to Watch (India) Card with per-platform dub language pills */}
                   <section
                     ref={whereToWatchRef}
                     id="where-to-watch-section"
@@ -1703,10 +1704,12 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </div>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#34D399]/12 border border-[#34D399]/30 text-[11px] font-bold text-[#059669] dark:text-[#34D399]">
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        Verified India
-                      </span>
+                      {verifiedPlatforms.length > 0 && hasExplicitPlatformVerification(anime) && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#34D399]/12 border border-[#34D399]/30 text-[11px] font-bold text-[#059669] dark:text-[#34D399]">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          Verified India
+                        </span>
+                      )}
                     </div>
 
                     {verifiedPlatforms.length > 0 ? (
@@ -1718,6 +1721,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             anime.streamingLinks?.[platform]
                           );
                           const platformLanguages = getLanguagesForPlatform(platform);
+                          const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
+                            anime,
+                            platform
+                          );
                           return (
                             <a
                               key={platform}
@@ -1746,9 +1753,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     <span className="text-[14px] font-bold text-[var(--text-primary)] truncate">
                                       {platform}
                                     </span>
-                                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
-                                      Verified India
-                                    </span>
+                                    {isPlatformExplicitlyVerified && (
+                                      <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
+                                        Verified India
+                                      </span>
+                                    )}
                                   </div>
                                   {platformLanguages.length > 0 && (
                                     <div className="flex flex-wrap items-center gap-1">

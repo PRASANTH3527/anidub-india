@@ -481,3 +481,84 @@ export function calculateSubscriptionCoverage<
   };
 }
 
+export const OTT_COVERAGE_LANGUAGES = [
+  'All',
+  'Tamil',
+  'Hindi',
+  'Telugu',
+  'Malayalam',
+  'Kannada',
+  'Bengali',
+] as const;
+
+/**
+ * Checks whether an anime (or a specific platform entry on it) has explicit
+ * verification metadata. Never returns true merely because a platform name exists.
+ */
+export function hasExplicitPlatformVerification(
+  anime: Record<string, any> | null | undefined,
+  platformName?: string
+): boolean {
+  if (!anime || typeof anime !== 'object') return false;
+
+  const isTruthyFlag = (val: unknown): boolean =>
+    val === true || val === 1 || val === '1' || val === 'true';
+
+  const checkStructuredEntries = (raw: unknown): boolean => {
+    let entries: unknown = raw;
+    if (typeof entries === 'string') {
+      const trimmed = entries.trim();
+      if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) return false;
+      try {
+        entries = JSON.parse(trimmed);
+      } catch {
+        return false;
+      }
+    }
+
+    const list = Array.isArray(entries)
+      ? entries
+      : entries && typeof entries === 'object'
+        ? Object.entries(entries as Record<string, any>).map(([k, v]) =>
+            v && typeof v === 'object' ? { name: k, ...v } : { name: k }
+          )
+        : [];
+
+    const targetNorm = platformName ? normalizeCanonicalOttName(platformName).toLowerCase() : '';
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, any>;
+      const explicitlyVerified =
+        isTruthyFlag(obj.verified) ||
+        isTruthyFlag(obj.is_verified) ||
+        isTruthyFlag(obj.isVerified) ||
+        isTruthyFlag(obj.india_verified);
+      if (!explicitlyVerified) continue;
+
+      if (!targetNorm) return true;
+      const candidateName = normalizeCanonicalOttName(
+        obj.name ?? obj.platform ?? obj.title ?? ''
+      ).toLowerCase();
+      if (candidateName && candidateName === targetNorm) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  if (
+    checkStructuredEntries(anime.platforms_data) ||
+    checkStructuredEntries(anime.streaming_partners)
+  ) {
+    return true;
+  }
+
+  return (
+    isTruthyFlag(anime.ott_verified) ||
+    isTruthyFlag(anime.is_ott_verified) ||
+    isTruthyFlag(anime.isOttVerified) ||
+    isTruthyFlag(anime.india_verified)
+  );
+}
