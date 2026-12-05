@@ -34,12 +34,15 @@ import {
   deriveSeasonEpisodeCountSummary,
   deriveOfficialSourceUrlFromPartners,
 } from '../utils/dataNormalization';
+import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
+import { SEASON_ENTRY_TYPE_OPTIONS, normalizeSeasonEntryType } from '../utils/animeContentType';
 import { useTranslation } from 'react-i18next';
 
 interface DubInfoModalProps {
   isOpen: boolean;
   mode?: 'submit' | 'edit';
   initialData?: any;
+  existingCatalog?: Array<{ id?: number | string; title?: string; slug?: string; type?: string }>;
   onClose: () => void;
   onSubmit: (updatedAnime?: any) => void;
 }
@@ -71,6 +74,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   isOpen,
   mode = 'submit',
   initialData,
+  existingCatalog = [],
   onClose,
   onSubmit,
 }) => {
@@ -113,8 +117,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     if (!data) return [
       {
         id: Date.now() + 1,
-        entryType: 'Season',
+        entryType: 'TV Season',
         seasonNumber: '1',
+        displayTitle: '',
+        releaseYear: '',
         episodes: '12',
         languages: [] as DubLanguage[]
       }
@@ -136,8 +142,17 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     if (list.length > 0) {
       return list.map((e: any, idx: number) => ({
         id: e.id || `entry-${Date.now()}-${idx}`,
-        entryType: e.entryType || e.type || 'Season',
+        entryType: normalizeSeasonEntryType(e.entryType || e.entry_type || e.type || 'TV Season'),
         seasonNumber: e.seasonNumber || e.label || e.name || e.number || String(idx + 1),
+        displayTitle: String(e.displayTitle || e.display_title || e.arcName || e.arc_name || '').trim(),
+        releaseYear:
+          e.releaseYear !== undefined && e.releaseYear !== null
+            ? String(e.releaseYear)
+            : e.release_year !== undefined && e.release_year !== null
+              ? String(e.release_year)
+              : e.year !== undefined && e.year !== null
+                ? String(e.year)
+                : '',
         episodes: String(e.episodes !== undefined && e.episodes !== null ? e.episodes : (e.episodeCount !== undefined ? e.episodeCount : 12)),
         languages: (Array.isArray(e.languages) 
           ? e.languages.filter(Boolean)
@@ -156,8 +171,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       if (episodesArray.length > 0) {
         return episodesArray.map((epCount: string, idx: number) => ({
           id: Date.now() + Math.random() + idx,
-          entryType: 'Season',
+          entryType: 'TV Season',
           seasonNumber: String(idx + 1),
+          displayTitle: '',
+          releaseYear: '',
           episodes: String(epCount),
           languages: defaultLangs
         }));
@@ -167,8 +184,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     return [
       {
         id: Date.now() + 2,
-        entryType: 'Season',
+        entryType: 'TV Season',
         seasonNumber: data.release_season || data.season || '1',
+        displayTitle: '',
+        releaseYear: '',
         episodes: rawEp || data.episodes_count ? String(rawEp || data.episodes_count) : '',
         languages: defaultLangs
       }
@@ -180,13 +199,17 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     id: number | string;
     entryType: string;
     seasonNumber: string;
+    displayTitle: string;
+    releaseYear: string;
     episodes: string;
     languages: DubLanguage[];
   }[]>(() => parseMixedEntries(initialData));
 
   const seasonDetails = mixedEntries.map(entry => ({
-    type: (entry.entryType as any) || 'Season',
+    type: normalizeSeasonEntryType(entry.entryType),
     label: entry.seasonNumber || '1',
+    displayTitle: entry.displayTitle || '',
+    releaseYear: entry.releaseYear || '',
     episodeCount: entry.episodes === '' ? '' : Number(entry.episodes) || 0,
     languages: entry.languages || []
   }));
@@ -309,8 +332,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       setMixedEntries([
         {
           id: Date.now() + 1,
-          entryType: 'Season',
+          entryType: 'TV Season',
           seasonNumber: '1',
+          displayTitle: '',
+          releaseYear: '',
           episodes: '12',
           languages: [] as DubLanguage[]
         }
@@ -499,8 +524,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       }
       return [...prev, {
         id: Date.now() + Math.random(),
-        entryType: 'Season',
+        entryType: 'TV Season',
         seasonNumber: nextNum,
+        displayTitle: '',
+        releaseYear: '',
         episodes: '12',
         languages: lastEntry?.languages || []
       }];
@@ -524,6 +551,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         updated[index] = { ...updated[index], episodes: String(value) };
       } else if (field === 'label' || field === 'number' || field === 'seasonNumber') {
         updated[index] = { ...updated[index], seasonNumber: String(value) };
+      } else if (field === 'displayTitle') {
+        updated[index] = { ...updated[index], displayTitle: String(value) };
+      } else if (field === 'releaseYear') {
+        updated[index] = { ...updated[index], releaseYear: String(value) };
       } else if (field === 'type' || field === 'entryType') {
         updated[index] = { ...updated[index], entryType: value };
       } else if (field === 'languages') {
@@ -651,19 +682,29 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         ? (initialData?.submissionStatus || initialData?.approval_status || 'approved')
         : (isAdminSessionVerified ? 'approved' : 'pending');
 
-      const formattedMixedEntries = mixedEntries.map(entry => ({
-        id: entry.id,
-        type: entry.entryType || 'Season',
-        entryType: entry.entryType || 'Season',
-        name: entry.seasonNumber 
-          ? (/^(season|ova|movie|ona|special)/i.test(entry.seasonNumber.trim()) ? entry.seasonNumber.trim() : `${entry.entryType || 'Season'} ${entry.seasonNumber.trim()}`)
-          : `${entry.entryType || 'Season'} 1`,
-        seasonNumber: entry.seasonNumber || '1',
-        label: entry.seasonNumber || '1',
-        episodes: Number(entry.episodes) || 0,
-        episodeCount: Number(entry.episodes) || 0,
-        languages: entry.languages || derivedGlobalDubs
-      }));
+      const formattedMixedEntries = mixedEntries.map(entry => {
+        const normalizedType = normalizeSeasonEntryType(entry.entryType);
+        const parsedEntryYear = entry.releaseYear && Number.isFinite(Number(entry.releaseYear))
+          ? Number(entry.releaseYear)
+          : undefined;
+        return {
+          id: entry.id,
+          type: normalizedType,
+          entryType: normalizedType,
+          displayTitle: entry.displayTitle?.trim() || undefined,
+          releaseYear: parsedEntryYear,
+          name: entry.displayTitle?.trim()
+            ? entry.displayTitle.trim()
+            : entry.seasonNumber
+              ? (/^(season|tv season|side story|ova|movie|ona|special)/i.test(entry.seasonNumber.trim()) ? entry.seasonNumber.trim() : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} ${entry.seasonNumber.trim()}`)
+              : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} 1`,
+          seasonNumber: entry.seasonNumber || '1',
+          label: entry.seasonNumber || '1',
+          episodes: Number(entry.episodes) || 0,
+          episodeCount: Number(entry.episodes) || 0,
+          languages: entry.languages || derivedGlobalDubs
+        };
+      });
       const episodesPerSeasonStr = mixedEntries.map(e => e.episodes || 0).join('|');
 
       const isAiringStatus = statusState === 'Airing' || statusState === 'Ongoing';
@@ -1322,15 +1363,14 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                         <div className="grid grid-cols-12 gap-2">
                           <div className="col-span-4">
                             <select
+                              aria-label={`Entry ${idx + 1} type`}
                               value={entry.type}
                               onChange={(e) => updateEntryField(idx, 'type', e.target.value)}
                               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-2 py-1.5 text-[11px] text-[var(--text-primary)] outline-none cursor-pointer"
                             >
-                              <option value="Season">Season</option>
-                              <option value="Movie">Movie</option>
-                              <option value="OVA">OVA</option>
-                              <option value="ONA">ONA</option>
-                              <option value="Special">Special</option>
+                              {SEASON_ENTRY_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>{opt}</option>
+                              ))}
                             </select>
                           </div>
                           <div className="col-span-3">
@@ -1338,7 +1378,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                               type="text"
                               value={entry.label}
                               onChange={(e) => updateEntryField(idx, 'label', e.target.value)}
-                              placeholder="Label"
+                              placeholder="Season #"
                               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-2 py-1.5 text-[11px] text-[var(--text-primary)] outline-none"
                             />
                           </div>
@@ -1361,6 +1401,30 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
+                          </div>
+                        </div>
+
+                        {/* Optional Custom Display Title (Arc Name) & Release Year */}
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-8">
+                            <input
+                              type="text"
+                              value={entry.displayTitle}
+                              onChange={(e) => updateEntryField(idx, 'displayTitle', e.target.value)}
+                              placeholder="Custom Arc / Display Title (e.g., Unwavering Resolve Arc)"
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                            />
+                          </div>
+                          <div className="col-span-4">
+                            <input
+                              type="number"
+                              min={1960}
+                              max={2035}
+                              value={entry.releaseYear}
+                              onChange={(e) => updateEntryField(idx, 'releaseYear', e.target.value)}
+                              placeholder="Year (opt)"
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                            />
                           </div>
                         </div>
 
@@ -1459,6 +1523,42 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Inline Cross-Field Auto-Check Warnings (Platform/URL, Title/Slug, Duplicates) */}
+                {(() => {
+                  const modalWarnings = runAdminEditorCrossFieldChecks({
+                    animeId: initialData?.id ?? null,
+                    title,
+                    slug: formData?.slug || initialData?.slug || '',
+                    type: formData?.type || type || 'TV Series',
+                    partners: streamingPartners.map((p) => ({ name: p.name, url: p.url })),
+                    seasonEntries: mixedEntries.map((m) => ({
+                      type: m.entryType,
+                      entryType: m.entryType,
+                      name: m.seasonNumber,
+                      displayTitle: m.displayTitle,
+                      seasonNumber: m.seasonNumber,
+                    })),
+                    existingCatalog,
+                  });
+                  if (modalWarnings.length === 0) return null;
+                  return (
+                    <div
+                      data-testid="dub-modal-autocheck-warnings"
+                      className="rounded-xl p-3.5 bg-amber-500/10 border border-amber-500/35 space-y-1.5"
+                    >
+                      <div className="flex items-center gap-2 text-amber-400 text-xs font-bold">
+                        <ShieldAlert className="w-4 h-4 shrink-0" />
+                        <span>Auto-Check Warnings ({modalWarnings.length})</span>
+                      </div>
+                      <ul className="space-y-1 text-[11px] text-amber-200/90 leading-relaxed">
+                        {modalWarnings.map((w) => (
+                          <li key={w.id}>• {w.message}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })()}
 
                 {/* Strict Moderation Gate Card (Public Community Submit Only) */}
                 {mode !== 'edit' && !isAdminSessionVerified && (

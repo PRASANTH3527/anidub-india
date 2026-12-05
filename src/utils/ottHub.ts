@@ -109,6 +109,21 @@ export const FREE_LEGAL_PLATFORM_PATTERNS = [
   'youtube',
 ] as const;
 
+export const TV_BROADCAST_PLATFORM_PATTERNS = [
+  'sony yay',
+  'cartoon network',
+  'hungama',
+  'super hungama',
+  'etv bal bharat',
+  'disney channel',
+  'pogo',
+  'sonic',
+  'nickelodeon',
+  'marvel hq',
+  'disney xd',
+  'animax',
+] as const;
+
 export const MY_SUBSCRIPTIONS_STORAGE_KEY = 'anidub_my_subscriptions';
 export const MY_SUBSCRIPTIONS_ENABLED_KEY = 'anidub_my_subscriptions_enabled';
 export const MY_SUBSCRIPTIONS_EVENT = 'anidub:subscriptions-changed';
@@ -304,6 +319,24 @@ export function isFreeLegalStreaming(anime: {
   return platforms.some((p) => {
     const lower = p.toLowerCase();
     return FREE_LEGAL_PLATFORM_PATTERNS.some((pat) => lower.includes(pat));
+  });
+}
+
+/**
+ * Returns true when an anime is available exclusively on Indian TV broadcast channels
+ * (e.g. Sony YAY!, Cartoon Network India, ETV Bal Bharat, Hungama TV) and NOT on OTT streaming.
+ */
+export function isTvBroadcastOnly(anime: {
+  platform?: unknown;
+  platforms?: unknown;
+  platforms_data?: unknown;
+  streaming_partners?: unknown;
+}): boolean {
+  const platforms = extractAnimePlatformsNormalized(anime);
+  if (platforms.length === 0) return false;
+  return platforms.every((p) => {
+    const lower = p.toLowerCase();
+    return TV_BROADCAST_PLATFORM_PATTERNS.some((pat) => lower.includes(pat));
   });
 }
 

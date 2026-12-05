@@ -26,16 +26,22 @@ import {
 import { cloudflareApi, type AnimeRevisionRecord } from '../../services/cloudflareApi';
 import {
   computeMetadataFieldDiffs,
+  runAdminEditorCrossFieldChecks,
   type ExternalMetadataCandidate,
   type MetadataFieldDiff,
   type AnimeEditorTabId,
 } from '../../utils/adminOpsPro';
+import {
+  SEASON_ENTRY_TYPE_OPTIONS,
+  normalizeSeasonEntryType,
+} from '../../utils/animeContentType';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
 export interface AdminAnimeEditorViewProps {
   initialAnime?: any | null;
   initialTab?: AnimeEditorTabId;
+  existingCatalog?: Array<{ id?: number | string; title?: string; slug?: string; type?: string }>;
   onCancel: () => void;
   onSaved: (savedAnime: any, isNew: boolean) => void;
   onOpenTranslationsForAnime?: (animeId: string | number) => void;
@@ -53,6 +59,8 @@ interface PartnerDraft {
 interface SeasonEntryDraft {
   type: string;
   name: string;
+  displayTitle: string;
+  releaseYear: string;
   episodes: string;
 }
 
@@ -97,6 +105,7 @@ const OTT_PRESETS = [
 export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
   initialAnime,
   initialTab = 'identity',
+  existingCatalog = [],
   onCancel,
   onSaved,
   onOpenTranslationsForAnime,
@@ -327,22 +336,33 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setPartners(parsedPartners);
 
     const rawMixed = src.mixed_entries || src.mixedEntries || [];
+    const mapSeasonDraft = (m: any): SeasonEntryDraft => ({
+      type: normalizeSeasonEntryType(m.entryType || m.entry_type || m.type || 'TV Season'),
+      name: String(m.name || m.label || '').trim(),
+      displayTitle: String(m.displayTitle || m.display_title || m.arcName || m.arc_name || '').trim(),
+      releaseYear:
+        m.releaseYear !== undefined && m.releaseYear !== null
+          ? String(m.releaseYear)
+          : m.release_year !== undefined && m.release_year !== null
+            ? String(m.release_year)
+            : m.year !== undefined && m.year !== null
+              ? String(m.year)
+              : '',
+      episodes:
+        m.episodes !== undefined && m.episodes !== null
+          ? String(m.episodes)
+          : m.episodeCount !== undefined && m.episodeCount !== null
+            ? String(m.episodeCount)
+            : '',
+    });
     let parsedSeasons: SeasonEntryDraft[] = [];
     if (Array.isArray(rawMixed)) {
-      parsedSeasons = rawMixed.map((m: any) => ({
-        type: String(m.type || 'Season').trim(),
-        name: String(m.name || '').trim(),
-        episodes: m.episodes !== undefined && m.episodes !== null ? String(m.episodes) : '',
-      }));
+      parsedSeasons = rawMixed.map(mapSeasonDraft);
     } else if (typeof rawMixed === 'string' && rawMixed.trim().startsWith('[')) {
       try {
         const arr = JSON.parse(rawMixed);
         if (Array.isArray(arr)) {
-          parsedSeasons = arr.map((m: any) => ({
-            type: String(m.type || 'Season').trim(),
-            name: String(m.name || '').trim(),
-            episodes: m.episodes !== undefined && m.episodes !== null ? String(m.episodes) : '',
-          }));
+          parsedSeasons = arr.map(mapSeasonDraft);
         }
       } catch {
         parsedSeasons = [];
@@ -364,10 +384,35 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isDirty]);
 
+  // Cross-field auto-checks (Platform vs URL domain, Title vs Slug, Duplicate season/movie entries)
+  const crossFieldWarnings = useMemo(
+    () =>
+      runAdminEditorCrossFieldChecks({
+        animeId: initialAnime?.id ?? initialAnime?._id ?? null,
+        title,
+        slug,
+        type: animeType,
+        primaryPlatform,
+        watchUrl,
+        partners: partners.map((p) => ({ name: p.name, url: p.url })),
+        seasonEntries: seasonEntries.map((s) => ({
+          type: s.type,
+          entryType: s.type,
+          name: s.name,
+          displayTitle: s.displayTitle,
+        })),
+        existingCatalog,
+      }),
+    [initialAnime, title, slug, animeType, primaryPlatform, watchUrl, partners, seasonEntries, existingCatalog]
+  );
+
   // Field-level validation & missing field indicators per tab
   const tabValidation = useMemo(() => {
     const identityMissing: string[] = [];
     if (!title.trim()) identityMissing.push('Official Title is required');
+    crossFieldWarnings
+      .filter((w) => w.tab === 'identity')
+      .forEach((w) => identityMissing.push(w.message));
 
     const artworkMissing: string[] = [];
     if (!coverImage.trim()) artworkMissing.push('Poster Artwork URL is missing');
@@ -387,11 +432,17 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     if (dubVerificationStatus === 'complete' && (!episodesCount.trim() || Number(episodesCount) <= 0)) {
       dubsMissing.push('Complete Dub requires a positive episode count');
     }
+    crossFieldWarnings
+      .filter((w) => w.tab === 'dubs')
+      .forEach((w) => dubsMissing.push(w.message));
 
     const seasonsMissing: string[] = [];
-    if (!episodesCount.trim() && seasonEntries.length === 0) {
+    if (!episodesCount.trim() && seasonEntries.length === 0 && animeType.toLowerCase() !== 'movie') {
       seasonsMissing.push('Original Episode Count not specified');
     }
+    crossFieldWarnings
+      .filter((w) => w.tab === 'seasons')
+      .forEach((w) => seasonsMissing.push(w.message));
 
     return {
       identity: identityMissing,
@@ -400,7 +451,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       dubs: dubsMissing,
       seasons: seasonsMissing,
       translations: [] as string[],
-      publish: [...identityMissing, ...dubsMissing],
+      publish: [...identityMissing, ...dubsMissing, ...seasonsMissing.filter((m) => m.includes('Duplicate'))],
     };
   }, [
     title,
@@ -415,6 +466,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     dubVerificationStatus,
     episodesCount,
     seasonEntries,
+    animeType,
+    crossFieldWarnings,
   ]);
 
   const handleToggleLanguage = (lang: string) => {
@@ -601,12 +654,19 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         }));
 
       const normalizedMixed = seasonEntries
-        .filter((s) => s.name.trim() || s.episodes.trim())
-        .map((s, idx) => ({
-          type: s.type || 'Season',
-          name: s.name.trim() || `Season ${idx + 1}`,
-          episodes: s.episodes.trim() ? Number(s.episodes) : null,
-        }));
+        .filter((s) => s.displayTitle.trim() || s.name.trim() || s.episodes.trim())
+        .map((s, idx) => {
+          const normalizedType = normalizeSeasonEntryType(s.type);
+          const parsedYear = s.releaseYear.trim() ? Number(s.releaseYear) : null;
+          return {
+            type: normalizedType,
+            entryType: normalizedType,
+            name: s.name.trim() || s.displayTitle.trim() || `Season ${idx + 1}`,
+            displayTitle: s.displayTitle.trim() || undefined,
+            releaseYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
+            episodes: s.episodes.trim() ? Number(s.episodes) : null,
+          };
+        });
 
       const payload: Record<string, any> = {
         title: title.trim(),
@@ -980,6 +1040,25 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              {crossFieldWarnings.filter((w) => w.tab === 'identity').length > 0 && (
+                <div
+                  data-testid="editor-identity-autochecks"
+                  className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-1.5"
+                >
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-amber-400">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Auto-Check Warnings</span>
+                  </div>
+                  <ul className="space-y-1 text-xs text-amber-200/90">
+                    {crossFieldWarnings
+                      .filter((w) => w.tab === 'identity')
+                      .map((w) => (
+                        <li key={w.id}>• {w.message}</li>
+                      ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
@@ -1460,6 +1539,25 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                   </div>
                 ))}
               </div>
+
+              {crossFieldWarnings.filter((w) => w.tab === 'dubs').length > 0 && (
+                <div
+                  data-testid="editor-dubs-autochecks"
+                  className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-1.5"
+                >
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-amber-400">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Platform &amp; URL Auto-Check Warnings</span>
+                  </div>
+                  <ul className="space-y-1 text-xs text-amber-200/90">
+                    {crossFieldWarnings
+                      .filter((w) => w.tab === 'dubs')
+                      .map((w) => (
+                        <li key={w.id}>• {w.message}</li>
+                      ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
@@ -1568,87 +1666,142 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                 </div>
               )}
 
-              {/* Structured Season Entries */}
+              {/* Structured Season, Arc & Side Story Entries */}
               <div className="space-y-3 pt-3 border-t border-[var(--border-subtle)]">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Structured Seasons / Arcs ({seasonEntries.length})
-                  </h4>
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Structured Seasons, Arcs &amp; Side Stories ({seasonEntries.length})
+                    </h4>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                      Optional custom arc title (e.g., &ldquo;Unwavering Resolve Arc&rdquo;), entry type, and release year.
+                    </p>
+                  </div>
                   <button
                     type="button"
+                    data-testid="editor-add-season-entry-btn"
                     onClick={() => {
                       setSeasonEntries((prev) => [
                         ...prev,
-                        { type: 'Season', name: `Season ${prev.length + 1}`, episodes: '' },
+                        {
+                          type: 'TV Season',
+                          name: `Season ${prev.length + 1}`,
+                          displayTitle: '',
+                          releaseYear: '',
+                          episodes: '',
+                        },
                       ]);
                       setIsDirty(true);
                     }}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Season</span>
+                    <span>Add Entry</span>
                   </button>
                 </div>
 
                 {seasonEntries.map((entry, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                    className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
                   >
-                    <select
-                      value={entry.type}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSeasonEntries((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, type: val } : s))
-                        );
-                        setIsDirty(true);
-                      }}
-                      className="sm:col-span-3 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                    >
-                      <option value="Season">Season</option>
-                      <option value="Movie">Movie</option>
-                      <option value="OVA">OVA</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={entry.name}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSeasonEntries((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, name: val } : s))
-                        );
-                        setIsDirty(true);
-                      }}
-                      placeholder="Season Name"
-                      className="sm:col-span-5 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      value={entry.episodes}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSeasonEntries((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, episodes: val } : s))
-                        );
-                        setIsDirty(true);
-                      }}
-                      placeholder="Episodes"
-                      className="sm:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSeasonEntries((prev) => prev.filter((_, i) => i !== idx));
-                        setIsDirty(true);
-                      }}
-                      className="sm:col-span-1 min-h-[40px] rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-500 flex items-center justify-center cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                      <select
+                        aria-label={`Entry ${idx + 1} type`}
+                        value={normalizeSeasonEntryType(entry.type)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, type: val } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                        className="sm:col-span-3 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      >
+                        {SEASON_ENTRY_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label={`Entry ${idx + 1} custom display title or arc name`}
+                        value={entry.displayTitle}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, displayTitle: val } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                        placeholder="Custom Display Title / Arc Name (optional)"
+                        className="sm:col-span-4 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="number"
+                        min={1960}
+                        max={2035}
+                        aria-label={`Entry ${idx + 1} release year`}
+                        value={entry.releaseYear}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, releaseYear: val } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                        placeholder="Year"
+                        className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label={`Entry ${idx + 1} episodes`}
+                        value={entry.episodes}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, episodes: val } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                        placeholder="Episodes"
+                        className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeasonEntries((prev) => prev.filter((_, i) => i !== idx));
+                          setIsDirty(true);
+                        }}
+                        aria-label={`Remove season entry ${idx + 1}`}
+                        className="sm:col-span-1 min-h-[40px] rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-500 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
+
+                {crossFieldWarnings.filter((w) => w.tab === 'seasons').length > 0 && (
+                  <div
+                    data-testid="editor-seasons-autochecks"
+                    className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-amber-400">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>Duplicate Entry Auto-Check Warning</span>
+                    </div>
+                    <ul className="space-y-1 text-xs text-amber-200/90">
+                      {crossFieldWarnings
+                        .filter((w) => w.tab === 'seasons')
+                        .map((w) => (
+                          <li key={w.id}>• {w.message}</li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -1044,3 +1044,346 @@ export function validateCsvDryRunRows(
     rows: results,
   };
 }
+
+// ============================================================================
+// ADMIN EDITOR CROSS-FIELD AUTO-CHECKS (Platform/URL, Title/Slug, Duplicates)
+// ============================================================================
+
+export type AdminCrossFieldCheckCode =
+  | 'platform_url_mismatch'
+  | 'title_slug_mismatch'
+  | 'duplicate_entry';
+
+export interface AdminCrossFieldWarning {
+  id: string;
+  code: AdminCrossFieldCheckCode;
+  tab: AnimeEditorTabId;
+  message: string;
+}
+
+const PLATFORM_EXPECTED_DOMAINS: Record<string, string[]> = {
+  crunchyroll: ['crunchyroll.com'],
+  netflix: ['netflix.com'],
+  jiohotstar: ['hotstar.com', 'jiocinema.com', 'jiohotstar.com'],
+  jiocinema: ['jiocinema.com', 'hotstar.com', 'jiohotstar.com'],
+  hotstar: ['hotstar.com', 'jiohotstar.com'],
+  'prime video': ['primevideo.com', 'amazon.in', 'amazon.com'],
+  'amazon prime': ['primevideo.com', 'amazon.in', 'amazon.com'],
+  'anime times': ['primevideo.com', 'amazon.in', 'amazon.com', 'animetimes.com'],
+  'muse india': ['youtube.com', 'youtu.be'],
+  'muse asia': ['youtube.com', 'youtu.be'],
+  'ani-one india': ['youtube.com', 'youtu.be'],
+  'ani-one': ['youtube.com', 'youtu.be'],
+  youtube: ['youtube.com', 'youtu.be'],
+  'sony liv': ['sonyliv.com'],
+  sonyliv: ['sonyliv.com'],
+  zee5: ['zee5.com'],
+  bilibili: ['bilibili.tv', 'bilibili.com'],
+};
+
+function extractHostnameSafe(rawUrl: string): string | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProtocol);
+    return parsed.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+const SLUG_STOP_WORDS = new Set([
+  'the',
+  'a',
+  'an',
+  'of',
+  'in',
+  'to',
+  'and',
+  'or',
+  'no',
+  'wa',
+  'season',
+  'dub',
+  'hindi',
+  'tamil',
+  'telugu',
+  'india',
+  'anime',
+]);
+
+function tokenizeForSlugComparison(input: string): string[] {
+  return String(input || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !SLUG_STOP_WORDS.has(tok));
+}
+
+export interface AdminCrossFieldCheckInput {
+  animeId?: number | string | null;
+  title?: string;
+  slug?: string;
+  type?: string;
+  primaryPlatform?: string;
+  watchUrl?: string;
+  partners?: Array<{ name?: string; url?: string }>;
+  seasonEntries?: Array<{
+    type?: string;
+    entryType?: string;
+    name?: string;
+    displayTitle?: string;
+    seasonNumber?: string;
+    releaseYear?: string | number | null;
+  }>;
+  existingCatalog?: Array<{
+    id?: number | string;
+    title?: string;
+    slug?: string;
+    type?: string;
+  }>;
+}
+
+/**
+ * Runs 3 focused cross-field auto-checks inside the existing Admin Anime Editor:
+ * 1. Platform name vs URL domain match warning
+ * 2. Title vs URL slug mismatch warning
+ * 3. Duplicate movie/season entry detection
+ */
+export function runAdminEditorCrossFieldChecks(
+  input: AdminCrossFieldCheckInput
+): AdminCrossFieldWarning[] {
+  const warnings: AdminCrossFieldWarning[] = [];
+
+  // 1. Platform name vs URL domain match check
+  const checkPlatformUrl = (platformName: string, url: string, keyPrefix: string) => {
+    const cleanPlatform = String(platformName || '').trim();
+    const cleanUrl = String(url || '').trim();
+    if (!cleanPlatform || !cleanUrl) return;
+    const expectedDomains = PLATFORM_EXPECTED_DOMAINS[cleanPlatform.toLowerCase()];
+    if (!expectedDomains || expectedDomains.length === 0) return;
+
+    const hostname = extractHostnameSafe(cleanUrl);
+    if (!hostname) return;
+
+    const matches = expectedDomains.some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+    );
+    if (!matches) {
+      warnings.push({
+        id: `${keyPrefix}:${cleanPlatform.toLowerCase()}:${hostname}`,
+        code: 'platform_url_mismatch',
+        tab: 'dubs',
+        message: `Platform is set to "${cleanPlatform}", but URL points to "${hostname}".`,
+      });
+    }
+  };
+
+  if (input.primaryPlatform && input.watchUrl) {
+    checkPlatformUrl(input.primaryPlatform, input.watchUrl, 'primary');
+  }
+  if (Array.isArray(input.partners)) {
+    input.partners.forEach((partner, idx) => {
+      if (partner?.name && partner?.url) {
+        checkPlatformUrl(partner.name, partner.url, `partner-${idx}`);
+      }
+    });
+  }
+
+  // 2. Title vs URL slug mismatch check
+  const cleanTitle = String(input.title || '').trim();
+  const cleanSlug = String(input.slug || '').trim();
+  if (cleanTitle && cleanSlug) {
+    const titleTokens = tokenizeForSlugComparison(cleanTitle);
+    const slugTokens = tokenizeForSlugComparison(cleanSlug);
+    if (titleTokens.length > 0 && slugTokens.length > 0) {
+      const slugSet = new Set(slugTokens);
+      const overlap = titleTokens.filter(
+        (t) => slugSet.has(t) || slugTokens.some((s) => s.includes(t) || t.includes(s))
+      ).length;
+      const overlapRatio = overlap / Math.min(titleTokens.length, slugTokens.length);
+
+      // Allow standard initials abbreviation (e.g. "jjk" for "Jujutsu Kaisen")
+      const initials = titleTokens.map((t) => t[0]).join('');
+      const compactSlug = slugTokens.join('');
+      const isInitialsMatch =
+        initials.length >= 2 &&
+        (compactSlug === initials || compactSlug.startsWith(initials));
+
+      if (overlapRatio < 0.4 && !isInitialsMatch) {
+        const expectedSlug = cleanTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        warnings.push({
+          id: `slug-mismatch:${cleanSlug}`,
+          code: 'title_slug_mismatch',
+          tab: 'identity',
+          message: `URL slug "${cleanSlug}" does not match title "${cleanTitle}" (expected something like "${expectedSlug}").`,
+        });
+      }
+    }
+  }
+
+  // 3a. Duplicate season / movie entry detection within structured seasonEntries
+  if (Array.isArray(input.seasonEntries) && input.seasonEntries.length > 1) {
+    const seenKeys = new Map<string, string>();
+    input.seasonEntries.forEach((entry, idx) => {
+      const rawType = String(entry.entryType || entry.type || 'TV Season')
+        .trim()
+        .toLowerCase()
+        .replace(/^season$/, 'tv season');
+      const displayLabel = String(
+        entry.displayTitle || entry.name || entry.seasonNumber || ''
+      ).trim();
+      if (!displayLabel) return;
+      const normLabel = displayLabel.toLowerCase().replace(/\s+/g, ' ');
+      const compositeKey = `${rawType}::${normLabel}`;
+      if (seenKeys.has(compositeKey)) {
+        warnings.push({
+          id: `dup-season:${idx}:${compositeKey}`,
+          code: 'duplicate_entry',
+          tab: 'seasons',
+          message: `Duplicate ${entry.entryType || entry.type || 'Season'} entry detected: "${displayLabel}" appears more than once.`,
+        });
+      } else {
+        seenKeys.set(compositeKey, displayLabel);
+      }
+    });
+  }
+
+  // 3b. Duplicate title / movie detection against existing catalog
+  if (cleanTitle && Array.isArray(input.existingCatalog) && input.existingCatalog.length > 0) {
+    const normTitle = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const normType = String(input.type || 'TV Series').trim().toLowerCase();
+    const currentId = input.animeId !== undefined && input.animeId !== null ? String(input.animeId) : '';
+
+    const match = input.existingCatalog.find((item) => {
+      if (!item || !item.title) return false;
+      if (currentId && item.id !== undefined && String(item.id) === currentId) return false;
+      const itemTitle = String(item.title).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (itemTitle !== normTitle) return false;
+      const itemType = String(item.type || 'TV Series').trim().toLowerCase();
+      return itemType === normType || normType.includes('movie') || itemType.includes('movie');
+    });
+
+    if (match) {
+      warnings.push({
+        id: `dup-catalog:${String(match.id ?? match.title)}`,
+        code: 'duplicate_entry',
+        tab: 'identity',
+        message: `Possible duplicate ${input.type || 'entry'}: "${match.title}" (#${match.id ?? '?'}) already exists in the catalog.`,
+      });
+    }
+  }
+
+  return warnings;
+}
+
+// ============================================================================
+// STRUCTURED CORRECTION REPORT METADATA (ReportModal -> Admin Moderation Inbox)
+// ============================================================================
+
+export interface CorrectionReportMetadata {
+  field: string | null;
+  season: string | null;
+  language: string | null;
+  sourceUrl: string | null;
+  cleanDescription: string;
+}
+
+/**
+ * Formats optional affected season, language, field, and source URL cleanly into a
+ * structured tag prefix that works seamlessly with existing D1 `reports` columns.
+ */
+export function buildStructuredReportDescription(params: {
+  description: string;
+  field?: string | null;
+  season?: string | null;
+  language?: string | null;
+  sourceUrl?: string | null;
+}): string {
+  const metaParts: string[] = [];
+  const field = String(params.field || '').trim();
+  const season = String(params.season || '').trim();
+  const language = String(params.language || '').trim();
+  const sourceUrl = String(params.sourceUrl || '').trim();
+  const body = String(params.description || '').trim();
+
+  if (field) metaParts.push(`Field: ${field}`);
+  if (season) metaParts.push(`Season: ${season}`);
+  if (language) metaParts.push(`Language: ${language}`);
+
+  const lines: string[] = [];
+  if (metaParts.length > 0) {
+    lines.push(`[META ${metaParts.join(' | ')}]`);
+  }
+  if (body) {
+    lines.push(body);
+  }
+  if (sourceUrl && !body.includes(sourceUrl)) {
+    lines.push(`Source: ${sourceUrl}`);
+  }
+  return lines.join('\n').trim();
+}
+
+/**
+ * Parses structured affected field, season, language, and source URL from a
+ * D1 `reports` row (supporting both explicit columns and `[META ...]` header tags).
+ */
+export function parseCorrectionReportMetadata(record: {
+  issue_type?: string | null;
+  description?: string | null;
+  field?: string | null;
+  affected_field?: string | null;
+  affected_season?: string | null;
+  season?: string | null;
+  affected_language?: string | null;
+  language?: string | null;
+  source_url?: string | null;
+}): CorrectionReportMetadata {
+  let field = String(record.affected_field ?? record.field ?? '').trim() || null;
+  let season = String(record.affected_season ?? record.season ?? '').trim() || null;
+  let language = String(record.affected_language ?? record.language ?? '').trim() || null;
+  let sourceUrl = String(record.source_url ?? '').trim() || null;
+
+  let rawDesc = String(record.description || '').trim();
+  const metaMatch = rawDesc.match(/^\[META\s+([^\]]+)\]\s*/i);
+  if (metaMatch) {
+    const segments = metaMatch[1].split('|').map((s) => s.trim());
+    for (const seg of segments) {
+      const [k, ...rest] = seg.split(':');
+      const val = rest.join(':').trim();
+      if (!val) continue;
+      const key = k.trim().toLowerCase();
+      if (key === 'field' && !field) field = val;
+      else if (key === 'season' && !season) season = val;
+      else if (key === 'language' && !language) language = val;
+    }
+    rawDesc = rawDesc.slice(metaMatch[0].length).trim();
+  }
+
+  const sourceMatch = rawDesc.match(/\n?Source:\s*(https?:\/\/\S+)\s*$/i);
+  if (sourceMatch) {
+    if (!sourceUrl) sourceUrl = sourceMatch[1].trim();
+    rawDesc = rawDesc.slice(0, sourceMatch.index).trim();
+  }
+
+  if (!field && record.issue_type) {
+    const issueClean = String(record.issue_type).trim();
+    if (issueClean && !issueClean.toLowerCase().startsWith('other')) {
+      field = issueClean;
+    }
+  }
+
+  return {
+    field,
+    season,
+    language,
+    sourceUrl,
+    cleanDescription: rawDesc,
+  };
+}
+

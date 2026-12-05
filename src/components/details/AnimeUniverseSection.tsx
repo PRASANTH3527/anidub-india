@@ -19,6 +19,7 @@ interface UnifiedUniverseCard {
   title: string;
   watchOrder: number;
   relationLabel: string;
+  contentType?: string;
   releaseYear?: number;
   poster?: string;
   note?: string | null;
@@ -28,10 +29,10 @@ interface UnifiedUniverseCard {
 }
 
 /**
- * Public Anime Details "Watch Order" Timeline Card.
+ * Public Anime Details "Franchise Navigator" & Watch Order Card.
  * Prefers verified D1 anime_franchise_links joined with approved/published catalog records,
  * gracefully falls back to verified catalog-matched franchise entries, and renders NOTHING
- * when fewer than 2 entries exist.
+ * when no related franchise entries exist.
  */
 export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
   d1Entries,
@@ -39,43 +40,67 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
   currentAnimeId,
   allAnime,
   onSelectAnime,
-  titleLabel = 'Watch Order',
+  titleLabel = 'Franchise Watch Order',
   'data-testid': testId = 'franchise-watch-order',
 }) => {
   const unifiedEntries: UnifiedUniverseCard[] = React.useMemo(() => {
-    if (Array.isArray(d1Entries) && d1Entries.length >= 2) {
-      return d1Entries.map((entry, idx) => ({
-        id: String(entry.anime_id),
-        title: entry.title,
-        watchOrder: entry.watch_order || idx + 1,
-        relationLabel: entry.relation_label || 'Main Series',
-        releaseYear: entry.release_year,
-        poster: entry.poster,
-        note: entry.note,
-        isCurrent: Boolean(entry.is_current) || String(entry.anime_id) === String(currentAnimeId),
-        slug: entry.slug,
-        languages: entry.languages,
-      }));
+    const hasD1Related =
+      Array.isArray(d1Entries) &&
+      (d1Entries.length >= 2 ||
+        (d1Entries.length === 1 && String(d1Entries[0].anime_id) !== String(currentAnimeId)));
+
+    if (hasD1Related) {
+      return d1Entries.map((entry, idx) => {
+        const matchedCatalog = allAnime.find((a) => String(a.id) === String(entry.anime_id));
+        const rawType = String((entry as any).type || matchedCatalog?.type || '').trim();
+        return {
+          id: String(entry.anime_id),
+          title: entry.title,
+          watchOrder: entry.watch_order || idx + 1,
+          relationLabel: entry.relation_label || 'Main Series',
+          contentType: rawType || undefined,
+          releaseYear: entry.release_year,
+          poster: entry.poster,
+          note: entry.note,
+          isCurrent: Boolean(entry.is_current) || String(entry.anime_id) === String(currentAnimeId),
+          slug: entry.slug,
+          languages: entry.languages,
+        };
+      });
     }
 
     if (Array.isArray(fallbackEntries) && fallbackEntries.length >= 2) {
-      return fallbackEntries.map((entry, idx) => ({
-        id: String(entry.id),
-        title: entry.title,
-        watchOrder: entry.seasonNumber || idx + 1,
-        relationLabel: entry.relationType,
-        releaseYear: entry.releaseYear,
-        poster: entry.poster,
-        note: null,
-        isCurrent: String(entry.id) === String(currentAnimeId),
-      }));
+      return fallbackEntries.map((entry, idx) => {
+        const matchedCatalog = allAnime.find((a) => String(a.id) === String(entry.id));
+        const rawType = String(matchedCatalog?.type || '').trim();
+        return {
+          id: String(entry.id),
+          title: entry.title,
+          watchOrder: entry.seasonNumber || idx + 1,
+          relationLabel: entry.relationType,
+          contentType: rawType || undefined,
+          releaseYear: entry.releaseYear,
+          poster: entry.poster,
+          note: null,
+          isCurrent: String(entry.id) === String(currentAnimeId),
+          slug: matchedCatalog?.slug,
+          languages: Array.isArray(matchedCatalog?.languages)
+            ? matchedCatalog.languages
+            : typeof matchedCatalog?.languages === 'string'
+              ? matchedCatalog.languages
+                  .split(/[,/|•]+/)
+                  .map((s: string) => s.trim())
+                  .filter(Boolean)
+              : undefined,
+        };
+      });
     }
 
     return [];
-  }, [d1Entries, fallbackEntries, currentAnimeId]);
+  }, [d1Entries, fallbackEntries, currentAnimeId, allAnime]);
 
-  // Hide completely when 0 or 1 entries exist
-  if (unifiedEntries.length < 2) return null;
+  // Hide completely when no related entries exist
+  if (unifiedEntries.length === 0) return null;
 
   const currentIdx = unifiedEntries.findIndex((e) => e.isCurrent);
   const nextEntry =
@@ -86,17 +111,15 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
   const resolveClickableTarget = (entry: UnifiedUniverseCard) => {
     const fromCatalog = allAnime.find((a) => String(a.id) === String(entry.id));
     if (fromCatalog) return fromCatalog;
-    if (d1Entries.length >= 2) {
-      return {
-        id: entry.id,
-        slug: entry.slug,
-        title: entry.title,
-        poster: entry.poster,
-        releaseYear: entry.releaseYear,
-        languages: entry.languages || [],
-      };
-    }
-    return null;
+    return {
+      id: entry.id,
+      slug: entry.slug,
+      title: entry.title,
+      type: entry.contentType,
+      poster: entry.poster,
+      releaseYear: entry.releaseYear,
+      languages: entry.languages || [],
+    };
   };
 
   return (
@@ -109,13 +132,18 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
           <div className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
             <Layers className="w-4 h-4 text-[var(--accent-primary)]" />
           </div>
-          <h2 className="text-[16px] font-bold text-[var(--text-primary)] truncate">
-            {titleLabel}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)] truncate">
+              {titleLabel}
+            </h2>
+            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+              Jump between related series, movies &amp; spin-offs
+            </p>
+          </div>
         </div>
 
         <span className="text-[12px] font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
-          {unifiedEntries.length} entries
+          {unifiedEntries.length} {unifiedEntries.length === 1 ? 'entry' : 'entries'}
         </span>
       </div>
 
@@ -153,6 +181,9 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
         {unifiedEntries.map((entry, idx) => {
           const targetAnime = resolveClickableTarget(entry);
           const isClickable = !entry.isCurrent && Boolean(targetAnime) && Boolean(onSelectAnime);
+          const showTypeBadge =
+            Boolean(entry.contentType) &&
+            entry.contentType!.toLowerCase() !== entry.relationLabel.toLowerCase();
 
           return (
             <li key={`${entry.id}-${entry.watchOrder}`}>
@@ -203,7 +234,7 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                   )}
                 </div>
 
-                {/* Title, Relation Badge & Optional Note */}
+                {/* Title, Relation & Format Badges, Dubs & Optional Note */}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-[13px] sm:text-[14px] font-bold text-[var(--text-primary)] truncate">
@@ -220,11 +251,22 @@ export const AnimeUniverseSection: React.FC<AnimeUniverseSectionProps> = ({
                     <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--text-secondary)]">
                       {entry.relationLabel}
                     </span>
+                    {showTypeBadge && (
+                      <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-semibold text-[var(--accent-primary)]">
+                        {entry.contentType}
+                      </span>
+                    )}
                     {entry.releaseYear ? (
                       <span className="tabular-nums text-[var(--text-muted)]">
                         {entry.releaseYear}
                       </span>
                     ) : null}
+                    {entry.languages && entry.languages.length > 0 && (
+                      <span className="text-[10px] font-medium text-[var(--text-muted)] truncate">
+                        • {entry.languages.slice(0, 3).join(', ')}
+                        {entry.languages.length > 3 ? ` +${entry.languages.length - 3}` : ''}
+                      </span>
+                    )}
                   </div>
 
                   {entry.note && (

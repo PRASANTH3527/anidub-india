@@ -9,6 +9,11 @@
  */
 
 import { isExcludedLanguage, normalizeLanguageName } from './languages';
+import {
+  formatSeasonEntryDisplayTitle,
+  normalizeSeasonEntryType,
+  type SeasonEntryType,
+} from './animeContentType';
 
 export const CORE_INDIAN_DUB_LANGUAGES = [
   'Hindi',
@@ -33,6 +38,9 @@ export interface LanguageDubProgress {
 export interface SeasonDubProgress {
   seasonKey: string;
   seasonLabel: string;
+  displayTitle?: string | null;
+  entryType?: SeasonEntryType | null;
+  releaseYear?: number | null;
   totalEpisodes: number | null;
   languages: LanguageDubProgress[];
 }
@@ -49,6 +57,16 @@ interface RawSeasonDubEntry {
   season?: number | string;
   name?: string;
   label?: string;
+  displayTitle?: string;
+  display_title?: string;
+  arcName?: string;
+  arc_name?: string;
+  entryType?: string;
+  entry_type?: string;
+  type?: string;
+  releaseYear?: number | string | null;
+  release_year?: number | string | null;
+  year?: number | string | null;
   total_episodes?: number | string | null;
   totalEpisodes?: number | string | null;
   episodes?: number | string | null;
@@ -418,13 +436,23 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
   const dubMatrixSeasons = extractSeasonList(rawDubMatrix);
   if (dubMatrixSeasons.length > 0) {
     dubMatrixSeasons.forEach((s, idx) => {
-      const seasonLabel =
-        String(s.label || s.name || (s.season ? `Season ${s.season}` : `Season ${idx + 1}`)).trim();
+      const entryType =
+        s.entryType || s.entry_type || s.type
+          ? normalizeSeasonEntryType(s.entryType ?? s.entry_type ?? s.type)
+          : null;
+      const customDisplayTitle = String(
+        s.displayTitle ?? s.display_title ?? s.arcName ?? s.arc_name ?? ''
+      ).trim() || null;
+      const seasonLabel = formatSeasonEntryDisplayTitle(s, idx);
+      const releaseYear = parsePositiveInt(s.releaseYear ?? s.release_year ?? s.year);
       const sTotal = parsePositiveInt(s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count);
       const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
       seasonEntries.push({
         seasonKey: `season_${idx + 1}`,
         seasonLabel,
+        displayTitle: customDisplayTitle,
+        entryType,
+        releaseYear,
         totalEpisodes: sTotal,
         languages: buildLanguageRows(langMap, sTotal, hasOfficialEvidence || platformHasVerifiedUrl),
       });
@@ -436,24 +464,47 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     }
   }
 
-  // 3. Also check `seasons` / `mixed_entries` if no dub_matrix seasons existed and multiple seasons have distinct data
+  // 3. Also check `seasons` / `mixed_entries` if no dub_matrix seasons existed
   if (seasonEntries.length === 0) {
     const rawSeasons = safeJsonParse(anime.seasons ?? anime.mixed_entries ?? anime.mixedEntries ?? anime.seasonsList);
-    if (Array.isArray(rawSeasons) && rawSeasons.length > 1) {
-      rawSeasons.forEach((entry: unknown, idx: number) => {
-        if (!entry || typeof entry !== 'object') return;
-        const sObj = entry as Record<string, unknown>;
-        const seasonLabel = String(sObj.name || sObj.label || `Season ${idx + 1}`).trim();
-        const sTotal = parsePositiveInt(sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount);
-        const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
-        const sLangMap = sLangsRaw ? parseLanguageMap(sLangsRaw, sTotal) : new Map(baseLangMap);
-        seasonEntries.push({
-          seasonKey: `season_${idx + 1}`,
-          seasonLabel,
-          totalEpisodes: sTotal,
-          languages: buildLanguageRows(sLangMap, sTotal, hasOfficialEvidence || platformHasVerifiedUrl),
-        });
+    if (Array.isArray(rawSeasons) && rawSeasons.length > 0) {
+      const hasCustomMeta = rawSeasons.some((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const obj = entry as Record<string, unknown>;
+        return Boolean(
+          String(obj.displayTitle ?? obj.display_title ?? obj.arcName ?? obj.arc_name ?? '').trim() ||
+            String(obj.entryType ?? obj.entry_type ?? obj.type ?? '').trim() ||
+            parsePositiveInt(obj.releaseYear ?? obj.release_year ?? obj.year)
+        );
       });
+      if (rawSeasons.length > 1 || hasCustomMeta) {
+        rawSeasons.forEach((entry: unknown, idx: number) => {
+          if (!entry || typeof entry !== 'object') return;
+          const sObj = entry as Record<string, unknown>;
+          const entryType =
+            sObj.entryType || sObj.entry_type || sObj.type
+              ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
+              : null;
+          const customDisplayTitle =
+            String(
+              sObj.displayTitle ?? sObj.display_title ?? sObj.arcName ?? sObj.arc_name ?? ''
+            ).trim() || null;
+          const seasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
+          const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
+          const sTotal = parsePositiveInt(sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount);
+          const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
+          const sLangMap = sLangsRaw ? parseLanguageMap(sLangsRaw, sTotal) : new Map(baseLangMap);
+          seasonEntries.push({
+            seasonKey: `season_${idx + 1}`,
+            seasonLabel,
+            displayTitle: customDisplayTitle,
+            entryType,
+            releaseYear,
+            totalEpisodes: sTotal,
+            languages: buildLanguageRows(sLangMap, sTotal, hasOfficialEvidence || platformHasVerifiedUrl),
+          });
+        });
+      }
     }
   }
 
@@ -503,6 +554,9 @@ export interface NormalizedSeasonLanguageRow {
 export interface NormalizedSeasonBreakdown {
   seasonNumber: number;
   title: string;
+  displayTitle?: string | null;
+  entryType?: SeasonEntryType | null;
+  releaseYear?: number | null;
   totalEpisodes: number | null;
   languages: NormalizedSeasonLanguageRow[];
 }
@@ -555,6 +609,9 @@ export function normalizeDubSeasonBreakdowns(
   return breakdown.seasons.map((s, idx) => ({
     seasonNumber: idx + 1,
     title: s.seasonKey === 'overall' ? 'Season 1' : s.seasonLabel,
+    displayTitle: s.displayTitle ?? null,
+    entryType: s.entryType ?? null,
+    releaseYear: s.releaseYear ?? null,
     totalEpisodes: s.totalEpisodes,
     languages: s.languages
       .filter((l) => l.status !== 'unavailable')

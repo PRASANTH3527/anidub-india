@@ -138,9 +138,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [cmdQuery, setCmdQuery] = useState<string>('');
   const [healthFilter, setHealthFilter] = useState<DataHealthFilter>('all');
 
-  // Pending Moderation & Feedback State
+  // Pending Moderation, Correction Reports & Feedback State
   const [pendingItems, setPendingItems] = useState<any[]>([]);
   const [feedbackList, setFeedbackList] = useState<AdminFeedbackItem[]>([]);
+  const [correctionReports, setCorrectionReports] = useState<any[]>([]);
+  const [updatingReportId, setUpdatingReportId] = useState<number | string | null>(null);
   const [updatingFeedbackId, setUpdatingFeedbackId] = useState<number | string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
@@ -405,10 +407,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, []);
 
-  // 3. Fetch User Feedback Tickets
+  // 3. Fetch User Feedback Tickets & Catalog Correction Reports
   const fetchFeedbackItems = useCallback(async () => {
     try {
-      const fb = await cloudflareApi.fetchFeedback();
+      const [fb, reports] = await Promise.all([
+        cloudflareApi.fetchFeedback(),
+        cloudflareApi.fetchAdminReports(),
+      ]);
       if (Array.isArray(fb)) {
         setFeedbackList(
           fb.map((f) => ({
@@ -420,8 +425,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }))
         );
       }
+      if (Array.isArray(reports)) {
+        setCorrectionReports(reports);
+      }
     } catch (err) {
-      console.warn('Error fetching feedback:', err);
+      console.warn('Error fetching feedback or reports:', err);
     }
   }, []);
 
@@ -549,6 +557,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast(errText, 'error');
     } finally {
       setUpdatingFeedbackId(null);
+    }
+  };
+
+  const handleUpdateReportStatus = async (
+    id: number | string,
+    nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed'
+  ) => {
+    setUpdatingReportId(id);
+    try {
+      const res = await cloudflareApi.updateAdminReportStatus(id, nextStatus);
+      if (!res.success) {
+        showToast(res.error || `Failed to update Report #${id} status.`, 'error');
+        return;
+      }
+      setCorrectionReports((prev) =>
+        prev.map((item) =>
+          String(item.id) === String(id) ? { ...item, status: res.status || nextStatus } : item
+        )
+      );
+      showToast(`Correction Report #${id} marked as ${nextStatus.replace('_', ' ')}.`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || `Failed to update Report #${id}.`, 'error');
+    } finally {
+      setUpdatingReportId(null);
     }
   };
 
@@ -1327,7 +1359,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     handleSelectNavTab('backup');
   };
 
-  const totalModerationBadge = overviewStats.pendingModerationCount + overviewStats.openFeedbackCount;
+  const openCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || 'open').toLowerCase() !== 'resolved' && String(r.status || '').toLowerCase() !== 'dismissed'
+  ).length;
+  const totalModerationBadge =
+    overviewStats.pendingModerationCount + overviewStats.openFeedbackCount + openCorrectionReportsCount;
 
   const sidebarGroups: Array<{
     groupLabel: string;
@@ -1869,6 +1905,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               pendingItems={pendingItems}
               existingCatalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
               feedbackList={feedbackList}
+              correctionReports={correctionReports}
+              updatingReportId={updatingReportId}
               updatingFeedbackId={updatingFeedbackId}
               feedbackError={feedbackError}
               initialSubTab={moderationSubTab}
@@ -1887,6 +1925,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
               }}
               onUpdateFeedbackStatus={handleUpdateFeedbackStatus}
+              onUpdateReportStatus={handleUpdateReportStatus}
               onSuccess={(msg) => showToast(msg, 'success')}
             />
           )}
@@ -2100,6 +2139,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         key={editingAnime?.id ? `edit-${editingAnime.id}` : isAddModalOpen ? 'add-new' : 'closed'}
         mode={editingAnime?.id ? 'edit' : 'submit'}
         isOpen={isAddModalOpen}
+        existingCatalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
         onClose={() => {
           setIsAddModalOpen(false);
           setEditingAnime(null);

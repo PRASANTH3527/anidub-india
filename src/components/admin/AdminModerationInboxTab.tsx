@@ -14,6 +14,8 @@ import {
   findPotentialCatalogDuplicates,
   REJECTION_REASON_PRESETS,
 } from '../../utils/adminPhase35Polish';
+import { parseCorrectionReportMetadata } from '../../utils/adminOpsPro';
+import type { AdminCorrectionReport } from '../../services/cloudflareApi';
 import {
   fetchAdminChatReports,
   resolveAdminChatReport,
@@ -25,6 +27,8 @@ export interface AdminModerationInboxTabProps {
   pendingItems: any[];
   existingCatalog?: Array<{ id: number; title: string; slug?: string | null; status?: string | null }>;
   feedbackList: AdminFeedbackItem[];
+  correctionReports?: AdminCorrectionReport[];
+  updatingReportId?: number | string | null;
   updatingFeedbackId: number | string | null;
   feedbackError: string | null;
   initialSubTab?: ModerationQueueTab;
@@ -38,6 +42,10 @@ export interface AdminModerationInboxTabProps {
   onInspectExistingAnime?: (animeId: number) => void;
   onClearPendingQueue?: () => void;
   onUpdateFeedbackStatus: (id: number | string, nextStatus: FeedbackStatus) => void;
+  onUpdateReportStatus?: (
+    id: number | string,
+    nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed'
+  ) => void;
   onSuccess?: (message: string, recycleBinId?: number | null) => void;
 }
 
@@ -94,6 +102,8 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   pendingItems,
   existingCatalog = [],
   feedbackList,
+  correctionReports = [],
+  updatingReportId = null,
   updatingFeedbackId,
   feedbackError,
   initialSubTab = 'pending',
@@ -103,6 +113,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   onEditPendingAnime,
   onInspectExistingAnime,
   onUpdateFeedbackStatus,
+  onUpdateReportStatus,
 }) => {
   const isFeedbackMode = initialSubTab === 'feedback';
   const [selectedPendingIds, setSelectedPendingIds] = useState<Array<number | string>>([]);
@@ -187,6 +198,129 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
     setModeratorNote('');
   };
 
+  const openCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || 'open').toLowerCase() !== 'resolved' && String(r.status || '').toLowerCase() !== 'dismissed'
+  ).length;
+
+  const renderCorrectionReportsSection = () => {
+    if (correctionReports.length === 0) return null;
+    return (
+      <div
+        data-testid="admin-correction-reports-section"
+        className="p-5 sm:p-6 rounded-3xl bg-[#0b101d] border border-amber-500/25 space-y-3.5 shadow-xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black text-white flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400" />
+              <span>Catalog Correction Reports ({correctionReports.length})</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Submitted via &ldquo;Report Incorrect Info&rdquo; with affected field, season, and dub language.
+            </p>
+          </div>
+          {openCorrectionReportsCount > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-mono font-extrabold uppercase">
+              {openCorrectionReportsCount} OPEN
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          {correctionReports.map((rep) => {
+            const parsed = parseCorrectionReportMetadata(rep);
+            const currentStatus = (String(rep.status || 'open').toLowerCase() as
+              | 'open'
+              | 'in_progress'
+              | 'resolved'
+              | 'dismissed');
+            const isUpdating = updatingReportId !== null && String(updatingReportId) === String(rep.id);
+            return (
+              <div
+                key={`correction-report-${rep.id}`}
+                data-testid={`admin-correction-report-${rep.id}`}
+                className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-extrabold text-white">
+                      {rep.anime_title || 'Anime'}
+                    </span>
+                    {rep.anime_id && (
+                      <span className="text-[11px] font-mono text-slate-400">#{rep.anime_id}</span>
+                    )}
+                    {parsed.field && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Field: {parsed.field}
+                      </span>
+                    )}
+                    {parsed.season && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                        Season: {parsed.season}
+                      </span>
+                    )}
+                    {parsed.language && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        Lang: {parsed.language}
+                      </span>
+                    )}
+                  </div>
+
+                  {parsed.cleanDescription && (
+                    <p className="text-xs sm:text-sm text-slate-300 break-words leading-relaxed">
+                      {parsed.cleanDescription}
+                    </p>
+                  )}
+
+                  {parsed.sourceUrl && (
+                    <a
+                      href={parsed.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-300 hover:underline break-all"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span>{parsed.sourceUrl}</span>
+                    </a>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {rep.anime_id && onInspectExistingAnime && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectExistingAnime(Number(rep.anime_id))}
+                      className="min-h-[38px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-purple-400" />
+                      <span>Edit Anime</span>
+                    </button>
+                  )}
+                  {onUpdateReportStatus &&
+                    (['open', 'in_progress', 'resolved'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        disabled={isUpdating || currentStatus === st}
+                        onClick={() => onUpdateReportStatus(rep.id, st)}
+                        className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold border capitalize cursor-pointer transition-colors ${
+                          currentStatus === st
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
+                        }`}
+                      >
+                        {st.replace('_', ' ')}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   if (isFeedbackMode) {
     return (
       <div data-testid="admin-user-feedback-tab" className="space-y-4 text-[var(--text-primary)]">
@@ -205,13 +339,19 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
             </div>
           </div>
 
-          <div>
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/35 text-purple-300 text-xs font-mono font-extrabold uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-purple-400" />
               {feedbackList.length} TOTAL TICKETS
             </span>
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              {correctionReports.length} CORRECTION REPORTS
+            </span>
           </div>
         </div>
+
+        {renderCorrectionReportsSection()}
 
         {feedbackError && (
           <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs font-bold text-red-400">
@@ -219,7 +359,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           </div>
         )}
 
-        {feedbackList.length === 0 ? (
+        {feedbackList.length === 0 && correctionReports.length === 0 ? (
           <div className="p-10 sm:p-14 rounded-3xl bg-[#0b101d] border border-white/10 text-center flex flex-col items-center justify-center space-y-4 shadow-xl">
             <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 shadow-lg shadow-emerald-500/10 flex items-center justify-center text-emerald-400 mx-auto">
               <CheckCircle2 className="w-8 h-8" />
@@ -233,7 +373,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               </p>
             </div>
           </div>
-        ) : (
+        ) : feedbackList.length === 0 ? null : (
           <div className="space-y-3">
             {feedbackList.map((item) => {
               const currentStatus: FeedbackStatus = item.status || 'open';
@@ -548,6 +688,9 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           })}
         </div>
       )}
+
+      {/* Catalog Correction Reports Queue (from Report Incorrect Information modal) */}
+      {renderCorrectionReportsSection()}
 
       {/* Community Chat Message Reports Queue */}
       {chatReports.length > 0 && (

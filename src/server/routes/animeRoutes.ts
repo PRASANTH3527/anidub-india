@@ -21,7 +21,11 @@ import {
   parseOptionalSeason,
 } from '../../utils/dataNormalization';
 import { normalizeAnimeStatusFields, resolveCanonicalAnimeStatus } from '../../utils/animeStatus';
-import { FREE_LEGAL_PLATFORM_PATTERNS, getPlatformSqlAliases } from '../../utils/ottHub';
+import {
+  FREE_LEGAL_PLATFORM_PATTERNS,
+  TV_BROADCAST_PLATFORM_PATTERNS,
+  getPlatformSqlAliases,
+} from '../../utils/ottHub';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
 import { fetchPublishedTranslationsMap } from './translationRoutes';
@@ -415,6 +419,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const minRating = minRatingRaw !== null && minRatingRaw !== '' ? Number(minRatingRaw) : 0;
       const fullyDubbed = url.searchParams.get('fullyDubbed') === 'true';
       const freeLegal = url.searchParams.get('freeLegal') === 'true';
+      const tvBroadcast = url.searchParams.get('tvBroadcast') === 'true';
       const rawSearch = url.searchParams.get('search');
       const search = rawSearch && !rawSearch.trim().toLowerCase().startsWith('/admin') ? rawSearch.trim() : '';
       const sort = url.searchParams.get('sort') || 'popularity';
@@ -529,8 +534,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           }
 
           if (animeType && animeType !== 'All' && animeType !== 'All Types') {
-            whereClauses.push("LOWER(COALESCE(type, 'TV Series')) LIKE ?");
-            params.push(`%${animeType.trim().toLowerCase()}%`);
+            const normType = animeType.trim().toLowerCase();
+            if (normType === 'movies' || normType === 'movie') {
+              whereClauses.push("LOWER(COALESCE(type, 'TV Series')) LIKE ?");
+              params.push('%movie%');
+            } else {
+              whereClauses.push("LOWER(COALESCE(type, 'TV Series')) LIKE ?");
+              params.push(`%${normType}%`);
+            }
           }
 
           if (status && status !== 'All' && status !== 'All Status') {
@@ -575,6 +586,39 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             ).join(' OR ');
             whereClauses.push(`(${freeOr})`);
             params.push(...FREE_LEGAL_PLATFORM_PATTERNS.map((p) => `%${p}%`));
+          }
+
+          if (tvBroadcast) {
+            const platformHaystackExpr =
+              "LOWER(COALESCE(platform, '') || ' ' || COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, ''))";
+            const tvOr = TV_BROADCAST_PLATFORM_PATTERNS.map(
+              () => `${platformHaystackExpr} LIKE ?`
+            ).join(' OR ');
+            const ottExclusions = [
+              'crunchyroll',
+              'netflix',
+              'hotstar',
+              'jiocinema',
+              'prime video',
+              'amazon',
+              'anime times',
+              'muse',
+              'ani-one',
+              'youtube',
+              'sony liv',
+              'sonyliv',
+              'zee5',
+              'bilibili',
+              'hidive',
+            ];
+            const notOttAnd = ottExclusions
+              .map(() => `${platformHaystackExpr} NOT LIKE ?`)
+              .join(' AND ');
+            whereClauses.push(`((${tvOr}) AND (${notOttAnd}))`);
+            params.push(
+              ...TV_BROADCAST_PLATFORM_PATTERNS.map((p) => `%${p}%`),
+              ...ottExclusions.map((p) => `%${p}%`)
+            );
           }
 
           if (search) {

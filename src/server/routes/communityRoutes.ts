@@ -9,6 +9,7 @@ import {
 } from '../../utils/auth';
 import { buildVerifiedChatIdentity, validateChatSender } from '../../utils/chatIdentity';
 import { buildRateLimitHeaders, checkChatRateLimit } from '../../utils/rateLimiter';
+import { buildStructuredReportDescription } from '../../utils/adminOpsPro';
 import { getErrorMessage, sendTelegramAlert, type RouteContext } from './shared';
 
 export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response | null> {
@@ -541,6 +542,9 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
 
       const animeTitle = String(body.animeTitle || body.anime_title || '').trim().slice(0, 200);
       const rawField = String(body.field || body.targetField || body.reportField || '').trim().slice(0, 60);
+      const rawSeason = String(body.season || body.affectedSeason || body.affected_season || '').trim().slice(0, 80);
+      const rawLanguage = String(body.language || body.affectedLanguage || body.affected_language || '').trim().slice(0, 60);
+      const rawSourceUrl = String(body.sourceUrl || body.source_url || '').trim().slice(0, 400);
       const rawIssueType = String(body.issueType || body.issue_type || body.reason || '').trim().slice(0, 150);
       const issueType = rawField
         ? (rawIssueType && rawIssueType.toLowerCase() !== rawField.toLowerCase()
@@ -548,7 +552,18 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             : rawField
           ).slice(0, 150)
         : rawIssueType;
-      const description = String(body.description || body.notes || body.details || '').trim().slice(0, 2000);
+      const rawDesc = String(body.description || body.notes || body.details || '').trim().slice(0, 2000);
+      const description = (
+        /^\[META\s+/i.test(rawDesc)
+          ? rawDesc
+          : buildStructuredReportDescription({
+              description: rawDesc,
+              field: rawField || issueType,
+              season: rawSeason || null,
+              language: rawLanguage || null,
+              sourceUrl: rawSourceUrl || null,
+            })
+      ).slice(0, 2000);
       const rawAnimeId = body.animeId ?? body.anime_id;
       const numericAnimeId =
         rawAnimeId !== undefined && rawAnimeId !== null && Number.isInteger(Number(rawAnimeId)) && Number(rawAnimeId) > 0
@@ -607,8 +622,10 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           `🚩 *ANIME ISSUE REPORT*\n\n` +
           `🎬 *Title:* ${animeTitle}${numericAnimeId ? ` (#${numericAnimeId})` : ''}\n` +
           (rawField ? `🎯 *Field:* ${rawField}\n` : '') +
+          (rawSeason ? `📺 *Season:* ${rawSeason}\n` : '') +
+          (rawLanguage ? `🗣️ *Language:* ${rawLanguage}\n` : '') +
           `⚠️ *Issue:* ${issueType}\n` +
-          `📝 *Note:* ${description || 'No additional notes provided.'}\n` +
+          `📝 *Note:* ${rawDesc || 'No additional notes provided.'}\n` +
           `👤 *Reporter:* ${session.email || reporterUserId || 'Guest'}\n`;
         await sendTelegramAlert(env, tgMsg);
       }
@@ -620,6 +637,8 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           animeId: numericAnimeId,
           animeTitle,
           field: rawField || null,
+          season: rawSeason || null,
+          language: rawLanguage || null,
           issueType,
           description,
           deliveredToTelegram,
@@ -659,6 +678,39 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       return jsonResponse({ success: true, reports: [] }, 200, request);
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err), reports: [] }, 500, request);
+    }
+  }
+
+  // 8. PATCH /api/admin/reports/:id (Admin only — update correction report status)
+  const adminReportPatchMatch = path.match(/^\/api\/admin\/reports\/(\d+)$/);
+  if (adminReportPatchMatch && (method === 'PATCH' || method === 'PUT')) {
+    const session = await getAdminAuth(request, env);
+    if (!session.userId || !session.isAdmin) {
+      return jsonResponse(
+        { error: session.error || (!session.userId ? 'Unauthorized: Valid Clerk Admin session required' : 'Forbidden: Admin access required') },
+        !session.userId ? 401 : 403,
+        request
+      );
+    }
+    try {
+      const reportId = Number(adminReportPatchMatch[1]);
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawStatus = String(body?.status || '').trim().toLowerCase();
+      const allowedStatuses = new Set(['open', 'in_progress', 'resolved', 'dismissed']);
+      if (!allowedStatuses.has(rawStatus)) {
+        return jsonResponse({ success: false, error: 'Invalid report status' }, 400, request);
+      }
+      if (env.DB) {
+        const upd = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
+          .bind(rawStatus, reportId)
+          .run();
+        if (upd?.meta?.changes === 0) {
+          return jsonResponse({ success: false, error: 'Report not found' }, 404, request);
+        }
+      }
+      return jsonResponse({ success: true, id: reportId, status: rawStatus }, 200, request);
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
     }
   }
 

@@ -323,6 +323,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [fullyDubbedOnly, setFullyDubbedOnly] = useState<boolean>(false);
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
   const [freeLegalOnly, setFreeLegalOnly] = useState<boolean>(false);
+  const [tvBroadcastOnly, setTvBroadcastOnly] = useState<boolean>(false);
   const [isSmartFilterOpen, setIsSmartFilterOpen] = useState<boolean>(false);
   const [isOttHubOpen, setIsOttHubOpen] = useState<boolean>(false);
   const [genreSearchQuery, setGenreSearchQuery] = useState<string>('');
@@ -385,6 +386,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         fullyDubbedOnly,
         verifiedOnly,
         freeLegalOnly,
+        tvBroadcastOnly,
         subs: activeSubscriptionPlatforms,
         uiLocale,
       }),
@@ -401,6 +403,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       fullyDubbedOnly,
       verifiedOnly,
       freeLegalOnly,
+      tvBroadcastOnly,
       activeSubscriptionPlatforms,
       uiLocale,
     ]
@@ -746,6 +749,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           minRating,
           fullyDubbed: fullyDubbedOnly,
           freeLegal: freeLegalOnly,
+          tvBroadcast: tvBroadcastOnly,
           platforms: activeSubscriptionPlatforms,
           locale: uiLocale,
           includeSummary: isInitialReset && !catalogSummary,
@@ -868,6 +872,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       minRating,
       fullyDubbedOnly,
       freeLegalOnly,
+      tvBroadcastOnly,
       activeSubscriptionPlatforms,
       normalizeBatchItems,
       batchesInCycle,
@@ -974,6 +979,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         fullyDubbedOnly,
         verifiedOnly,
         freeLegalOnly,
+        tvBroadcastOnly,
         mySubscriptionsEnabled,
         mySubscriptions,
       }),
@@ -989,6 +995,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       fullyDubbedOnly,
       verifiedOnly,
       freeLegalOnly,
+      tvBroadcastOnly,
       mySubscriptionsEnabled,
       mySubscriptions,
     ]
@@ -1006,6 +1013,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     setFullyDubbedOnly(false);
     setVerifiedOnly(false);
     setFreeLegalOnly(false);
+    setTvBroadcastOnly(false);
     setGenreSearchQuery('');
     handleSearchChange('');
     onToggleMySubscriptionsEnabled?.(false);
@@ -1049,6 +1057,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           break;
         case 'freeLegalOnly':
           setFreeLegalOnly(false);
+          break;
+        case 'tvBroadcastOnly':
+          setTvBroadcastOnly(false);
           break;
         case 'mySubscriptions':
           onToggleMySubscriptionsEnabled?.(false);
@@ -1141,6 +1152,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       fullyDubbedOnly,
       verifiedOnly,
       freeLegalOnly,
+      tvBroadcastOnly,
     ].filter(Boolean).length;
   }, [
     selectedGenre,
@@ -1153,6 +1165,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     fullyDubbedOnly,
     verifiedOnly,
     freeLegalOnly,
+    tvBroadcastOnly,
   ]);
 
   const totalResettableFilterCount = useMemo(() => {
@@ -1570,6 +1583,72 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   </div>
                 </section>
 
+                {/* 1b. ESSENTIAL FILTERS (4 core format & broadcast filters inside modal only) */}
+                <section
+                  data-testid="essential-filters-section"
+                  className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]"
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Essential Filters
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      {
+                        id: 'tv-series',
+                        label: 'TV Series',
+                        active: selectedType === 'TV Series',
+                        onToggle: () =>
+                          setSelectedType((prev) => (prev === 'TV Series' ? 'All Types' : 'TV Series')),
+                      },
+                      {
+                        id: 'movies',
+                        label: 'Movies',
+                        active: selectedType === 'Movie',
+                        onToggle: () =>
+                          setSelectedType((prev) => (prev === 'Movie' ? 'All Types' : 'Movie')),
+                      },
+                      {
+                        id: 'free-official-streaming',
+                        label: 'Free Official Streaming',
+                        active: freeLegalOnly,
+                        onToggle: () =>
+                          setFreeLegalOnly((prev) => {
+                            const next = !prev;
+                            if (next) setTvBroadcastOnly(false);
+                            return next;
+                          }),
+                      },
+                      {
+                        id: 'tv-broadcast-only',
+                        label: 'TV Broadcast Only',
+                        active: tvBroadcastOnly,
+                        onToggle: () =>
+                          setTvBroadcastOnly((prev) => {
+                            const next = !prev;
+                            if (next) setFreeLegalOnly(false);
+                            return next;
+                          }),
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`essential-filter-${opt.id}`}
+                        aria-pressed={opt.active}
+                        onClick={opt.onToggle}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 text-center ${
+                          opt.active
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+                        }`}
+                      >
+                        {opt.active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
                 {/* 2. DUB LANGUAGES (Balanced Grid Pills) */}
                 <section className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -1814,13 +1893,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         description: 'Exclude incomplete or partial-episode dub runs',
                         checked: fullyDubbedOnly,
                         toggle: () => setFullyDubbedOnly((prev) => !prev),
-                      },
-                      {
-                        key: 'freeLegalOnly',
-                        label: 'Free legal streaming only',
-                        description: 'Muse India, Ani-One & official YouTube channels',
-                        checked: freeLegalOnly,
-                        toggle: () => setFreeLegalOnly((prev) => !prev),
                       },
                     ].map((row) => (
                       <button

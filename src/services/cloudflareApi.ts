@@ -263,6 +263,17 @@ export interface TelegramStatusResponse {
   error?: string;
 }
 
+export interface AdminCorrectionReport {
+  id: number | string;
+  anime_id?: number | null;
+  anime_title: string;
+  issue_type: string;
+  description?: string | null;
+  reporter_user_id?: string | null;
+  status: 'open' | 'in_progress' | 'resolved' | 'dismissed' | string;
+  created_at?: string;
+}
+
 export interface HttpStatusError extends Error {
   status?: number;
   statusText?: string;
@@ -285,6 +296,7 @@ export interface FetchCatalogOptions {
   minRating?: number;
   fullyDubbed?: boolean;
   freeLegal?: boolean;
+  tvBroadcast?: boolean;
   sort?: string;
   includePending?: boolean;
   includeSummary?: boolean;
@@ -620,6 +632,7 @@ class CloudflareApiService {
     if (options.minRating && options.minRating > 0) queryParams.set('minRating', String(options.minRating));
     if (options.fullyDubbed) queryParams.set('fullyDubbed', 'true');
     if (options.freeLegal) queryParams.set('freeLegal', 'true');
+    if (options.tvBroadcast) queryParams.set('tvBroadcast', 'true');
     if (options.sort) queryParams.set('sort', options.sort);
     if (options.includePending) queryParams.set('includePending', 'true');
     if (options.includeSummary) queryParams.set('include_summary', '1');
@@ -2300,6 +2313,9 @@ class CloudflareApiService {
     animeTitle?: string;
     anime_title?: string;
     field?: string;
+    season?: string;
+    language?: string;
+    sourceUrl?: string;
     issueType?: string;
     issue_type?: string;
     reason?: string;
@@ -2307,6 +2323,9 @@ class CloudflareApiService {
     notes?: string;
   }): Promise<{ success: boolean; reportId?: number | null; deliveredToTelegram?: boolean; error?: string }> {
     const resolvedField = payload.field ? String(payload.field).trim() : '';
+    const resolvedSeason = payload.season ? String(payload.season).trim() : '';
+    const resolvedLanguage = payload.language ? String(payload.language).trim() : '';
+    const resolvedSourceUrl = payload.sourceUrl ? String(payload.sourceUrl).trim() : '';
     const resolvedIssueType = payload.issueType || payload.issue_type || payload.reason || resolvedField || '';
     const resolvedDescription = payload.description ?? payload.notes ?? '';
     const resolvedAnimeId = payload.animeId ?? payload.anime_id;
@@ -2318,6 +2337,9 @@ class CloudflareApiService {
         animeId: resolvedAnimeId,
         animeTitle: resolvedAnimeTitle,
         field: resolvedField || undefined,
+        season: resolvedSeason || undefined,
+        language: resolvedLanguage || undefined,
+        sourceUrl: resolvedSourceUrl || undefined,
         issueType: resolvedIssueType,
         reason: resolvedIssueType,
         description: resolvedDescription,
@@ -2329,6 +2351,42 @@ class CloudflareApiService {
       throw new Error(data.error || `Failed to submit report (HTTP ${res.status})`);
     }
     return data;
+  }
+
+  /**
+   * ADMIN REPORTS: Fetches anime correction reports submitted via Report Incorrect Info modal
+   */
+  public async fetchAdminReports(): Promise<AdminCorrectionReport[]> {
+    try {
+      const res = await this.smartFetch('/api/admin/reports', {
+        method: 'GET',
+        headers: this.getHeaders(true),
+      });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data.reports) ? data.reports : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * ADMIN REPORTS: Updates status of an anime correction report (open | in_progress | resolved | dismissed)
+   */
+  public async updateAdminReportStatus(
+    id: number | string,
+    status: 'open' | 'in_progress' | 'resolved' | 'dismissed'
+  ): Promise<{ success: boolean; status?: string; error?: string }> {
+    const res = await this.smartFetch(`/api/admin/reports/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ status }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      return { success: false, error: data.error || `Failed to update report #${id}` };
+    }
+    return { success: true, status: data.status || status };
   }
 
   /**

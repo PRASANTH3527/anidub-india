@@ -5,7 +5,8 @@
  */
 
 import { resolveCanonicalAnimeStatus, isPendingSubmission } from './animeStatus';
-import { isFreeLegalStreaming, matchesSelectedPlatforms } from './ottHub';
+import { resolveAnimeContentMode } from './animeContentType';
+import { isFreeLegalStreaming, isTvBroadcastOnly, matchesSelectedPlatforms } from './ottHub';
 import { normalizeLanguageName } from './languages';
 
 export type EpisodeLengthBucket = 'any' | '1-13' | '14-26' | '27-100' | '100+';
@@ -26,11 +27,13 @@ export const EPISODE_LENGTH_OPTIONS: EpisodeLengthOption[] = [
 ];
 
 export interface SmartFilterOptions {
+  type?: string;
   episodeLength?: EpisodeLengthBucket | string;
   minRating?: number;
   fullyDubbedOnly?: boolean;
   verifiedOnly?: boolean;
   freeLegalOnly?: boolean;
+  tvBroadcastOnly?: boolean;
   selectedLanguage?: string;
   mySubscriptions?: string[];
   mySubscriptionsEnabled?: boolean;
@@ -51,6 +54,7 @@ export interface ActiveFilterChip {
     | 'fullyDubbedOnly'
     | 'verifiedOnly'
     | 'freeLegalOnly'
+    | 'tvBroadcastOnly'
     | 'mySubscriptions';
 }
 
@@ -166,10 +170,13 @@ export function isFullyDubbedInLanguage(
 
 /**
  * Applies all smart filters (episode length, min rating, fully dubbed only,
- * verified availability only, free legal streaming only, and My Subscriptions) to any anime array.
+ * verified availability only, free official streaming, TV broadcast only, and My Subscriptions)
+ * to any anime array.
  */
 export function applySmartFilters<
   T extends {
+    type?: unknown;
+    format?: unknown;
     episodes_count?: number | null;
     episodes?: number | null;
     rating?: number | null;
@@ -192,9 +199,16 @@ export function applySmartFilters<
   const minRating = Number(options.minRating) || 0;
   const epBucket = (options.episodeLength || 'any') as EpisodeLengthBucket;
   const useSubs = Boolean(options.mySubscriptionsEnabled && options.mySubscriptions && options.mySubscriptions.length > 0);
+  const rawTypeFilter = String(options.type || '').trim();
+  const hasTypeFilter = Boolean(rawTypeFilter && rawTypeFilter !== 'All' && rawTypeFilter !== 'All Types');
+  const targetMode = hasTypeFilter ? resolveAnimeContentMode({ type: rawTypeFilter }) : null;
 
   return items.filter((anime) => {
     if (!anime || isPendingSubmission(anime)) return false;
+
+    if (hasTypeFilter && targetMode) {
+      if (resolveAnimeContentMode(anime) !== targetMode) return false;
+    }
 
     if (epBucket !== 'any') {
       const eps = anime.episodes_count ?? anime.episodes ?? null;
@@ -218,6 +232,10 @@ export function applySmartFilters<
       if (!isFreeLegalStreaming(anime)) return false;
     }
 
+    if (options.tvBroadcastOnly) {
+      if (!isTvBroadcastOnly(anime)) return false;
+    }
+
     if (useSubs && options.mySubscriptions) {
       if (!matchesSelectedPlatforms(anime, options.mySubscriptions)) return false;
     }
@@ -238,6 +256,7 @@ export function buildActiveFilterChips(params: {
   fullyDubbedOnly?: boolean;
   verifiedOnly?: boolean;
   freeLegalOnly?: boolean;
+  tvBroadcastOnly?: boolean;
   mySubscriptionsEnabled?: boolean;
   mySubscriptions?: string[];
 }): ActiveFilterChip[] {
@@ -294,7 +313,14 @@ export function buildActiveFilterChips(params: {
     chips.push({
       key: 'freeLegalOnly',
       category: 'freeLegalOnly',
-      label: 'Free Legal Streaming',
+      label: 'Free Official Streaming',
+    });
+  }
+  if (params.tvBroadcastOnly) {
+    chips.push({
+      key: 'tvBroadcastOnly',
+      category: 'tvBroadcastOnly',
+      label: 'TV Broadcast Only',
     });
   }
   if (params.mySubscriptionsEnabled && params.mySubscriptions && params.mySubscriptions.length > 0) {
