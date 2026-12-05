@@ -15,7 +15,11 @@ import {
 } from '../../utils/dataNormalization';
 import { validateOfficialSourceUrl } from '../../utils/submissionValidation';
 import { classifyLinkHealthStatus, isSafePublicHttpUrl, type LinkHealthStatus } from '../../utils/linkHealth';
-import { validateCsvDryRunRows } from '../../utils/adminOpsPro';
+import {
+  autoSyncAnimeDubMatrix,
+  autoSyncAnimeDubMatrixBatch,
+  validateCsvDryRunRows,
+} from '../../utils/adminOpsPro';
 import { formatModerationRejectionSummary } from '../../utils/adminPhase35Polish';
 import {
   computeGenreDistributionFromCatalog,
@@ -916,6 +920,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       }
 
       let insertedCount = 0;
+      const autoSyncImportRecords: Array<Record<string, unknown>> = [];
       for (const row of itemsToInsert) {
         const title = row.resolvedTitle;
         const slug = row.resolvedSlug;
@@ -1072,12 +1077,13 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             sql: string,
             extraBindings: unknown[],
             customBaseBindings?: (targetSlug: string) => unknown[]
-          ): Promise<void> => {
+          ): Promise<number | null> => {
             const getBindings = customBaseBindings || buildBaseBindings;
             try {
-              await env.DB!.prepare(sql)
+              const res = await env.DB!.prepare(sql)
                 .bind(...getBindings(slug), ...extraBindings)
                 .run();
+              return res?.meta?.last_row_id ? Number(res.meta.last_row_id) : null;
             } catch (slugErr) {
               if (isSlugUniqueConstraintError(slugErr)) {
                 const uniqueSlug = pickUniqueSlugFromSet(
@@ -1086,14 +1092,16 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
                   year
                 );
                 try {
-                  await env.DB!.prepare(sql)
+                  const res = await env.DB!.prepare(sql)
                     .bind(...getBindings(uniqueSlug), ...extraBindings)
                     .run();
+                  return res?.meta?.last_row_id ? Number(res.meta.last_row_id) : null;
                 } catch {
                   const fallbackUniqueSlug = `${slug}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-                  await env.DB!.prepare(sql)
+                  const res = await env.DB!.prepare(sql)
                     .bind(...getBindings(fallbackUniqueSlug), ...extraBindings)
                     .run();
+                  return res?.meta?.last_row_id ? Number(res.meta.last_row_id) : null;
                 }
               } else {
                 throw slugErr;
@@ -1111,12 +1119,13 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             watchUrl,
           ];
 
+          let insertedId: number | null = null;
           try {
-            await executeWithSlugRetry(fullInsertSql, fullExtraBindings);
+            insertedId = await executeWithSlugRetry(fullInsertSql, fullExtraBindings);
           } catch (insertErr) {
             if (isMissingColumnError(insertErr)) {
               try {
-                await executeWithSlugRetry(
+                insertedId = await executeWithSlugRetry(
                   modernNoMixedInsertSql,
                   fullExtraBindings,
                   buildCore16Bindings
@@ -1124,7 +1133,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
               } catch (modernErr) {
                 if (isMissingColumnError(modernErr)) {
                   try {
-                    await executeWithSlugRetry(partnersInsertSql, [
+                    insertedId = await executeWithSlugRetry(partnersInsertSql, [
                       platformsDataJson,
                       platformsDataJson,
                       watchUrl,
@@ -1132,10 +1141,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
                   } catch (partnersErr) {
                     if (isMissingColumnError(partnersErr)) {
                       try {
-                        await executeWithSlugRetry(legacyInsertSql, []);
+                        insertedId = await executeWithSlugRetry(legacyInsertSql, []);
                       } catch (legacyErr) {
                         if (isMissingColumnError(legacyErr)) {
-                          await executeWithSlugRetry(
+                          insertedId = await executeWithSlugRetry(
                             coreInsertSql,
                             [],
                             buildCore16Bindings
@@ -1156,8 +1165,44 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
               throw insertErr;
             }
           }
+
+          if (!insertedId) {
+            const lookedUp = await env.DB.prepare(
+              'SELECT id FROM anime WHERE LOWER(title) = LOWER(?) ORDER BY id DESC LIMIT 1'
+            )
+              .bind(title)
+              .first<{ id?: number | string }>()
+              .catch(() => null);
+            if (lookedUp?.id) {
+              insertedId = Number(lookedUp.id) || null;
+            }
+          }
+
+          if (insertedId) {
+            autoSyncImportRecords.push({
+              id: insertedId,
+              title,
+              status: resolvedStatus,
+              airing_status: resolvedStatus,
+              type: resolvedType,
+              languages,
+              platform,
+              watch_url: watchUrl,
+              platforms_data: parsedPartners,
+              episodes_count: epCount,
+              mixed_entries: mixedEntries.length > 0 ? mixedEntries : mixedEntriesJson,
+            });
+          }
         }
         insertedCount++;
+      }
+
+      if (env.DB && autoSyncImportRecords.length > 0) {
+        try {
+          await autoSyncAnimeDubMatrixBatch(env.DB, autoSyncImportRecords);
+        } catch (syncErr) {
+          console.warn('[autoSyncAnimeDubMatrixBatch import-csv]:', syncErr);
+        }
       }
 
       if (env.DB && insertedCount > 0) {
@@ -1235,6 +1280,19 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         }
         if (res?.meta?.changes === 0) {
           return jsonResponse({ success: false, error: 'Anime not found' }, 404, request);
+        }
+        try {
+          const approvedRow = await env.DB.prepare(
+            'SELECT * FROM anime WHERE id = ? OR slug = ? LIMIT 1'
+          )
+            .bind(id, id)
+            .first<Record<string, unknown>>()
+            .catch(() => null);
+          if (approvedRow) {
+            await autoSyncAnimeDubMatrix(env.DB, approvedRow);
+          }
+        } catch (syncErr) {
+          console.warn('[autoSyncAnimeDubMatrix approve]:', syncErr);
         }
         await recordAdminActivityLog(env.DB, {
           actor_id: session.userId,

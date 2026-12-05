@@ -28,7 +28,7 @@ import {
 } from '../../utils/ottHub';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
-import { languageNameToCode } from '../../utils/adminOpsPro';
+import { autoSyncAnimeDubMatrix, languageNameToCode } from '../../utils/adminOpsPro';
 import { fetchPublishedTranslationsMap } from './translationRoutes';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin, recordAnimeRevision } from './adminPhase35Routes';
@@ -1029,6 +1029,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
         if (createdId) {
           await syncAnimeFacets(env.DB, createdId, resolvedLanguages, normalizedPlatform);
+          if (finalIsPublished === 1 || finalSubmissionStatus.toLowerCase() === 'approved') {
+            try {
+              await autoSyncAnimeDubMatrix(env.DB, {
+                id: createdId,
+                status: finalStatus,
+                airing_status: finalStatus,
+                type: resolvedType,
+                languages: resolvedLanguages,
+                platform: normalizedPlatform,
+                watch_url: resolvedWatchUrl,
+                platforms_data: normalizedPartners,
+                episodes_count: parsedEpisodes,
+                mixed_entries: rawMixed,
+              });
+            } catch (syncErr) {
+              console.warn('[autoSyncAnimeDubMatrix create]:', syncErr);
+            }
+          }
         }
       }
 
@@ -2020,6 +2038,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               updatedRecordSnapshot.languages ?? resolvedUpdateLanguages,
               updatedRecordSnapshot.platform ?? normalizedPlatformUpdate
             );
+            const isPublishedOrApproved =
+              updatedRecordSnapshot.is_published === 1 ||
+              updatedRecordSnapshot.is_published === true ||
+              ((updatedRecordSnapshot.is_published === undefined ||
+                updatedRecordSnapshot.is_published === null) &&
+                String(updatedRecordSnapshot.status || '').toLowerCase() !== 'pending' &&
+                String(
+                  updatedRecordSnapshot.submissionStatus ||
+                    updatedRecordSnapshot.approval_status ||
+                    'approved'
+                ).toLowerCase() === 'approved');
+            if (isPublishedOrApproved) {
+              try {
+                await autoSyncAnimeDubMatrix(env.DB, updatedRecordSnapshot);
+              } catch (syncErr) {
+                console.warn('[autoSyncAnimeDubMatrix update]:', syncErr);
+              }
+            }
             const diffInfo = computeAnimeRevisionDiff(existingRecordBeforeUpdate, updatedRecordSnapshot);
             await recordAnimeRevision(env.DB, {
               anime_id: Number(updatedRecordSnapshot.id),

@@ -15,10 +15,12 @@ import {
   formatSeasonDubEpisodeBadge,
   dubMatrixLanguageCodeToName,
 } from '../src/utils/dubProgress';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { handleAnimeRoutes } from '../src/server/routes/animeRoutes';
+import { handleAdminRoutes } from '../src/server/routes/adminRoutes';
 import {
   type CloudflareEnv,
   type D1DatabaseLike,
@@ -41,6 +43,11 @@ import {
   runAdminEditorCrossFieldChecks,
   buildStructuredReportDescription,
   parseCorrectionReportMetadata,
+  mapIndianDubLanguageToCode,
+  extractIndianDubLanguageCodes,
+  buildAutoSyncDubMatrixRows,
+  autoSyncAnimeDubMatrix,
+  autoSyncAnimeDubMatrixBatch,
 } from '../src/utils/adminOpsPro';
 
 describe('1. Content-Type Specific Details Layout Helpers', () => {
@@ -733,5 +740,447 @@ describe('7. anime_dub_matrix End-to-End Wiring (Detail API, 1-Based mixed_entri
     );
   });
 });
+
+describe('8. Non-Destructive anime_dub_matrix Auto-Sync Helper & Admin Write Paths', () => {
+  it('maps only recognized Indian language names (case-insensitive) to lowercase 2-letter codes and ignores non-Indian tags', () => {
+    assert.equal(mapIndianDubLanguageToCode('Tamil'), 'ta');
+    assert.equal(mapIndianDubLanguageToCode('HINDI'), 'hi');
+    assert.equal(mapIndianDubLanguageToCode('telugu'), 'te');
+    assert.equal(mapIndianDubLanguageToCode('Malayalam'), 'ml');
+    assert.equal(mapIndianDubLanguageToCode('Kannada'), 'kn');
+    assert.equal(mapIndianDubLanguageToCode('Bengali'), 'bn');
+    assert.equal(mapIndianDubLanguageToCode('Marathi'), 'mr');
+    assert.equal(mapIndianDubLanguageToCode('Gujarati'), 'gu');
+    assert.equal(mapIndianDubLanguageToCode('Japanese'), null);
+    assert.equal(mapIndianDubLanguageToCode('English'), null);
+    assert.equal(mapIndianDubLanguageToCode('Korean'), null);
+
+    assert.deepEqual(
+      extractIndianDubLanguageCodes('Tamil, Hindi | Japanese, English, Telugu, Bengali, Tamil'),
+      ['ta', 'hi', 'te', 'bn']
+    );
+  });
+
+  it('builds 1-based season dub matrix rows for Completed/Finished/Movie vs Ongoing/Airing/Upcoming records with fallback to season 1', () => {
+    // 1. Completed multi-season anime with mixed_entries
+    const completedRows = buildAutoSyncDubMatrixRows(
+      {
+        id: 501,
+        type: 'TV Series',
+        status: 'Completed',
+        platform: 'Crunchyroll | Netflix',
+        platforms_data: JSON.stringify([{ name: 'Crunchyroll', url: 'https://www.crunchyroll.com/series/G501' }]),
+        mixed_entries: JSON.stringify([
+          { name: 'Season 1', episodes: 24, languages: ['Tamil', 'Hindi', 'Japanese'] },
+          { name: 'Mugen Train Arc', episodeCount: 7, languages: 'Tamil, Telugu, Malayalam' },
+        ]),
+      },
+      { verifiedAt: '2026-12-05' }
+    );
+
+    assert.equal(completedRows.length, 5);
+    assert.deepEqual(
+      completedRows.map((r) => ({
+        anime_id: r.anime_id,
+        season_number: r.season_number,
+        language_code: r.language_code,
+        dubbed_episodes: r.dubbed_episodes,
+        total_episodes: r.total_episodes,
+        availability_status: r.availability_status,
+        platform_name: r.platform_name,
+        source_url: r.source_url,
+        region: r.region,
+        evidence_note: r.evidence_note,
+        verified_at: r.verified_at,
+        verified_by: r.verified_by,
+      })),
+      [
+        {
+          anime_id: '501',
+          season_number: 1,
+          language_code: 'ta',
+          dubbed_episodes: 24,
+          total_episodes: 24,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+          source_url: 'https://www.crunchyroll.com/series/G501',
+          region: 'IN',
+          evidence_note: 'Auto-synced from admin catalog entry',
+          verified_at: '2026-12-05',
+          verified_by: 'admin',
+        },
+        {
+          anime_id: '501',
+          season_number: 1,
+          language_code: 'hi',
+          dubbed_episodes: 24,
+          total_episodes: 24,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+          source_url: 'https://www.crunchyroll.com/series/G501',
+          region: 'IN',
+          evidence_note: 'Auto-synced from admin catalog entry',
+          verified_at: '2026-12-05',
+          verified_by: 'admin',
+        },
+        {
+          anime_id: '501',
+          season_number: 2,
+          language_code: 'ta',
+          dubbed_episodes: 7,
+          total_episodes: 7,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+          source_url: 'https://www.crunchyroll.com/series/G501',
+          region: 'IN',
+          evidence_note: 'Auto-synced from admin catalog entry',
+          verified_at: '2026-12-05',
+          verified_by: 'admin',
+        },
+        {
+          anime_id: '501',
+          season_number: 2,
+          language_code: 'te',
+          dubbed_episodes: 7,
+          total_episodes: 7,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+          source_url: 'https://www.crunchyroll.com/series/G501',
+          region: 'IN',
+          evidence_note: 'Auto-synced from admin catalog entry',
+          verified_at: '2026-12-05',
+          verified_by: 'admin',
+        },
+        {
+          anime_id: '501',
+          season_number: 2,
+          language_code: 'ml',
+          dubbed_episodes: 7,
+          total_episodes: 7,
+          availability_status: 'complete',
+          platform_name: 'Crunchyroll',
+          source_url: 'https://www.crunchyroll.com/series/G501',
+          region: 'IN',
+          evidence_note: 'Auto-synced from admin catalog entry',
+          verified_at: '2026-12-05',
+          verified_by: 'admin',
+        },
+      ]
+    );
+
+    // 2. Ongoing anime without mixed_entries falls back to season 1 and sets partial + dubbed_episodes = null
+    const ongoingRows = buildAutoSyncDubMatrixRows(
+      {
+        id: 502,
+        type: 'TV Series',
+        status: 'Ongoing',
+        airing_status: 'Currently Airing',
+        languages: 'Tamil, Kannada, Marathi, Gujarati',
+        episodes_count: 12,
+        platform: 'JioCinema',
+        watch_url: 'https://www.jiocinema.com/tv-shows/502',
+        mixed_entries: '[]',
+      },
+      { verifiedAt: '2026-12-05' }
+    );
+    assert.equal(ongoingRows.length, 4);
+    for (const row of ongoingRows) {
+      assert.equal(row.season_number, 1);
+      assert.equal(row.availability_status, 'partial');
+      assert.equal(row.dubbed_episodes, null);
+      assert.equal(row.total_episodes, 12);
+      assert.equal(row.platform_name, 'JioCinema');
+      assert.equal(row.source_url, 'https://www.jiocinema.com/tv-shows/502');
+    }
+
+    // 3. Movie always defaults to complete with min 1 episode
+    const movieRows = buildAutoSyncDubMatrixRows(
+      {
+        id: 503,
+        type: 'Anime Movie',
+        status: 'Ongoing',
+        languages: 'Hindi, Tamil',
+        episodes_count: 0,
+        platform: 'Netflix',
+      },
+      { verifiedAt: '2026-12-05' }
+    );
+    assert.equal(movieRows.length, 2);
+    assert.equal(movieRows[0].availability_status, 'complete');
+    assert.equal(movieRows[0].total_episodes, 1);
+    assert.equal(movieRows[0].dubbed_episodes, 1);
+  });
+
+  it('auto-syncs non-destructively via ON CONFLICT DO NOTHING across create, edit, approval, and bulk CSV import endpoints', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    const migrationsDir = path.resolve(process.cwd(), 'migrations');
+    for (const file of fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
+      for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
+        try {
+          sqlite.exec(stmt);
+        } catch {
+          // ignore duplicate column/table in test bootstrap
+        }
+      }
+    }
+
+    const d1: D1DatabaseLike = {
+      prepare(sql: string) {
+        let boundValues: unknown[] = [];
+        const stmt: D1PreparedStatementLike = {
+          bind(...values: unknown[]) {
+            boundValues = values.map((v) => (v === undefined ? null : v));
+            return stmt;
+          },
+          async all<T = Record<string, unknown>>() {
+            const rows = sqlite.prepare(sql).all(...(boundValues as any[])) as T[];
+            return { results: rows, success: true };
+          },
+          async first<T = Record<string, unknown>>(colName?: string) {
+            const row = sqlite.prepare(sql).get(...(boundValues as any[])) as Record<string, unknown> | undefined;
+            if (!row) return null;
+            if (colName) return (row[colName] as T) ?? null;
+            return row as T;
+          },
+          async run() {
+            const info = sqlite.prepare(sql).run(...(boundValues as any[]));
+            return {
+              success: true,
+              meta: {
+                last_row_id: Number(info.lastInsertRowid || 0),
+                changes: Number(info.changes || 0),
+              },
+            };
+          },
+        };
+        return stmt;
+      },
+      async batch(statements: D1PreparedStatementLike[]) {
+        const out = [];
+        for (const s of statements) out.push(await s.run());
+        return out;
+      },
+    };
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const jwtHeader = Buffer.from(
+      JSON.stringify({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
+    ).toString('base64url');
+    const jwtPayload = Buffer.from(
+      JSON.stringify({
+        sub: 'user_admin_sync_test',
+        sid: 'sess_admin_sync_test',
+        azp: 'https://anidub.in',
+        email: 'admin@anidub.in',
+        role: 'admin',
+        exp: nowSec + 300,
+        iat: nowSec - 10,
+        nbf: nowSec - 10,
+      })
+    ).toString('base64url');
+    const jwtUnsigned = `${jwtHeader}.${jwtPayload}`;
+    const jwtSignature = crypto
+      .sign('RSA-SHA256', Buffer.from(jwtUnsigned), privateKey)
+      .toString('base64url');
+    const adminToken = `${jwtUnsigned}.${jwtSignature}`;
+
+    const env: CloudflareEnv = {
+      DB: d1,
+      ADMIN_EMAIL: 'admin@anidub.in',
+      CLERK_JWT_KEY: publicKey,
+    };
+
+    const callEndpoint = async (
+      handler: (ctx: RouteContext) => Promise<Response | null>,
+      urlPath: string,
+      method: string,
+      body?: Record<string, unknown>
+    ) => {
+      const request = new Request(`https://anidub.in${urlPath}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const url = new URL(request.url);
+      const ctx: RouteContext = {
+        request,
+        env,
+        url,
+        path: url.pathname,
+        method,
+        jsonResponse: createJsonResponder(request, env),
+      };
+      const res = await handler(ctx);
+      assert.ok(res);
+      return { status: res.status, data: (await res.json()) as Record<string, any> };
+    };
+
+    // A. POST /api/anime creates anime and auto-syncs anime_dub_matrix rows
+    const createRes = await callEndpoint(handleAnimeRoutes, '/api/anime', 'POST', {
+      title: 'Dandadan',
+      type: 'TV Series',
+      status: 'Completed',
+      airing_status: 'Completed',
+      languages: 'Tamil, Hindi, Telugu, Japanese',
+      platform: 'Crunchyroll | Netflix',
+      watch_url: 'https://www.crunchyroll.com/series/dandadan',
+      episodes_count: 12,
+      is_published: 1,
+      submission_status: 'approved',
+      mixed_entries: [
+        { name: 'Season 1', episodes: 12, languages: ['Tamil', 'Hindi', 'Telugu'] },
+      ],
+    });
+    assert.equal(createRes.status, 201);
+    const createdId = String(createRes.data.id);
+
+    const createdMatrix = sqlite
+      .prepare('SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY language_code ASC')
+      .all(createdId) as Record<string, any>[];
+    assert.equal(createdMatrix.length, 3);
+    assert.deepEqual(
+      createdMatrix.map((r) => [r.language_code, r.dubbed_episodes, r.total_episodes, r.availability_status, r.platform_name]),
+      [
+        ['hi', 12, 12, 'complete', 'Crunchyroll'],
+        ['ta', 12, 12, 'complete', 'Crunchyroll'],
+        ['te', 12, 12, 'complete', 'Crunchyroll'],
+      ]
+    );
+
+    // B. Simulate a manual Admin Dub Matrix edit on 'hi' (changing dubbed_episodes to 9, partial, custom note)
+    sqlite
+      .prepare(
+        `UPDATE anime_dub_matrix
+         SET dubbed_episodes = 9, availability_status = 'partial', evidence_note = 'Manually verified by admin'
+         WHERE anime_id = ? AND season_number = 1 AND language_code = 'hi' AND platform_name = 'Crunchyroll'`
+      )
+      .run(createdId);
+
+    // C. PUT /api/anime/:id adds Malayalam ('ml') and Season 2 ('ta', 'hi') without overwriting manually edited Season 1 'hi'
+    const updateRes = await callEndpoint(handleAnimeRoutes, `/api/anime/${createdId}`, 'PUT', {
+      status: 'Completed',
+      airing_status: 'Completed',
+      languages: 'Tamil, Hindi, Telugu, Malayalam',
+      platform: 'Crunchyroll | Netflix',
+      mixed_entries: [
+        { name: 'Season 1', episodes: 12, languages: ['Tamil', 'Hindi', 'Telugu', 'Malayalam'] },
+        { name: 'Season 2', episodes: 10, languages: ['Tamil', 'Hindi'] },
+      ],
+    });
+    assert.equal(updateRes.status, 200);
+
+    const updatedMatrix = sqlite
+      .prepare('SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY season_number ASC, language_code ASC')
+      .all(createdId) as Record<string, any>[];
+    assert.equal(updatedMatrix.length, 6);
+
+    const manualHiRow = updatedMatrix.find((r) => r.season_number === 1 && r.language_code === 'hi');
+    assert.ok(manualHiRow);
+    assert.equal(manualHiRow.dubbed_episodes, 9, 'Manual edit on Season 1 Hindi must NOT be overwritten');
+    assert.equal(manualHiRow.availability_status, 'partial');
+    assert.equal(manualHiRow.evidence_note, 'Manually verified by admin');
+
+    const newMlRow = updatedMatrix.find((r) => r.season_number === 1 && r.language_code === 'ml');
+    assert.ok(newMlRow);
+    assert.equal(newMlRow.dubbed_episodes, 12);
+    assert.equal(newMlRow.availability_status, 'complete');
+    assert.equal(newMlRow.evidence_note, 'Auto-synced from admin catalog entry');
+
+    const s2Rows = updatedMatrix.filter((r) => r.season_number === 2);
+    assert.equal(s2Rows.length, 2);
+    assert.equal(s2Rows[0].dubbed_episodes, 10);
+
+    // D. POST /api/admin/approve/:id auto-syncs when a pending submission is approved
+    sqlite.exec(`
+      INSERT INTO anime (id, title, slug, cover_image, banner_image, genres, type, status, airing_status, languages, platform, watch_url, episodes_count, is_published, submissionStatus)
+      VALUES (777, 'Pending Submission Anime', 'pending-sub-anime', 'https://example.com/p.jpg', 'https://example.com/pb.jpg', 'Action', 'TV Series', 'Ongoing', 'Ongoing', 'Tamil, Bengali', 'Muse India', 'https://youtube.com/muse', 24, 0, 'pending');
+    `);
+    const approveRes = await callEndpoint(handleAdminRoutes, '/api/admin/approve/777', 'POST', {
+      status: 'Ongoing',
+    });
+    assert.equal(approveRes.status, 200);
+
+    const approvedMatrix = sqlite
+      .prepare('SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY language_code ASC')
+      .all('777') as Record<string, any>[];
+    assert.equal(approvedMatrix.length, 2);
+    assert.deepEqual(
+      approvedMatrix.map((r) => [r.language_code, r.dubbed_episodes, r.total_episodes, r.availability_status, r.platform_name]),
+      [
+        ['bn', null, 24, 'partial', 'Muse India'],
+        ['ta', null, 24, 'partial', 'Muse India'],
+      ]
+    );
+
+    // E. POST /api/admin/import-csv auto-syncs all imported records in batch
+    const csvRes = await callEndpoint(handleAdminRoutes, '/api/admin/import-csv', 'POST', {
+      animeList: [
+        {
+          title: 'CSV Movie Import 1',
+          type: 'Movie',
+          status: 'Completed',
+          languages: 'Tamil, Hindi, Kannada',
+          platform: 'Netflix',
+          watch_url: 'https://netflix.com/title/1',
+          episodes_count: 1,
+        },
+        {
+          title: 'CSV Ongoing Import 2',
+          type: 'TV Series',
+          status: 'Ongoing',
+          languages: 'Telugu, Marathi, Gujarati',
+          platform: 'Crunchyroll',
+          watch_url: 'https://crunchyroll.com/series/2',
+          episodes_count: 13,
+        },
+      ],
+    });
+    assert.equal(csvRes.status, 200);
+    assert.equal(csvRes.data.imported, 2);
+
+    const importedMovies = sqlite
+      .prepare("SELECT id FROM anime WHERE title = 'CSV Movie Import 1'")
+      .get() as { id: number };
+    const importedSeries = sqlite
+      .prepare("SELECT id FROM anime WHERE title = 'CSV Ongoing Import 2'")
+      .get() as { id: number };
+
+    const movieMatrix = sqlite
+      .prepare('SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY language_code ASC')
+      .all(String(importedMovies.id)) as Record<string, any>[];
+    assert.equal(movieMatrix.length, 3);
+    assert.deepEqual(
+      movieMatrix.map((r) => [r.language_code, r.dubbed_episodes, r.total_episodes, r.availability_status]),
+      [
+        ['hi', 1, 1, 'complete'],
+        ['kn', 1, 1, 'complete'],
+        ['ta', 1, 1, 'complete'],
+      ]
+    );
+
+    const seriesMatrix = sqlite
+      .prepare('SELECT * FROM anime_dub_matrix WHERE anime_id = ? ORDER BY language_code ASC')
+      .all(String(importedSeries.id)) as Record<string, any>[];
+    assert.equal(seriesMatrix.length, 3);
+    assert.deepEqual(
+      seriesMatrix.map((r) => [r.language_code, r.dubbed_episodes, r.total_episodes, r.availability_status]),
+      [
+        ['gu', null, 13, 'partial'],
+        ['mr', null, 13, 'partial'],
+        ['te', null, 13, 'partial'],
+      ]
+    );
+  });
+});
+
 
 

@@ -1401,3 +1401,459 @@ export function parseCorrectionReportMetadata(record: {
   };
 }
 
+// =============================================================================
+// NON-DESTRUCTIVE ANIME_DUB_MATRIX AUTO-SYNC HELPER
+// =============================================================================
+
+const INDIAN_LANGUAGE_CODE_MAP: Readonly<Record<string, string>> = {
+  tamil: 'ta',
+  ta: 'ta',
+  hindi: 'hi',
+  hi: 'hi',
+  telugu: 'te',
+  te: 'te',
+  malayalam: 'ml',
+  ml: 'ml',
+  kannada: 'kn',
+  kn: 'kn',
+  bengali: 'bn',
+  bn: 'bn',
+  marathi: 'mr',
+  mr: 'mr',
+  gujarati: 'gu',
+  gu: 'gu',
+};
+
+/**
+ * Maps a recognized Indian dub language name or 2-letter code (case-insensitive)
+ * to its canonical lowercase 2-letter code ('ta' | 'hi' | 'te' | 'ml' | 'kn' | 'bn' | 'mr' | 'gu').
+ * Returns null for 'Japanese', 'English', or any non-Indian audio tag.
+ */
+export function mapIndianDubLanguageToCode(rawLanguage: unknown): string | null {
+  const clean = String(rawLanguage ?? '')
+    .trim()
+    .toLowerCase();
+  if (!clean) return null;
+  return INDIAN_LANGUAGE_CODE_MAP[clean] || null;
+}
+
+/**
+ * Extracts deduplicated lowercase 2-letter Indian dub language codes from a
+ * string ("Tamil, Hindi | Japanese"), JSON array string, array, or object map.
+ */
+export function extractIndianDubLanguageCodes(rawLanguages: unknown): string[] {
+  if (rawLanguages === null || rawLanguages === undefined) return [];
+
+  let candidate = rawLanguages;
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim();
+    if (!trimmed) return [];
+    if (
+      (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+      (trimmed.startsWith('{') && trimmed.endsWith('}'))
+    ) {
+      try {
+        candidate = JSON.parse(trimmed);
+      } catch {
+        // treat as delimited string
+      }
+    }
+  }
+
+  const tokens: string[] = [];
+  if (typeof candidate === 'string') {
+    tokens.push(
+      ...candidate
+        .split(/[,|/;•+]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+  } else if (Array.isArray(candidate)) {
+    for (const item of candidate) {
+      if (typeof item === 'string') {
+        tokens.push(
+          ...item
+            .split(/[,|/;•+]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        );
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        const langVal = obj.language ?? obj.language_code ?? obj.name ?? obj.code;
+        if (typeof langVal === 'string' && langVal.trim()) {
+          tokens.push(langVal.trim());
+        }
+      }
+    }
+  } else if (candidate && typeof candidate === 'object') {
+    for (const [k, v] of Object.entries(candidate as Record<string, unknown>)) {
+      if (v !== false && v !== 0 && v !== null) {
+        tokens.push(k);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const codes: string[] = [];
+  for (const token of tokens) {
+    const code = mapIndianDubLanguageToCode(token);
+    if (code && !seen.has(code)) {
+      seen.add(code);
+      codes.push(code);
+    }
+  }
+  return codes;
+}
+
+function parseAutoSyncPositiveInt(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = typeof val === 'number' ? val : Number(String(val).trim());
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n);
+}
+
+function extractPrimaryPlatformNameForSync(animeRecord: Record<string, unknown>): string {
+  const rawPlatform = animeRecord.platform ?? animeRecord.platforms ?? '';
+  if (typeof rawPlatform === 'string' && rawPlatform.trim()) {
+    return rawPlatform.split('|')[0].trim();
+  }
+  if (Array.isArray(rawPlatform) && rawPlatform.length > 0) {
+    const first = rawPlatform[0];
+    if (typeof first === 'string') {
+      return first.split('|')[0].trim();
+    }
+    if (first && typeof first === 'object') {
+      const firstObj = first as Record<string, unknown>;
+      return String(firstObj.name ?? firstObj.platform ?? '').trim();
+    }
+  }
+  return '';
+}
+
+function extractPrimarySourceUrlForSync(animeRecord: Record<string, unknown>): string {
+  const directWatchUrl = String(
+    animeRecord.watch_url ?? animeRecord.watchUrl ?? ''
+  ).trim();
+  if (/^https?:\/\//i.test(directWatchUrl)) {
+    return directWatchUrl;
+  }
+
+  const partnerCandidates = [
+    animeRecord.platforms_data,
+    animeRecord.platformsData,
+    animeRecord.streaming_partners,
+    animeRecord.streamingPartners,
+    animeRecord.watch_providers,
+  ];
+
+  for (const rawCandidate of partnerCandidates) {
+    if (!rawCandidate) continue;
+    let parsed: unknown = rawCandidate;
+    if (typeof rawCandidate === 'string') {
+      const trimmed = rawCandidate.trim();
+      if (!trimmed.startsWith('[')) continue;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+    }
+    if (!Array.isArray(parsed)) continue;
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const urlCandidate = String(
+        obj.url ?? obj.watchUrl ?? obj.watch_url ?? obj.link ?? ''
+      ).trim();
+      if (/^https?:\/\//i.test(urlCandidate)) {
+        return urlCandidate;
+      }
+    }
+  }
+
+  return '';
+}
+
+export interface AutoSyncDubMatrixRow {
+  anime_id: string;
+  season_number: number;
+  language_code: string;
+  platform_name: string;
+  region: 'IN';
+  dubbed_episodes: number | null;
+  total_episodes: number;
+  availability_status: 'complete' | 'partial';
+  source_url: string;
+  evidence_note: string;
+  verified_at: string;
+  verified_by: string;
+}
+
+/**
+ * Pure builder that computes the non-destructive `anime_dub_matrix` rows for an anime record.
+ */
+export function buildAutoSyncDubMatrixRows(
+  animeRecord: Record<string, unknown> | null | undefined,
+  options?: { verifiedAt?: string }
+): AutoSyncDubMatrixRow[] {
+  if (!animeRecord || typeof animeRecord !== 'object') return [];
+
+  const rawId = animeRecord.id ?? animeRecord.anime_id ?? animeRecord.animeId;
+  const animeId = String(rawId ?? '').trim();
+  if (!animeId || animeId === '0') return [];
+
+  const platformName = extractPrimaryPlatformNameForSync(animeRecord);
+  const sourceUrl = extractPrimarySourceUrlForSync(animeRecord);
+  const verifiedAt =
+    options?.verifiedAt && /^\d{4}-\d{2}-\d{2}$/.test(options.verifiedAt)
+      ? options.verifiedAt
+      : new Date().toISOString().slice(0, 10);
+
+  const statusNorm = String(animeRecord.status ?? '')
+    .trim()
+    .toLowerCase();
+  const airingStatusNorm = String(
+    animeRecord.airing_status ?? animeRecord.airingStatus ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  const typeNorm = String(animeRecord.type ?? animeRecord.Type ?? '')
+    .trim()
+    .toLowerCase();
+
+  const completedStatuses = new Set([
+    'completed',
+    'finished',
+    'finished airing',
+    'complete',
+  ]);
+  const isCompletedOrMovie =
+    completedStatuses.has(statusNorm) ||
+    completedStatuses.has(airingStatusNorm) ||
+    typeNorm.includes('movie');
+
+  const topLangCodes = extractIndianDubLanguageCodes(animeRecord.languages);
+  const topEpisodes =
+    parseAutoSyncPositiveInt(
+      animeRecord.episodes_count ??
+        animeRecord.episodesCount ??
+        animeRecord.episodes ??
+        animeRecord.episode_count
+    ) ?? 1;
+
+  let rawMixed: unknown =
+    animeRecord.mixed_entries ?? animeRecord.mixedEntries ?? null;
+  if (typeof rawMixed === 'string' && rawMixed.trim()) {
+    try {
+      rawMixed = JSON.parse(rawMixed.trim());
+    } catch {
+      rawMixed = null;
+    }
+  }
+
+  const slotSpecs: Array<{ seasonNumber: number; languageCodes: string[]; seasonEpisodes: number }> = [];
+
+  if (Array.isArray(rawMixed) && rawMixed.length > 0) {
+    rawMixed.forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return;
+      const eObj = entry as Record<string, unknown>;
+      const entryLangs = extractIndianDubLanguageCodes(
+        eObj.languages ?? eObj.dub_languages ?? eObj.dubs
+      );
+      const languageCodes = entryLangs.length > 0 ? entryLangs : topLangCodes;
+      const parsedEntryEps = parseAutoSyncPositiveInt(
+        eObj.episodes ??
+          eObj.episodeCount ??
+          eObj.episode_count ??
+          eObj.total_episodes ??
+          eObj.totalEpisodes
+      );
+      const seasonEpisodes = Math.max(
+        1,
+        parsedEntryEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
+      );
+      slotSpecs.push({
+        seasonNumber: idx + 1,
+        languageCodes,
+        seasonEpisodes,
+      });
+    });
+  }
+
+  if (slotSpecs.length === 0) {
+    slotSpecs.push({
+      seasonNumber: 1,
+      languageCodes: topLangCodes,
+      seasonEpisodes: Math.max(1, topEpisodes),
+    });
+  }
+
+  const rows: AutoSyncDubMatrixRow[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const slot of slotSpecs) {
+    const totalEpisodes = Math.max(1, slot.seasonEpisodes);
+    const availabilityStatus: 'complete' | 'partial' = isCompletedOrMovie
+      ? 'complete'
+      : 'partial';
+    const dubbedEpisodes: number | null = isCompletedOrMovie ? totalEpisodes : null;
+
+    for (const langCode of slot.languageCodes) {
+      const uniqueKey = `${animeId}::${slot.seasonNumber}::${langCode}::${platformName}`;
+      if (seenKeys.has(uniqueKey)) continue;
+      seenKeys.add(uniqueKey);
+
+      rows.push({
+        anime_id: animeId,
+        season_number: slot.seasonNumber,
+        language_code: langCode,
+        platform_name: platformName,
+        region: 'IN',
+        dubbed_episodes: dubbedEpisodes,
+        total_episodes: totalEpisodes,
+        availability_status: availabilityStatus,
+        source_url: sourceUrl,
+        evidence_note: 'Auto-synced from admin catalog entry',
+        verified_at: verifiedAt,
+        verified_by: 'admin',
+      });
+    }
+  }
+
+  return rows;
+}
+
+export interface AutoSyncD1StatementLike {
+  bind(...values: unknown[]): AutoSyncD1StatementLike;
+  run(): Promise<unknown>;
+}
+
+export interface AutoSyncD1DatabaseLike {
+  prepare(sql: string): AutoSyncD1StatementLike;
+  batch?(statements: AutoSyncD1StatementLike[]): Promise<unknown[]>;
+}
+
+export const AUTO_SYNC_DUB_MATRIX_INSERT_SQL = `INSERT INTO "anime_dub_matrix" (
+  anime_id,
+  season_number,
+  language_code,
+  platform_name,
+  region,
+  dubbed_episodes,
+  total_episodes,
+  availability_status,
+  source_url,
+  evidence_note,
+  verified_at,
+  verified_by,
+  updated_at
+) VALUES (?, ?, ?, ?, 'IN', ?, ?, ?, ?, 'Auto-synced from admin catalog entry', ?, 'admin', datetime('now'))
+ON CONFLICT(anime_id, season_number, language_code, platform_name) DO NOTHING`;
+
+/**
+ * Automatically and non-destructively inserts missing `anime_dub_matrix` rows
+ * for a single anime record using `ON CONFLICT(...) DO NOTHING`.
+ * Never throws—logs any unexpected database error safely.
+ */
+export async function autoSyncAnimeDubMatrix(
+  db: AutoSyncD1DatabaseLike | null | undefined,
+  animeRecord: Record<string, unknown> | null | undefined,
+  options?: { verifiedAt?: string }
+): Promise<{ attemptedRows: number }> {
+  try {
+    if (!db || !animeRecord) return { attemptedRows: 0 };
+    const rows = buildAutoSyncDubMatrixRows(animeRecord, options);
+    if (rows.length === 0) return { attemptedRows: 0 };
+
+    const statements = rows.map((row) =>
+      db.prepare(AUTO_SYNC_DUB_MATRIX_INSERT_SQL).bind(
+        row.anime_id,
+        row.season_number,
+        row.language_code,
+        row.platform_name,
+        row.dubbed_episodes,
+        row.total_episodes,
+        row.availability_status,
+        row.source_url,
+        row.verified_at
+      )
+    );
+
+    const BATCH_CHUNK_SIZE = 40;
+    if (typeof db.batch === 'function' && statements.length > 1) {
+      for (let i = 0; i < statements.length; i += BATCH_CHUNK_SIZE) {
+        await db.batch(statements.slice(i, i + BATCH_CHUNK_SIZE));
+      }
+    } else {
+      for (const stmt of statements) {
+        await stmt.run();
+      }
+    }
+
+    return { attemptedRows: rows.length };
+  } catch (err) {
+    console.warn('[autoSyncAnimeDubMatrix non-fatal warning]:', err);
+    return { attemptedRows: 0 };
+  }
+}
+
+/**
+ * Batch variant of `autoSyncAnimeDubMatrix` for bulk CSV imports.
+ * Collects all generated `anime_dub_matrix` statements across multiple anime records
+ * and executes them in chunked D1 batches (max 40 statements per batch) to respect
+ * Cloudflare D1 query limits. Never throws.
+ */
+export async function autoSyncAnimeDubMatrixBatch(
+  db: AutoSyncD1DatabaseLike | null | undefined,
+  animeRecords: Array<Record<string, unknown> | null | undefined>,
+  options?: { verifiedAt?: string; chunkSize?: number }
+): Promise<{ attemptedRows: number }> {
+  try {
+    if (!db || !Array.isArray(animeRecords) || animeRecords.length === 0) {
+      return { attemptedRows: 0 };
+    }
+
+    const allRows: AutoSyncDubMatrixRow[] = [];
+    for (const rec of animeRecords) {
+      if (!rec) continue;
+      const rows = buildAutoSyncDubMatrixRows(rec, options);
+      if (rows.length > 0) {
+        allRows.push(...rows);
+      }
+    }
+
+    if (allRows.length === 0) return { attemptedRows: 0 };
+
+    const statements = allRows.map((row) =>
+      db.prepare(AUTO_SYNC_DUB_MATRIX_INSERT_SQL).bind(
+        row.anime_id,
+        row.season_number,
+        row.language_code,
+        row.platform_name,
+        row.dubbed_episodes,
+        row.total_episodes,
+        row.availability_status,
+        row.source_url,
+        row.verified_at
+      )
+    );
+
+    const chunkSize = Math.max(1, Math.min(50, options?.chunkSize ?? 40));
+    if (typeof db.batch === 'function') {
+      for (let i = 0; i < statements.length; i += chunkSize) {
+        await db.batch(statements.slice(i, i + chunkSize));
+      }
+    } else {
+      for (const stmt of statements) {
+        await stmt.run();
+      }
+    }
+
+    return { attemptedRows: allRows.length };
+  } catch (err) {
+    console.warn('[autoSyncAnimeDubMatrixBatch non-fatal warning]:', err);
+    return { attemptedRows: 0 };
+  }
+}
+
+
