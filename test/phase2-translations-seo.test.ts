@@ -515,100 +515,228 @@ test('Multilingual SEO builds hreflang alternates, localized SSR HTMLRewriter ta
   db.close();
 });
 
-test('Dynamic localized synopsis API caches auto-translations permanently in D1 and prioritizes manual overrides', async () => {
+test('Dynamic localized synopsis API uses Google Translate GTX, enforces strict Unicode script & length-ratio validation before caching in D1, and prioritizes manual overrides', async () => {
+  const { isValidLocalizedSynopsisTranslation } = await import('../src/server/routes/translationRoutes.js');
+  const englishSample = 'Tanjiro sets out to become a demon slayer after his family is slaughtered.';
+
+  // Unit test strict sanity validation rules directly
+  assert.equal(isValidLocalizedSynopsisTranslation(englishSample, '', 'ta'), false, 'Rejects empty');
+  assert.equal(isValidLocalizedSynopsisTranslation(englishSample, englishSample, 'ta'), false, 'Rejects identical to English');
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(englishSample, 'தமிழ்', 'ta'),
+    false,
+    'Rejects abnormal short length ratio (< 35%)'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(englishSample, 'தமிழ் சுருக்கம் '.repeat(30), 'ta'),
+    false,
+    'Rejects abnormal long length ratio (> 300%)'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'Hallucinated Latin text with normal length ratio that has zero Tamil script characters in it.',
+      'ta'
+    ),
+    false,
+    'Rejects Tamil translation missing Tamil Unicode block [\\u0B80-\\u0BFF]'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.',
+      'ta'
+    ),
+    true,
+    'Accepts valid Tamil translation'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'तंजिरो अपने परिवार के मारे जाने के बाद एक दानव संहारक बनने के लिए निकल पड़ता है।',
+      'hi'
+    ),
+    true,
+    'Accepts valid Hindi (Devanagari) translation'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'తంజిరో తన కుటుంబం చంపబడిన తర్వాత రాక్షస సంహారకుడిగా మారడానికి బయలుదేరాడు.',
+      'te'
+    ),
+    true,
+    'Accepts valid Telugu translation'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'തൻ്റെ കുടുംബം കൊല്ലപ്പെട്ടതിന് ശേഷം തൻജിറോ ഒരു പിശാച് വേട്ടക്കാരനാകാൻ പുറപ്പെടുന്നു.',
+      'ml'
+    ),
+    true,
+    'Accepts valid Malayalam translation'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'ತನ್ನ ಕುಟುಂಬವು ಕೊಲ್ಲಲ್ಪಟ್ಟ ನಂತರ ತಂಜಿರೊ ರಾಕ್ಷಸ ಸಂಹಾರಕನಾಗಲು ಹೊರಡುತ್ತಾನೆ.',
+      'kn'
+    ),
+    true,
+    'Accepts valid Kannada translation'
+  );
+  assert.equal(
+    isValidLocalizedSynopsisTranslation(
+      englishSample,
+      'তানজিরো তার পরিবার নিহত হওয়ার পর একজন দানব শিকারী হওয়ার জন্য যাত্রা শুরু করে।',
+      'bn'
+    ),
+    true,
+    'Accepts valid Bengali translation'
+  );
+
   const db = createMigratedSqliteDb({ includeTranslationsMigration: true });
   seedSampleAnime(db);
-
-  let aiCalls = 0;
   const d1 = createSqliteD1Adapter(db);
-  const envWithMockAi = {
-    DB: d1,
-    AI: {
-      async run(_model: string, input: { text: string; source_lang: string; target_lang: string }) {
-        aiCalls += 1;
-        return {
-          translated_text:
-            input.target_lang === 'ta'
-              ? 'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
-              : `Translated(${input.target_lang}): ${input.text}`,
-        };
-      },
-    },
-  };
+  const env = { DB: d1 };
 
-  // 1. First request for Tamil (?lang=ta) translates via AI and caches permanently in anime_synopsis_translations with source='auto'
-  const firstTaRes = await handleApiRequest({
-    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
-    env: envWithMockAi,
-  } as any);
-  assert.equal(firstTaRes.status, 200);
-  const firstTaJson = (await firstTaRes.json()) as any;
-  assert.equal(firstTaJson.success, true);
-  assert.equal(firstTaJson.is_translated, true);
-  assert.equal(firstTaJson.source, 'auto');
-  assert.equal(
-    firstTaJson.synopsis,
-    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
-  );
-  assert.equal(aiCalls, 1);
+  const originalFetch = globalThis.fetch;
+  let gtxCalls = 0;
+  let mockGtxMode: 'valid_ta' | 'invalid_hallucination' = 'valid_ta';
 
-  // Verify row is stored in D1 anime_synopsis_translations table
-  const cachedRow = db
-    .prepare('SELECT anime_id, lang, synopsis, source FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ?')
-    .get('101', 'ta') as { anime_id: string; lang: string; synopsis: string; source: string } | undefined;
-  assert.ok(cachedRow);
-  assert.equal(cachedRow.source, 'auto');
-  assert.equal(
-    cachedRow.synopsis,
-    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
-  );
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.includes('translate.googleapis.com/translate_a/single')) {
+      gtxCalls += 1;
+      if (mockGtxMode === 'invalid_hallucination') {
+        // Return Latin-only or too-short text that MUST fail validation and NEVER cache in D1
+        return new Response(JSON.stringify([[['Unrelated English hallucination without target script.', 'orig']]]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          [
+            ['தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு ', 'Tanjiro sets out '],
+            ['அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.', 'to become a demon slayer.'],
+          ],
+        ]),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
+    return originalFetch(input as any, init);
+  }) as typeof fetch;
 
-  // 2. Second request for Tamil (?lang=ta) reads directly from D1 cache without calling AI again
-  const secondTaRes = await handleApiRequest({
-    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
-    env: envWithMockAi,
-  } as any);
-  assert.equal(secondTaRes.status, 200);
-  const secondTaJson = (await secondTaRes.json()) as any;
-  assert.equal(secondTaJson.source, 'auto');
-  assert.equal(
-    secondTaJson.synopsis,
-    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
-  );
-  assert.equal(aiCalls, 1, 'Expected cached D1 synopsis to be served without re-running translation');
+  try {
+    // 0. If translation returns invalid/non-script text, it MUST NOT cache in D1 and MUST fall back to English
+    mockGtxMode = 'invalid_hallucination';
+    const invalidRes = await handleApiRequest({
+      request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+      env,
+    } as any);
+    assert.equal(invalidRes.status, 200);
+    const invalidJson = (await invalidRes.json()) as any;
+    assert.equal(invalidJson.is_translated, false);
+    assert.equal(invalidJson.source, 'fallback_en');
+    assert.equal(invalidJson.synopsis, englishSample);
 
-  // 3. Manual edit saved with source='manual' takes priority and is NEVER overwritten by auto-translation
-  db.prepare(
-    `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
-     VALUES (?, ?, ?, 'manual', datetime('now'))
-     ON CONFLICT(anime_id, lang) DO UPDATE SET
-       synopsis = excluded.synopsis,
-       source = 'manual',
-       updated_at = datetime('now')`
-  ).run('101', 'ta', 'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.');
+    const rowAfterInvalid = db
+      .prepare('SELECT synopsis FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ?')
+      .get('101', 'ta');
+    assert.equal(rowAfterInvalid, undefined, 'Invalid translation must NEVER be cached in D1');
 
-  // Attempting an 'auto' upsert must NOT overwrite a 'manual' row
-  db.prepare(
-    `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
-     VALUES (?, ?, ?, 'auto', datetime('now'))
-     ON CONFLICT(anime_id, lang) DO UPDATE SET
-       synopsis = excluded.synopsis,
-       source = 'auto',
-       updated_at = datetime('now')
-     WHERE anime_synopsis_translations.source != 'manual'`
-  ).run('101', 'ta', 'Should not overwrite manual text');
+    // 1. Valid request for Tamil (?lang=ta) translates via Google Translate GTX (joining sentence segments) and caches in D1
+    mockGtxMode = 'valid_ta';
+    gtxCalls = 0;
+    const firstTaRes = await handleApiRequest({
+      request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+      env,
+    } as any);
+    assert.equal(firstTaRes.status, 200);
+    const firstTaJson = (await firstTaRes.json()) as any;
+    assert.equal(firstTaJson.success, true);
+    assert.equal(firstTaJson.is_translated, true);
+    assert.equal(firstTaJson.source, 'auto');
+    assert.equal(
+      firstTaJson.synopsis,
+      'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+    );
+    assert.equal(gtxCalls, 1);
 
-  const thirdTaRes = await handleApiRequest({
-    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
-    env: envWithMockAi,
-  } as any);
-  const thirdTaJson = (await thirdTaRes.json()) as any;
-  assert.equal(thirdTaJson.source, 'manual');
-  assert.equal(
-    thirdTaJson.synopsis,
-    'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.'
-  );
+    // Verify row is stored in D1 anime_synopsis_translations table
+    const cachedRow = db
+      .prepare('SELECT anime_id, lang, synopsis, source FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ?')
+      .get('101', 'ta') as { anime_id: string; lang: string; synopsis: string; source: string } | undefined;
+    assert.ok(cachedRow);
+    assert.equal(cachedRow.source, 'auto');
+    assert.equal(
+      cachedRow.synopsis,
+      'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+    );
 
-  db.close();
+    // 2. Second request for Tamil (?lang=ta) reads directly from D1 cache without calling GTX again
+    const secondTaRes = await handleApiRequest({
+      request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+      env,
+    } as any);
+    assert.equal(secondTaRes.status, 200);
+    const secondTaJson = (await secondTaRes.json()) as any;
+    assert.equal(secondTaJson.source, 'auto');
+    assert.equal(
+      secondTaJson.synopsis,
+      'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+    );
+    assert.equal(gtxCalls, 1, 'Expected cached D1 synopsis to be served without re-running translation');
+
+    // 3. Manual edit saved with source='manual' takes priority and is NEVER overwritten by auto-translation
+    db.prepare(
+      `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+       VALUES (?, ?, ?, 'manual', datetime('now'))
+       ON CONFLICT(anime_id, lang) DO UPDATE SET
+         synopsis = excluded.synopsis,
+         source = 'manual',
+         updated_at = datetime('now')`
+    ).run('101', 'ta', 'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.');
+
+    // Attempting an 'auto' upsert must NOT overwrite a 'manual' row
+    db.prepare(
+      `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+       VALUES (?, ?, ?, 'auto', datetime('now'))
+       ON CONFLICT(anime_id, lang) DO UPDATE SET
+         synopsis = excluded.synopsis,
+         source = 'auto',
+         updated_at = datetime('now')
+       WHERE anime_synopsis_translations.source != 'manual'`
+    ).run('101', 'ta', 'Should not overwrite manual text');
+
+    const thirdTaRes = await handleApiRequest({
+      request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+      env,
+    } as any);
+    const thirdTaJson = (await thirdTaRes.json()) as any;
+    assert.equal(thirdTaJson.source, 'manual');
+    assert.equal(
+      thirdTaJson.synopsis,
+      'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.'
+    );
+
+    // 4. Test purging auto translations: DELETE FROM anime_synopsis_translations WHERE source = 'auto';
+    db.prepare("DELETE FROM anime_synopsis_translations WHERE source = 'auto'").run();
+
+    const remainingRows = db
+      .prepare('SELECT lang, source FROM anime_synopsis_translations')
+      .all() as Array<{ lang: string; source: string }>;
+    assert.equal(remainingRows.length, 1);
+    assert.equal(remainingRows[0].source, 'manual');
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
 });
+
 

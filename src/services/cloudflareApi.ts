@@ -1072,7 +1072,27 @@ class CloudflareApiService {
       };
     }
 
-    const localCacheKey = `anidub_synopsis_v1:${cleanId}:${cleanLang}`;
+    const localCacheKey = `anidub_synopsis_v2:${cleanId}:${cleanLang}`;
+    const expectedScriptMap: Record<string, RegExp> = {
+      ta: /[\u0B80-\u0BFF]/,
+      hi: /[\u0900-\u097F]/,
+      te: /[\u0C00-\u0C7F]/,
+      ml: /[\u0D00-\u0D7F]/,
+      kn: /[\u0C80-\u0CFF]/,
+      bn: /[\u0980-\u09FF]/,
+    };
+    const isValidAutoTranslation = (candidateText: string): boolean => {
+      const trimmed = String(candidateText || '').trim();
+      if (!trimmed) return false;
+      if (cleanEnglish) {
+        if (trimmed.toLowerCase() === cleanEnglish.toLowerCase()) return false;
+        const ratio = trimmed.length / cleanEnglish.length;
+        if (ratio < 0.35 || ratio > 3.0) return false;
+      }
+      const scriptRegex = expectedScriptMap[cleanLang];
+      if (scriptRegex && !scriptRegex.test(trimmed)) return false;
+      return true;
+    };
 
     try {
       const safeId = encodeURIComponent(cleanId);
@@ -1084,10 +1104,12 @@ class CloudflareApiService {
       if (res.ok) {
         const json = await res.json().catch(() => null);
         if (json && typeof json.synopsis === 'string' && json.synopsis.trim()) {
+          const isManual = json.source === 'manual';
           const isTranslated =
-            Boolean(json.is_translated) ||
-            (json.synopsis.trim().toLowerCase() !== cleanEnglish.toLowerCase() &&
-              json.source !== 'fallback_en');
+            (Boolean(json.is_translated) ||
+              (json.synopsis.trim().toLowerCase() !== cleanEnglish.toLowerCase() &&
+                json.source !== 'fallback_en')) &&
+            (isManual || isValidAutoTranslation(json.synopsis));
           if (isTranslated) {
             try {
               if (typeof window !== 'undefined' && window.localStorage) {
@@ -1096,7 +1118,7 @@ class CloudflareApiService {
                   JSON.stringify({
                     synopsis: json.synopsis.trim(),
                     localized_title: json.localized_title || null,
-                    source: json.source === 'manual' ? 'manual' : 'auto',
+                    source: isManual ? 'manual' : 'auto',
                   })
                 );
               }
@@ -1107,7 +1129,7 @@ class CloudflareApiService {
               synopsis: json.synopsis.trim(),
               original_synopsis: String(json.original_synopsis || cleanEnglish),
               localized_title: json.localized_title ? String(json.localized_title) : null,
-              source: json.source === 'manual' ? 'manual' : 'auto',
+              source: isManual ? 'manual' : 'auto',
               is_translated: true,
             };
           }
@@ -1137,7 +1159,12 @@ class CloudflareApiService {
         const cachedRaw = window.localStorage.getItem(localCacheKey);
         if (cachedRaw) {
           const parsed = JSON.parse(cachedRaw);
-          if (parsed && typeof parsed.synopsis === 'string' && parsed.synopsis.trim()) {
+          if (
+            parsed &&
+            typeof parsed.synopsis === 'string' &&
+            parsed.synopsis.trim() &&
+            (parsed.source === 'manual' || isValidAutoTranslation(parsed.synopsis))
+          ) {
             return {
               anime_id: cleanId,
               lang: cleanLang,
@@ -1152,15 +1179,15 @@ class CloudflareApiService {
       }
     } catch {}
 
-    // If worker route was not yet deployed on remote worker, translate cleanEnglish and cache locally
+    // If worker route was not yet deployed on remote worker, translate cleanEnglish via GTX and validate strictly before caching
     if (cleanEnglish) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3500);
+        const timer = setTimeout(() => controller.abort(), 4500);
         try {
           const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
             cleanLang
-          )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 1800))}`;
+          )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 2500))}`;
           const gtxRes = await fetch(gtxUrl, { signal: controller.signal });
           if (gtxRes.ok) {
             const gtxData = await gtxRes.json();
@@ -1169,7 +1196,7 @@ class CloudflareApiService {
                 .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
                 .join('')
                 .trim();
-              if (joined && joined.toLowerCase() !== cleanEnglish.toLowerCase()) {
+              if (isValidAutoTranslation(joined)) {
                 try {
                   if (typeof window !== 'undefined' && window.localStorage) {
                     window.localStorage.setItem(

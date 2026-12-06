@@ -153,9 +153,63 @@ export async function upsertSynopsisTranslationRow(
   }
 }
 
+const EXPECTED_INDIAN_SCRIPT_REGEX: Record<string, RegExp> = {
+  ta: /[\u0B80-\u0BFF]/, // Tamil
+  hi: /[\u0900-\u097F]/, // Hindi (Devanagari)
+  te: /[\u0C00-\u0C7F]/, // Telugu
+  ml: /[\u0D00-\u0D7F]/, // Malayalam
+  kn: /[\u0C80-\u0CFF]/, // Kannada
+  bn: /[\u0980-\u09FF]/, // Bengali
+};
+
+/**
+ * Strictly validates an auto-translated synopsis before caching to D1 or serving from auto-cache.
+ * Rejects empty strings, strings identical to English, abnormal length ratios (< 35% or > 300%),
+ * or outputs lacking characters from the target Indian language's Unicode script block.
+ */
+export function isValidLocalizedSynopsisTranslation(
+  englishSynopsis: string,
+  translatedText: string,
+  targetLang: string
+): boolean {
+  const cleanEnglish = String(englishSynopsis || '').trim();
+  const cleanTranslated = String(translatedText || '').trim();
+  const normLang = String(targetLang || '').trim().toLowerCase();
+
+  if (!cleanEnglish || !cleanTranslated || normLang === 'en') {
+    return false;
+  }
+
+  if (cleanTranslated.toLowerCase() === cleanEnglish.toLowerCase()) {
+    return false;
+  }
+
+  const lengthRatio = cleanTranslated.length / cleanEnglish.length;
+  if (lengthRatio < 0.35 || lengthRatio > 3.0) {
+    return false;
+  }
+
+  const scriptRegex = EXPECTED_INDIAN_SCRIPT_REGEX[normLang];
+  if (scriptRegex && !scriptRegex.test(cleanTranslated)) {
+    return false;
+  }
+
+  return true;
+}
+
+const TARGET_LANGUAGE_NAMES: Record<string, string> = {
+  ta: 'Tamil',
+  hi: 'Hindi',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  bn: 'Bengali',
+};
+
 /**
  * Translates an English synopsis into a target Indian regional language (`ta`, `hi`, `te`, `ml`, `kn`, `bn`)
- * using Cloudflare Workers AI (`@cf/meta/m2m100-1.2b`) when bound, with a clean server-side GTX fallback.
+ * using Google Translate's official-quality GTX endpoint (`translate.googleapis.com/translate_a/single`),
+ * or Gemini API if `GEMINI_API_KEY` is configured in `env`, enforcing strict sanity validation.
  */
 export async function translateEnglishSynopsisServerSide(
   englishSynopsis: string,
@@ -163,33 +217,17 @@ export async function translateEnglishSynopsisServerSide(
   env: RouteContext['env']
 ): Promise<string | null> {
   const cleanEnglish = String(englishSynopsis || '').trim();
-  if (!cleanEnglish || targetLang === 'en') return null;
+  const normLang = String(targetLang || '').trim().toLowerCase();
+  if (!cleanEnglish || !normLang || normLang === 'en') return null;
 
-  // 1. Try Cloudflare Workers AI binding first if configured
-  if (env?.AI && typeof env.AI.run === 'function') {
-    try {
-      const aiRes = (await env.AI.run('@cf/meta/m2m100-1.2b', {
-        text: cleanEnglish.slice(0, 1800),
-        source_lang: 'en',
-        target_lang: targetLang,
-      })) as { translated_text?: string } | null;
-      const aiText = String(aiRes?.translated_text || '').trim();
-      if (aiText && aiText.toLowerCase() !== cleanEnglish.toLowerCase()) {
-        return aiText;
-      }
-    } catch {
-      // Fall through to HTTP translation fallback
-    }
-  }
-
-  // 2. Clean server-side translation fallback via Google Translate GTX endpoint
+  // 1. Primary official-quality translation via Google Translate GTX endpoint (joining all sentence segments from data[0])
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 4500);
     try {
       const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
-        targetLang
-      )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 1800))}`;
+        normLang
+      )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 2500))}`;
       const res = await fetch(gtxUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -202,7 +240,7 @@ export async function translateEnglishSynopsisServerSide(
             .map((segment) => (Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : ''))
             .join('')
             .trim();
-          if (joined && joined.toLowerCase() !== cleanEnglish.toLowerCase()) {
+          if (isValidLocalizedSynopsisTranslation(cleanEnglish, joined, normLang)) {
             return joined;
           }
         }
@@ -211,7 +249,62 @@ export async function translateEnglishSynopsisServerSide(
       clearTimeout(timer);
     }
   } catch {
-    // Graceful fallback if network is unreachable
+    // Fall through to Gemini API if configured
+  }
+
+  // 2. Secondary fallback via Gemini API if GEMINI_API_KEY is configured in env
+  const envRecord = (env as unknown as Record<string, unknown>) || {};
+  const geminiApiKey =
+    typeof envRecord.GEMINI_API_KEY === 'string'
+      ? String(envRecord.GEMINI_API_KEY).trim()
+      : '';
+  if (geminiApiKey) {
+    try {
+      const langName = TARGET_LANGUAGE_NAMES[normLang] || normLang;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+            geminiApiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `Translate the following anime synopsis accurately into natural ${langName} (${normLang}). Return ONLY the translated ${langName} paragraph with no commentary or quotes:\n\n${cleanEnglish.slice(
+                        0,
+                        2500
+                      )}`,
+                    },
+                  ],
+                },
+              ],
+            }),
+          }
+        );
+        if (geminiRes.ok) {
+          const geminiData = (await geminiRes.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const candidateText = String(
+            geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+          ).trim();
+          if (isValidLocalizedSynopsisTranslation(cleanEnglish, candidateText, normLang)) {
+            return candidateText;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Graceful fallback
+    }
   }
 
   return null;
@@ -219,6 +312,37 @@ export async function translateEnglishSynopsisServerSide(
 
 export async function handleTranslationRoutes(ctx: RouteContext): Promise<Response | null> {
   const { request, env, url, path, method, jsonResponse } = ctx;
+
+  // 0C. ADMIN PURGE AUTO-TRANSLATIONS: DELETE /api/admin/synopses/auto
+  if (path === '/api/admin/synopses/auto' && method === 'DELETE') {
+    const auth = await requireAdminSession(ctx);
+    if (!auth.ok) return auth.response;
+
+    if (!env.DB) {
+      return jsonResponse({ success: false, error: 'Cloudflare D1 database not configured' }, 503, request);
+    }
+
+    try {
+      const res = await env.DB.prepare(
+        "DELETE FROM anime_synopsis_translations WHERE source = 'auto'"
+      ).run();
+
+      return jsonResponse(
+        {
+          success: true,
+          deletedCount: res.meta?.changes ?? 0,
+          message: 'All auto-generated synopsis translations purged successfully. Manual overrides preserved.',
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
+        'Cache-Control': 'no-store',
+      });
+    }
+  }
 
   // 0. DYNAMIC LOCALIZED SYNOPSIS WITH PERMANENT D1 CACHING: GET /api/anime/:id/synopsis?lang=ta
   const publicSynopsisMatch = path.match(/^\/api\/anime\/([0-9a-zA-Z_-]+)\/synopsis\/?$/);
@@ -374,35 +498,50 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         // Proceed if anime_translations table is not migrated
       }
 
-      // Step 3: If an auto-translated row is already cached in D1, return it immediately
+      // Step 3: If an auto-translated row is already cached in D1, validate it before serving.
+      // If a stale/corrupted auto-translation fails sanity checks, purge that row and re-translate cleanly.
       if (cachedRow && cachedRow.synopsis) {
-        return jsonResponse(
-          {
-            success: true,
-            anime_id: canonicalId,
-            lang: normLang,
-            synopsis: cachedRow.synopsis,
-            original_synopsis: englishSynopsis,
-            localized_title: null,
-            source: 'auto',
-            is_translated: true,
-          },
-          200,
-          request,
-          { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
-        );
+        if (isValidLocalizedSynopsisTranslation(englishSynopsis, cachedRow.synopsis, normLang)) {
+          return jsonResponse(
+            {
+              success: true,
+              anime_id: canonicalId,
+              lang: normLang,
+              synopsis: cachedRow.synopsis,
+              original_synopsis: englishSynopsis,
+              localized_title: null,
+              source: 'auto',
+              is_translated: true,
+            },
+            200,
+            request,
+            { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+          );
+        } else {
+          try {
+            await env.DB.prepare(
+              "DELETE FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ? AND source = 'auto'"
+            )
+              .bind(canonicalId, normLang)
+              .run();
+          } catch {}
+        }
       }
 
-      // Step 4: Missing in D1 — translate English synopsis server-side, cache permanently with source='auto', and return
+      // Step 4: Missing in D1 — translate English synopsis server-side, validate strictly, cache permanently with source='auto', and return
       const translatedText = await translateEnglishSynopsisServerSide(englishSynopsis, normLang, env);
-      if (translatedText && translatedText.trim()) {
-        await upsertSynopsisTranslationRow(env.DB, canonicalId, normLang, translatedText.trim(), 'auto');
+      if (
+        translatedText &&
+        isValidLocalizedSynopsisTranslation(englishSynopsis, translatedText, normLang)
+      ) {
+        const cleanTranslated = translatedText.trim();
+        await upsertSynopsisTranslationRow(env.DB, canonicalId, normLang, cleanTranslated, 'auto');
         return jsonResponse(
           {
             success: true,
             anime_id: canonicalId,
             lang: normLang,
-            synopsis: translatedText.trim(),
+            synopsis: cleanTranslated,
             original_synopsis: englishSynopsis,
             localized_title: null,
             source: 'auto',
@@ -414,7 +553,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         );
       }
 
-      // Step 5: Graceful fallback to English synopsis if translation fails or is unavailable
+      // Step 5: Graceful fallback to English synopsis if translation or validation fails (NEVER save invalid text to D1)
       return jsonResponse(
         {
           success: true,
