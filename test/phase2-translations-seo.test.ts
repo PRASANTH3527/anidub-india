@@ -505,7 +505,8 @@ test('Multilingual SEO builds hreflang alternates, localized SSR HTMLRewriter ta
     }
   );
   assert.equal(draftMeta.htmlLang, 'en');
-  assert.match(draftMeta.description, /English summary/);
+  assert.match(draftMeta.description, /Watch Demon Slayer officially dubbed in/);
+  assert.doesNotMatch(draftMeta.description, /Draft Hindi/);
 
   // Standalone buildDynamicSitemapXml without translations map still works cleanly
   const simpleXml = buildDynamicSitemapXml([{ id: 1, slug: 'naruto' }], 'https://anidub.in');

@@ -323,7 +323,7 @@ test('Phase 2 Edge Cache: public endpoints attach exact TTL headers, normalize k
     await Promise.all(waitPromises.splice(0));
     assert.equal(sitemapRes1.status, 200);
     assert.equal(sitemapRes1.headers.get('X-AniDub-Cache'), 'MISS');
-    assert.equal(sitemapRes1.headers.get('Cache-Control'), 'public, max-age=600, s-maxage=3600');
+    assert.equal(sitemapRes1.headers.get('Cache-Control'), 'public, max-age=3600');
 
     d1.resetQueryCount();
     const sitemapRes2 = await sitemapOnRequest({

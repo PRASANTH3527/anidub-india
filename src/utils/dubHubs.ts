@@ -263,10 +263,11 @@ export function buildDubHubPath(options: {
 
 export function buildDubHubSeoMeta(
   hub: ParsedDubHubRoute,
-  origin = 'https://anidub.in'
+  _origin = 'https://anidub.in'
 ): SeoMetaPayload {
-  const canonicalUrl = `${origin.replace(/\/$/, '')}${hub.path}`;
-  const defaultImage = `${origin.replace(/\/$/, '')}/pwa-512x512.png`;
+  const canonicalOrigin = 'https://anidub.in';
+  const canonicalUrl = `${canonicalOrigin}${hub.path}`;
+  const defaultImage = `${canonicalOrigin}/pwa-512x512.png`;
 
   if (hub.kind === 'free') {
     const langPrefix = hub.languageLabel ? `${hub.languageLabel} ` : '';

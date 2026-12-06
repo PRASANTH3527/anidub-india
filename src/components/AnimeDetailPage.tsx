@@ -43,7 +43,7 @@ import {
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
 import { DetailModalSkeleton } from './ui/EclipseState';
-import { buildAnimeJsonLd } from '../utils/seo';
+import { buildAnimeBreadcrumbJsonLd, buildAnimeJsonLd } from '../utils/seo';
 import { useAuth } from '../lib/clerk';
 import { getCloudflareWsUrl } from '../config/cloudflare';
 import { getVerifiedClerkUsername } from '../utils/chatIdentity';
@@ -1358,15 +1358,35 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           __html: buildAnimeJsonLd(
             {
               id: anime.id,
+              slug: anime.slug,
               title: anime.title,
               synopsis: anime.synopsis,
               poster: anime.poster,
+              type: anime.type,
               releaseYear: anime.releaseYear,
               rating: anime.rating,
               episodesCount: anime.episodesCount,
               languages: anime.languages,
               genres: anime.genres,
               studio: anime.studio,
+            },
+            'https://anidub.in',
+            undefined,
+            {
+              locale: uiLocale,
+              translation: publishedTranslation,
+            }
+          ),
+        }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: buildAnimeBreadcrumbJsonLd(
+            {
+              id: anime.id,
+              slug: anime.slug,
+              title: anime.title,
             },
             'https://anidub.in',
             undefined,

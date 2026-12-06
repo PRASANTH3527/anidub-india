@@ -4,10 +4,43 @@
    ========================================================================== */
 
 :root,
+:root[data-theme="arctic-white"] {
+  color-scheme: light;
+
+  /* Core Semantic Palette — Arctic White (Default Light) */
+  --bg-canvas: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F1F5F9;
+  --bg-hover: #E2E8F0;
+
+  --accent-primary: #6D28D9;
+  --accent-soft: rgba(109, 40, 217, 0.10);
+  --accent-hover: #5B21B6;
+  --accent-on-primary: #FFFFFF;
+
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  --radius-card: 12px;
+  --radius-control: 12px;
+  --shadow-elevated: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --backdrop-scrim: rgba(15, 23, 42, 0.50);
+
+  /* Semantic Status Constants (Preserved Across All Themes) */
+  --status-success: #34D399;
+  --status-warning: #FBBF24;
+  --status-rating: #F9C876;
+  --status-danger: #F87171;
+}
+
 :root[data-theme="eclipse"] {
   color-scheme: dark;
 
-  /* Core Semantic Palette — Eclipse Dark (Default) */
+  /* Core Semantic Palette — Eclipse Dark */
   --bg-canvas: #0B0A10;
   --bg-surface: #12141E;
   --bg-elevated: #191C29;
@@ -30,7 +63,6 @@
   --shadow-elevated: 0 16px 36px rgba(0, 0, 0, 0.45);
   --backdrop-scrim: rgba(11, 10, 16, 0.80);
 
-  /* Semantic Status Constants (Preserved Across All Themes) */
   --status-success: #34D399;
   --status-warning: #FBBF24;
   --status-rating: #F9C876;

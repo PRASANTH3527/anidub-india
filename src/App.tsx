@@ -21,9 +21,11 @@ import {
   writeWatchlistToStorage,
 } from './utils/watchlist';
 import {
+  SITE_ORIGIN,
   buildAnimeSeoMeta,
   buildDefaultSeoMeta,
   buildLanguageSeoMeta,
+  buildRouteSeoMeta,
   getLanguageSlug,
   parseLanguageFromPath,
   updateDocumentSeoMeta,
@@ -56,6 +58,11 @@ import { Button } from './components/ui/Button';
 import { useToast } from './components/Toast';
 import { ThemeSwitcher } from './components/appearance/ThemeSwitcher';
 import { LanguageSelector } from './components/i18n/LanguageSelector';
+import {
+  recordAnimeAffinityAction,
+  recordAnimeDetailView,
+  type ExploreActiveFilters,
+} from './utils/tasteEngine';
 
 const ViewLoadingFallback: React.FC<{ tab?: string }> = ({ tab }) => (
   <PageViewSkeleton tab={tab} />
@@ -139,6 +146,7 @@ export default function App() {
   const deepLinkRequestIdRef = useRef(0);
 
   const [isRouletteOpen, setIsRouletteOpen] = useState(false);
+  const [rouletteActiveFilters, setRouletteActiveFilters] = useState<ExploreActiveFilters | undefined>(undefined);
   const [isCollectionOpen, setIsCollectionOpen] = useState(false);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [compareInitialAnime, setCompareInitialAnime] = useState<any | null>(null);
@@ -723,7 +731,8 @@ export default function App() {
   // Keep document SEO <title>, <meta>, OpenGraph, and canonical URL synchronized on client transitions
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const origin = window.location.origin;
+    const origin = SITE_ORIGIN;
+    const currentPathname = window.location.pathname || '/';
 
     if (selectedAnimeId !== null) {
       const matched = findLoadedAnimeBySlugOrId(selectedAnimeId);
@@ -747,8 +756,18 @@ export default function App() {
       return;
     }
 
+    if (activeTab === 'schedule') {
+      updateDocumentSeoMeta(buildRouteSeoMeta('/schedule', origin, uiLocale));
+      return;
+    }
+
+    if (activeTab === 'explore' && currentPathname === '/explore') {
+      updateDocumentSeoMeta(buildRouteSeoMeta('/explore', origin, uiLocale));
+      return;
+    }
+
     if (activeTab === 'privacy') {
-      const base = buildDefaultSeoMeta(origin, uiLocale);
+      const base = buildDefaultSeoMeta(origin, uiLocale, '/privacy');
       updateDocumentSeoMeta({
         ...base,
         title: 'Privacy Policy | AniDub India',
@@ -762,7 +781,7 @@ export default function App() {
     }
 
     if (activeTab === 'terms') {
-      const base = buildDefaultSeoMeta(origin, uiLocale);
+      const base = buildDefaultSeoMeta(origin, uiLocale, '/terms');
       updateDocumentSeoMeta({
         ...base,
         title: 'Terms of Service | AniDub India',
@@ -776,7 +795,7 @@ export default function App() {
     }
 
     if (activeTab === 'copyright') {
-      const base = buildDefaultSeoMeta(origin, uiLocale);
+      const base = buildDefaultSeoMeta(origin, uiLocale, '/copyright');
       updateDocumentSeoMeta({
         ...base,
         title: 'Copyright & Takedown Policy | AniDub India',
@@ -789,7 +808,7 @@ export default function App() {
       return;
     }
 
-    updateDocumentSeoMeta(buildDefaultSeoMeta(origin, uiLocale));
+    updateDocumentSeoMeta(buildDefaultSeoMeta(origin, uiLocale, '/'));
   }, [activeTab, activeDubHubRoute, selectedSeoLanguage, selectedAnimeId, findLoadedAnimeBySlugOrId, uiLocale]);
 
   const fetchCatalogList = useCallback(async () => {
@@ -886,10 +905,29 @@ export default function App() {
     };
   }, [isSignedIn, clerkUser?.id, getToken]);
 
+  const lastRecordedTasteViewRef = useRef<{ id: number; at: number } | null>(null);
+
+  const recordTasteViewOnce = useCallback((anime: any) => {
+    const idNum = Number(anime?.id);
+    if (!Number.isInteger(idNum) || idNum <= 0) return;
+    const now = Date.now();
+    if (
+      lastRecordedTasteViewRef.current &&
+      lastRecordedTasteViewRef.current.id === idNum &&
+      now - lastRecordedTasteViewRef.current.at < 8000
+    ) {
+      return;
+    }
+    lastRecordedTasteViewRef.current = { id: idNum, at: now };
+    recordAnimeDetailView(anime);
+  }, []);
+
   const addToRecentlyViewed = useCallback(
     (anime: any) => {
       const idNum = Number(anime?.id);
       if (!Number.isInteger(idNum) || idNum <= 0) return;
+
+      recordTasteViewOnce(anime);
 
       setHydratedByIdList((prev) => {
         const existingIdx = prev.findIndex((item) => Number(item.id) === idNum);
@@ -908,7 +946,7 @@ export default function App() {
         return updated;
       });
     },
-    [activeUserId]
+    [activeUserId, recordTasteViewOnce]
   );
 
   const handleClearRecentlyViewed = useCallback(() => {
@@ -941,6 +979,10 @@ export default function App() {
     writeWatchlistToStorage(nextIds, ownerTag);
 
     if (!isCurrentlySaved) {
+      const matched = findLoadedAnimeBySlugOrId(idNum);
+      if (matched) {
+        recordAnimeAffinityAction(matched, 'bookmark');
+      }
       void cloudflareApi.trackDemandEvent({
         event_type: 'watchlist_add',
         anime_id: String(idNum),
@@ -1146,23 +1188,35 @@ export default function App() {
     [recentlyViewedIds, hydratedByIdList, catalogList, completeRecentlyViewed]
   );
 
-  const handleToggleLike = useCallback((animeId: number, _liked?: boolean, count?: number) => {
+  const handleToggleLike = useCallback((animeId: number, liked?: boolean, count?: number) => {
+    if (liked) {
+      const matched = findLoadedAnimeBySlugOrId(animeId);
+      if (matched) {
+        recordAnimeAffinityAction(matched, 'like');
+      }
+    }
     setCatalogList(prev => prev.map(a => {
       if (a.id === animeId || String(a.id) === String(animeId)) {
         return { ...a, likesCount: count ?? a.likesCount };
       }
       return a;
     }));
-  }, []);
+  }, [findLoadedAnimeBySlugOrId]);
 
-  const handleToggleUpvote = useCallback((animeId: number, _upvoted?: boolean, count?: number) => {
+  const handleToggleUpvote = useCallback((animeId: number, upvoted?: boolean, count?: number) => {
+    if (upvoted) {
+      const matched = findLoadedAnimeBySlugOrId(animeId);
+      if (matched) {
+        recordAnimeAffinityAction(matched, 'upvote');
+      }
+    }
     setCatalogList(prev => prev.map(a => {
       if (a.id === animeId || String(a.id) === String(animeId)) {
         return { ...a, popularity: count ?? a.popularity };
       }
       return a;
     }));
-  }, []);
+  }, [findLoadedAnimeBySlugOrId]);
 
   const isAdminRouteActive = isAdminWorkspaceRoute(
     activeTab,
@@ -1353,6 +1407,7 @@ export default function App() {
                   user={currentUserSummary}
                   onResolvedAnime={(resolved) => {
                     setSelectedAnimeRecord(resolved);
+                    recordTasteViewOnce(resolved);
                     if (typeof window !== 'undefined' && resolved?.slug) {
                       const canonicalPath = `/anime/${resolved.slug}`;
                       if (window.location.pathname !== canonicalPath) {
@@ -1423,7 +1478,10 @@ export default function App() {
                 onToggleWatchlist={handleToggleWatchlist}
                 onToggleLike={handleToggleLike}
                 onToggleUpvote={handleToggleUpvote}
-                onOpenRoulette={() => setIsRouletteOpen(true)}
+                onOpenRoulette={(filters) => {
+                  setRouletteActiveFilters(filters);
+                  setIsRouletteOpen(true);
+                }}
                 onOpenCollection={() => setIsCollectionOpen(true)}
                 onOpenExplore={() => handleNavigateTab('explore')}
                 onOpenRecommendations={() => handleNavigateTab('recommendations')}
@@ -1672,12 +1730,17 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* 2. Surprise Me Roulette Modal */}
+        {/* 2. Personalized Smart Pick Modal */}
         {isRouletteOpen && (
           <Suspense fallback={<ModalLoadingFallback />}>
             <RouletteModal
               key="roulette-modal"
               animeList={effectiveFullCatalog}
+              isCatalogLoading={isFullCatalogIndexLoading && fullCatalogIndex.length === 0}
+              activeExploreFilters={rouletteActiveFilters}
+              watchlist={watchlist}
+              mySubscriptions={mySubscriptions}
+              mySubscriptionsEnabled={mySubscriptionsEnabled}
               onClose={() => setIsRouletteOpen(false)}
               onSelectAnime={(anime) => {
                 handleOpenAnime(anime);

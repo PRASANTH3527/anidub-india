@@ -27,6 +27,7 @@ import {
   getPlatformSqlAliases,
 } from '../../utils/ottHub';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
+import { rankAnimeSearchResults, type SearchableAnimeRecord } from '../../utils/smartSearch';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
 import { autoSyncAnimeDubMatrix, languageNameToCode } from '../../utils/adminOpsPro';
 import { fetchPublishedTranslationsMap } from './translationRoutes';
@@ -281,11 +282,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
     }
   }
 
-  // 0. GET /api/anime/index OR GET /api/anime?mode=index (Lightweight full published catalog index)
+  // 0. GET /api/anime/index, GET /api/anime/search-index OR GET /api/anime?mode=index (Lightweight full published catalog index)
   if (
     method === 'GET' &&
     (path === '/api/anime/index' ||
       path === '/api/anime/index/' ||
+      path === '/api/anime/search-index' ||
+      path === '/api/anime/search-index/' ||
       (path === '/api/anime' && url.searchParams.get('mode') === 'index'))
   ) {
     try {
@@ -293,7 +296,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         let rows: Record<string, unknown>[] = [];
         try {
           const res = await env.DB.prepare(
-            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
+            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count, studio, mixed_entries
              FROM anime
              WHERE ${BASE_PUBLISHED_CLAUSE}
              ORDER BY popularity DESC, id DESC`
@@ -301,19 +304,45 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           rows = res.results || [];
         } catch (colErr) {
           if (!isMissingColumnError(colErr)) throw colErr;
-          const fallbackRes = await env.DB.prepare(
-            `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
-             FROM anime
-             WHERE ${BASE_PUBLISHED_CLAUSE}
-             ORDER BY popularity DESC, id DESC`
+          try {
+            const midRes = await env.DB.prepare(
+              `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
+               FROM anime
+               WHERE ${BASE_PUBLISHED_CLAUSE}
+               ORDER BY popularity DESC, id DESC`
+            ).all();
+            rows = midRes.results || [];
+          } catch (midErr) {
+            if (!isMissingColumnError(midErr)) throw midErr;
+            const fallbackRes = await env.DB.prepare(
+              `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
+               FROM anime
+               WHERE ${BASE_PUBLISHED_CLAUSE}
+               ORDER BY popularity DESC, id DESC`
+            ).all();
+            rows = fallbackRes.results || [];
+          }
+        }
+
+        const franchiseKeyByAnimeId = new Map<string, string>();
+        try {
+          const franchiseRes = await env.DB.prepare(
+            `SELECT anime_id, franchise_key FROM anime_franchise_links`
           ).all();
-          rows = fallbackRes.results || [];
+          for (const fRow of franchiseRes.results || []) {
+            if (fRow.anime_id !== undefined && fRow.franchise_key) {
+              franchiseKeyByAnimeId.set(String(fRow.anime_id), String(fRow.franchise_key));
+            }
+          }
+        } catch {
+          // Optional table in minimal test setups
         }
 
         const lightweight = rows.map((row) => {
           const canonicalStatus = resolveCanonicalAnimeStatus(row as Record<string, string | null | undefined>);
           const coverUrl = typeof row.cover_image === 'string' ? row.cover_image : '';
           const releaseYear = row.year ?? null;
+          const fKey = franchiseKeyByAnimeId.get(String(row.id)) || null;
           return {
             id: row.id,
             slug: row.slug || null,
@@ -331,6 +360,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             platform: row.platform || '',
             popularity: Number(row.popularity) || 0,
             episodes_count: row.episodes_count !== undefined ? row.episodes_count : null,
+            studio: typeof row.studio === 'string' ? row.studio : '',
+            ...(fKey ? { franchise_key: fKey } : {}),
+            ...(row.mixed_entries !== undefined ? { mixed_entries: row.mixed_entries } : {}),
           };
         });
 
@@ -426,7 +458,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         url.searchParams.get('verified') === 'true';
       const freeLegal = url.searchParams.get('freeLegal') === 'true';
       const tvBroadcast = url.searchParams.get('tvBroadcast') === 'true';
-      const rawSearch = url.searchParams.get('search');
+      const rawSearch = url.searchParams.get('search') || url.searchParams.get('q');
       const search = rawSearch && !rawSearch.trim().toLowerCase().startsWith('/admin') ? rawSearch.trim() : '';
       const sort = url.searchParams.get('sort') || 'popularity';
       const selectedMatrixLangCode =
@@ -656,21 +688,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             );
           }
 
-          if (search) {
-            const variants = expandSearchQueryVariants(search);
-            const variantClauses: string[] = [];
-            for (const variant of variants) {
-              const likeSearch = `%${variant.toLowerCase()}%`;
-              variantClauses.push(
-                "(CAST(id AS TEXT) = ? OR LOWER(title) LIKE ? OR LOWER(COALESCE(slug, '')) LIKE ? OR LOWER(COALESCE(synopsis, '')) LIKE ? OR LOWER(COALESCE(genres, '')) LIKE ? OR LOWER(COALESCE(studio, '')) LIKE ?)"
-              );
-              params.push(variant.trim(), likeSearch, likeSearch, likeSearch, likeSearch, likeSearch);
-            }
-            if (variantClauses.length > 0) {
-              whereClauses.push(`(${variantClauses.join(' OR ')})`);
-            }
-          }
-
           const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
           let orderSql = 'ORDER BY popularity DESC, id DESC';
           if (sort === 'rating') orderSql = 'ORDER BY rating DESC, id DESC';
@@ -679,36 +696,60 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           else if (sort === 'id_desc') orderSql = 'ORDER BY id DESC';
           else if (sort === 'id_asc') orderSql = 'ORDER BY id ASC';
 
-          const countRes = await env.DB.prepare(`SELECT COUNT(*) as total FROM anime ${whereSql}`).bind(...params).first();
-          const totalItems = countRes ? Number(countRes.total) : 0;
-          const meta = buildPaginatedMeta(totalItems, page, limit);
+          const localeParam = normalizeTranslationLocale(url.searchParams.get('locale') || url.searchParams.get('lang'));
 
+          let totalItems = 0;
+          let meta = buildPaginatedMeta(0, page, limit);
           let results: Record<string, unknown>[] = [];
-          if (totalItems > 0) {
-            const queryParams = [...params, limit, offset];
-            const dataRes = await env.DB.prepare(`SELECT * FROM anime ${whereSql} ${orderSql} LIMIT ? OFFSET ?`).bind(...queryParams).all();
-            const localeParam = normalizeTranslationLocale(url.searchParams.get('locale') || url.searchParams.get('lang'));
-            const rawRows = dataRes.results || [];
+
+          if (search) {
+            // 100% Automatic Full-Catalog Search: evaluate all rows matching the non-search filters
+            // using scoreAnimeMatch / rankAnimeSearchResults across the entire published catalog.
+            const allCandidatesRes = await env.DB.prepare(`SELECT * FROM anime ${whereSql} ${orderSql}`)
+              .bind(...params)
+              .all();
+            const candidateRows = allCandidatesRes.results || [];
+
+            const franchiseKeyByAnimeId = new Map<string, string>();
+            try {
+              const franchiseRes = await env.DB.prepare(
+                `SELECT anime_id, franchise_key FROM anime_franchise_links`
+              ).all();
+              for (const fRow of franchiseRes.results || []) {
+                if (fRow.anime_id !== undefined && fRow.franchise_key) {
+                  franchiseKeyByAnimeId.set(String(fRow.anime_id), String(fRow.franchise_key));
+                }
+              }
+            } catch {
+              // Optional table in minimal test setups
+            }
+
             const translationsByAnimeId =
-              localeParam && localeParam !== 'en'
+              localeParam && localeParam !== 'en' && candidateRows.length > 0
                 ? await fetchPublishedTranslationsMap(
                     env.DB,
-                    rawRows.map((r) => String(r.id)),
+                    candidateRows.map((r) => String(r.id)),
                     localeParam
                   )
                 : new Map();
-            results = rawRows.map((row) => {
+
+            const normalizedCandidates = candidateRows.map((row) => {
               const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
               const canonicalRow = normalizeAnimeStatusFields(cleanRow);
               const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
                 defaultWhenEmpty: false,
                 includePlatformNamesFallback: false,
               });
+              const fKey = franchiseKeyByAnimeId.get(String(row.id));
               const baseRow =
                 parsedPartners.length === 0
-                  ? canonicalRow
+                  ? {
+                      ...canonicalRow,
+                      ...(fKey ? { franchise_key: fKey } : {}),
+                    }
                   : {
                       ...canonicalRow,
+                      ...(fKey ? { franchise_key: fKey } : {}),
                       streaming_partners: parsedPartners,
                       platforms_data: parsedPartners,
                       watch_providers: parsedPartners,
@@ -716,6 +757,60 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               if (!localeParam || localeParam === 'en') return baseRow;
               return mergePublishedTranslation(baseRow, translationsByAnimeId.get(String(row.id)), localeParam);
             });
+
+            const searchSort =
+              sort === 'rating' ||
+              sort === 'newest' ||
+              sort === 'title' ||
+              sort === 'popularity' ||
+              sort === 'relevance'
+                ? sort
+                : 'popularity';
+            const ranked = rankAnimeSearchResults(
+              normalizedCandidates as Array<Record<string, unknown> & SearchableAnimeRecord>,
+              search,
+              { sort: searchSort }
+            );
+            totalItems = ranked.length;
+            meta = buildPaginatedMeta(totalItems, page, limit);
+            results = ranked.slice(offset, offset + limit);
+          } else {
+            const countRes = await env.DB.prepare(`SELECT COUNT(*) as total FROM anime ${whereSql}`).bind(...params).first();
+            totalItems = countRes ? Number(countRes.total) : 0;
+            meta = buildPaginatedMeta(totalItems, page, limit);
+
+            if (totalItems > 0) {
+              const queryParams = [...params, limit, offset];
+              const dataRes = await env.DB.prepare(`SELECT * FROM anime ${whereSql} ${orderSql} LIMIT ? OFFSET ?`).bind(...queryParams).all();
+              const rawRows = dataRes.results || [];
+              const translationsByAnimeId =
+                localeParam && localeParam !== 'en'
+                  ? await fetchPublishedTranslationsMap(
+                      env.DB,
+                      rawRows.map((r) => String(r.id)),
+                      localeParam
+                    )
+                  : new Map();
+              results = rawRows.map((row) => {
+                const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
+                const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+                const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
+                  defaultWhenEmpty: false,
+                  includePlatformNamesFallback: false,
+                });
+                const baseRow =
+                  parsedPartners.length === 0
+                    ? canonicalRow
+                    : {
+                        ...canonicalRow,
+                        streaming_partners: parsedPartners,
+                        platforms_data: parsedPartners,
+                        watch_providers: parsedPartners,
+                      };
+                if (!localeParam || localeParam === 'en') return baseRow;
+                return mergePublishedTranslation(baseRow, translationsByAnimeId.get(String(row.id)), localeParam);
+              });
+            }
           }
 
           const wantsSummary =

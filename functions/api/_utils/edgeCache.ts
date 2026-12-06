@@ -247,21 +247,22 @@ export function resolvePublicCachePolicy(request: Request): PublicCachePolicy {
     }
   }
 
-  // 1. /sitemap.xml -> s-maxage=3600, max-age=600
+  // 1. /sitemap.xml -> public, max-age=3600
   if (path === '/sitemap.xml') {
     return {
       cacheable: true,
       sMaxAge: 3600,
-      maxAge: 600,
+      maxAge: 3600,
       staleWhileRevalidate: 0,
-      cacheControl: buildCacheControlHeader(600, 3600, 0),
+      cacheControl: 'public, max-age=3600',
     };
   }
 
-  // 2. /api/anime/index & /api/anime/summary (and /api/anime?mode=index)
+  // 2. /api/anime/index, /api/anime/search-index & /api/anime/summary (and /api/anime?mode=index)
   // -> s-maxage=300, max-age=60, stale-while-revalidate=600
   if (
     path === '/api/anime/index' ||
+    path === '/api/anime/search-index' ||
     path === '/api/anime/summary' ||
     (path === '/api/anime' && url.searchParams.get('mode') === 'index')
   ) {
@@ -572,6 +573,7 @@ const DEFAULT_PUBLIC_PURGE_PATHS = [
   '/api/anime?page=1&limit=24&include_summary=1',
   '/api/anime?mode=index',
   '/api/anime/index',
+  '/api/anime/search-index',
   '/api/anime/summary',
   '/api/schedule',
   '/api/dub-radar',

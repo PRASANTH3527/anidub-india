@@ -98,7 +98,7 @@ export const CustomThemeStudio: React.FC = () => {
 
   const handleReset = () => {
     resetToDefault();
-    showToast('Theme Reset', 'Restored default Eclipse Dark appearance.', 'info');
+    showToast('Theme Reset', 'Restored default Arctic White appearance.', 'info');
   };
 
   return (

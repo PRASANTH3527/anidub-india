@@ -59,6 +59,8 @@ import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber, normalizeRegionalSearchQuery } from '../i18n/languageRegistry';
 import { EXPLORE_QUICK_DUB_HUBS } from '../utils/dubHubs';
+import { rankAnimeSearchResults, type SearchableAnimeRecord } from '../utils/smartSearch';
+import { recordSoftFilterAffinity, type ExploreActiveFilters } from '../utils/tasteEngine';
 import { useVoiceSearch } from '../hooks/useVoiceSearch';
 import { VoiceVisualizer } from './VoiceVisualizer';
 import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
@@ -99,7 +101,7 @@ export interface CatalogViewProps {
   onToggleWatchlist: (animeId: number) => void;
   onToggleLike?: (animeId: number, liked: boolean, count: number) => void;
   onToggleUpvote?: (animeId: number, upvoted: boolean, count: number) => void;
-  onOpenRoulette: () => void;
+  onOpenRoulette: (filters?: ExploreActiveFilters) => void;
   onOpenCollection: () => void;
   onOpenExplore?: () => void;
   onOpenRecommendations?: () => void;
@@ -329,13 +331,31 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [genreSearchQuery, setGenreSearchQuery] = useState<string>('');
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState<boolean>(false);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Lazy-load lightweight full catalog index only when the user opens OTT Hub coverage sheet
+  // Lazy-load lightweight full catalog index when the user opens OTT Hub coverage sheet OR types into the search bar
   useEffect(() => {
-    if (isOttHubOpen) {
+    if (isOttHubOpen || (effectiveSearch && effectiveSearch.trim().length >= 1)) {
       onRequestFullCatalogIndex?.();
     }
-  }, [isOttHubOpen, onRequestFullCatalogIndex]);
+  }, [isOttHubOpen, effectiveSearch, onRequestFullCatalogIndex]);
+
+  // Close instant search preview dropdown on outside click
+  useEffect(() => {
+    if (!isSearchDropdownOpen) return;
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        event.target instanceof Node &&
+        !searchContainerRef.current.contains(event.target)
+      ) {
+        setIsSearchDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
+  }, [isSearchDropdownOpen]);
 
   // Lock background scroll & support Escape dismiss while Filter or OTT bottom sheet is open
   useEffect(() => {
@@ -498,6 +518,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       const persisted = writePreferredLanguage(nextLang, userId);
       setSelectedLanguageState(persisted);
       if (persisted && !persisted.toLowerCase().startsWith('all')) {
+        recordSoftFilterAffinity({ language: persisted });
         void cloudflareApi.trackDemandEvent({
           event_type: 'dub_language_filter',
           language_code: persisted,
@@ -505,6 +526,46 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       }
     },
     [userId]
+  );
+
+  // Record soft taste affinity when user picks a specific OTT platform filter
+  useEffect(() => {
+    if (selectedPlatform && !selectedPlatform.toLowerCase().startsWith('all')) {
+      recordSoftFilterAffinity({ platform: selectedPlatform });
+    }
+  }, [selectedPlatform]);
+
+  const currentExploreFilters = useMemo<ExploreActiveFilters>(
+    () => ({
+      language: selectedLanguage,
+      genre: selectedGenre,
+      platform: selectedPlatform,
+      type: selectedType,
+      status: selectedStatus,
+      episodeLength,
+      minRating,
+      verifiedOnly,
+      fullyDubbedOnly,
+      freeLegalOnly,
+      tvBroadcastOnly,
+      mySubscriptions,
+      mySubscriptionsEnabled,
+    }),
+    [
+      selectedLanguage,
+      selectedGenre,
+      selectedPlatform,
+      selectedType,
+      selectedStatus,
+      episodeLength,
+      minRating,
+      verifiedOnly,
+      fullyDubbedOnly,
+      freeLegalOnly,
+      tvBroadcastOnly,
+      mySubscriptions,
+      mySubscriptionsEnabled,
+    ]
   );
 
   // Re-hydrate account-scoped preferred language & recent searches on account change/logout
@@ -525,14 +586,10 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      const trimmed = (effectiveSearch || '').trim();
       setDebouncedSearch(effectiveSearch || '');
-      if (trimmed.length >= 2) {
-        setRecentSearches(addRecentSearch(trimmed, userId));
-      }
     }, 260);
     return () => clearTimeout(timer);
-  }, [effectiveSearch, userId]);
+  }, [effectiveSearch]);
 
   const voiceSearch = useVoiceSearch({
     locale: uiLocale,
@@ -659,6 +716,10 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
   const handleSelectAnimeWithScrollSave = useCallback(
     (anime: Anime) => {
+      const trimmedSearch = (effectiveSearch || '').trim();
+      if (trimmedSearch.length >= 2) {
+        setRecentSearches(addRecentSearch(trimmedSearch, userId));
+      }
       if (typeof window !== 'undefined') {
         const currentY = window.scrollY || document.documentElement.scrollTop || 0;
         if (exploreCatalogMemoryCache) {
@@ -675,7 +736,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       }
       onSelectAnime(anime);
     },
-    [filterSignature, onSelectAnime]
+    [effectiveSearch, userId, filterSignature, onSelectAnime]
   );
 
   const handleScrollToTop = useCallback(() => {
@@ -1103,6 +1164,24 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
   const hasFullCatalogIndex = Array.isArray(fullCatalogIndex) && fullCatalogIndex.length > 0;
 
+  // Source list for Instant Search Preview Dropdown (prefers full published catalog index of 325+ anime)
+  const searchCatalogSource = useMemo<Anime[]>(() => {
+    if (hasFullCatalogIndex) return fullCatalogIndex as Anime[];
+    if (catalogList && catalogList.length > 0) return catalogList as Anime[];
+    return rawAnimeList;
+  }, [hasFullCatalogIndex, fullCatalogIndex, catalogList, rawAnimeList]);
+
+  const instantSearchMatches = useMemo(() => {
+    const query = normalizeRegionalSearchQuery(effectiveSearch || '').trim();
+    if (query.length < 2) return [];
+    const ranked = rankAnimeSearchResults(
+      searchCatalogSource as Array<Anime & SearchableAnimeRecord>,
+      query,
+      { limit: 5 }
+    );
+    return normalizeBatchItems(ranked);
+  }, [effectiveSearch, searchCatalogSource, normalizeBatchItems]);
+
   // Never fall back to partial page batches for OTT Coverage Calculator numbers.
   const ottCatalogIndex = useMemo(
     () => (hasFullCatalogIndex ? fullCatalogIndex : []),
@@ -1187,7 +1266,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           <div className="flex sm:hidden items-center shrink-0">
             <button
               type="button"
-              onClick={onOpenRoulette}
+              data-testid="explore-random-btn-mobile"
+              onClick={() => onOpenRoulette(currentExploreFilters)}
               aria-label={t('explore:randomAnime', 'Random Anime')}
               className="h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-180 motion-reduce:transition-none cursor-pointer shrink-0"
             >
@@ -1223,7 +1303,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             <Button
               variant="primary"
               size="sm"
-              onClick={onOpenRoulette}
+              data-testid="explore-random-btn-desktop"
+              onClick={() => onOpenRoulette(currentExploreFilters)}
               leftIcon={<Dices className="w-3.5 h-3.5" />}
             >
               <span>{t('explore:randomAnime', 'Random Anime')}</span>
@@ -1231,77 +1312,319 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         </div>
 
-        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls) */}
+        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls + Instant Search Preview Dropdown) */}
         <div className="space-y-1.5">
-          <div className="relative flex items-center">
-            <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
-            <input
-              type="text"
-              value={effectiveSearch}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              data-testid="catalog-search-input"
-              placeholder={
-                voiceSearch.isListening
-                  ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
-                  : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
-              }
-              className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
-                voiceSearch.isListening
-                  ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
-                  : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
-              } rounded-[12px] pl-10 ${
-                effectiveSearch ? 'pr-[92px]' : 'pr-12'
-              } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none`}
-            />
-            <div className="absolute right-0.5 flex items-center">
-              {effectiveSearch && (
+          <div ref={searchContainerRef} className="relative">
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
+              <input
+                type="text"
+                value={effectiveSearch}
+                onFocus={() => {
+                  onRequestFullCatalogIndex?.();
+                  if ((effectiveSearch || '').trim().length >= 2) {
+                    setIsSearchDropdownOpen(true);
+                  }
+                }}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  handleSearchChange(nextVal);
+                  setIsSearchDropdownOpen(nextVal.trim().length >= 2);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setIsSearchDropdownOpen(false);
+                    const nextQuery = effectiveSearch || '';
+                    setDebouncedSearch(nextQuery);
+                    const trimmed = nextQuery.trim();
+                    if (trimmed.length >= 2) {
+                      setRecentSearches(addRecentSearch(trimmed, userId));
+                    }
+                  } else if (e.key === 'Escape') {
+                    setIsSearchDropdownOpen(false);
+                  }
+                }}
+                data-testid="catalog-search-input"
+                placeholder={
+                  voiceSearch.isListening
+                    ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
+                    : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
+                }
+                className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
+                  voiceSearch.isListening
+                    ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
+                    : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
+                } rounded-[12px] pl-10 ${
+                  effectiveSearch ? 'pr-[92px]' : 'pr-12'
+                } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none`}
+              />
+              <div className="absolute right-0.5 flex items-center">
+                {effectiveSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSearchChange('');
+                      setDebouncedSearch('');
+                      setIsSearchDropdownOpen(false);
+                    }}
+                    aria-label={t('common:clear', 'Clear search query')}
+                    data-testid="catalog-search-clear-btn"
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    handleSearchChange('');
-                    setDebouncedSearch('');
-                  }}
-                  aria-label={t('common:clear', 'Clear search query')}
-                  data-testid="catalog-search-clear-btn"
-                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                  onClick={voiceSearch.toggleListening}
+                  data-testid="catalog-voice-search-btn"
+                  aria-label={
+                    voiceSearch.isListening
+                      ? 'Stop voice search'
+                      : voiceSearch.isSupported
+                        ? 'Search anime by voice'
+                        : 'Voice search unavailable in this browser'
+                  }
+                  aria-pressed={voiceSearch.isListening}
+                  title={
+                    voiceSearch.isListening
+                      ? 'Stop voice search'
+                      : voiceSearch.isSupported
+                        ? 'Search anime by voice'
+                        : 'Voice search is not supported in this browser'
+                  }
+                  className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                    voiceSearch.isListening
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
+                      : voiceSearch.isSupported
+                        ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]'
+                        : 'text-[var(--text-muted)] opacity-60 hover:opacity-90'
+                  }`}
                 >
-                  <X className="w-4 h-4" />
+                  {voiceSearch.isSupported ? (
+                    <Mic className="w-4 h-4" />
+                  ) : (
+                    <MicOff className="w-4 h-4" />
+                  )}
                 </button>
-              )}
+              </div>
+            </div>
+
+            {/* Instant Search Preview Dropdown (Top 5 Scored Matches across full published catalog) */}
+            {isSearchDropdownOpen && (effectiveSearch || '').trim().length >= 2 && instantSearchMatches.length > 0 && (
+              <div
+                data-testid="instant-search-dropdown"
+                role="listbox"
+                aria-label="Instant anime search suggestions"
+                className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden divide-y divide-[var(--border-subtle)]"
+              >
+                {instantSearchMatches.map((item) => {
+                  const indianDubs = String(item.languages || '')
+                    .split(/[,•|/]+/)
+                    .map((s) => s.trim())
+                    .filter(
+                      (s) =>
+                        Boolean(s) &&
+                        !['japanese', 'english'].includes(s.toLowerCase())
+                    )
+                    .slice(0, 4);
+                  const primaryPlatform = String(item.platform || '')
+                    .split(/[,•|/]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean)[0] || '';
+                  const numericRating = Number(item.rating);
+
+                  return (
+                    <button
+                      key={`instant_match_${item.id}`}
+                      type="button"
+                      role="option"
+                      data-testid={`instant-search-item-${item.id}`}
+                      onClick={() => {
+                        setIsSearchDropdownOpen(false);
+                        const trimmed = (effectiveSearch || '').trim();
+                        if (trimmed.length >= 2) {
+                          setRecentSearches(addRecentSearch(trimmed, userId));
+                        }
+                        handleSelectAnimeWithScrollSave(item);
+                      }}
+                      className="w-full px-3 py-2.5 flex items-center gap-3 text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] transition-colors duration-150 cursor-pointer"
+                    >
+                      <img
+                        src={item.cover_image}
+                        alt={item.title}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-14 object-cover rounded-md shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-[var(--text-primary)] truncate">
+                            {item.title}
+                          </span>
+                          {Number.isFinite(numericRating) && numericRating > 0 && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#FBBF24] tabular-nums shrink-0">
+                              <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
+                              {numericRating.toFixed(1)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {indianDubs.map((lang) => (
+                            <span
+                              key={`${item.id}_dub_${lang}`}
+                              className="px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] font-semibold"
+                            >
+                              {lang}
+                            </span>
+                          ))}
+                          {primaryPlatform && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] font-medium truncate max-w-[150px]">
+                              {primaryPlatform}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  data-testid="instant-search-view-all-btn"
+                  onClick={() => {
+                    setIsSearchDropdownOpen(false);
+                    const nextQuery = effectiveSearch || '';
+                    setDebouncedSearch(nextQuery);
+                    const trimmed = nextQuery.trim();
+                    if (trimmed.length >= 2) {
+                      setRecentSearches(addRecentSearch(trimmed, userId));
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-xs font-semibold text-[var(--accent-hover)] bg-[var(--bg-elevated)]/60 hover:bg-[var(--bg-elevated)] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span>Press Enter or tap to view all matches for &ldquo;{(effectiveSearch || '').trim()}&rdquo;</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 2a. 1-TAP QUICK DISCOVERY CHIPS (Fully Dynamic & Synced with Smart Filter State) */}
+          <div
+            data-testid="quick-discovery-chips"
+            className="flex flex-wrap items-center gap-1.5 py-0.5"
+          >
+            {[
+              {
+                id: 'tamil-verified',
+                label: 'Tamil + Verified',
+                active: selectedLanguage.toLowerCase() === 'tamil' && verifiedOnly,
+                onToggle: () => {
+                  const isActive = selectedLanguage.toLowerCase() === 'tamil' && verifiedOnly;
+                  if (isActive) {
+                    setSelectedLanguage('All');
+                    setVerifiedOnly(false);
+                  } else {
+                    setSelectedLanguage('Tamil');
+                    setVerifiedOnly(true);
+                  }
+                },
+              },
+              {
+                id: '12-ep-binge',
+                label: '12-Ep Binge',
+                active:
+                  selectedType === 'TV Series' &&
+                  selectedStatus === 'Completed' &&
+                  episodeLength === '1-13',
+                onToggle: () => {
+                  const isActive =
+                    selectedType === 'TV Series' &&
+                    selectedStatus === 'Completed' &&
+                    episodeLength === '1-13';
+                  if (isActive) {
+                    setSelectedType('All Types');
+                    setSelectedStatus('All Status');
+                    setEpisodeLength('any');
+                  } else {
+                    setSelectedType('TV Series');
+                    setSelectedStatus('Completed');
+                    setEpisodeLength('1-13');
+                  }
+                },
+              },
+              {
+                id: 'movies',
+                label: 'Movies',
+                active: selectedType === 'Movie',
+                onToggle: () => {
+                  if (selectedType === 'Movie') {
+                    setSelectedType('All Types');
+                  } else {
+                    setSelectedType('Movie');
+                    if (episodeLength === '1-13') {
+                      setEpisodeLength('any');
+                    }
+                  }
+                },
+              },
+              {
+                id: 'top-rated-8',
+                label: 'Top Rated 8+',
+                active: minRating >= 8 && selectedSort === 'rating',
+                onToggle: () => {
+                  const isActive = minRating >= 8 && selectedSort === 'rating';
+                  if (isActive) {
+                    setMinRating(0);
+                    setSelectedSort('popularity');
+                  } else {
+                    setMinRating(8);
+                    setSelectedSort('rating');
+                  }
+                },
+              },
+              {
+                id: 'free-official-dubs',
+                label: 'Free Official Dubs',
+                active: freeLegalOnly,
+                onToggle: () => {
+                  if (freeLegalOnly) {
+                    setFreeLegalOnly(false);
+                  } else {
+                    setFreeLegalOnly(true);
+                    setTvBroadcastOnly(false);
+                  }
+                },
+              },
+            ].map((chip) => (
               <button
+                key={chip.id}
                 type="button"
-                onClick={voiceSearch.toggleListening}
-                data-testid="catalog-voice-search-btn"
-                aria-label={
-                  voiceSearch.isListening
-                    ? 'Stop voice search'
-                    : voiceSearch.isSupported
-                      ? 'Search anime by voice'
-                      : 'Voice search unavailable in this browser'
-                }
-                aria-pressed={voiceSearch.isListening}
-                title={
-                  voiceSearch.isListening
-                    ? 'Stop voice search'
-                    : voiceSearch.isSupported
-                      ? 'Search anime by voice'
-                      : 'Voice search is not supported in this browser'
-                }
-                className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
-                  voiceSearch.isListening
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
-                    : voiceSearch.isSupported
-                      ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]'
-                      : 'text-[var(--text-muted)] opacity-60 hover:opacity-90'
+                data-testid={`quick-discovery-chip-${chip.id}`}
+                aria-pressed={chip.active}
+                onClick={chip.onToggle}
+                className={`h-[32px] min-h-[32px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer ${
+                  chip.active
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
+                    : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
                 }`}
               >
-                {voiceSearch.isSupported ? (
-                  <Mic className="w-4 h-4" />
-                ) : (
-                  <MicOff className="w-4 h-4" />
-                )}
+                {chip.active && <Check className="w-3 h-3 shrink-0" />}
+                <span>{chip.label}</span>
               </button>
-            </div>
+            ))}
+            {totalResettableFilterCount > 0 && (
+              <button
+                type="button"
+                data-testid="quick-discovery-reset-chip"
+                onClick={handleClearAllFilters}
+                className="h-[32px] min-h-[32px] px-2.5 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:text-[#F87171] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <X className="w-3 h-3 shrink-0" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
           {recentSearches.length > 0 && (
@@ -1474,6 +1797,15 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 href={hub.path}
                 data-testid={`explore-dub-hub-chip-${hub.path.replace(/\//g, '-').replace(/^-/, '')}`}
                 onClick={(e) => {
+                  const segments = hub.path.split('/').filter(Boolean);
+                  if (segments[0] === 'dubs' && segments[1]) {
+                    recordSoftFilterAffinity({ language: segments[1] });
+                  } else if (segments[0] === 'ott' && segments[1]) {
+                    recordSoftFilterAffinity({
+                      platform: segments[1].replace(/-/g, ' '),
+                      language: segments[2] || undefined,
+                    });
+                  }
                   if (onNavigateDubHub) {
                     e.preventDefault();
                     onNavigateDubHub(hub.path);

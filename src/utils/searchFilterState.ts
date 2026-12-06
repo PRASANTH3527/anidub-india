@@ -3,6 +3,7 @@
  */
 import { normalizeLanguageName } from './languages';
 import { normalizeCanonicalOttName } from './ottHub';
+import { scoreAnimeMatch, type SearchableAnimeRecord } from './smartSearch';
 import {
   readScopedJson,
   readScopedString,
@@ -174,6 +175,10 @@ export function matchesAnimeSearchQuery(
   const clean = (rawQuery || '').trim();
   if (!clean) return true;
   if (clean.toLowerCase().startsWith('/admin')) return true;
+
+  if (scoreAnimeMatch(anime as SearchableAnimeRecord, clean) > 0) {
+    return true;
+  }
 
   const variants = expandSearchQueryVariants(clean);
   const altStr = Array.isArray(anime.alt_titles)

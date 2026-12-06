@@ -7,7 +7,7 @@ import type {
   ThemeId,
 } from './types';
 
-export const DEFAULT_THEME_ID: ThemeId = 'eclipse';
+export const DEFAULT_THEME_ID: ThemeId = 'arctic-white';
 export const DEFAULT_LIGHT_THEME_ID: ThemeId = 'arctic-white';
 export const THEME_STORAGE_KEY = 'anidub_theme_state_v1';
 
@@ -451,8 +451,8 @@ export const CUSTOM_ACCENT_SWATCHES: readonly CustomAccentSwatch[] = [
 
 export const DEFAULT_CUSTOM_CONFIG: CustomThemeConfig = {
   enabled: false,
-  bgPresetId: 'eclipse-dark',
-  accentColor: '#B49AF8',
+  bgPresetId: 'clean-light',
+  accentColor: '#6D28D9',
   radiusPx: 12,
   reduceMotion: false,
   highContrast: false,
@@ -461,8 +461,8 @@ export const DEFAULT_CUSTOM_CONFIG: CustomThemeConfig = {
 export const DEFAULT_PERSISTED_THEME_STATE: PersistedThemeState = {
   version: 1,
   themeId: DEFAULT_THEME_ID,
-  modePreference: 'dark',
-  lastDarkThemeId: DEFAULT_THEME_ID,
+  modePreference: 'light',
+  lastDarkThemeId: 'eclipse',
   lastLightThemeId: DEFAULT_LIGHT_THEME_ID,
   custom: { ...DEFAULT_CUSTOM_CONFIG },
 };

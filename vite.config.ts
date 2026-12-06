@@ -25,11 +25,19 @@ export default defineConfig(({ mode }) => {
     configureServer(server: any) {
       server.middlewares.use(async (req: any, res: any, next: any) => {
         const urlPath = (req.url || '').split('?')[0];
-        if (!urlPath.startsWith('/api/') && urlPath !== '/api' && !urlPath.startsWith('/ws/api/')) {
+        const isSitemap = urlPath === '/sitemap.xml';
+        if (
+          !isSitemap &&
+          !urlPath.startsWith('/api/') &&
+          urlPath !== '/api' &&
+          !urlPath.startsWith('/ws/api/')
+        ) {
           return next();
         }
         try {
-          const mod = await server.ssrLoadModule('/functions/api/[[route]].ts');
+          const mod = await server.ssrLoadModule(
+            isSitemap ? '/functions/sitemap.xml.ts' : '/functions/api/[[route]].ts'
+          );
           const chunks: Buffer[] = [];
           if (req.method !== 'GET' && req.method !== 'HEAD') {
             await new Promise<void>((resolve, reject) => {

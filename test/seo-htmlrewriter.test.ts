@@ -218,6 +218,7 @@ test('applySeoMetaWithHtmlRewriter injects anime and language tags into raw inde
       slug: 'solo-leveling',
       title: 'Solo Leveling',
       languages: 'Hindi, Tamil, Telugu',
+      platform: 'Crunchyroll | JioHotstar',
       synopsis: 'Sung Jinwoo rises from the weakest hunter to the shadow monarch.',
       cover_image: 'https://cdn.anidub.in/posters/solo-leveling.jpg',
       type: 'TV Series',
@@ -232,11 +233,23 @@ test('applySeoMetaWithHtmlRewriter injects anime and language tags into raw inde
   );
   const animeHtml = await rewrittenAnime.text();
 
-  assert.ok(animeHtml.includes('<title>Solo Leveling (Hindi, Tamil, Telugu Dub) | ANIDUB INDIA</title>'));
-  assert.ok(animeHtml.includes('property="og:title" content="Solo Leveling – Official Indian Dub | ANIDUB INDIA"'));
+  assert.ok(
+    animeHtml.includes(
+      '<title>Solo Leveling (Hindi, Tamil, Telugu Dub) — Where to Watch in India | AniDub India</title>'
+    )
+  );
+  assert.ok(
+    animeHtml.includes(
+      'property="og:title" content="Solo Leveling (Hindi, Tamil, Telugu Dub) — Where to Watch in India | AniDub India"'
+    )
+  );
   assert.ok(animeHtml.includes('property="og:image" content="https://cdn.anidub.in/posters/solo-leveling.jpg"'));
   assert.ok(animeHtml.includes('<link rel="canonical" href="https://anidub.in/anime/solo-leveling" />'));
-  assert.ok(animeHtml.includes('Sung Jinwoo rises from the weakest hunter'));
+  assert.ok(
+    animeHtml.includes(
+      'Watch Solo Leveling officially dubbed in Hindi, Tamil, Telugu on Crunchyroll in India. Check verified season dub counts, watch order, and episode guide.'
+    )
+  );
 
   const langRes = new Response(SAMPLE_INDEX_HTML, {
     status: 200,
@@ -274,6 +287,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
       synopsis: 'Yuji Itadori enters a world of cursed spirits.',
       cover_image: 'https://cdn.anidub.in/posters/jjk.jpg',
       languages: 'Hindi, Tamil',
+      platform: 'Crunchyroll',
       type: 'TV',
       is_published: 1,
       status: 'approved',
@@ -317,7 +331,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
 
   // 1. Published anime by slug -> dynamic tags injected
   const publishedRes = await onAnimePageRequest({
-    request: new Request('https://anidub.in/anime/jujutsu-kaisen'),
+    request: new Request('https://anidub-india-a1y.pages.dev/anime/jujutsu-kaisen'),
     env: { DB: mockDb },
     params: { id: 'jujutsu-kaisen' },
     next: async () =>
@@ -330,9 +344,14 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
 
   assert.equal(publishedRes.status, 200);
   const publishedHtml = await publishedRes.text();
-  assert.ok(publishedHtml.includes('<title>Jujutsu Kaisen (Hindi, Tamil Dub) | ANIDUB INDIA</title>'));
+  assert.ok(
+    publishedHtml.includes(
+      '<title>Jujutsu Kaisen (Hindi, Tamil Dub) — Where to Watch in India | AniDub India</title>'
+    )
+  );
   assert.ok(publishedHtml.includes('https://cdn.anidub.in/posters/jjk.jpg'));
-  assert.ok(publishedHtml.includes('https://anidub.in/anime/jujutsu-kaisen'));
+  assert.ok(publishedHtml.includes('<link rel="canonical" href="https://anidub.in/anime/jujutsu-kaisen" />'));
+  assert.equal(publishedHtml.includes('pages.dev'), false);
   const ldMatch = publishedHtml.match(
     /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
   );
@@ -342,6 +361,14 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   assert.equal(parsedLd.name, 'Jujutsu Kaisen');
   assert.equal(parsedLd.image, 'https://cdn.anidub.in/posters/jjk.jpg');
   assert.deepEqual(parsedLd.inLanguage, ['Hindi', 'Tamil']);
+  assert.equal(parsedLd.breadcrumb['@type'], 'BreadcrumbList');
+  assert.equal(parsedLd.breadcrumb.itemListElement.length, 3);
+  assert.equal(parsedLd.breadcrumb.itemListElement[0].name, 'Home');
+  assert.equal(parsedLd.breadcrumb.itemListElement[0].item, 'https://anidub.in/');
+  assert.equal(parsedLd.breadcrumb.itemListElement[1].name, 'Explore');
+  assert.equal(parsedLd.breadcrumb.itemListElement[1].item, 'https://anidub.in/explore');
+  assert.equal(parsedLd.breadcrumb.itemListElement[2].name, 'Jujutsu Kaisen');
+  assert.equal(parsedLd.breadcrumb.itemListElement[2].item, 'https://anidub.in/anime/jujutsu-kaisen');
   assert.ok(
     executedQueries.some(
       (sql) => sql.includes('is_published = 1') && sql.includes("status != 'pending'")
@@ -365,6 +392,27 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   assert.equal(pendingHtml.includes('Top Secret Pending Anime'), false);
   assert.equal(pendingHtml.includes('https://cdn.anidub.in/posters/secret.jpg'), false);
   assert.ok(pendingHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
+
+  // 3. D1 throwing an exception -> gracefully falls back to default metadata without 500
+  const brokenDb = {
+    prepare() {
+      throw new Error('D1 connection timeout');
+    },
+  };
+  const fallbackRes = await onAnimePageRequest({
+    request: new Request('https://anidub.in/anime/jujutsu-kaisen'),
+    env: { DB: brokenDb },
+    params: { id: 'jujutsu-kaisen' },
+    next: async () =>
+      new Response(SAMPLE_INDEX_HTML, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+      }),
+    RewriterCtor: MockHTMLRewriter,
+  });
+  assert.equal(fallbackRes.status, 200);
+  const fallbackHtml = await fallbackRes.text();
+  assert.ok(fallbackHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
 });
 
 test('functions/dubbed-anime/[language].ts and src/edge-entry.ts rewrite language & anime pages via HTMLRewriter', async () => {
@@ -426,12 +474,22 @@ test('Dynamic sitemap.xml Pages Function and Footer regional links include all p
   const mockDb = {
     prepare(sql: string) {
       assert.ok(sql.includes('is_published = 1'));
+      assert.ok(sql.includes('ORDER BY id DESC'));
       return {
         async all<T = Record<string, unknown>>() {
           return {
             results: [
-              { id: 1, slug: 'naruto-shippuden-hindi', created_at: '2025-02-01T12:00:00Z' },
-              { id: 2, slug: 'solo-leveling-tamil', created_at: '2025-02-05T00:00:00Z' },
+              {
+                id: 2,
+                slug: 'solo-leveling-tamil',
+                updated_at: '2026-04-12T10:00:00Z',
+                created_at: '2025-02-05T00:00:00Z',
+              },
+              {
+                id: 1,
+                slug: 'naruto-shippuden-hindi',
+                created_at: '2025-02-01T12:00:00Z',
+              },
             ] as unknown as T[],
           };
         },
@@ -444,17 +502,26 @@ test('Dynamic sitemap.xml Pages Function and Footer regional links include all p
     env: { DB: mockDb },
   });
   assert.equal(res.status, 200);
-  assert.ok((res.headers.get('Content-Type') || '').includes('application/xml'));
+  assert.equal(res.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(res.headers.get('Cache-Control'), 'public, max-age=3600');
   const sitemap = await res.text();
   assert.ok(sitemap.includes('<loc>https://anidub.in/</loc>'));
+  assert.ok(sitemap.includes('<loc>https://anidub.in/explore</loc>'));
+  assert.ok(sitemap.includes('<loc>https://anidub.in/schedule</loc>'));
+  assert.ok(sitemap.includes('<loc>https://anidub.in/free-dubbed-anime</loc>'));
   assert.ok(sitemap.includes('<loc>https://anidub.in/anime/naruto-shippuden-hindi</loc>'));
   assert.ok(sitemap.includes('<loc>https://anidub.in/anime/solo-leveling-tamil</loc>'));
+  assert.ok(sitemap.includes('<lastmod>2026-04-12</lastmod>'));
   assert.ok(sitemap.includes('<lastmod>2025-02-01</lastmod>'));
 
-  for (const slug of ['hindi', 'tamil', 'telugu', 'malayalam', 'kannada']) {
+  for (const slug of ['hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali']) {
     assert.ok(
       sitemap.includes(`<loc>https://anidub.in/dubbed-anime/${slug}</loc>`),
       `sitemap.xml missing /dubbed-anime/${slug}`
+    );
+    assert.ok(
+      sitemap.includes(`<loc>https://anidub.in/dubs/${slug}</loc>`),
+      `sitemap.xml missing /dubs/${slug}`
     );
   }
 
@@ -470,3 +537,4 @@ test('Dynamic sitemap.xml Pages Function and Footer regional links include all p
   assert.ok(footer.includes('Regional Dubbed Anime Languages'));
   assert.ok(footer.includes('/dubbed-anime/'));
 });
+

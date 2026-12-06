@@ -30,9 +30,16 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
       const publishedTranslationsByAnimeId = new Map<string, string[]>();
       if (env?.DB && typeof env.DB.prepare === 'function') {
         try {
-          const result = await env.DB.prepare(
-            "SELECT id, slug, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY popularity DESC, id DESC"
-          ).all<SitemapAnimeRow>();
+          let result: { results?: SitemapAnimeRow[] } | null = null;
+          try {
+            result = await env.DB.prepare(
+              "SELECT id, slug, updated_at, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY id DESC"
+            ).all<SitemapAnimeRow>();
+          } catch {
+            result = await env.DB.prepare(
+              "SELECT id, slug, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY id DESC"
+            ).all<SitemapAnimeRow>();
+          }
           if (Array.isArray(result?.results)) {
             animeRows = result.results;
           }
@@ -63,10 +70,11 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
       return new Response(xml, {
         status: 200,
         headers: {
-          'Content-Type': 'application/xml; charset=UTF-8',
-          'Cache-Control': 'public, max-age=600, s-maxage=3600',
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
         },
       });
     }
   );
 }
+
