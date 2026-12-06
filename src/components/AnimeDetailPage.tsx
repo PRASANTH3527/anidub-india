@@ -51,7 +51,13 @@ import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleDate, formatLocaleNumber, LANGUAGE_REGISTRY } from '../i18n/languageRegistry';
 import {
+  computeDubReviewAggregates,
+  computeDubReviewAggregatesByLanguage,
+  deleteLocalDubReviewForAnime,
+  mergeRemoteAndLocalDubReviews,
+  readLocalDubReviewsForAnime,
   resolveOfficialTrailerFromAnime,
+  upsertLocalDubReviewForAnime,
   type DubReviewAggregate,
   type DubReviewRecord,
   type FranchiseLinkItem,
@@ -60,7 +66,10 @@ import {
 import { OfficialTrailerCard } from './details/OfficialTrailerCard';
 import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
-import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
+import {
+  QuickDubRatingCard,
+  RegionalDubReviewsPanel,
+} from './details/RegionalDubReviewsPanel';
 import { hasExplicitPlatformVerification } from '../utils/ottHub';
 import {
   extractMovieRuntimeLabel,
@@ -406,6 +415,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     'idle'
   );
   const [dubReviewSubmitError, setDubReviewSubmitError] = useState<string | null>(null);
+  const [quickRateForceEditCounter, setQuickRateForceEditCounter] = useState<number>(0);
   const [d1FranchiseEntries, setD1FranchiseEntries] = useState<FranchiseLinkItem[]>([]);
   const [verifiedCastEntries, setVerifiedCastEntries] = useState<VerifiedCastEntry[]>([]);
   const [verifiedCastLanguages, setVerifiedCastLanguages] = useState<string[]>([]);
@@ -581,13 +591,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }
       }
 
-      if (dubReviewsRes.status === 'fulfilled') {
-        setDubReviews(dubReviewsRes.value.reviews);
-        setDubReviewsSummary(dubReviewsRes.value.summary);
-        setDubReviewsByLanguage(dubReviewsRes.value.byLanguage);
-      } else {
-        setDubReviews([]);
-      }
+      const localDubReviews = readLocalDubReviewsForAnime(nextId);
+      const remoteDubReviews =
+        dubReviewsRes.status === 'fulfilled' ? dubReviewsRes.value.reviews : [];
+      const mergedDubReviews = mergeRemoteAndLocalDubReviews(remoteDubReviews, localDubReviews);
+      setDubReviews(mergedDubReviews);
+      setDubReviewsSummary(computeDubReviewAggregates(mergedDubReviews));
+      setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(mergedDubReviews));
 
       if (franchiseRes.status === 'fulfilled') {
         setD1FranchiseEntries(franchiseRes.value.entries);
@@ -931,29 +941,42 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     review_text?: string;
     has_spoilers?: boolean;
   }) => {
-    if (!user?.id) {
-      setDubReviewSubmitError('Please sign in to publish your regional dub rating.');
-      throw new Error('Authentication required');
-    }
-
     setDubReviewSubmitState('posting');
     setDubReviewSubmitError(null);
     setWsReviewError(null);
+
+    const reviewerName = user?.id
+      ? getVerifiedClerkUsername(user) || user?.name || 'AnimeFan_IN'
+      : 'You';
+
+    if (!user?.id) {
+      const updatedLocal = upsertLocalDubReviewForAnime(anime.id, payload, reviewerName);
+      const remoteOnly = dubReviews.filter((r) => r.id > 0);
+      const merged = mergeRemoteAndLocalDubReviews(remoteOnly, updatedLocal);
+      setDubReviews(merged);
+      setDubReviewsSummary(computeDubReviewAggregates(merged));
+      setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(merged));
+      setDubReviewSubmitState('idle');
+      onShowToast?.(`${payload.dub_language} dub rating published`, 'success');
+      return;
+    }
+
     try {
       const token = await getToken();
-      const verifiedReviewerName = getVerifiedClerkUsername(user) || user?.name || 'AnimeFan_IN';
       await cloudflareApi.submitDubReview(
         anime.id,
         {
           ...payload,
-          user_name: verifiedReviewerName,
+          user_name: reviewerName,
         },
         token
       );
       const refreshed = await cloudflareApi.fetchDubReviews(anime.id, undefined, token);
-      setDubReviews(refreshed.reviews);
-      setDubReviewsSummary(refreshed.summary);
-      setDubReviewsByLanguage(refreshed.byLanguage);
+      const localList = readLocalDubReviewsForAnime(anime.id);
+      const merged = mergeRemoteAndLocalDubReviews(refreshed.reviews, localList);
+      setDubReviews(merged);
+      setDubReviewsSummary(computeDubReviewAggregates(merged));
+      setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(merged));
       setDubReviewSubmitState('idle');
       onShowToast?.(`${payload.dub_language} dub rating published`, 'success');
     } catch (err: any) {
@@ -966,18 +989,40 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handleDeleteDubReview = async (reviewId: number) => {
-    if (!user?.id) return;
     try {
-      const token = await getToken();
-      await cloudflareApi.deleteDubReview(anime.id, reviewId, token);
-      const refreshed = await cloudflareApi.fetchDubReviews(anime.id, undefined, token);
-      setDubReviews(refreshed.reviews);
-      setDubReviewsSummary(refreshed.summary);
-      setDubReviewsByLanguage(refreshed.byLanguage);
+      const updatedLocal = deleteLocalDubReviewForAnime(anime.id, reviewId);
+      if (user?.id && reviewId > 0) {
+        const token = await getToken();
+        await cloudflareApi.deleteDubReview(anime.id, reviewId, token);
+        const refreshed = await cloudflareApi.fetchDubReviews(anime.id, undefined, token);
+        const merged = mergeRemoteAndLocalDubReviews(refreshed.reviews, updatedLocal);
+        setDubReviews(merged);
+        setDubReviewsSummary(computeDubReviewAggregates(merged));
+        setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(merged));
+      } else {
+        const remoteOnly = dubReviews.filter((r) => r.id > 0 && r.id !== reviewId);
+        const merged = mergeRemoteAndLocalDubReviews(remoteOnly, updatedLocal);
+        setDubReviews(merged);
+        setDubReviewsSummary(computeDubReviewAggregates(merged));
+        setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(merged));
+      }
       onShowToast?.('Dub review removed', 'info');
     } catch (err: any) {
       onShowToast?.(err?.message || 'Could not delete dub review', 'error');
     }
+  };
+
+  const handleHeroRateDubClick = () => {
+    if (activeTab !== 'overview' && activeTab !== 'reviews') {
+      setActiveTab('overview');
+    }
+    setQuickRateForceEditCounter((c) => c + 1);
+    setTimeout(() => {
+      const targetId =
+        activeTab === 'reviews' ? 'reviews-quick-rate-dub' : 'overview-quick-rate-dub';
+      const el = document.getElementById(targetId) || document.getElementById('overview-quick-rate-dub');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
   };
 
   const handleLikeReview = (reviewId: string) => {
@@ -1591,7 +1636,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   </div>
                 </div>
 
-                {/* Clean Dub Language Chips (தமிழ் Tamil, हिन्दी Hindi, తెలుగు Telugu — WITHOUT "LISTED" suffix) */}
+                {/* Clean Dub Language Chips + Upfront Interactive Hero Dub Rating Pill */}
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   {indianDubCards.length > 0 ? (
                     indianDubCards.map((card) => {
@@ -1616,6 +1661,26 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       Indian dub availability not verified yet
                     </span>
                   )}
+
+                  <button
+                    type="button"
+                    data-testid="hero-dub-rating-pill"
+                    onClick={handleHeroRateDubClick}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-[9px] border inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer ${
+                      dubReviewsSummary.count > 0 && dubReviewsSummary.overall !== null
+                        ? 'bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#B45309] dark:text-[#FBBF24] border-[#F59E0B]/35'
+                        : 'bg-[var(--accent-soft)] hover:bg-[var(--accent-primary)] text-[var(--accent-primary)] hover:text-[var(--accent-on-primary)] border-[var(--accent-primary)]/40'
+                    }`}
+                  >
+                    <Star className="w-3.5 h-3.5 fill-current shrink-0" />
+                    {dubReviewsSummary.count > 0 && dubReviewsSummary.overall !== null ? (
+                      <span className="tabular-nums">
+                        {dubReviewsSummary.overall.toFixed(1)} Dub Score ({dubReviewsSummary.count})
+                      </span>
+                    ) : (
+                      <span>Rate Dub</span>
+                    )}
+                  </button>
                 </div>
 
                 {/* Mobile Primary CTA + 4-Item Action Strip */}
@@ -1755,6 +1820,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       </button>
                     )}
                   </section>
+
+                  {/* Upfront Always-Visible "Rate this Dub" Quick-Rate Card inside Overview Tab */}
+                  <QuickDubRatingCard
+                    animeTitle={anime.title}
+                    availableLanguages={
+                      indianDubCards.length > 0
+                        ? indianDubCards.map((c) => c.language)
+                        : anime.languages || []
+                    }
+                    dubReviews={dubReviews}
+                    summary={dubReviewsSummary}
+                    byLanguage={dubReviewsByLanguage}
+                    submitState={dubReviewSubmitState}
+                    submitError={dubReviewSubmitError || wsReviewError}
+                    onSubmitDubReview={handleSubmitDubReview}
+                    onSwitchToReviewsTab={() => setActiveTab('reviews')}
+                    postingLabel={t('animeDetails:posting', 'Posting…')}
+                    retryLabel={t('animeDetails:failedRetry', 'Failed — Retry')}
+                    variant="overview"
+                    forceOpenEditCounter={quickRateForceEditCounter}
+                  />
 
                   {/* Where to Watch (India) Card with per-platform dub language pills */}
                   <section

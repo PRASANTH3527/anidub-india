@@ -148,6 +148,176 @@ export function computeOverallDubScore(scores: DubReviewScores): number {
 }
 
 /**
+ * Human-readable verdict label for a 1–10 dub rating score.
+ */
+export function getDubScoreVerdictLabel(score: number): string {
+  const rounded = Math.round(score);
+  if (rounded <= 2) return 'Poor';
+  if (rounded <= 4) return 'Fair';
+  if (rounded <= 6) return 'Decent';
+  if (rounded <= 8) return 'Great Dub';
+  return 'Masterpiece';
+}
+
+/**
+ * Maps a single 1-tap quick rating score (1–10) uniformly across all 5 dub quality dimensions
+ * so existing backend endpoints, D1 schema, and Community Dub Score breakdowns work seamlessly.
+ */
+export function buildQuickDubScores(quickScore: number): DubReviewScores {
+  const clamped = Math.max(1, Math.min(10, Math.round(Number(quickScore) || 8)));
+  return {
+    voice_acting: clamped,
+    voice_casting: clamped,
+    translation_quality: clamped,
+    lip_sync: clamped,
+    emotional_delivery: clamped,
+  };
+}
+
+const LOCAL_DUB_REVIEWS_STORAGE_KEY = 'anidub_local_dub_reviews_v1';
+
+export function readLocalDubReviewsForAnime(
+  animeId: string | number,
+  storage?: Pick<Storage, 'getItem'> | null
+): DubReviewRecord[] {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  if (!store) return [];
+  try {
+    const raw = store.getItem(LOCAL_DUB_REVIEWS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const list = parsed?.[String(animeId)];
+    if (!Array.isArray(list)) return [];
+    return list.map((item: any) => ({
+      ...item,
+      is_owner: true,
+      status: 'published',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function upsertLocalDubReviewForAnime(
+  animeId: string | number,
+  payload: {
+    dub_language: string;
+    voice_acting: number;
+    voice_casting: number;
+    translation_quality: number;
+    lip_sync: number;
+    emotional_delivery: number;
+    review_text?: string;
+    has_spoilers?: boolean;
+  },
+  userName = 'You',
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): DubReviewRecord[] {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  const animeKey = String(animeId);
+  const existingList = readLocalDubReviewsForAnime(animeKey, store);
+  const nowIso = new Date().toISOString();
+  const scores: DubReviewScores = {
+    voice_acting: Math.max(1, Math.min(10, Math.round(payload.voice_acting))),
+    voice_casting: Math.max(1, Math.min(10, Math.round(payload.voice_casting))),
+    translation_quality: Math.max(1, Math.min(10, Math.round(payload.translation_quality))),
+    lip_sync: Math.max(1, Math.min(10, Math.round(payload.lip_sync))),
+    emotional_delivery: Math.max(1, Math.min(10, Math.round(payload.emotional_delivery))),
+  };
+  const overall_score = computeOverallDubScore(scores);
+  const langLower = payload.dub_language.trim().toLowerCase();
+  const existingIdx = existingList.findIndex(
+    (r) => r.dub_language.trim().toLowerCase() === langLower
+  );
+
+  const record: DubReviewRecord = {
+    id: existingIdx >= 0 ? existingList[existingIdx].id : -(Date.now() % 100000000),
+    anime_id: animeKey,
+    user_name: userName,
+    dub_language: payload.dub_language.trim(),
+    ...scores,
+    overall_score,
+    review_text: payload.review_text?.trim() ? payload.review_text.trim() : null,
+    has_spoilers: Boolean(payload.has_spoilers),
+    status: 'published',
+    is_owner: true,
+    created_at: existingIdx >= 0 ? existingList[existingIdx].created_at : nowIso,
+    updated_at: nowIso,
+  };
+
+  const nextList =
+    existingIdx >= 0
+      ? existingList.map((item, idx) => (idx === existingIdx ? record : item))
+      : [record, ...existingList];
+
+  if (store) {
+    try {
+      const raw = store.getItem(LOCAL_DUB_REVIEWS_STORAGE_KEY);
+      const allMap = raw ? JSON.parse(raw) : {};
+      allMap[animeKey] = nextList;
+      store.setItem(LOCAL_DUB_REVIEWS_STORAGE_KEY, JSON.stringify(allMap));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  return nextList;
+}
+
+export function deleteLocalDubReviewForAnime(
+  animeId: string | number,
+  reviewId: number,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): DubReviewRecord[] {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  const animeKey = String(animeId);
+  const existingList = readLocalDubReviewsForAnime(animeKey, store);
+  const nextList = existingList.filter((r) => r.id !== reviewId);
+  if (store) {
+    try {
+      const raw = store.getItem(LOCAL_DUB_REVIEWS_STORAGE_KEY);
+      const allMap = raw ? JSON.parse(raw) : {};
+      allMap[animeKey] = nextList;
+      store.setItem(LOCAL_DUB_REVIEWS_STORAGE_KEY, JSON.stringify(allMap));
+    } catch {
+      // ignore
+    }
+  }
+  return nextList;
+}
+
+export function mergeRemoteAndLocalDubReviews(
+  remoteReviews: DubReviewRecord[],
+  localReviews: DubReviewRecord[]
+): DubReviewRecord[] {
+  if (!localReviews.length) return remoteReviews;
+  const remoteOwnerLangs = new Set(
+    remoteReviews
+      .filter((r) => r.is_owner)
+      .map((r) => r.dub_language.trim().toLowerCase())
+  );
+  const uniqueLocal = localReviews.filter(
+    (local) => !remoteOwnerLangs.has(local.dub_language.trim().toLowerCase())
+  );
+  return [...uniqueLocal, ...remoteReviews];
+}
+
+/**
  * Validates and sanitizes incoming regional 5-slider dub review payload.
  */
 export function validateDubReviewPayload(input: Record<string, unknown>): {

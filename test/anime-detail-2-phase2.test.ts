@@ -5,7 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  buildQuickDubScores,
   computeOverallDubScore,
+  deleteLocalDubReviewForAnime,
+  getDubScoreVerdictLabel,
+  mergeRemoteAndLocalDubReviews,
+  readLocalDubReviewsForAnime,
+  upsertLocalDubReviewForAnime,
   validateDubReviewPayload,
   computeDubReviewAggregates,
   computeDubReviewAggregatesByLanguage,
@@ -240,6 +246,48 @@ test('Details 2.0 Phase 2: Pure 5-slider scoring, validation, and honest zero-re
   assert.equal(byLang.Tamil.overall, 9);
   assert.equal(byLang.Hindi.count, 1);
   assert.equal(byLang.Hindi.overall, 8);
+
+  // 1-tap quick rating score mapper & verdict labels
+  assert.deepEqual(buildQuickDubScores(9), {
+    voice_acting: 9,
+    voice_casting: 9,
+    translation_quality: 9,
+    lip_sync: 9,
+    emotional_delivery: 9,
+  });
+  assert.equal(getDubScoreVerdictLabel(2), 'Poor');
+  assert.equal(getDubScoreVerdictLabel(4), 'Fair');
+  assert.equal(getDubScoreVerdictLabel(6), 'Decent');
+  assert.equal(getDubScoreVerdictLabel(8), 'Great Dub');
+  assert.equal(getDubScoreVerdictLabel(10), 'Masterpiece');
+
+  // Local dub review persistence & remote merge
+  const memStore: Record<string, string> = {};
+  const fakeStorage = {
+    getItem: (k: string) => memStore[k] ?? null,
+    setItem: (k: string, v: string) => {
+      memStore[k] = v;
+    },
+  };
+  const afterUpsert = upsertLocalDubReviewForAnime(
+    '101',
+    {
+      dub_language: 'Tamil',
+      ...buildQuickDubScores(10),
+      review_text: 'Instant 1-tap masterpiece!',
+    },
+    'You',
+    fakeStorage
+  );
+  assert.equal(afterUpsert.length, 1);
+  assert.equal(afterUpsert[0].overall_score, 10);
+  assert.equal(readLocalDubReviewsForAnime('101', fakeStorage).length, 1);
+
+  const merged = mergeRemoteAndLocalDubReviews(sampleReviews, afterUpsert);
+  assert.equal(merged.length, 4);
+
+  const afterDel = deleteLocalDubReviewForAnime('101', afterUpsert[0].id, fakeStorage);
+  assert.equal(afterDel.length, 0);
 });
 
 test('Details 2.0 Phase 2: Strict YouTube trailer parser, watch order sorting, cast grouping, and HTTPS portrait sanitizer', () => {

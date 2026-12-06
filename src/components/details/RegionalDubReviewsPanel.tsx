@@ -6,21 +6,51 @@ import {
   Eye,
   EyeOff,
   Sliders,
-  Lock,
   AlertTriangle,
   ChevronDown,
   ChevronUp,
   MessageSquare,
+  CheckCircle2,
+  Edit3,
 } from 'lucide-react';
 import {
   DUB_REVIEW_DIMENSIONS,
+  buildQuickDubScores,
   computeOverallDubScore,
+  getDubScoreVerdictLabel,
   type DubReviewAggregate,
   type DubReviewDimensionKey,
   type DubReviewRecord,
   type DubReviewScores,
 } from '../../utils/animeDetailsV2';
 import { getLanguageScriptBadge } from '../../utils/animeDetailIntelligence';
+
+export interface DubReviewSubmitPayload {
+  dub_language: string;
+  voice_acting: number;
+  voice_casting: number;
+  translation_quality: number;
+  lip_sync: number;
+  emotional_delivery: number;
+  review_text?: string;
+  has_spoilers?: boolean;
+}
+
+export interface QuickDubRatingCardProps {
+  animeTitle: string;
+  availableLanguages: string[];
+  dubReviews: DubReviewRecord[];
+  summary: DubReviewAggregate;
+  byLanguage: Record<string, DubReviewAggregate>;
+  submitState: 'idle' | 'posting' | 'failed';
+  submitError: string | null;
+  onSubmitDubReview: (payload: DubReviewSubmitPayload) => Promise<void>;
+  onSwitchToReviewsTab?: () => void;
+  postingLabel?: string;
+  retryLabel?: string;
+  variant?: 'overview' | 'reviews-tab';
+  forceOpenEditCounter?: number;
+}
 
 export interface RegionalDubReviewsPanelProps {
   animeTitle: string;
@@ -35,16 +65,7 @@ export interface RegionalDubReviewsPanelProps {
   user?: { id?: string; name?: string; email?: string; isAdmin?: boolean } | null;
   submitState: 'idle' | 'posting' | 'failed';
   submitError: string | null;
-  onSubmitDubReview: (payload: {
-    dub_language: string;
-    voice_acting: number;
-    voice_casting: number;
-    translation_quality: number;
-    lip_sync: number;
-    emotional_delivery: number;
-    review_text?: string;
-    has_spoilers?: boolean;
-  }) => Promise<void>;
+  onSubmitDubReview: (payload: DubReviewSubmitPayload) => Promise<void>;
   onDeleteDubReview: (reviewId: number) => Promise<void>;
   postingLabel?: string;
   retryLabel?: string;
@@ -59,13 +80,80 @@ const DEFAULT_INDIAN_DUB_LANGUAGES = [
   'Bengali',
 ];
 
-const INITIAL_SCORES: DubReviewScores = {
-  voice_acting: 8,
-  voice_casting: 8,
-  translation_quality: 8,
-  lip_sync: 8,
-  emotional_delivery: 8,
+const LOCALE_TO_LANGUAGE_MAP: Record<string, string> = {
+  ta: 'Tamil',
+  hi: 'Hindi',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  bn: 'Bengali',
 };
+
+const QUICK_SCORE_VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+function resolveSelectableLanguages(
+  availableLanguages: string[],
+  byLanguage: Record<string, DubReviewAggregate>
+): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const addLang = (l: string) => {
+    const clean = String(l || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    ordered.push(clean);
+  };
+
+  for (const l of availableLanguages) addLang(l);
+  for (const l of Object.keys(byLanguage)) addLang(l);
+  if (ordered.length === 0) {
+    for (const l of DEFAULT_INDIAN_DUB_LANGUAGES) addLang(l);
+  }
+  return ordered;
+}
+
+function resolvePreferredInitialLanguage(selectableLanguages: string[]): string {
+  if (selectableLanguages.length === 0) return 'Tamil';
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const explicitLang = window.localStorage.getItem('anidub_preferred_language');
+      if (explicitLang) {
+        const match = selectableLanguages.find(
+          (l) => l.toLowerCase() === explicitLang.trim().toLowerCase()
+        );
+        if (match) return match;
+      }
+      const uiLangCode = window.localStorage.getItem('anidub_ui_language') || '';
+      const mappedUiLang = LOCALE_TO_LANGUAGE_MAP[uiLangCode.toLowerCase()];
+      if (mappedUiLang) {
+        const match = selectableLanguages.find(
+          (l) => l.toLowerCase() === mappedUiLang.toLowerCase()
+        );
+        if (match) return match;
+      }
+      const tasteRaw = window.localStorage.getItem('anidub_taste_profile_v1');
+      if (tasteRaw) {
+        const taste = JSON.parse(tasteRaw);
+        const langWeights = taste?.languages || {};
+        let bestLang = '';
+        let bestWeight = 0;
+        for (const candidate of selectableLanguages) {
+          const w = Number(langWeights[candidate] || 0);
+          if (w > bestWeight) {
+            bestWeight = w;
+            bestLang = candidate;
+          }
+        }
+        if (bestLang) return bestLang;
+      }
+    } catch {
+      // fall through to first available language
+    }
+  }
+  return selectableLanguages[0];
+}
 
 function formatReviewDate(raw: string): string {
   if (!raw) return 'Just now';
@@ -79,11 +167,491 @@ function formatReviewDate(raw: string): string {
 }
 
 /**
- * Regional 5-Slider Dub Quality Reviews Panel.
- * - Compact Community Score Summary Card at top with language filter pills & "★ Rate This Dub" toggle button.
- * - Collapsible 5-slider rating drawer/accordion (collapsed by default so community reviews shine immediately).
- * - Inline Spoiler Shield toggle beside the reviews list header.
- * - Owner/Admin delete support and Spoiler Shield masking.
+ * Reusable Upfront 1-Tap Quick Dub Rating Card (with collapsible 5-slider detailed breakdown).
+ * Used both inside the default Overview tab and at the top of the Reviews tab.
+ */
+export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
+  animeTitle,
+  availableLanguages,
+  dubReviews,
+  summary,
+  byLanguage,
+  submitState,
+  submitError,
+  onSubmitDubReview,
+  onSwitchToReviewsTab,
+  postingLabel = 'Posting…',
+  retryLabel = 'Failed — Retry',
+  variant = 'overview',
+  forceOpenEditCounter = 0,
+}) => {
+  const selectableLanguages = useMemo(
+    () => resolveSelectableLanguages(availableLanguages, byLanguage),
+    [availableLanguages, byLanguage]
+  );
+
+  const [selectedFormLang, setSelectedFormLang] = useState<string>(() =>
+    resolvePreferredInitialLanguage(selectableLanguages)
+  );
+  const [scores, setScores] = useState<DubReviewScores>(() => buildQuickDubScores(9));
+  const [showDetailedSliders, setShowDetailedSliders] = useState<boolean>(false);
+  const [isEditingExisting, setIsEditingExisting] = useState<boolean>(false);
+  const [reviewText, setReviewText] = useState<string>('');
+  const [hasSpoilers, setHasSpoilers] = useState<boolean>(false);
+  const [lastSubmittedPayload, setLastSubmittedPayload] = useState<DubReviewSubmitPayload | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (selectableLanguages.length > 0 && !selectableLanguages.includes(selectedFormLang)) {
+      setSelectedFormLang(resolvePreferredInitialLanguage(selectableLanguages));
+    }
+  }, [selectableLanguages, selectedFormLang]);
+
+  const existingUserReviewForLang = useMemo(() => {
+    return (
+      dubReviews.find(
+        (r) =>
+          Boolean(r.is_owner) &&
+          r.status === 'published' &&
+          r.dub_language.trim().toLowerCase() === selectedFormLang.trim().toLowerCase()
+      ) || null
+    );
+  }, [dubReviews, selectedFormLang]);
+
+  useEffect(() => {
+    if (forceOpenEditCounter > 0 && existingUserReviewForLang) {
+      setScores({
+        voice_acting: existingUserReviewForLang.voice_acting,
+        voice_casting: existingUserReviewForLang.voice_casting,
+        translation_quality: existingUserReviewForLang.translation_quality,
+        lip_sync: existingUserReviewForLang.lip_sync,
+        emotional_delivery: existingUserReviewForLang.emotional_delivery,
+      });
+      setReviewText(existingUserReviewForLang.review_text || '');
+      setHasSpoilers(Boolean(existingUserReviewForLang.has_spoilers));
+      setIsEditingExisting(true);
+    }
+  }, [forceOpenEditCounter, existingUserReviewForLang]);
+
+  const liveOverallScore = useMemo(() => computeOverallDubScore(scores), [scores]);
+  const roundedQuickScore = useMemo(() => Math.round(liveOverallScore), [liveOverallScore]);
+  const verdictLabel = useMemo(
+    () => getDubScoreVerdictLabel(liveOverallScore),
+    [liveOverallScore]
+  );
+
+  const handleQuickScoreTap = (scoreValue: number) => {
+    const nextScores = buildQuickDubScores(scoreValue);
+    setScores(nextScores);
+  };
+
+  const handleSliderChange = (key: DubReviewDimensionKey, value: number) => {
+    const clamped = Math.max(1, Math.min(10, Math.round(value)));
+    setScores((prev) => ({ ...prev, [key]: clamped }));
+  };
+
+  const handleStartEditing = (review: DubReviewRecord) => {
+    setScores({
+      voice_acting: review.voice_acting,
+      voice_casting: review.voice_casting,
+      translation_quality: review.translation_quality,
+      lip_sync: review.lip_sync,
+      emotional_delivery: review.emotional_delivery,
+    });
+    setReviewText(review.review_text || '');
+    setHasSpoilers(Boolean(review.has_spoilers));
+    setIsEditingExisting(true);
+  };
+
+  const handleFormSubmit = async (
+    e?: React.FormEvent,
+    retryPayload?: DubReviewSubmitPayload | null
+  ) => {
+    if (e) e.preventDefault();
+    const payload: DubReviewSubmitPayload = retryPayload || {
+      dub_language: selectedFormLang,
+      ...scores,
+      review_text: reviewText.trim() || undefined,
+      has_spoilers: hasSpoilers,
+    };
+    setLastSubmittedPayload(payload);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem('anidub_preferred_language', selectedFormLang);
+        } catch {
+          // ignore
+        }
+      }
+      await onSubmitDubReview(payload);
+      setLastSubmittedPayload(null);
+      setIsEditingExisting(false);
+      setShowDetailedSliders(false);
+    } catch {
+      // Parent handles submitState = 'failed' and submitError
+    }
+  };
+
+  const showCompactRatedState = Boolean(existingUserReviewForLang && !isEditingExisting);
+
+  return (
+    <section
+      id={variant === 'overview' ? 'overview-quick-rate-dub' : 'reviews-quick-rate-dub'}
+      data-testid={
+        variant === 'overview' ? 'overview-quick-rate-card' : 'reviews-quick-rate-card'
+      }
+      className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-3.5"
+    >
+      {showCompactRatedState && existingUserReviewForLang ? (
+        <div
+          data-testid="user-dub-rating-summary"
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-[10px] bg-[#34D399]/15 border border-[#34D399]/35 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4 text-[#059669] dark:text-[#34D399]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-[14px] font-bold text-[var(--text-primary)]">
+                <span>
+                  Your {existingUserReviewForLang.dub_language} Rating:{' '}
+                  <span className="text-[#D97706] dark:text-[#FBBF24] tabular-nums">
+                    ★ {Number(existingUserReviewForLang.overall_score).toFixed(1).replace(/\.0$/, '')}/10
+                  </span>
+                </span>
+                <span className="text-[var(--text-muted)]">·</span>
+                <button
+                  type="button"
+                  data-testid="edit-user-dub-rating-btn"
+                  onClick={() => handleStartEditing(existingUserReviewForLang)}
+                  className="inline-flex items-center gap-1 text-[13px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+              </div>
+              {existingUserReviewForLang.review_text ? (
+                <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                  &ldquo;{existingUserReviewForLang.review_text}&rdquo;
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  {getDubScoreVerdictLabel(Number(existingUserReviewForLang.overall_score))} • Thanks for rating the {existingUserReviewForLang.dub_language} dub!
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectableLanguages.length > 1 &&
+              selectableLanguages.map((lang) => {
+                const isSelected = selectedFormLang === lang;
+                const hasRatedLang = dubReviews.some(
+                  (r) =>
+                    Boolean(r.is_owner) &&
+                    r.status === 'published' &&
+                    r.dub_language.trim().toLowerCase() === lang.toLowerCase()
+                );
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    data-testid={`form-lang-${lang.toLowerCase()}`}
+                    onClick={() => {
+                      setSelectedFormLang(lang);
+                      setIsEditingExisting(false);
+                    }}
+                    className={`min-h-[32px] px-2.5 rounded-[8px] border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                    }`}
+                  >
+                    <span>{getLanguageScriptBadge(lang)}</span>
+                    <span>{lang}</span>
+                    {hasRatedLang && <span aria-hidden="true">✓</span>}
+                  </button>
+                );
+              })}
+
+            {variant === 'overview' && onSwitchToReviewsTab && (
+              <button
+                type="button"
+                onClick={onSwitchToReviewsTab}
+                className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                All Reviews ({summary.count})
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => handleFormSubmit(e)}
+          data-testid={variant === 'reviews-tab' ? 'dub-review-form' : 'overview-dub-review-form'}
+          className="space-y-3.5"
+        >
+          {/* Header Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-[9px] bg-[#F59E0B]/15 border border-[#F59E0B]/35 flex items-center justify-center shrink-0">
+                <Star className="w-4 h-4 text-[#D97706] dark:text-[#FBBF24] fill-current" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)]">
+                    Rate this Dub
+                  </h2>
+                  {summary.count > 0 && summary.overall !== null ? (
+                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] tabular-nums">
+                      ★ {summary.overall.toFixed(1)} avg ({summary.count})
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 text-[11px] font-bold text-[var(--accent-primary)]">
+                      Be the 1st to rate
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                  Rate the {selectedFormLang} dub of {animeTitle} in 1 tap
+                </p>
+              </div>
+            </div>
+
+            {isEditingExisting && (
+              <button
+                type="button"
+                onClick={() => setIsEditingExisting(false)}
+                className="min-h-[30px] px-2.5 rounded-[8px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          {/* Step 1: Compact Dub Language Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+              1. Dub:
+            </span>
+            {selectableLanguages.map((lang) => {
+              const isSelected = selectedFormLang === lang;
+              const hasRatedLang = dubReviews.some(
+                (r) =>
+                  Boolean(r.is_owner) &&
+                  r.status === 'published' &&
+                  r.dub_language.trim().toLowerCase() === lang.toLowerCase()
+              );
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  data-testid={`form-lang-${lang.toLowerCase()}`}
+                  onClick={() => setSelectedFormLang(lang)}
+                  className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                  }`}
+                >
+                  <span>{getLanguageScriptBadge(lang)}</span>
+                  <span>{lang}</span>
+                  {hasRatedLang && <span aria-hidden="true">✓</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Step 2: Thumb-Friendly 1-Tap Score Selector (1–10 chips + Live Score Verdict Badge) */}
+          <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                2. Your Score:
+              </span>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <Star className="w-3.5 h-3.5 text-[#D97706] dark:text-[#FBBF24] fill-current" />
+                <span
+                  data-testid="live-dub-overall-score"
+                  className="text-[13px] font-extrabold text-[var(--text-primary)] tabular-nums"
+                >
+                  {liveOverallScore.toFixed(1)} / 10
+                </span>
+                <span className="text-[11px] font-bold text-[var(--accent-primary)]">
+                  · {verdictLabel}
+                </span>
+              </div>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Select dub rating score from 1 to 10"
+              className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
+            >
+              {QUICK_SCORE_VALUES.map((val) => {
+                const isSelected = roundedQuickScore === val;
+                const isFilledUpTo = val <= roundedQuickScore;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`quick-score-chip-${val}`}
+                    onClick={() => handleQuickScoreTap(val)}
+                    className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center gap-0.5 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs scale-[1.02]'
+                        : isFilledUpTo
+                          ? 'bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] border-[#F59E0B]/35 hover:border-[#F59E0B]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span>{val}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Collapsible 5-Slider Breakdown Toggle */}
+            <div className="pt-0.5 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="rate-this-dub-toggle"
+                aria-expanded={showDetailedSliders}
+                onClick={() => setShowDetailedSliders((prev) => !prev)}
+                className="text-[12px] font-semibold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sliders className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Customize detailed scores (Voice, Casting, Script, Lip Sync, Emotion)
+                </span>
+                {showDetailedSliders ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+              </button>
+            </div>
+
+            {/* Optional 5 Criterion Sliders (Collapsed by Default) */}
+            {showDetailedSliders && (
+              <div
+                data-testid="detailed-dub-sliders-grid"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[var(--border-subtle)]"
+              >
+                {DUB_REVIEW_DIMENSIONS.map((dim, idx) => {
+                  const val = scores[dim.key];
+                  const isFullWidthLast = idx === DUB_REVIEW_DIMENSIONS.length - 1;
+                  return (
+                    <div
+                      key={dim.key}
+                      className={`rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2.5 space-y-1 ${
+                        isFullWidthLast ? 'sm:col-span-2' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`${variant}-dub-slider-${dim.key}`}
+                          className="text-[12px] font-bold text-[var(--text-primary)]"
+                        >
+                          {dim.label}
+                        </label>
+                        <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--accent-primary)] tabular-nums">
+                          {val}/10
+                        </span>
+                      </div>
+                      <input
+                        id={`${variant}-dub-slider-${dim.key}`}
+                        data-testid={`slider-${dim.key}`}
+                        type="range"
+                        min={1}
+                        max={10}
+                        step={1}
+                        value={val}
+                        onChange={(e) => handleSliderChange(dim.key, Number(e.target.value))}
+                        className="w-full h-2 bg-[var(--bg-elevated)] rounded-lg appearance-none cursor-pointer accent-[var(--accent-primary)]"
+                      />
+                      <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                        {dim.description}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Step 3: Single-Line Optional Comment + Spoiler Checkbox + Submit Button */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <input
+              type="text"
+              maxLength={2000}
+              value={reviewText}
+              onChange={(e) => setReviewText(e.target.value)}
+              data-testid="dub-review-note-input"
+              placeholder="Quick thought on the dub — optional"
+              aria-label="Quick thought on the dub (optional)"
+              className="flex-1 min-h-[40px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+            />
+
+            <div className="flex items-center justify-between sm:justify-end gap-3">
+              <label className="min-h-[38px] inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer select-none shrink-0">
+                <input
+                  type="checkbox"
+                  checked={hasSpoilers}
+                  onChange={(e) => setHasSpoilers(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[var(--accent-primary)]"
+                />
+                <span>Spoilers</span>
+              </label>
+
+              {submitState === 'failed' && lastSubmittedPayload && (
+                <button
+                  type="button"
+                  onClick={() => handleFormSubmit(undefined, lastSubmittedPayload)}
+                  className="min-h-[40px] px-3 rounded-[10px] bg-red-500/15 text-[#DC2626] dark:text-[#F87171] border border-red-500/30 text-[12px] font-bold shrink-0 cursor-pointer"
+                >
+                  {retryLabel}
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitState === 'posting'}
+                data-testid="submit-dub-review-btn"
+                className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {submitState === 'posting'
+                    ? postingLabel
+                    : `Submit ${selectedFormLang} Rating`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {submitError && (
+            <div
+              role="alert"
+              className="rounded-[10px] bg-[#F87171]/12 border border-[#F87171]/35 px-3.5 py-2 flex items-center gap-2 text-[12px] font-semibold text-[#DC2626] dark:text-[#F87171]"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
+        </form>
+      )}
+    </section>
+  );
+};
+
+/**
+ * Regional Dub Quality Reviews Panel (Reviews Tab).
+ * - Community Score Summary Card at top with language filter pills.
+ * - Always-visible 1-tap Quick Dub Rating Card (with collapsible 5-slider detailed mode).
+ * - Inline Spoiler Shield toggle & Community Reviews list.
  */
 export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = ({
   animeTitle,
@@ -103,59 +671,13 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
   postingLabel = 'Posting…',
   retryLabel = 'Failed — Retry',
 }) => {
-  const selectableLanguages = useMemo(() => {
-    const ordered: string[] = [];
-    const seen = new Set<string>();
-    const addLang = (l: string) => {
-      const clean = String(l || '').trim();
-      if (!clean) return;
-      const key = clean.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      ordered.push(clean);
-    };
-
-    for (const l of availableLanguages) addLang(l);
-    for (const l of Object.keys(byLanguage)) addLang(l);
-    if (ordered.length === 0) {
-      for (const l of DEFAULT_INDIAN_DUB_LANGUAGES) addLang(l);
-    }
-    return ordered;
-  }, [availableLanguages, byLanguage]);
-
-  const [selectedFormLang, setSelectedFormLang] = useState<string>(
-    selectableLanguages[0] || 'Hindi'
+  const selectableLanguages = useMemo(
+    () => resolveSelectableLanguages(availableLanguages, byLanguage),
+    [availableLanguages, byLanguage]
   );
-  const [isRatingDrawerOpen, setIsRatingDrawerOpen] = useState<boolean>(false);
-  const [scores, setScores] = useState<DubReviewScores>(INITIAL_SCORES);
-  const [reviewText, setReviewText] = useState('');
-  const [hasSpoilers, setHasSpoilers] = useState(false);
+
   const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [lastSubmittedPayload, setLastSubmittedPayload] = useState<{
-    dub_language: string;
-    voice_acting: number;
-    voice_casting: number;
-    translation_quality: number;
-    lip_sync: number;
-    emotional_delivery: number;
-    review_text?: string;
-    has_spoilers?: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    if (selectableLanguages.length > 0 && !selectableLanguages.includes(selectedFormLang)) {
-      setSelectedFormLang(selectableLanguages[0]);
-    }
-  }, [selectableLanguages, selectedFormLang]);
-
-  useEffect(() => {
-    if (submitError || submitState === 'failed') {
-      setIsRatingDrawerOpen(true);
-    }
-  }, [submitError, submitState]);
-
-  const liveOverallScore = useMemo(() => computeOverallDubScore(scores), [scores]);
 
   const filteredReviews = useMemo(() => {
     if (activeLangFilter === 'All') return dubReviews;
@@ -183,32 +705,6 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
     };
   }, [activeLangFilter, summary, byLanguage]);
 
-  const handleSliderChange = (key: DubReviewDimensionKey, value: number) => {
-    const clamped = Math.max(1, Math.min(10, Math.round(value)));
-    setScores((prev) => ({ ...prev, [key]: clamped }));
-  };
-
-  const handleFormSubmit = async (e?: React.FormEvent, retryPayload?: typeof lastSubmittedPayload) => {
-    if (e) e.preventDefault();
-    if (!user?.id) return;
-    const payload = retryPayload || {
-      dub_language: selectedFormLang,
-      ...scores,
-      review_text: reviewText.trim() || undefined,
-      has_spoilers: hasSpoilers,
-    };
-    setLastSubmittedPayload(payload);
-    try {
-      await onSubmitDubReview(payload);
-      setReviewText('');
-      setHasSpoilers(false);
-      setLastSubmittedPayload(null);
-      setIsRatingDrawerOpen(false);
-    } catch {
-      // Parent sets submitState='failed' & submitError
-    }
-  };
-
   const handleDelete = async (reviewId: number) => {
     setDeletingId(reviewId);
     try {
@@ -220,7 +716,22 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
 
   return (
     <div className="space-y-4" data-testid="regional-dub-reviews-panel">
-      {/* 1. Compact Community Score Summary Card + Language Filters + ★ Rate This Dub Toggle */}
+      {/* 1. Open-by-default 1-Tap Quick Dub Rating Card (with collapsible 5-slider breakdown) */}
+      <QuickDubRatingCard
+        animeTitle={animeTitle}
+        availableLanguages={availableLanguages}
+        dubReviews={dubReviews}
+        summary={summary}
+        byLanguage={byLanguage}
+        submitState={submitState}
+        submitError={submitError}
+        onSubmitDubReview={onSubmitDubReview}
+        postingLabel={postingLabel}
+        retryLabel={retryLabel}
+        variant="reviews-tab"
+      />
+
+      {/* 2. Compact Community Score Summary Card + Language Filters */}
       <section
         data-testid="dub-quality-summary"
         className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
@@ -277,27 +788,11 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                   No ratings yet — be the first!
                 </div>
                 <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                  Share your 5-slider dub quality rating for {animeTitle}
+                  Tap a score above to publish the first dub rating for {animeTitle}
                 </p>
               </div>
             </div>
           )}
-
-          <button
-            type="button"
-            data-testid="rate-this-dub-toggle"
-            aria-expanded={isRatingDrawerOpen}
-            onClick={() => setIsRatingDrawerOpen((prev) => !prev)}
-            className="min-h-[42px] px-4 rounded-[11px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[13px] font-bold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer shadow-sm"
-          >
-            <Star className="w-3.5 h-3.5 fill-current" />
-            <span>Rate This Dub</span>
-            {isRatingDrawerOpen ? (
-              <ChevronUp className="w-4 h-4 opacity-90" />
-            ) : (
-              <ChevronDown className="w-4 h-4 opacity-90" />
-            )}
-          </button>
         </div>
 
         {/* Language Filter Pills */}
@@ -339,10 +834,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                 role="tab"
                 aria-selected={isActive}
                 data-testid={`dub-review-filter-${lang.toLowerCase()}`}
-                onClick={() => {
-                  onSelectLangFilter(lang);
-                  setSelectedFormLang(lang);
-                }}
+                onClick={() => onSelectLangFilter(lang)}
                 className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
@@ -367,183 +859,6 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
           })}
         </div>
       </section>
-
-      {/* 2. Collapsible 5-Slider Regional Dub Rating Drawer/Accordion */}
-      <form
-        onSubmit={(e) => handleFormSubmit(e)}
-        data-testid="dub-review-form"
-        hidden={!isRatingDrawerOpen}
-        aria-hidden={!isRatingDrawerOpen}
-        className={`rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4 ${
-          isRatingDrawerOpen ? 'block' : 'hidden'
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Sliders className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-            <h2 className="text-[15px] font-bold text-[var(--text-primary)] truncate">
-              Rate {animeTitle} Regional Dub
-            </h2>
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30">
-            <span className="text-[12px] font-semibold text-[var(--text-secondary)]">Overall</span>
-            <span
-              data-testid="live-dub-overall-score"
-              className="text-[14px] font-extrabold text-[var(--accent-primary)] tabular-nums"
-            >
-              {liveOverallScore.toFixed(1)} / 10
-            </span>
-          </div>
-        </div>
-
-        {/* Select Dub Language to Rate */}
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
-            Dub Language
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {selectableLanguages.map((lang) => {
-              const isSelected = selectedFormLang === lang;
-              return (
-                <button
-                  key={lang}
-                  type="button"
-                  data-testid={`form-lang-${lang.toLowerCase()}`}
-                  onClick={() => setSelectedFormLang(lang)}
-                  className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
-                  }`}
-                >
-                  <span>{getLanguageScriptBadge(lang)}</span>
-                  <span>{lang}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 5 Criterion Sliders */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {DUB_REVIEW_DIMENSIONS.map((dim, idx) => {
-            const val = scores[dim.key];
-            const isFullWidthLast = idx === DUB_REVIEW_DIMENSIONS.length - 1;
-            return (
-              <div
-                key={dim.key}
-                className={`rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1.5 ${
-                  isFullWidthLast ? 'sm:col-span-2' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor={`dub-slider-${dim.key}`}
-                    className="text-[12px] font-bold text-[var(--text-primary)]"
-                  >
-                    {dim.label}
-                  </label>
-                  <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--accent-primary)] tabular-nums">
-                    {val}/10
-                  </span>
-                </div>
-                <input
-                  id={`dub-slider-${dim.key}`}
-                  data-testid={`slider-${dim.key}`}
-                  type="range"
-                  min={1}
-                  max={10}
-                  step={1}
-                  value={val}
-                  onChange={(e) => handleSliderChange(dim.key, Number(e.target.value))}
-                  className="w-full h-2 bg-[var(--bg-surface)] rounded-lg appearance-none cursor-pointer accent-[var(--accent-primary)]"
-                />
-                <p className="text-[11px] text-[var(--text-muted)] leading-snug">
-                  {dim.description}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Optional Written Notes */}
-        <div className="space-y-1.5">
-          <label
-            htmlFor="dub-review-textarea"
-            className="block text-[12px] font-semibold text-[var(--text-secondary)]"
-          >
-            Written notes (optional)
-          </label>
-          <textarea
-            id="dub-review-textarea"
-            rows={2}
-            maxLength={2000}
-            value={reviewText}
-            onChange={(e) => setReviewText(e.target.value)}
-            placeholder={`Share your impressions of the ${selectedFormLang} voice cast, dialogue naturalness, or lip sync...`}
-            className="w-full rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
-          />
-        </div>
-
-        {submitError && (
-          <div
-            role="alert"
-            className="rounded-[10px] bg-[#F87171]/12 border border-[#F87171]/35 px-3.5 py-2.5 flex items-center gap-2 text-[12px] font-semibold text-[#DC2626] dark:text-[#F87171]"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{submitError}</span>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="min-h-[40px] inline-flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={hasSpoilers}
-              onChange={(e) => setHasSpoilers(e.target.checked)}
-              className="w-4 h-4 rounded accent-[var(--accent-primary)]"
-            />
-            <span>Contains spoilers</span>
-          </label>
-
-          {user?.id ? (
-            <div className="flex items-center gap-2">
-              {submitState === 'failed' && lastSubmittedPayload && (
-                <button
-                  type="button"
-                  onClick={() => handleFormSubmit(undefined, lastSubmittedPayload)}
-                  className="min-h-[40px] px-3.5 rounded-[10px] bg-red-500/15 text-[#DC2626] dark:text-[#F87171] border border-red-500/30 text-[12px] font-bold cursor-pointer"
-                >
-                  {retryLabel}
-                </button>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitState === 'posting'}
-                data-testid="submit-dub-review-btn"
-                className="min-h-[42px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>
-                  {submitState === 'posting'
-                    ? postingLabel
-                    : `Publish ${selectedFormLang} Rating`}
-                </span>
-              </button>
-            </div>
-          ) : (
-            <div
-              data-testid="dub-review-signin-prompt"
-              className="min-h-[40px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-2"
-            >
-              <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-              <span>Sign in to publish your regional dub rating</span>
-            </div>
-          )}
-        </div>
-      </form>
 
       {/* 3. Reviews List Header + Compact Inline Spoiler Shield Toggle */}
       <div className="flex items-center justify-between gap-2 px-1">
@@ -678,7 +993,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
             No {activeLangFilter === 'All' ? 'regional dub' : activeLangFilter} reviews yet
           </p>
           <p className="text-[12px]">
-            Tap <strong>Rate This Dub</strong> above to share the first community quality rating.
+            Use the <strong>Rate this Dub</strong> card above to submit the first community rating in 1 tap.
           </p>
         </div>
       )}
