@@ -514,3 +514,101 @@ test('Multilingual SEO builds hreflang alternates, localized SSR HTMLRewriter ta
 
   db.close();
 });
+
+test('Dynamic localized synopsis API caches auto-translations permanently in D1 and prioritizes manual overrides', async () => {
+  const db = createMigratedSqliteDb({ includeTranslationsMigration: true });
+  seedSampleAnime(db);
+
+  let aiCalls = 0;
+  const d1 = createSqliteD1Adapter(db);
+  const envWithMockAi = {
+    DB: d1,
+    AI: {
+      async run(_model: string, input: { text: string; source_lang: string; target_lang: string }) {
+        aiCalls += 1;
+        return {
+          translated_text:
+            input.target_lang === 'ta'
+              ? 'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+              : `Translated(${input.target_lang}): ${input.text}`,
+        };
+      },
+    },
+  };
+
+  // 1. First request for Tamil (?lang=ta) translates via AI and caches permanently in anime_synopsis_translations with source='auto'
+  const firstTaRes = await handleApiRequest({
+    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+    env: envWithMockAi,
+  } as any);
+  assert.equal(firstTaRes.status, 200);
+  const firstTaJson = (await firstTaRes.json()) as any;
+  assert.equal(firstTaJson.success, true);
+  assert.equal(firstTaJson.is_translated, true);
+  assert.equal(firstTaJson.source, 'auto');
+  assert.equal(
+    firstTaJson.synopsis,
+    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+  );
+  assert.equal(aiCalls, 1);
+
+  // Verify row is stored in D1 anime_synopsis_translations table
+  const cachedRow = db
+    .prepare('SELECT anime_id, lang, synopsis, source FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ?')
+    .get('101', 'ta') as { anime_id: string; lang: string; synopsis: string; source: string } | undefined;
+  assert.ok(cachedRow);
+  assert.equal(cachedRow.source, 'auto');
+  assert.equal(
+    cachedRow.synopsis,
+    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+  );
+
+  // 2. Second request for Tamil (?lang=ta) reads directly from D1 cache without calling AI again
+  const secondTaRes = await handleApiRequest({
+    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+    env: envWithMockAi,
+  } as any);
+  assert.equal(secondTaRes.status, 200);
+  const secondTaJson = (await secondTaRes.json()) as any;
+  assert.equal(secondTaJson.source, 'auto');
+  assert.equal(
+    secondTaJson.synopsis,
+    'தஞ்சிரோ தனது குடும்பம் கொல்லப்பட்ட பிறகு அரக்கனை அழிப்பவனாக மாறப் புறப்படுகிறான்.'
+  );
+  assert.equal(aiCalls, 1, 'Expected cached D1 synopsis to be served without re-running translation');
+
+  // 3. Manual edit saved with source='manual' takes priority and is NEVER overwritten by auto-translation
+  db.prepare(
+    `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+     VALUES (?, ?, ?, 'manual', datetime('now'))
+     ON CONFLICT(anime_id, lang) DO UPDATE SET
+       synopsis = excluded.synopsis,
+       source = 'manual',
+       updated_at = datetime('now')`
+  ).run('101', 'ta', 'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.');
+
+  // Attempting an 'auto' upsert must NOT overwrite a 'manual' row
+  db.prepare(
+    `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+     VALUES (?, ?, ?, 'auto', datetime('now'))
+     ON CONFLICT(anime_id, lang) DO UPDATE SET
+       synopsis = excluded.synopsis,
+       source = 'auto',
+       updated_at = datetime('now')
+     WHERE anime_synopsis_translations.source != 'manual'`
+  ).run('101', 'ta', 'Should not overwrite manual text');
+
+  const thirdTaRes = await handleApiRequest({
+    request: new Request('https://anidub.in/api/anime/101/synopsis?lang=ta'),
+    env: envWithMockAi,
+  } as any);
+  const thirdTaJson = (await thirdTaRes.json()) as any;
+  assert.equal(thirdTaJson.source, 'manual');
+  assert.equal(
+    thirdTaJson.synopsis,
+    'ஆசிரியரால் சரிபார்க்கப்பட்ட அதிகாரப்பூர்வ தமிழ் கதைச் சுருக்கம்.'
+  );
+
+  db.close();
+});
+

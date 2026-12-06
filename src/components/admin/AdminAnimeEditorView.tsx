@@ -189,6 +189,113 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
   const [expandedRevisionId, setExpandedRevisionId] = useState<number | null>(null);
   const [hydratedSource, setHydratedSource] = useState<any | null>(initialAnime || null);
 
+  // Inline Localized Synopsis Editor State (`anime_synopsis_translations` manual override)
+  const [activeSynopsisLang, setActiveSynopsisLang] = useState<string>('ta');
+  const [localizedSynopsesMap, setLocalizedSynopsesMap] = useState<
+    Record<string, { synopsis: string; source: 'manual' | 'auto'; updated_at?: string }>
+  >({});
+  const [localizedSynopsisDraft, setLocalizedSynopsisDraft] = useState<string>('');
+  const [loadingLocalizedSynopses, setLoadingLocalizedSynopses] = useState<boolean>(false);
+  const [savingLocalizedSynopsis, setSavingLocalizedSynopsis] = useState<boolean>(false);
+  const [autoTranslatingPreview, setAutoTranslatingPreview] = useState<boolean>(false);
+  const [localizedSynopsisNotice, setLocalizedSynopsisNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const targetId = initialAnime?.id || initialAnime?._id;
+    if (!isEditing || !targetId) {
+      setLocalizedSynopsesMap({});
+      setLocalizedSynopsisDraft('');
+      return;
+    }
+    let cancelled = false;
+    setLoadingLocalizedSynopses(true);
+    cloudflareApi
+      .fetchAdminAnimeSynopses(targetId)
+      .then((items) => {
+        if (cancelled) return;
+        const map: Record<string, { synopsis: string; source: 'manual' | 'auto'; updated_at?: string }> = {};
+        for (const item of items) {
+          if (item.lang && item.synopsis) {
+            map[item.lang] = {
+              synopsis: item.synopsis,
+              source: item.source === 'manual' ? 'manual' : 'auto',
+              updated_at: item.updated_at,
+            };
+          }
+        }
+        setLocalizedSynopsesMap(map);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingLocalizedSynopses(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditing, initialAnime?.id, initialAnime?._id]);
+
+  useEffect(() => {
+    setLocalizedSynopsisNotice(null);
+    setLocalizedSynopsisDraft(localizedSynopsesMap[activeSynopsisLang]?.synopsis || '');
+  }, [activeSynopsisLang, localizedSynopsesMap]);
+
+  const handleAutoTranslateSynopsisPreview = async () => {
+    const targetId = initialAnime?.id || initialAnime?._id;
+    if (!targetId) return;
+    setAutoTranslatingPreview(true);
+    setLocalizedSynopsisNotice(null);
+    try {
+      const res = await cloudflareApi.fetchAnimeSynopsis(targetId, activeSynopsisLang, synopsis);
+      if (res.synopsis && res.is_translated) {
+        setLocalizedSynopsisDraft(res.synopsis);
+        setLocalizedSynopsesMap((prev) => ({
+          ...prev,
+          [activeSynopsisLang]: {
+            synopsis: res.synopsis,
+            source: res.source === 'manual' ? 'manual' : 'auto',
+          },
+        }));
+        setLocalizedSynopsisNotice(
+          `Loaded ${res.source === 'manual' ? 'manual' : 'auto-translated'} synopsis. Edit and click "Save Manual Synopsis" to lock as manual.`
+        );
+      } else {
+        setLocalizedSynopsisNotice('Auto-translation could not generate a new result; you can type or paste a manual translation below.');
+      }
+    } catch (err: any) {
+      setLocalizedSynopsisNotice(err?.message || 'Failed to fetch auto-translation preview.');
+    } finally {
+      setAutoTranslatingPreview(false);
+    }
+  };
+
+  const handleSaveManualSynopsis = async () => {
+    const targetId = initialAnime?.id || initialAnime?._id;
+    if (!targetId || !localizedSynopsisDraft.trim()) return;
+    setSavingLocalizedSynopsis(true);
+    setLocalizedSynopsisNotice(null);
+    try {
+      const saved = await cloudflareApi.saveAdminAnimeSynopsis(targetId, {
+        lang: activeSynopsisLang,
+        synopsis: localizedSynopsisDraft.trim(),
+      });
+      setLocalizedSynopsesMap((prev) => ({
+        ...prev,
+        [activeSynopsisLang]: {
+          synopsis: saved.synopsis,
+          source: 'manual',
+          updated_at: new Date().toISOString(),
+        },
+      }));
+      setLocalizedSynopsisNotice(
+        `Saved manual ${activeSynopsisLang.toUpperCase()} synopsis (source = 'manual'). Manual edits always take priority over auto-translations.`
+      );
+    } catch (err: any) {
+      setLocalizedSynopsisNotice(err?.message || 'Failed to save manual localized synopsis.');
+    } finally {
+      setSavingLocalizedSynopsis(false);
+    }
+  };
+
   useEffect(() => {
     setHydratedSource(initialAnime || null);
   }, [initialAnime]);
@@ -1903,34 +2010,188 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                   6. Regional Synopsis Translations (`ta`, `hi`, `te`, `ml`, `kn`, `bn`)
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Localized synopses are stored in the additive `anime_translations` table so the canonical English synopsis is never overwritten.
+                  Localized synopses are stored in `anime_synopsis_translations` and `anime_translations` so the canonical English synopsis is never overwritten. Manual edits save with `source = 'manual'` and always take priority over auto-translations.
                 </p>
               </div>
 
-              {isEditing && initialAnime?.id ? (
-                <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-bold text-[var(--text-primary)]">
-                      Open in Workers AI Translation Studio
+              {isEditing && (initialAnime?.id || initialAnime?._id) ? (
+                <div className="space-y-4">
+                  {/* Inline Localized Synopsis Editor (`source = 'manual'`) */}
+                  <div
+                    data-testid="admin-inline-localized-synopsis-editor"
+                    className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-[var(--text-primary)]">
+                          Direct Localized Synopsis Editor
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          Select a language to view or manually override its localized synopsis (`source = 'manual'`).
+                        </p>
+                      </div>
+
+                      {localizedSynopsesMap[activeSynopsisLang] ? (
+                        <span
+                          data-testid="admin-localized-synopsis-source-badge"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                            localizedSynopsesMap[activeSynopsisLang].source === 'manual'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+                              : 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/30'
+                          }`}
+                        >
+                          {localizedSynopsesMap[activeSynopsisLang].source === 'manual'
+                            ? "Manual Override (source = 'manual')"
+                            : "Auto-Translated Cache (source = 'auto')"}
+                        </span>
+                      ) : (
+                        <span
+                          data-testid="admin-localized-synopsis-source-badge"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
+                        >
+                          {loadingLocalizedSynopses ? 'Loading…' : 'Not yet cached in D1'}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                      Edit, regenerate with Cloudflare Workers AI, or lock manual translations across all 6 Indian scripts.
-                    </p>
+
+                    {/* Regional language pill selector */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { code: 'ta', label: 'Tamil (தமிழ்)' },
+                        { code: 'hi', label: 'Hindi (हिन्दी)' },
+                        { code: 'te', label: 'Telugu (తెలుగు)' },
+                        { code: 'ml', label: 'Malayalam (മലയാളം)' },
+                        { code: 'kn', label: 'Kannada (ಕನ್ನಡ)' },
+                        { code: 'bn', label: 'Bengali (বাংলা)' },
+                      ].map((loc) => {
+                        const isSelected = activeSynopsisLang === loc.code;
+                        const entry = localizedSynopsesMap[loc.code];
+                        return (
+                          <button
+                            key={loc.code}
+                            type="button"
+                            data-testid={`admin-synopsis-lang-${loc.code}`}
+                            onClick={() => setActiveSynopsisLang(loc.code)}
+                            className={`min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <span>{loc.label}</span>
+                            {entry && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                                  isSelected
+                                    ? 'bg-black/20 text-white'
+                                    : entry.source === 'manual'
+                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                      : 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                                }`}
+                              >
+                                {entry.source}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Canonical English reference */}
+                    <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        English Synopsis Reference (Read-Only)
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        {synopsis || initialAnime?.synopsis || 'No English synopsis entered yet.'}
+                      </p>
+                    </div>
+
+                    {/* Editable localized synopsis textarea */}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="admin-localized-synopsis-textarea"
+                          className="text-xs font-bold text-[var(--text-primary)]"
+                        >
+                          Localized Synopsis ({activeSynopsisLang.toUpperCase()})
+                        </label>
+                        <button
+                          type="button"
+                          data-testid="admin-auto-translate-synopsis-btn"
+                          disabled={autoTranslatingPreview}
+                          onClick={handleAutoTranslateSynopsisPreview}
+                          className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>
+                            {autoTranslatingPreview ? 'Translating…' : 'Fetch / Auto-Translate Preview'}
+                          </span>
+                        </button>
+                      </div>
+                      <textarea
+                        id="admin-localized-synopsis-textarea"
+                        data-testid="admin-localized-synopsis-textarea"
+                        rows={4}
+                        value={localizedSynopsisDraft}
+                        onChange={(e) => setLocalizedSynopsisDraft(e.target.value)}
+                        placeholder={`Enter or edit the ${activeSynopsisLang.toUpperCase()} synopsis here...`}
+                        className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors"
+                      />
+                    </div>
+
+                    {localizedSynopsisNotice && (
+                      <div
+                        data-testid="admin-localized-synopsis-notice"
+                        className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)]"
+                      >
+                        {localizedSynopsisNotice}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        data-testid="admin-save-manual-synopsis-btn"
+                        disabled={savingLocalizedSynopsis || !localizedSynopsisDraft.trim()}
+                        onClick={handleSaveManualSynopsis}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary,#fff)] text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>
+                          {savingLocalizedSynopsis
+                            ? 'Saving Manual Synopsis…'
+                            : `Save Manual Synopsis (${activeSynopsisLang.toUpperCase()})`}
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                  {onOpenTranslationsForAnime && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenTranslationsForAnime(initialAnime.id)}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] text-xs font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
-                    >
-                      <Languages className="w-4 h-4" />
-                      <span>Launch Translation Studio</span>
-                    </button>
-                  )}
+
+                  {/* Full Translation Studio Launcher */}
+                  <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-[var(--text-primary)]">
+                        Open in Workers AI Translation Studio
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        Batch-generate with Cloudflare Workers AI, edit localized titles/SEO descriptions, or view version history across all 6 Indian scripts.
+                      </p>
+                    </div>
+                    {onOpenTranslationsForAnime && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTranslationsForAnime(initialAnime.id || initialAnime._id)}
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
+                      >
+                        <Languages className="w-4 h-4 text-[var(--accent-primary)]" />
+                        <span>Launch Translation Studio</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-                  Save or publish this anime entry first to generate and lock regional translations in the Workers AI Translation Studio.
+                  Save or publish this anime entry first to edit localized synopses or open the Workers AI Translation Studio.
                 </div>
               )}
             </div>

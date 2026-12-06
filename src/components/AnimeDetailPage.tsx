@@ -259,6 +259,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const [translationsByLocale, setTranslationsByLocale] = useState<Record<string, AnimeTranslationItem>>({});
   const [selectedSynopsisLocale, setSelectedSynopsisLocale] = useState<string>('en');
   const [showOriginalSynopsis, setShowOriginalSynopsis] = useState<boolean>(false);
+  const [isSynopsisTranslating, setIsSynopsisTranslating] = useState<boolean>(false);
 
   const onResolvedAnimeRef = useRef(onResolvedAnime);
   useEffect(() => {
@@ -299,13 +300,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     return normalizeAnimeRecord(rawAnimeRecord);
   }, [rawAnimeRecord]);
 
-  // Fetch published localized synopsis/title for active UI locale AND available regional translations
+  // Dynamically fetch/translate localized synopsis for active UI locale (backed by permanent D1 anime_synopsis_translations cache)
   useEffect(() => {
     setShowOriginalSynopsis(false);
     if (!anime?.id) {
       setPublishedTranslation(null);
       setTranslationsByLocale({});
       setSelectedSynopsisLocale('en');
+      setIsSynopsisTranslating(false);
       return;
     }
 
@@ -330,48 +332,101 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         updated_at: '',
       };
       initialMap[anime.translationLocale] = preloaded;
-      if (anime.translationLocale === uiLocale) {
+      if (anime.translationLocale === uiLocale && preloaded.synopsis?.trim()) {
         setPublishedTranslation(preloaded);
         setSelectedSynopsisLocale(uiLocale);
       }
     }
 
-    const localesToCheck = Array.from(
-      new Set([
-        ...(uiLocale && uiLocale !== 'en' ? [uiLocale] : []),
-        ...SYNOPSIS_REGIONAL_LOCALES.map((l) => l.code),
-      ])
-    );
+    const activeNonEnLocale = uiLocale && uiLocale !== 'en' ? uiLocale : null;
 
-    Promise.allSettled(
-      localesToCheck.map(async (loc) => {
-        if (initialMap[loc]) return { loc, tr: initialMap[loc] };
-        const tr = await cloudflareApi.fetchPublicAnimeTranslation(anime.id, loc);
-        return { loc, tr };
-      })
-    ).then((results) => {
-      if (cancelled) return;
+    if (activeNonEnLocale) {
+      setSelectedSynopsisLocale(activeNonEnLocale);
+      if (!initialMap[activeNonEnLocale]?.synopsis?.trim()) {
+        setIsSynopsisTranslating(true);
+      } else {
+        setIsSynopsisTranslating(false);
+      }
+    } else {
+      setSelectedSynopsisLocale('en');
+      setPublishedTranslation(null);
+      setIsSynopsisTranslating(false);
+    }
+
+    const runTranslationResolution = async () => {
       const nextMap: Record<string, AnimeTranslationItem> = { ...initialMap };
-      for (const r of results) {
-        if (r.status === 'fulfilled' && r.value.tr && r.value.tr.synopsis?.trim()) {
-          nextMap[r.value.loc] = r.value.tr;
+
+      // 1. Resolve active UI locale immediately via /api/anime/:id/synopsis?lang=... (with D1 cache + dynamic server translation)
+      if (activeNonEnLocale) {
+        if (!nextMap[activeNonEnLocale]?.synopsis?.trim()) {
+          const synRes = await cloudflareApi.fetchAnimeSynopsis(
+            anime.id,
+            activeNonEnLocale,
+            anime.synopsis || ''
+          );
+          if (!cancelled && synRes.is_translated && synRes.synopsis?.trim()) {
+            const resolvedItem: AnimeTranslationItem = {
+              id: 0,
+              anime_id: String(anime.id),
+              locale: activeNonEnLocale,
+              localized_title: synRes.localized_title || null,
+              synopsis: synRes.synopsis.trim(),
+              description: null,
+              source_hash: null,
+              translation_status: 'published',
+              updated_by: synRes.source,
+              created_at: '',
+              updated_at: '',
+            };
+            nextMap[activeNonEnLocale] = resolvedItem;
+          }
+        }
+
+        if (!cancelled) {
+          if (nextMap[activeNonEnLocale]?.synopsis?.trim()) {
+            setPublishedTranslation(nextMap[activeNonEnLocale]);
+            setTranslationsByLocale((prev) => ({ ...prev, ...nextMap }));
+            setSelectedSynopsisLocale(activeNonEnLocale);
+          } else {
+            setPublishedTranslation(null);
+            setSelectedSynopsisLocale('en');
+          }
+          setIsSynopsisTranslating(false);
         }
       }
-      setTranslationsByLocale(nextMap);
-      if (uiLocale && uiLocale !== 'en' && nextMap[uiLocale]) {
-        setPublishedTranslation(nextMap[uiLocale]);
-        setSelectedSynopsisLocale(uiLocale);
-      } else {
-        setPublishedTranslation(null);
-        setSelectedSynopsisLocale('en');
+
+      // 2. Also check any pre-published manual regional translations in the background
+      const backgroundLocales = SYNOPSIS_REGIONAL_LOCALES.map((l) => l.code).filter(
+        (loc) => loc !== activeNonEnLocale && !nextMap[loc]
+      );
+      if (backgroundLocales.length > 0) {
+        const bgResults = await Promise.allSettled(
+          backgroundLocales.map(async (loc) => {
+            const tr = await cloudflareApi.fetchPublicAnimeTranslation(anime.id, loc);
+            return { loc, tr };
+          })
+        );
+        if (!cancelled) {
+          for (const r of bgResults) {
+            if (r.status === 'fulfilled' && r.value.tr && r.value.tr.synopsis?.trim()) {
+              nextMap[r.value.loc] = r.value.tr;
+            }
+          }
+          setTranslationsByLocale((prev) => ({ ...prev, ...nextMap }));
+        }
+      } else if (!cancelled) {
+        setTranslationsByLocale((prev) => ({ ...prev, ...nextMap }));
       }
-    });
+    };
+
+    void runTranslationResolution();
 
     return () => {
       cancelled = true;
     };
   }, [
     anime?.id,
+    anime?.synopsis,
     anime?.hasPublishedTranslation,
     anime?.translationLocale,
     anime?.localizedSynopsis,
@@ -1187,6 +1242,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   }, [translationsByLocale]);
 
   const activeLocaleMeta = LANGUAGE_REGISTRY.find((lang) => lang.code === uiLocale);
+  const targetLocalizedCode =
+    selectedSynopsisLocale !== 'en'
+      ? selectedSynopsisLocale
+      : uiLocale !== 'en'
+        ? uiLocale
+        : Object.keys(translationsByLocale)[0] || 'ta';
+  const targetLocalizedMeta = LANGUAGE_REGISTRY.find((lang) => lang.code === targetLocalizedCode);
+  const targetLocalizedEnglishName =
+    targetLocalizedMeta?.englishName || activeLocaleMeta?.englishName || targetLocalizedCode.toUpperCase();
+
   const activeLocalizedTitle =
     uiLocale !== 'en' && publishedTranslation?.localized_title
       ? publishedTranslation.localized_title.trim()
@@ -1206,17 +1271,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       ? publishedTranslation.synopsis.trim()
       : uiLocale !== 'en' && anime.hasPublishedTranslation && anime.translationLocale === uiLocale && anime.localizedSynopsis
         ? anime.localizedSynopsis.trim()
-        : null);
+        : translationsByLocale[targetLocalizedCode]?.synopsis?.trim() || null);
 
   const hasLocalizedSynopsis = Boolean(
     activeLocalizedSynopsis || Object.keys(translationsByLocale).length > 0
   );
+  const isShowingLocalizedSynopsis =
+    selectedSynopsisLocale !== 'en' && !showOriginalSynopsis && Boolean(activeLocalizedSynopsis);
   const originalEnglishSynopsis =
     anime.synopsis || t('animeDetails:noSynopsis', 'No verified synopsis available yet.');
-  const synopsisText =
-    selectedSynopsisLocale !== 'en' && !showOriginalSynopsis && activeLocalizedSynopsis
-      ? activeLocalizedSynopsis
-      : originalEnglishSynopsis;
+  const synopsisText = isShowingLocalizedSynopsis
+    ? activeLocalizedSynopsis!
+    : originalEnglishSynopsis;
   const isLongSynopsis = synopsisText.length > 240;
 
   const activeMatrixSeason =
@@ -1723,26 +1789,28 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-4" role="tabpanel" data-testid="detail-panel-overview">
-                  {/* Synopsis Card with Inline Regional Language Toggle Pill */}
+                  {/* Synopsis Card with Dynamic Localized Synopsis, Skeleton Loader & Subtle Toggle Link */}
                   <section className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h2 className="text-[15px] sm:text-[16px] font-bold text-[var(--text-primary)]">
                           {t('animeDetails:synopsis', 'Synopsis')}
                         </h2>
-                        {hasLocalizedSynopsis && !showOriginalSynopsis && selectedSynopsisLocale !== 'en' && (
+                        {isShowingLocalizedSynopsis && (
                           <span
                             data-testid="synopsis-localized-badge"
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30"
                           >
                             <Languages className="w-3 h-3" />
-                            {activeLocaleMeta?.nativeName || selectedSynopsisLocale.toUpperCase()}
+                            {targetLocalizedMeta?.nativeName ||
+                              activeLocaleMeta?.nativeName ||
+                              selectedSynopsisLocale.toUpperCase()}
                           </span>
                         )}
                       </div>
 
-                      {/* Compact inline regional language toggle pill when translated synopses exist */}
-                      {availableSynopsisLocales.length > 1 ? (
+                      {/* Compact inline regional language toggle pill when multiple translated synopses exist */}
+                      {availableSynopsisLocales.length > 1 && (
                         <div
                           className="inline-flex items-center rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5"
                           role="group"
@@ -1756,11 +1824,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               <button
                                 key={loc.code}
                                 type="button"
-                                data-testid={
-                                  loc.code === 'en'
-                                    ? 'toggle-original-synopsis'
-                                    : `synopsis-lang-${loc.code}`
-                                }
+                                data-testid={`synopsis-lang-${loc.code}`}
                                 onClick={() => {
                                   if (loc.code === 'en') {
                                     setSelectedSynopsisLocale('en');
@@ -1781,43 +1845,81 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             );
                           })}
                         </div>
-                      ) : hasLocalizedSynopsis ? (
-                        <button
-                          type="button"
-                          data-testid="toggle-original-synopsis"
-                          onClick={() => setShowOriginalSynopsis((prev) => !prev)}
-                          className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
-                        >
-                          <Languages className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                          {showOriginalSynopsis
-                            ? `${activeLocaleMeta?.nativeName || uiLocale.toUpperCase()}`
-                            : 'EN'}
-                        </button>
-                      ) : null}
+                      )}
                     </div>
 
-                    <p
-                      data-testid="anime-synopsis-text"
-                      className={`text-[14px] sm:text-[15px] text-[var(--text-secondary)] leading-[1.65] ${
-                        !isSynopsisExpanded && isLongSynopsis ? 'line-clamp-3' : ''
-                      }`}
-                    >
-                      {synopsisText}
-                    </p>
-
-                    {isLongSynopsis && (
-                      <button
-                        type="button"
-                        onClick={() => setIsSynopsisExpanded((prev) => !prev)}
-                        className="mt-2 min-h-[34px] text-[12px] font-bold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    {isSynopsisTranslating && selectedSynopsisLocale !== 'en' && !activeLocalizedSynopsis ? (
+                      <div
+                        data-testid="synopsis-loading-skeleton"
+                        aria-live="polite"
+                        className="space-y-2.5 py-1 min-h-[72px]"
                       >
-                        <span>{isSynopsisExpanded ? 'Show less' : 'Read more'}</span>
-                        {isSynopsisExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
+                        <div className="h-3.5 w-full rounded-md bg-[var(--bg-elevated)] animate-pulse" />
+                        <div className="h-3.5 w-[92%] rounded-md bg-[var(--bg-elevated)] animate-pulse" />
+                        <div className="h-3.5 w-[74%] rounded-md bg-[var(--bg-elevated)] animate-pulse" />
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] pt-0.5">
+                          <Languages className="w-3 h-3 text-[var(--accent-primary)] animate-pulse" />
+                          <span>Translating synopsis to {targetLocalizedEnglishName}…</span>
+                        </span>
+                        <p data-testid="anime-synopsis-text" className="sr-only">
+                          {synopsisText}
+                        </p>
+                      </div>
+                    ) : (
+                      <p
+                        data-testid="anime-synopsis-text"
+                        className={`text-[14px] sm:text-[15px] text-[var(--text-secondary)] leading-[1.65] ${
+                          !isSynopsisExpanded && isLongSynopsis ? 'line-clamp-3' : ''
+                        }`}
+                      >
+                        {synopsisText}
+                      </p>
+                    )}
+
+                    {(isLongSynopsis || (hasLocalizedSynopsis && !isSynopsisTranslating)) && (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+                        {isLongSynopsis ? (
+                          <button
+                            type="button"
+                            onClick={() => setIsSynopsisExpanded((prev) => !prev)}
+                            className="min-h-[32px] text-[12px] font-bold text-[var(--accent-primary)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>{isSynopsisExpanded ? 'Show less' : 'Read more'}</span>
+                            {isSynopsisExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span />
                         )}
-                      </button>
+
+                        {hasLocalizedSynopsis && !isSynopsisTranslating && (
+                          <button
+                            type="button"
+                            data-testid="toggle-original-synopsis"
+                            onClick={() => {
+                              if (isShowingLocalizedSynopsis) {
+                                setShowOriginalSynopsis(true);
+                              } else {
+                                setShowOriginalSynopsis(false);
+                                if (selectedSynopsisLocale === 'en') {
+                                  setSelectedSynopsisLocale(targetLocalizedCode);
+                                }
+                              }
+                            }}
+                            className="min-h-[30px] text-[12px] font-semibold text-[var(--text-muted)] hover:text-[var(--accent-primary)] underline-offset-4 hover:underline inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Languages className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                            <span>
+                              {isShowingLocalizedSynopsis
+                                ? 'Show English'
+                                : `Show ${targetLocalizedEnglishName}`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </section>
 

@@ -101,8 +101,484 @@ async function requireAdminSession(ctx: RouteContext) {
   return { ok: true as const, session };
 }
 
+export interface SynopsisTranslationRecord {
+  anime_id: string;
+  lang: string;
+  synopsis: string;
+  source: 'manual' | 'auto';
+  updated_at?: string;
+}
+
+/**
+ * Safely upserts a localized synopsis into `anime_synopsis_translations`.
+ * When `source === 'auto'`, existing rows with `source = 'manual'` are strictly preserved.
+ */
+export async function upsertSynopsisTranslationRow(
+  db: D1DatabaseLike | null | undefined,
+  animeId: string,
+  lang: string,
+  synopsis: string,
+  source: 'manual' | 'auto'
+): Promise<void> {
+  if (!db || !animeId || !lang || !synopsis.trim()) return;
+  try {
+    if (source === 'manual') {
+      await db
+        .prepare(
+          `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+           VALUES (?, ?, ?, 'manual', datetime('now'))
+           ON CONFLICT(anime_id, lang) DO UPDATE SET
+             synopsis = excluded.synopsis,
+             source = 'manual',
+             updated_at = datetime('now')`
+        )
+        .bind(animeId, lang, synopsis.trim())
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+           VALUES (?, ?, ?, 'auto', datetime('now'))
+           ON CONFLICT(anime_id, lang) DO UPDATE SET
+             synopsis = excluded.synopsis,
+             source = 'auto',
+             updated_at = datetime('now')
+           WHERE anime_synopsis_translations.source != 'manual'`
+        )
+        .bind(animeId, lang, synopsis.trim())
+        .run();
+    }
+  } catch {
+    // Gracefully ignore if anime_synopsis_translations table is not yet migrated on remote DB
+  }
+}
+
+/**
+ * Translates an English synopsis into a target Indian regional language (`ta`, `hi`, `te`, `ml`, `kn`, `bn`)
+ * using Cloudflare Workers AI (`@cf/meta/m2m100-1.2b`) when bound, with a clean server-side GTX fallback.
+ */
+export async function translateEnglishSynopsisServerSide(
+  englishSynopsis: string,
+  targetLang: string,
+  env: RouteContext['env']
+): Promise<string | null> {
+  const cleanEnglish = String(englishSynopsis || '').trim();
+  if (!cleanEnglish || targetLang === 'en') return null;
+
+  // 1. Try Cloudflare Workers AI binding first if configured
+  if (env?.AI && typeof env.AI.run === 'function') {
+    try {
+      const aiRes = (await env.AI.run('@cf/meta/m2m100-1.2b', {
+        text: cleanEnglish.slice(0, 1800),
+        source_lang: 'en',
+        target_lang: targetLang,
+      })) as { translated_text?: string } | null;
+      const aiText = String(aiRes?.translated_text || '').trim();
+      if (aiText && aiText.toLowerCase() !== cleanEnglish.toLowerCase()) {
+        return aiText;
+      }
+    } catch {
+      // Fall through to HTTP translation fallback
+    }
+  }
+
+  // 2. Clean server-side translation fallback via Google Translate GTX endpoint
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
+        targetLang
+      )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 1800))}`;
+      const res = await fetch(gtxUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as unknown;
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          const joined = (data[0] as unknown[])
+            .map((segment) => (Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : ''))
+            .join('')
+            .trim();
+          if (joined && joined.toLowerCase() !== cleanEnglish.toLowerCase()) {
+            return joined;
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Graceful fallback if network is unreachable
+  }
+
+  return null;
+}
+
 export async function handleTranslationRoutes(ctx: RouteContext): Promise<Response | null> {
   const { request, env, url, path, method, jsonResponse } = ctx;
+
+  // 0. DYNAMIC LOCALIZED SYNOPSIS WITH PERMANENT D1 CACHING: GET /api/anime/:id/synopsis?lang=ta
+  const publicSynopsisMatch = path.match(/^\/api\/anime\/([0-9a-zA-Z_-]+)\/synopsis\/?$/);
+  if (publicSynopsisMatch && method === 'GET') {
+    const idOrSlug = decodeURIComponent(publicSynopsisMatch[1]).trim();
+    const rawLang = url.searchParams.get('lang') || url.searchParams.get('locale') || 'en';
+    const normLang = normalizeTranslationLocale(rawLang);
+
+    if (!normLang) {
+      return jsonResponse({ success: false, error: 'Unsupported language parameter.' }, 400, request);
+    }
+
+    if (!env.DB) {
+      return jsonResponse(
+        {
+          success: true,
+          anime_id: idOrSlug,
+          lang: normLang,
+          synopsis: '',
+          original_synopsis: '',
+          source: 'original',
+          is_translated: false,
+        },
+        200,
+        request
+      );
+    }
+
+    try {
+      const animeRow = await env.DB.prepare(
+        "SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND (is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending' LIMIT 1"
+      )
+        .bind(idOrSlug, idOrSlug, idOrSlug)
+        .first<{ id: string | number; title?: string; slug?: string; synopsis?: string }>();
+
+      if (!animeRow) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Anime not found.',
+          },
+          404,
+          request
+        );
+      }
+
+      const canonicalId = String(animeRow.id);
+      const englishSynopsis = String(animeRow.synopsis || '').trim();
+
+      if (normLang === 'en' || !englishSynopsis) {
+        return jsonResponse(
+          {
+            success: true,
+            anime_id: canonicalId,
+            lang: 'en',
+            synopsis: englishSynopsis,
+            original_synopsis: englishSynopsis,
+            source: 'original',
+            is_translated: false,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+        );
+      }
+
+      // Step 1: Check `anime_synopsis_translations` in D1 for manual override or cached auto-translation
+      let cachedRow: SynopsisTranslationRecord | null = null;
+      try {
+        const row = await env.DB.prepare(
+          `SELECT anime_id, lang, synopsis, source, updated_at
+           FROM anime_synopsis_translations
+           WHERE anime_id = ? AND lang = ?
+           LIMIT 1`
+        )
+          .bind(canonicalId, normLang)
+          .first<{ anime_id: string; lang: string; synopsis: string; source: string; updated_at?: string }>();
+        if (row && String(row.synopsis || '').trim()) {
+          cachedRow = {
+            anime_id: String(row.anime_id),
+            lang: String(row.lang),
+            synopsis: String(row.synopsis).trim(),
+            source: String(row.source).toLowerCase() === 'manual' ? 'manual' : 'auto',
+            updated_at: row.updated_at ? String(row.updated_at) : undefined,
+          };
+        }
+      } catch {
+        // Table may not be migrated yet; proceed safely
+      }
+
+      // If a manual override exists in anime_synopsis_translations, it ALWAYS takes highest priority
+      if (cachedRow && cachedRow.source === 'manual') {
+        let localizedTitle: string | null = null;
+        try {
+          const titleRow = await env.DB.prepare(
+            `SELECT localized_title FROM anime_translations WHERE anime_id = ? AND locale = ? AND translation_status = 'published' LIMIT 1`
+          )
+            .bind(canonicalId, normLang)
+            .first<{ localized_title?: string | null }>();
+          if (titleRow?.localized_title) {
+            localizedTitle = String(titleRow.localized_title);
+          }
+        } catch {}
+
+        return jsonResponse(
+          {
+            success: true,
+            anime_id: canonicalId,
+            lang: normLang,
+            synopsis: cachedRow.synopsis,
+            original_synopsis: englishSynopsis,
+            localized_title: localizedTitle,
+            source: 'manual',
+            is_translated: true,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+        );
+      }
+
+      // Step 2: Check `anime_translations` for a published manual translation (syncs into anime_synopsis_translations as 'manual')
+      try {
+        const pubRow = await env.DB.prepare(
+          `SELECT localized_title, synopsis
+           FROM anime_translations
+           WHERE anime_id = ? AND locale = ? AND translation_status = 'published'
+           LIMIT 1`
+        )
+          .bind(canonicalId, normLang)
+          .first<{ localized_title?: string | null; synopsis?: string | null }>();
+
+        if (pubRow && String(pubRow.synopsis || '').trim()) {
+          const manualSynopsis = String(pubRow.synopsis).trim();
+          await upsertSynopsisTranslationRow(env.DB, canonicalId, normLang, manualSynopsis, 'manual');
+          return jsonResponse(
+            {
+              success: true,
+              anime_id: canonicalId,
+              lang: normLang,
+              synopsis: manualSynopsis,
+              original_synopsis: englishSynopsis,
+              localized_title: pubRow.localized_title ? String(pubRow.localized_title) : null,
+              source: 'manual',
+              is_translated: true,
+            },
+            200,
+            request,
+            { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+          );
+        }
+      } catch {
+        // Proceed if anime_translations table is not migrated
+      }
+
+      // Step 3: If an auto-translated row is already cached in D1, return it immediately
+      if (cachedRow && cachedRow.synopsis) {
+        return jsonResponse(
+          {
+            success: true,
+            anime_id: canonicalId,
+            lang: normLang,
+            synopsis: cachedRow.synopsis,
+            original_synopsis: englishSynopsis,
+            localized_title: null,
+            source: 'auto',
+            is_translated: true,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+        );
+      }
+
+      // Step 4: Missing in D1 — translate English synopsis server-side, cache permanently with source='auto', and return
+      const translatedText = await translateEnglishSynopsisServerSide(englishSynopsis, normLang, env);
+      if (translatedText && translatedText.trim()) {
+        await upsertSynopsisTranslationRow(env.DB, canonicalId, normLang, translatedText.trim(), 'auto');
+        return jsonResponse(
+          {
+            success: true,
+            anime_id: canonicalId,
+            lang: normLang,
+            synopsis: translatedText.trim(),
+            original_synopsis: englishSynopsis,
+            localized_title: null,
+            source: 'auto',
+            is_translated: true,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=120, stale-while-revalidate=300' }
+        );
+      }
+
+      // Step 5: Graceful fallback to English synopsis if translation fails or is unavailable
+      return jsonResponse(
+        {
+          success: true,
+          anime_id: canonicalId,
+          lang: normLang,
+          synopsis: englishSynopsis,
+          original_synopsis: englishSynopsis,
+          localized_title: null,
+          source: 'fallback_en',
+          is_translated: false,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+    }
+  }
+
+  // 0B. ADMIN SYNOPSIS TRANSLATIONS READ/WRITE: GET & PUT /api/admin/anime/:id/synopsis
+  const adminSynopsisMatch = path.match(/^\/api\/admin\/anime\/([0-9a-zA-Z_-]+)\/synopsis\/?$/);
+  if (adminSynopsisMatch && (method === 'GET' || method === 'PUT' || method === 'POST')) {
+    const auth = await requireAdminSession(ctx);
+    if (!auth.ok) return auth.response;
+
+    if (!env.DB) {
+      return jsonResponse({ success: false, error: 'Cloudflare D1 database not configured' }, 503, request);
+    }
+
+    const idOrSlug = decodeURIComponent(adminSynopsisMatch[1]).trim();
+    const animeRow = await env.DB.prepare(
+      'SELECT id, title, slug, synopsis FROM anime WHERE id = ? OR slug = ? LIMIT 1'
+    )
+      .bind(idOrSlug, idOrSlug)
+      .first<{ id: string | number; title?: string; slug?: string; synopsis?: string }>();
+
+    if (!animeRow) {
+      return jsonResponse({ success: false, error: `Anime "${idOrSlug}" not found.` }, 404, request);
+    }
+
+    const canonicalId = String(animeRow.id);
+
+    if (method === 'GET') {
+      const itemsByLang: Record<
+        string,
+        { lang: string; synopsis: string; source: 'manual' | 'auto'; localized_title?: string | null; updated_at?: string }
+      > = {};
+
+      try {
+        const pubRes = await env.DB.prepare(
+          `SELECT locale, localized_title, synopsis, translation_status, updated_at
+           FROM anime_translations
+           WHERE anime_id = ?`
+        )
+          .bind(canonicalId)
+          .all<{ locale: string; localized_title?: string | null; synopsis?: string | null; translation_status?: string; updated_at?: string }>();
+        for (const r of pubRes.results || []) {
+          const loc = normalizeTranslationLocale(r.locale);
+          if (!loc || loc === 'en' || !String(r.synopsis || '').trim()) continue;
+          itemsByLang[loc] = {
+            lang: loc,
+            synopsis: String(r.synopsis).trim(),
+            source: 'manual',
+            localized_title: r.localized_title ? String(r.localized_title) : null,
+            updated_at: r.updated_at ? String(r.updated_at) : undefined,
+          };
+        }
+      } catch {}
+
+      try {
+        const synRes = await env.DB.prepare(
+          `SELECT lang, synopsis, source, updated_at
+           FROM anime_synopsis_translations
+           WHERE anime_id = ?`
+        )
+          .bind(canonicalId)
+          .all<{ lang: string; synopsis: string; source: string; updated_at?: string }>();
+        for (const r of synRes.results || []) {
+          const loc = normalizeTranslationLocale(r.lang);
+          if (!loc || loc === 'en' || !String(r.synopsis || '').trim()) continue;
+          const src: 'manual' | 'auto' = String(r.source).toLowerCase() === 'manual' ? 'manual' : 'auto';
+          if (src === 'manual' || !itemsByLang[loc]) {
+            itemsByLang[loc] = {
+              lang: loc,
+              synopsis: String(r.synopsis).trim(),
+              source: src,
+              localized_title: itemsByLang[loc]?.localized_title ?? null,
+              updated_at: r.updated_at ? String(r.updated_at) : itemsByLang[loc]?.updated_at,
+            };
+          }
+        }
+      } catch {}
+
+      return jsonResponse(
+        {
+          success: true,
+          anime_id: canonicalId,
+          english_synopsis: String(animeRow.synopsis || ''),
+          translations: Object.values(itemsByLang),
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    // PUT / POST: Save manual synopsis edit (`source = 'manual'`)
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ success: false, error: 'Invalid JSON request body.' }, 400, request);
+    }
+
+    const normLang = normalizeTranslationLocale(String(body.lang || body.locale || ''));
+    if (!normLang || normLang === 'en') {
+      return jsonResponse({ success: false, error: 'A valid non-English target language (ta, hi, te, ml, kn, bn) is required.' }, 400, request);
+    }
+
+    const manualSynopsis = String(body.synopsis || '').trim();
+    if (!manualSynopsis) {
+      return jsonResponse({ success: false, error: 'Localized synopsis text cannot be empty.' }, 400, request);
+    }
+
+    const localizedTitle =
+      typeof body.localized_title === 'string' && body.localized_title.trim()
+        ? body.localized_title.trim()
+        : null;
+
+    await upsertSynopsisTranslationRow(env.DB, canonicalId, normLang, manualSynopsis, 'manual');
+
+    // Also sync into anime_translations as 'published' so admin coverage & SEO stay consistent
+    try {
+      const sourceHash = computeSourceHash(animeRow.title, animeRow.synopsis);
+      const actorTag = auth.session.email || auth.session.userId || 'admin';
+      await env.DB.prepare(
+        `INSERT INTO anime_translations (anime_id, locale, localized_title, synopsis, source_hash, translation_status, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'published', ?, datetime('now'))
+         ON CONFLICT(anime_id, locale) DO UPDATE SET
+           localized_title = COALESCE(excluded.localized_title, anime_translations.localized_title),
+           synopsis = excluded.synopsis,
+           source_hash = excluded.source_hash,
+           translation_status = 'published',
+           updated_by = excluded.updated_by,
+           updated_at = datetime('now')`
+      )
+        .bind(canonicalId, normLang, localizedTitle, manualSynopsis, sourceHash, actorTag)
+        .run();
+    } catch {}
+
+    return jsonResponse(
+      {
+        success: true,
+        anime_id: canonicalId,
+        lang: normLang,
+        synopsis: manualSynopsis,
+        source: 'manual',
+      },
+      200,
+      request,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
 
   // 1. PUBLIC READ: GET /api/anime/:id/translation(s)(?locale=ta)
   const publicMatch = path.match(/^\/api\/anime\/([0-9a-zA-Z_-]+)\/translations?\/?$/);
@@ -460,6 +936,16 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
           .run();
       }
 
+      if (synopsis && String(synopsis).trim()) {
+        await upsertSynopsisTranslationRow(
+          env.DB,
+          canonicalAnimeId,
+          locale,
+          String(synopsis).trim(),
+          'manual'
+        );
+      }
+
       const saved = await env.DB.prepare(
         'SELECT id, anime_id, locale, localized_title, synopsis, description, source_hash, translation_status, updated_at FROM anime_translations WHERE anime_id = ? AND locale = ? LIMIT 1'
       )
@@ -606,6 +1092,14 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
       )
         .bind(animeId, locale)
         .run();
+
+      try {
+        await env.DB.prepare(
+          'DELETE FROM anime_synopsis_translations WHERE anime_id = ? AND lang = ?'
+        )
+          .bind(animeId, locale)
+          .run();
+      } catch {}
 
       return jsonResponse(
         { success: true, deleted: { anime_id: animeId, locale } },

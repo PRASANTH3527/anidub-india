@@ -445,6 +445,8 @@ export function isPublicCacheableGet(path: string, method?: string): boolean {
     if (
       segments.length === 2 &&
       (segments[1] === 'translations' ||
+        segments[1] === 'translation' ||
+        segments[1] === 'synopsis' ||
         segments[1] === 'franchise' ||
         segments[1] === 'cast' ||
         segments[1] === 'reviews')
@@ -1035,6 +1037,299 @@ class CloudflareApiService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * READ: Dynamically fetches or translates an anime's localized synopsis for the user's selected UI language (`lang`),
+   * backed by permanent D1 `anime_synopsis_translations` caching and graceful fallback to English.
+   */
+  public async fetchAnimeSynopsis(
+    animeId: number | string,
+    lang: string,
+    fallbackEnglishSynopsis: string = ''
+  ): Promise<{
+    anime_id: string;
+    lang: string;
+    synopsis: string;
+    original_synopsis: string;
+    localized_title: string | null;
+    source: 'manual' | 'auto' | 'original' | 'fallback_en';
+    is_translated: boolean;
+  }> {
+    const cleanId = String(animeId || '').trim();
+    const cleanLang = String(lang || 'en').trim().toLowerCase();
+    const cleanEnglish = String(fallbackEnglishSynopsis || '').trim();
+
+    if (!cleanId || !cleanLang || cleanLang === 'en') {
+      return {
+        anime_id: cleanId,
+        lang: 'en',
+        synopsis: cleanEnglish,
+        original_synopsis: cleanEnglish,
+        localized_title: null,
+        source: 'original',
+        is_translated: false,
+      };
+    }
+
+    const localCacheKey = `anidub_synopsis_v1:${cleanId}:${cleanLang}`;
+
+    try {
+      const safeId = encodeURIComponent(cleanId);
+      const endpoint = `/api/anime/${safeId}/synopsis?lang=${encodeURIComponent(cleanLang)}`;
+      const res = await this.smartFetch(endpoint, {
+        method: 'GET',
+        headers: this.getHeaders(false),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json && typeof json.synopsis === 'string' && json.synopsis.trim()) {
+          const isTranslated =
+            Boolean(json.is_translated) ||
+            (json.synopsis.trim().toLowerCase() !== cleanEnglish.toLowerCase() &&
+              json.source !== 'fallback_en');
+          if (isTranslated) {
+            try {
+              if (typeof window !== 'undefined' && window.localStorage) {
+                window.localStorage.setItem(
+                  localCacheKey,
+                  JSON.stringify({
+                    synopsis: json.synopsis.trim(),
+                    localized_title: json.localized_title || null,
+                    source: json.source === 'manual' ? 'manual' : 'auto',
+                  })
+                );
+              }
+            } catch {}
+            return {
+              anime_id: String(json.anime_id || cleanId),
+              lang: cleanLang,
+              synopsis: json.synopsis.trim(),
+              original_synopsis: String(json.original_synopsis || cleanEnglish),
+              localized_title: json.localized_title ? String(json.localized_title) : null,
+              source: json.source === 'manual' ? 'manual' : 'auto',
+              is_translated: true,
+            };
+          }
+        }
+      }
+    } catch {
+      // Proceed to published translation / client fallback
+    }
+
+    // Check published manual translation via /api/anime/:id/translations?locale=lang
+    const pubTr = await this.fetchPublicAnimeTranslation(cleanId, cleanLang);
+    if (pubTr && pubTr.synopsis && pubTr.synopsis.trim()) {
+      return {
+        anime_id: cleanId,
+        lang: cleanLang,
+        synopsis: pubTr.synopsis.trim(),
+        original_synopsis: cleanEnglish,
+        localized_title: pubTr.localized_title || null,
+        source: 'manual',
+        is_translated: true,
+      };
+    }
+
+    // Check browser localStorage cache before calling fallback translation
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const cachedRaw = window.localStorage.getItem(localCacheKey);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && typeof parsed.synopsis === 'string' && parsed.synopsis.trim()) {
+            return {
+              anime_id: cleanId,
+              lang: cleanLang,
+              synopsis: parsed.synopsis.trim(),
+              original_synopsis: cleanEnglish,
+              localized_title: parsed.localized_title || null,
+              source: parsed.source === 'manual' ? 'manual' : 'auto',
+              is_translated: true,
+            };
+          }
+        }
+      }
+    } catch {}
+
+    // If worker route was not yet deployed on remote worker, translate cleanEnglish and cache locally
+    if (cleanEnglish) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
+            cleanLang
+          )}&dt=t&q=${encodeURIComponent(cleanEnglish.slice(0, 1800))}`;
+          const gtxRes = await fetch(gtxUrl, { signal: controller.signal });
+          if (gtxRes.ok) {
+            const gtxData = await gtxRes.json();
+            if (Array.isArray(gtxData) && Array.isArray(gtxData[0])) {
+              const joined = gtxData[0]
+                .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+                .join('')
+                .trim();
+              if (joined && joined.toLowerCase() !== cleanEnglish.toLowerCase()) {
+                try {
+                  if (typeof window !== 'undefined' && window.localStorage) {
+                    window.localStorage.setItem(
+                      localCacheKey,
+                      JSON.stringify({ synopsis: joined, localized_title: null, source: 'auto' })
+                    );
+                  }
+                } catch {}
+                return {
+                  anime_id: cleanId,
+                  lang: cleanLang,
+                  synopsis: joined,
+                  original_synopsis: cleanEnglish,
+                  localized_title: null,
+                  source: 'auto',
+                  is_translated: true,
+                };
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fall through to graceful English fallback
+      }
+    }
+
+    return {
+      anime_id: cleanId,
+      lang: cleanLang,
+      synopsis: cleanEnglish,
+      original_synopsis: cleanEnglish,
+      localized_title: null,
+      source: 'fallback_en',
+      is_translated: false,
+    };
+  }
+
+  /**
+   * ADMIN: Fetches all localized synopses (manual & auto) for a given anime
+   */
+  public async fetchAdminAnimeSynopses(
+    animeId: number | string
+  ): Promise<
+    Array<{
+      lang: string;
+      synopsis: string;
+      source: 'manual' | 'auto';
+      localized_title?: string | null;
+      updated_at?: string;
+    }>
+  > {
+    const safeId = encodeURIComponent(String(animeId).trim());
+    try {
+      const res = await this.smartFetch(`/api/admin/anime/${safeId}/synopsis`, {
+        method: 'GET',
+        headers: this.getHeaders(true),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json && Array.isArray(json.translations)) {
+          return json.translations;
+        }
+      }
+    } catch {}
+
+    // Fallback to existing /api/admin/translations?animeId=...
+    try {
+      const fallback = await this.fetchAdminTranslations({ animeId });
+      return fallback.translations
+        .filter((t) => Boolean(t.synopsis && t.synopsis.trim()))
+        .map((t) => ({
+          lang: t.locale,
+          synopsis: String(t.synopsis || '').trim(),
+          source: 'manual' as const,
+          localized_title: t.localized_title || null,
+          updated_at: t.updated_at,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * ADMIN: Saves a manually edited localized synopsis (`source = 'manual'`) so it takes priority over auto-translations
+   */
+  public async saveAdminAnimeSynopsis(
+    animeId: number | string,
+    payload: {
+      lang: string;
+      synopsis: string;
+      localized_title?: string | null;
+    }
+  ): Promise<{ success: boolean; lang: string; synopsis: string; source: 'manual' }> {
+    const safeId = encodeURIComponent(String(animeId).trim());
+    const cleanLang = String(payload.lang || '').trim().toLowerCase();
+    const cleanSynopsis = String(payload.synopsis || '').trim();
+
+    try {
+      const res = await this.smartFetch(`/api/admin/anime/${safeId}/synopsis`, {
+        method: 'PUT',
+        headers: this.getHeaders(true),
+        body: JSON.stringify({
+          lang: cleanLang,
+          synopsis: cleanSynopsis,
+          localized_title: payload.localized_title || null,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(
+              `anidub_synopsis_v1:${String(animeId).trim()}:${cleanLang}`,
+              JSON.stringify({
+                synopsis: cleanSynopsis,
+                localized_title: payload.localized_title || null,
+                source: 'manual',
+              })
+            );
+          }
+        } catch {}
+        queryCache.invalidatePrefix(['anime:', 'catalog:']);
+        return {
+          success: true,
+          lang: cleanLang,
+          synopsis: json?.synopsis || cleanSynopsis,
+          source: 'manual',
+        };
+      }
+    } catch {}
+
+    // Fallback to upsertAdminTranslation (`PUT /api/admin/translations/:animeId/:locale`)
+    await this.upsertAdminTranslation({
+      anime_id: animeId,
+      locale: cleanLang,
+      localized_title: payload.localized_title || null,
+      synopsis: cleanSynopsis,
+      translation_status: 'published',
+    });
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          `anidub_synopsis_v1:${String(animeId).trim()}:${cleanLang}`,
+          JSON.stringify({
+            synopsis: cleanSynopsis,
+            localized_title: payload.localized_title || null,
+            source: 'manual',
+          })
+        );
+      }
+    } catch {}
+    queryCache.invalidatePrefix(['anime:', 'catalog:']);
+    return {
+      success: true,
+      lang: cleanLang,
+      synopsis: cleanSynopsis,
+      source: 'manual',
+    };
   }
 
   /**

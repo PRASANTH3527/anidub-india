@@ -32,6 +32,12 @@ const loadedLanguages = new Set<SupportedLanguageCode>(['en']);
 export function readStoredLanguagePreference(): LanguagePreference {
   if (typeof window === 'undefined') return DEFAULT_LANGUAGE_CODE;
   try {
+    if (window.location?.search) {
+      const urlLang = new URLSearchParams(window.location.search).get('lang');
+      if (urlLang && urlLang.trim().toLowerCase() in LANGUAGE_BY_CODE) {
+        return sanitizeLanguagePreference(urlLang.trim().toLowerCase());
+      }
+    }
     const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
     if (!raw) return DEFAULT_LANGUAGE_CODE;
     return sanitizeLanguagePreference(raw);
