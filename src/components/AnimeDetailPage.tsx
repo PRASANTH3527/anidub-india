@@ -1942,15 +1942,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             </p>
                           </div>
                         </div>
-                        {onReportIssue && (
-                          <button
-                            type="button"
-                            onClick={() => onReportIssue(anime)}
-                            className="min-h-[40px] px-3.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 transition-colors cursor-pointer"
-                          >
-                            Submit verified OTT link
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onReportIssue) onReportIssue(anime);
+                            else setInternalReportOpen(true);
+                          }}
+                          className="min-h-[40px] px-3.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 transition-colors cursor-pointer"
+                        >
+                          Submit verified OTT link
+                        </button>
                       </div>
                     )}
                   </section>
@@ -2763,7 +2764,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           onClose={() => setInternalReportOpen(false)}
           onSubmitSuccess={() => {
             setInternalReportOpen(false);
-            onShowToast?.('Correction report submitted', 'success');
+            onShowToast?.(
+              'Report submitted — thanks for helping keep AniDub accurate!',
+              'success'
+            );
           }}
         />
       )}

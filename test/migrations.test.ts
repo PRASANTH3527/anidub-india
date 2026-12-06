@@ -118,6 +118,7 @@ test('All versioned SQL migrations in migrations/ execute cleanly in SQLite and 
     'anime_franchise_links',
     'anime_languages',
     'anime_platforms',
+    'anime_reports',
     'anime_revisions',
     'anime_translations',
     'analytics_events',

@@ -532,8 +532,8 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
     }
   }
 
-  // 6. POST /api/report (Stores anime issue reports in D1 reports table + optional Telegram notification)
-  if (path === '/api/report' && method === 'POST') {
+  // 6. POST /api/reports & POST /api/report (Stores anime issue reports in D1 anime_reports & reports tables + optional Telegram notification)
+  if ((path === '/api/reports' || path === '/api/report') && method === 'POST') {
     try {
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!body || typeof body !== 'object') {
@@ -541,7 +541,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       }
 
       const animeTitle = String(body.animeTitle || body.anime_title || '').trim().slice(0, 200);
-      const rawField = String(body.field || body.targetField || body.reportField || '').trim().slice(0, 60);
+      const rawField = String(body.field || body.targetField || body.reportField || '').trim().slice(0, 150);
       const rawSeason = String(body.season || body.affectedSeason || body.affected_season || '').trim().slice(0, 80);
       const rawLanguage = String(body.language || body.affectedLanguage || body.affected_language || '').trim().slice(0, 60);
       const rawSourceUrl = String(body.sourceUrl || body.source_url || '').trim().slice(0, 400);
@@ -552,12 +552,13 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             : rawField
           ).slice(0, 150)
         : rawIssueType;
-      const rawDesc = String(body.description || body.notes || body.details || '').trim().slice(0, 2000);
+      const rawDetails = String(body.details ?? body.description ?? body.notes ?? '').trim().slice(0, 500);
+      const rawDesc = String(body.description ?? body.details ?? body.notes ?? '').trim().slice(0, 2000);
       const description = (
         /^\[META\s+/i.test(rawDesc)
           ? rawDesc
           : buildStructuredReportDescription({
-              description: rawDesc,
+              description: rawDetails || rawDesc,
               field: rawField || issueType,
               season: rawSeason || null,
               language: rawLanguage || null,
@@ -565,6 +566,10 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             })
       ).slice(0, 2000);
       const rawAnimeId = body.animeId ?? body.anime_id;
+      const stringAnimeId =
+        rawAnimeId !== undefined && rawAnimeId !== null && String(rawAnimeId).trim() !== ''
+          ? String(rawAnimeId).trim().slice(0, 100)
+          : '0';
       const numericAnimeId =
         rawAnimeId !== undefined && rawAnimeId !== null && Number.isInteger(Number(rawAnimeId)) && Number(rawAnimeId) > 0
           ? Number(rawAnimeId)
@@ -588,6 +593,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
 
       let reportId: number | null = null;
       if (env.DB) {
+        let savedToReports = false;
         try {
           const insertRes = await env.DB.prepare(
             'INSERT INTO reports (anime_id, anime_title, issue_type, description, reporter_user_id, status) VALUES (?, ?, ?, ?, ?, ?)'
@@ -595,7 +601,32 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             .bind(numericAnimeId, animeTitle, issueType, description, reporterUserId, 'open')
             .run();
           reportId = insertRes.meta?.last_row_id || null;
+          savedToReports = true;
         } catch {
+          // Will attempt anime_reports and fallback to feedback table if reports migration is absent
+        }
+
+        try {
+          if (reportId !== null) {
+            await env.DB.prepare(
+              'INSERT OR REPLACE INTO anime_reports (id, anime_id, anime_title, issue_type, details, status) VALUES (?, ?, ?, ?, ?, ?)'
+            )
+              .bind(reportId, stringAnimeId, animeTitle, issueType, rawDetails || description, 'open')
+              .run();
+          } else {
+            const arRes = await env.DB.prepare(
+              'INSERT INTO anime_reports (anime_id, anime_title, issue_type, details, status) VALUES (?, ?, ?, ?, ?)'
+            )
+              .bind(stringAnimeId, animeTitle, issueType, rawDetails || description, 'open')
+              .run();
+            reportId = arRes.meta?.last_row_id || null;
+            savedToReports = true;
+          }
+        } catch {
+          // Ignore if anime_reports table is not yet migrated remotely
+        }
+
+        if (!savedToReports) {
           // Fallback to feedback table if reports migration has not yet been applied remotely
           const fallbackText = `[REPORT: ${issueType}] ${animeTitle}${description ? ` — ${description}` : ''}`.slice(0, 2000);
           const fbRes = await env.DB.prepare('INSERT INTO feedback (name_or_insta, email, feedback_text) VALUES (?, ?, ?)')
@@ -625,7 +656,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           (rawSeason ? `📺 *Season:* ${rawSeason}\n` : '') +
           (rawLanguage ? `🗣️ *Language:* ${rawLanguage}\n` : '') +
           `⚠️ *Issue:* ${issueType}\n` +
-          `📝 *Note:* ${rawDesc || 'No additional notes provided.'}\n` +
+          `📝 *Note:* ${rawDetails || rawDesc || 'No additional notes provided.'}\n` +
           `👤 *Reporter:* ${session.email || reporterUserId || 'Guest'}\n`;
         await sendTelegramAlert(env, tgMsg);
       }
@@ -634,15 +665,21 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         {
           success: true,
           reportId,
-          animeId: numericAnimeId,
+          id: reportId,
+          animeId: numericAnimeId ?? stringAnimeId,
+          anime_id: stringAnimeId,
           animeTitle,
+          anime_title: animeTitle,
           field: rawField || null,
           season: rawSeason || null,
           language: rawLanguage || null,
           issueType,
+          issue_type: issueType,
+          details: rawDetails,
           description,
+          status: 'open',
           deliveredToTelegram,
-          message: 'Report submitted successfully',
+          message: 'Report submitted — thanks for helping keep AniDub accurate!',
         },
         201,
         request
@@ -663,17 +700,66 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       );
     }
     try {
+      const statusFilter = (url.searchParams.get('status') || '').trim().toLowerCase();
       if (env.DB) {
+        let baseRows: Array<Record<string, any>> = [];
         try {
           const res = await env.DB.prepare('SELECT * FROM reports ORDER BY id DESC LIMIT 100').all();
-          return jsonResponse({ success: true, reports: res.results || [] }, 200, request);
+          baseRows = (res.results || []) as Array<Record<string, any>>;
         } catch (repErr) {
           const msg = getErrorMessage(repErr).toLowerCase();
-          if (msg.includes('no such table')) {
-            return jsonResponse({ success: true, reports: [] }, 200, request);
+          if (!msg.includes('no such table')) {
+            throw repErr;
           }
-          throw repErr;
         }
+
+        const animeReportMap = new Map<string, Record<string, any>>();
+        try {
+          const arRes = await env.DB.prepare('SELECT * FROM anime_reports ORDER BY id DESC LIMIT 100').all();
+          for (const row of (arRes.results || []) as Array<Record<string, any>>) {
+            animeReportMap.set(String(row.id), row);
+          }
+        } catch {
+          // anime_reports table may not exist in older unmigrated test instances
+        }
+
+        const mergedById = new Map<string, Record<string, any>>();
+        for (const r of baseRows) {
+          const key = String(r.id);
+          const ar = animeReportMap.get(key);
+          mergedById.set(key, {
+            ...r,
+            anime_id: r.anime_id ?? ar?.anime_id ?? null,
+            anime_title: r.anime_title || ar?.anime_title || 'Anime',
+            issue_type: r.issue_type || ar?.issue_type || 'Other',
+            details: ar?.details ?? r.description ?? '',
+            description: r.description ?? ar?.details ?? '',
+            status: ar?.status || r.status || 'open',
+            created_at: r.created_at || ar?.created_at || new Date().toISOString(),
+            resolved_at: ar?.resolved_at ?? null,
+          });
+        }
+        for (const [key, ar] of animeReportMap.entries()) {
+          if (!mergedById.has(key)) {
+            mergedById.set(key, {
+              ...ar,
+              description: ar.details ?? '',
+              details: ar.details ?? '',
+              status: ar.status || 'open',
+              resolved_at: ar.resolved_at ?? null,
+            });
+          }
+        }
+
+        let allReports = Array.from(mergedById.values()).sort(
+          (a, b) => Number(b.id || 0) - Number(a.id || 0)
+        );
+        if (statusFilter && statusFilter !== 'all') {
+          allReports = allReports.filter(
+            (r) => String(r.status || 'open').toLowerCase() === statusFilter
+          );
+        }
+        return jsonResponse({ success: true, reports: allReports }, 200, request);
       }
       return jsonResponse({ success: true, reports: [] }, 200, request);
     } catch (err) {
@@ -700,15 +786,37 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       if (!allowedStatuses.has(rawStatus)) {
         return jsonResponse({ success: false, error: 'Invalid report status' }, 400, request);
       }
+      const resolvedAt =
+        rawStatus === 'resolved' || rawStatus === 'dismissed' ? new Date().toISOString() : null;
       if (env.DB) {
-        const upd = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
-          .bind(rawStatus, reportId)
-          .run();
-        if (upd?.meta?.changes === 0) {
+        let changes = 0;
+        try {
+          const upd = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
+            .bind(rawStatus, reportId)
+            .run();
+          changes += Number(upd?.meta?.changes || 0);
+        } catch {
+          // ignore if reports table missing
+        }
+        try {
+          const updAr = await env.DB.prepare(
+            'UPDATE anime_reports SET status = ?, resolved_at = ? WHERE id = ?'
+          )
+            .bind(rawStatus, resolvedAt, reportId)
+            .run();
+          changes += Number(updAr?.meta?.changes || 0);
+        } catch {
+          // ignore if anime_reports table missing
+        }
+        if (changes === 0) {
           return jsonResponse({ success: false, error: 'Report not found' }, 404, request);
         }
       }
-      return jsonResponse({ success: true, id: reportId, status: rawStatus }, 200, request);
+      return jsonResponse(
+        { success: true, id: reportId, status: rawStatus, resolved_at: resolvedAt },
+        200,
+        request
+      );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
     }

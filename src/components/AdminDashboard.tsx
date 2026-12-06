@@ -3,7 +3,7 @@ import {
   CheckCircle2, XCircle, Plus, Search, ShieldAlert, Clock, Film, Download, Upload, LogOut,
   Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, Languages, LayoutDashboard,
   PanelLeftClose, PanelLeftOpen, Layers, Mic2, Palette, ExternalLink, Star, Zap, RefreshCw,
-  Command, MessageSquare,
+  Command, MessageSquare, AlertTriangle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../context/ThemeContext';
@@ -85,7 +85,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     return 'overview';
   });
-  const [moderationSubTab, setModerationSubTab] = useState<'all' | 'pending' | 'feedback'>('pending');
+  const [moderationSubTab, setModerationSubTab] = useState<'all' | 'pending' | 'feedback' | 'reports'>('pending');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileStudioOpen, setIsMobileStudioOpen] = useState<boolean>(false);
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
@@ -573,7 +573,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       setCorrectionReports((prev) =>
         prev.map((item) =>
-          String(item.id) === String(id) ? { ...item, status: res.status || nextStatus } : item
+          String(item.id) === String(id)
+            ? { ...item, status: res.status || nextStatus, resolved_at: res.resolved_at ?? item.resolved_at }
+            : item
         )
       );
       showToast(`Correction Report #${id} marked as ${nextStatus.replace('_', ' ')}.`, 'success');
@@ -1614,49 +1616,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             const isTabActive =
               (effectiveTab === tabItem.id ||
                 (tabItem.id === 'catalog' && effectiveTab === 'editor')) &&
-              (tabItem.id !== 'moderation' || moderationSubTab !== 'feedback');
+              (tabItem.id !== 'moderation' || moderationSubTab === 'pending');
             const displayLabel =
-              tabItem.id === 'moderation'
-                ? 'Pending Reviews'
-                : tabItem.id === 'catalog'
-                  ? 'Anime Catalog'
-                  : tabItem.id === 'imdb_checker'
-                    ? 'IMDb & Diagnostics'
-                    : tabItem.id === 'analytics'
-                      ? 'Edge Analytics'
-                      : tabItem.id === 'settings'
-                        ? 'Cloud Infrastructure'
-                        : tabItem.label;
+              tabItem.id === 'moderation' ? 'Pending Reviews' : tabItem.id === 'catalog' ? 'Anime Catalog' : tabItem.id === 'imdb_checker' ? 'IMDb & Diagnostics' : tabItem.id === 'analytics' ? 'Edge Analytics' : tabItem.id === 'settings' ? 'Cloud Infrastructure' : tabItem.label;
             const TabIcon =
-              tabItem.id === 'overview'
-                ? LayoutDashboard
-                : tabItem.id === 'moderation'
-                  ? Clock
-                  : tabItem.id === 'catalog'
-                    ? Film
-                    : tabItem.id === 'imdb_checker'
-                      ? Star
-                      : tabItem.id === 'analytics'
-                        ? BarChart3
-                        : tabItem.id === 'settings'
-                          ? Settings
-                          : tabItem.id === 'backup'
-                            ? Upload
-                            : tabItem.id === 'data_health'
-                              ? ShieldCheck
-                              : tabItem.id === 'translations'
-                                ? Languages
-                                : tabItem.id === 'franchises'
-                                  ? Layers
-                                  : Mic2;
+              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : tabItem.id === 'translations' ? Languages : tabItem.id === 'franchises' ? Layers : Mic2;
             const badgeCount =
-              tabItem.id === 'moderation'
-                ? pendingItems.length
-                : tabItem.id === 'catalog'
-                  ? overviewStats.totalAnimeCount
-                  : tabItem.id === 'data_health'
-                    ? dataHealthReport.summary.all
-                    : 0;
+              tabItem.id === 'moderation' ? pendingItems.length : tabItem.id === 'catalog' ? overviewStats.totalAnimeCount : tabItem.id === 'data_health' ? dataHealthReport.summary.all : 0;
             return (
               <React.Fragment key={tabItem.id}>
                 <button
@@ -1665,65 +1631,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   aria-selected={isTabActive}
                   data-testid={`admin-quick-tab-${tabItem.id}`}
                   onClick={() => {
-                    if (tabItem.id === 'moderation') {
-                      setModerationSubTab('pending');
-                    }
+                    if (tabItem.id === 'moderation') setModerationSubTab('pending');
                     handleSelectNavTab(tabItem.id);
                   }}
                   className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
-                    isTabActive
-                      ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
-                      : 'bg-transparent text-slate-400 hover:text-slate-200'
+                    isTabActive ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <TabIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{displayLabel}</span>
                   {badgeCount > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${
-                        isTabActive
-                          ? 'bg-[#090d16]/15 text-[#090d16]'
-                          : tabItem.id === 'moderation'
-                            ? 'bg-amber-500/20 text-amber-400'
-                            : 'bg-white/10 text-slate-300'
-                      }`}
-                    >
+                    <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${isTabActive ? 'bg-[#090d16]/15 text-[#090d16]' : tabItem.id === 'moderation' ? 'bg-amber-500/20 text-amber-500' : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'}`}>
                       {badgeCount}
                     </span>
                   )}
                 </button>
 
-                {/* Place "User Feedback" 4th, immediately AFTER "Anime Catalog" (3rd) */}
+                {/* Place "Reports" & "User Feedback" immediately AFTER "Anime Catalog" */}
                 {tabItem.id === 'catalog' && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'feedback'}
-                    data-testid="admin-quick-tab-user-feedback"
-                    onClick={() => {
-                      setModerationSubTab('feedback');
-                      handleSelectNavTab('feedback');
-                    }}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
-                      effectiveTab === 'moderation' && moderationSubTab === 'feedback'
-                        ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
-                        : 'bg-transparent text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                    <span>User Feedback</span>
-                    {feedbackList.length > 0 && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${
-                          effectiveTab === 'moderation' && moderationSubTab === 'feedback'
-                            ? 'bg-[#090d16]/15 text-[#090d16]'
-                            : 'bg-white/10 text-slate-300'
-                        }`}
-                      >
-                        {feedbackList.length}
-                      </span>
-                    )}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'reports'}
+                      data-testid="admin-quick-tab-reports"
+                      onClick={() => {
+                        setModerationSubTab('reports');
+                        setActiveTab('moderation');
+                      }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
+                        effectiveTab === 'moderation' && moderationSubTab === 'reports'
+                          ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
+                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Reports</span>
+                      {openCorrectionReportsCount > 0 && (
+                        <span
+                          data-testid="admin-quick-tab-reports-badge"
+                          className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${
+                            effectiveTab === 'moderation' && moderationSubTab === 'reports'
+                              ? 'bg-[#090d16]/15 text-[#090d16]'
+                              : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {openCorrectionReportsCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'feedback'}
+                      data-testid="admin-quick-tab-user-feedback"
+                      onClick={() => {
+                        setModerationSubTab('feedback');
+                        handleSelectNavTab('feedback');
+                      }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
+                        effectiveTab === 'moderation' && moderationSubTab === 'feedback'
+                          ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
+                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>User Feedback</span>
+                      {feedbackList.length > 0 && (
+                        <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#090d16]/15 text-[#090d16]' : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'}`}>
+                          {feedbackList.length}
+                        </span>
+                      )}
+                    </button>
+                  </>
                 )}
               </React.Fragment>
             );
@@ -1914,13 +1894,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onBulkApproveAnime={handleBulkApprove}
               onRejectAnime={handleReject}
               onEditPendingAnime={(anime) => handleOpenModularEditor(anime, 'identity')}
-              onInspectExistingAnime={(animeId) => {
+              onInspectExistingAnime={(animeId, animeTitle) => {
                 const pool = fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems;
-                const found = pool.find((a) => Number(a.id) === Number(animeId));
+                const found = pool.find(
+                  (a) =>
+                    Number(a.id) === Number(animeId) ||
+                    (animeTitle && String(a.title || '').toLowerCase() === String(animeTitle).toLowerCase())
+                );
                 if (found) {
                   handleOpenModularEditor(found, 'identity');
                 } else {
-                  setSearchQuery(String(animeId));
+                  setSearchQuery(String(animeTitle || animeId));
                   handleSelectNavTab('catalog');
                 }
               }}

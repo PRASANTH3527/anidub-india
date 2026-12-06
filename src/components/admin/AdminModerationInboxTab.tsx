@@ -39,7 +39,7 @@ export interface AdminModerationInboxTabProps {
     options?: { reasonPreset?: string; moderatorNote?: string }
   ) => void;
   onEditPendingAnime: (anime: any) => void;
-  onInspectExistingAnime?: (animeId: number) => void;
+  onInspectExistingAnime?: (animeId: number | string, animeTitle?: string) => void;
   onClearPendingQueue?: () => void;
   onUpdateFeedbackStatus: (id: number | string, nextStatus: FeedbackStatus) => void;
   onUpdateReportStatus?: (
@@ -49,7 +49,13 @@ export interface AdminModerationInboxTabProps {
   onSuccess?: (message: string, recycleBinId?: number | null) => void;
 }
 
-export type ModerationQueueTab = 'all' | 'pending' | 'dub_reviews' | 'general_reviews' | 'feedback';
+export type ModerationQueueTab =
+  | 'all'
+  | 'pending'
+  | 'dub_reviews'
+  | 'general_reviews'
+  | 'feedback'
+  | 'reports';
 
 export function getVisibleModerationSections(counts: {
   pendingCount: number;
@@ -116,6 +122,8 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   onUpdateReportStatus,
 }) => {
   const isFeedbackMode = initialSubTab === 'feedback';
+  const isReportsMode = initialSubTab === 'reports';
+  const [reportStatusFilter, setReportStatusFilter] = useState<'all' | 'open' | 'resolved' | 'dismissed'>('open');
   const [selectedPendingIds, setSelectedPendingIds] = useState<Array<number | string>>([]);
   const [isBulkApproving, setIsBulkApproving] = useState<boolean>(false);
   const [rejectTarget, setRejectTarget] = useState<any | null>(null);
@@ -198,128 +206,287 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
     setModeratorNote('');
   };
 
-  const openCorrectionReportsCount = correctionReports.filter(
-    (r) => String(r.status || 'open').toLowerCase() !== 'resolved' && String(r.status || '').toLowerCase() !== 'dismissed'
+  const openCorrectionReportsCount = correctionReports.filter((r) => {
+    const st = String(r.status || 'open').toLowerCase();
+    return st !== 'resolved' && st !== 'dismissed';
+  }).length;
+  const resolvedCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || '').toLowerCase() === 'resolved'
+  ).length;
+  const dismissedCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || '').toLowerCase() === 'dismissed'
   ).length;
 
-  const renderCorrectionReportsSection = () => {
-    if (correctionReports.length === 0) return null;
+  const filteredCorrectionReports = correctionReports.filter((r) => {
+    const st = String(r.status || 'open').toLowerCase();
+    if (reportStatusFilter === 'all') return true;
+    if (reportStatusFilter === 'open') return st !== 'resolved' && st !== 'dismissed';
+    return st === reportStatusFilter;
+  });
+
+  const formatReportTimestamp = (rawTs?: string | null) => {
+    if (!rawTs) return 'Just now';
+    const d = new Date(rawTs);
+    if (Number.isNaN(d.getTime())) return String(rawTs);
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const renderCorrectionReportsSection = (alwaysVisible = false) => {
+    if (!alwaysVisible && correctionReports.length === 0) return null;
     return (
       <div
         data-testid="admin-correction-reports-section"
-        className="p-5 sm:p-6 rounded-3xl bg-[#0b101d] border border-amber-500/25 space-y-3.5 shadow-xl"
+        className="p-5 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4 shadow-sm"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <span>Catalog Correction Reports ({correctionReports.length})</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Submitted via &ldquo;Report Incorrect Info&rdquo; with affected field, season, and dub language.
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-500" />
+                <span>Incorrect Info Reports ({correctionReports.length})</span>
+              </h3>
+              <span
+                data-testid="admin-reports-open-badge"
+                className="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-mono font-extrabold uppercase"
+              >
+                {openCorrectionReportsCount} OPEN
+              </span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              User-submitted metadata correction reports from anime cards and detail pages.
             </p>
           </div>
-          {openCorrectionReportsCount > 0 && (
-            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-mono font-extrabold uppercase">
-              {openCorrectionReportsCount} OPEN
-            </span>
-          )}
+
+          {/* Filter Pills: Open / Resolved / Dismissed / All */}
+          <div
+            role="tablist"
+            aria-label="Filter reports by status"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {(
+              [
+                { id: 'open', label: 'Open', count: openCorrectionReportsCount },
+                { id: 'resolved', label: 'Resolved', count: resolvedCorrectionReportsCount },
+                { id: 'dismissed', label: 'Dismissed', count: dismissedCorrectionReportsCount },
+                { id: 'all', label: 'All', count: correctionReports.length },
+              ] as const
+            ).map((tab) => {
+              const active = reportStatusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`admin-reports-filter-${tab.id}`}
+                  onClick={() => setReportStatusFilter(tab.id)}
+                  className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold ${
+                      active
+                        ? 'bg-black/20 text-[var(--accent-on-primary,#fff)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="space-y-2.5">
-          {correctionReports.map((rep) => {
-            const parsed = parseCorrectionReportMetadata(rep);
-            const currentStatus = (String(rep.status || 'open').toLowerCase() as
-              | 'open'
-              | 'in_progress'
-              | 'resolved'
-              | 'dismissed');
-            const isUpdating = updatingReportId !== null && String(updatingReportId) === String(rep.id);
-            return (
-              <div
-                key={`correction-report-${rep.id}`}
-                data-testid={`admin-correction-report-${rep.id}`}
-                className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-extrabold text-white">
-                      {rep.anime_title || 'Anime'}
-                    </span>
-                    {rep.anime_id && (
-                      <span className="text-[11px] font-mono text-slate-400">#{rep.anime_id}</span>
-                    )}
-                    {parsed.field && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                        Field: {parsed.field}
-                      </span>
-                    )}
-                    {parsed.season && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                        Season: {parsed.season}
-                      </span>
-                    )}
-                    {parsed.language && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                        Lang: {parsed.language}
-                      </span>
-                    )}
-                  </div>
+        {filteredCorrectionReports.length === 0 ? (
+          <div
+            data-testid="admin-reports-empty-state"
+            className="p-8 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center space-y-2"
+          >
+            <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
+            <div className="text-sm font-bold text-[var(--text-primary)]">
+              No {reportStatusFilter === 'all' ? '' : reportStatusFilter} reports in this view
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {correctionReports.length > 0
+                ? 'Switch the status filter above to inspect other reports.'
+                : 'Reports submitted via "Report incorrect information" will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredCorrectionReports.map((rep) => {
+              const parsed = parseCorrectionReportMetadata(rep);
+              const currentStatus = (String(rep.status || 'open').toLowerCase() as
+                | 'open'
+                | 'in_progress'
+                | 'resolved'
+                | 'dismissed');
+              const isUpdating =
+                updatingReportId !== null && String(updatingReportId) === String(rep.id);
+              const issueBadgeText = parsed.field || rep.issue_type || 'Metadata Issue';
+              const detailsNote =
+                parsed.cleanDescription ||
+                (rep.details && !String(rep.details).startsWith('[META') ? rep.details : '') ||
+                'No additional notes provided.';
 
-                  {parsed.cleanDescription && (
-                    <p className="text-xs sm:text-sm text-slate-300 break-words leading-relaxed">
-                      {parsed.cleanDescription}
-                    </p>
-                  )}
-
-                  {parsed.sourceUrl && (
-                    <a
-                      href={parsed.sourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-300 hover:underline break-all"
-                    >
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span>{parsed.sourceUrl}</span>
-                    </a>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {rep.anime_id && onInspectExistingAnime && (
-                    <button
-                      type="button"
-                      onClick={() => onInspectExistingAnime(Number(rep.anime_id))}
-                      className="min-h-[38px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-purple-400" />
-                      <span>Edit Anime</span>
-                    </button>
-                  )}
-                  {onUpdateReportStatus &&
-                    (['open', 'in_progress', 'resolved'] as const).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        disabled={isUpdating || currentStatus === st}
-                        onClick={() => onUpdateReportStatus(rep.id, st)}
-                        className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold border capitalize cursor-pointer transition-colors ${
-                          currentStatus === st
-                            ? 'bg-emerald-600 text-white border-emerald-500'
-                            : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
+              return (
+                <div
+                  key={`correction-report-${rep.id}`}
+                  data-testid={`admin-correction-report-${rep.id}`}
+                  className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-start justify-between gap-3.5"
+                >
+                  <div className="min-w-0 space-y-2 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold text-[var(--text-primary)]">
+                        {rep.anime_title || 'Anime'}
+                      </span>
+                      {rep.anime_id !== undefined && rep.anime_id !== null && String(rep.anime_id) !== '0' && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)]">
+                          #{rep.anime_id}
+                        </span>
+                      )}
+                      <span
+                        data-testid={`admin-report-category-${rep.id}`}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
+                      >
+                        {issueBadgeText}
+                      </span>
+                      {parsed.season && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
+                          Season: {parsed.season}
+                        </span>
+                      )}
+                      {parsed.language && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
+                          Lang: {parsed.language}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
+                          currentStatus === 'resolved'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                            : currentStatus === 'dismissed'
+                              ? 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
                         }`}
                       >
-                        {st.replace('_', ' ')}
+                        {currentStatus.replace('_', ' ')}
+                      </span>
+                    </div>
+
+                    <p
+                      data-testid={`admin-report-details-${rep.id}`}
+                      className="text-xs sm:text-sm text-[var(--text-primary)] break-words leading-relaxed"
+                    >
+                      {detailsNote}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+                      <span>Submitted: {formatReportTimestamp(rep.created_at)}</span>
+                      {rep.resolved_at && (
+                        <span>Updated: {formatReportTimestamp(rep.resolved_at)}</span>
+                      )}
+                      {parsed.sourceUrl && (
+                        <a
+                          href={parsed.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[var(--accent-primary)] hover:underline break-all"
+                        >
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                          <span>Source Link</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onInspectExistingAnime && (
+                      <button
+                        type="button"
+                        data-testid={`admin-report-edit-anime-${rep.id}`}
+                        onClick={() =>
+                          onInspectExistingAnime(rep.anime_id ?? 0, rep.anime_title)
+                        }
+                        className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                        <span>Edit Anime</span>
                       </button>
-                    ))}
+                    )}
+
+                    {onUpdateReportStatus && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`admin-report-resolve-${rep.id}`}
+                          disabled={isUpdating || currentStatus === 'resolved'}
+                          onClick={() => onUpdateReportStatus(rep.id, 'resolved')}
+                          className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            currentStatus === 'resolved'
+                              ? 'bg-emerald-600 text-white border-emerald-600 opacity-75'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Mark Resolved</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid={`admin-report-dismiss-${rep.id}`}
+                          disabled={isUpdating || currentStatus === 'dismissed'}
+                          onClick={() => onUpdateReportStatus(rep.id, 'dismissed')}
+                          className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                            currentStatus === 'dismissed'
+                              ? 'bg-slate-600 text-white border-slate-600 opacity-75'
+                              : 'bg-[var(--bg-surface)] hover:bg-red-500/10 text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400 border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          Dismiss
+                        </button>
+
+                        {(currentStatus === 'resolved' || currentStatus === 'dismissed') && (
+                          <button
+                            type="button"
+                            data-testid={`admin-report-reopen-${rep.id}`}
+                            disabled={isUpdating}
+                            onClick={() => onUpdateReportStatus(rep.id, 'open')}
+                            className="min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                          >
+                            Reopen
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   };
+
+  if (isReportsMode) {
+    return (
+      <div data-testid="admin-reports-tab" className="space-y-4 text-[var(--text-primary)]">
+        {renderCorrectionReportsSection(true)}
+      </div>
+    );
+  }
 
   if (isFeedbackMode) {
     return (

@@ -149,6 +149,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const [imageFailed, setImageFailed] = useState<boolean>(false);
   const [retryCount, setRetryCount] = useState<number>(0);
   const menuRef = useRef<HTMLDivElement>(null);
+  const mobileSheetRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -170,7 +171,12 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   useEffect(() => {
     if (!menuOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        (!mobileSheetRef.current || !mobileSheetRef.current.contains(target))
+      ) {
         setMenuOpen(false);
       }
     };
@@ -312,6 +318,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
               aria-hidden="true"
             />
             <div
+              ref={mobileSheetRef}
               className="relative z-10 w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-6 space-y-3 shadow-2xl"
               style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
               onClick={(e) => e.stopPropagation()}
@@ -658,8 +665,11 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
         <ReportModal
           isOpen={showReportModal}
           onClose={() => setShowReportModal(false)}
+          anime={anime}
           animeId={anime.id}
           animeTitle={anime.title}
+          currentLanguages={orderedLanguageText}
+          currentPlatforms={platforms.length > 0 ? platforms.join(', ') : primaryPlatformLabel}
         />
       )}
     </>

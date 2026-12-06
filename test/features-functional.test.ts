@@ -257,6 +257,30 @@ test('POST /api/report validates input, saves reports to D1 reports table, logs 
   assert.ok(storedLog);
   assert.equal(storedLog.event_type, 'POST /api/report');
 
+  const storedAnimeReport = sqlite.prepare('SELECT * FROM anime_reports WHERE id = ?').get(okJson.reportId) as any;
+  assert.equal(storedAnimeReport.anime_id, '12');
+  assert.equal(storedAnimeReport.anime_title, 'Jujutsu Kaisen');
+  assert.equal(storedAnimeReport.issue_type, 'Missing Tamil audio track');
+  assert.equal(storedAnimeReport.status, 'open');
+
+  // 2b. POST /api/reports (plural endpoint) also stores into anime_reports & reports
+  const pluralRes = await onRequest({
+    request: new Request('https://anidub.in/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        anime_id: '24',
+        anime_title: 'Solo Leveling',
+        issue_type: 'Wrong OTT platform or broken watch link',
+        details: 'Tamil dub is not on Netflix, only on Crunchyroll',
+      }),
+    }),
+    env,
+  });
+  assert.equal(pluralRes.status, 201);
+  const pluralJson: any = await pluralRes.json();
+  assert.equal(pluralJson.success, true);
+
   // 3. GET /api/admin/reports requires admin auth and returns saved reports
   const unauthReports = await onRequest({
     request: new Request('https://anidub.in/api/admin/reports'),
@@ -272,8 +296,30 @@ test('POST /api/report validates input, saves reports to D1 reports table, logs 
   });
   assert.equal(adminReports.status, 200);
   const adminReportsJson: any = await adminReports.json();
-  assert.equal(adminReportsJson.reports.length, 1);
-  assert.equal(adminReportsJson.reports[0].anime_title, 'Jujutsu Kaisen');
+  assert.equal(adminReportsJson.reports.length, 2);
+  assert.equal(adminReportsJson.reports[0].anime_title, 'Solo Leveling');
+  assert.equal(adminReportsJson.reports[1].anime_title, 'Jujutsu Kaisen');
+
+  // 4. PATCH /api/admin/reports/:id updates status to resolved/dismissed and sets resolved_at
+  const patchRes = await onRequest({
+    request: new Request(`https://anidub.in/api/admin/reports/${pluralJson.reportId}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ status: 'resolved' }),
+    }),
+    env,
+  });
+  assert.equal(patchRes.status, 200);
+  const patchJson: any = await patchRes.json();
+  assert.equal(patchJson.status, 'resolved');
+  assert.ok(patchJson.resolved_at);
+
+  const updatedAr = sqlite.prepare('SELECT * FROM anime_reports WHERE id = ?').get(pluralJson.reportId) as any;
+  assert.equal(updatedAr.status, 'resolved');
+  assert.ok(updatedAr.resolved_at);
 
   sqlite.close();
 });

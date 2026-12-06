@@ -57,7 +57,6 @@ import { useToast } from './Toast';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber, normalizeRegionalSearchQuery } from '../i18n/languageRegistry';
-import { EXPLORE_QUICK_DUB_HUBS } from '../utils/dubHubs';
 import { rankAnimeSearchResults, type SearchableAnimeRecord } from '../utils/smartSearch';
 import { recordSoftFilterAffinity, type ExploreActiveFilters } from '../utils/tasteEngine';
 import { useVoiceSearch } from '../hooks/useVoiceSearch';
@@ -117,7 +116,6 @@ export interface CatalogViewProps {
   onToggleSubscriptionPlatform?: (platformId: string) => void;
   onToggleMySubscriptionsEnabled?: (enabled: boolean) => void;
   onClearSubscriptions?: () => void;
-  onNavigateDubHub?: (path: string) => void;
   onInitialCatalogLoaded?: (items: Anime[]) => void;
   onRequestFullCatalogIndex?: () => void;
 }
@@ -255,7 +253,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   onToggleSubscriptionPlatform,
   onToggleMySubscriptionsEnabled,
   onClearSubscriptions,
-  onNavigateDubHub,
   onInitialCatalogLoaded,
   onRequestFullCatalogIndex,
 }) => {
@@ -1665,57 +1662,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         </button>
 
-        {/* 4b. COMPACT HORIZONTAL "BROWSE BY DUB HUB" QUICK-ACCESS CHIP ROW */}
-        <div
-          data-testid="explore-dub-hub-chips"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
-        >
-          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)] shrink-0 mr-1">
-            Dub Hubs:
-          </span>
-          {EXPLORE_QUICK_DUB_HUBS.map((hub) => {
-            const isFree = hub.path === '/free-dubbed-anime';
-            return (
-              <a
-                key={hub.path}
-                href={hub.path}
-                data-testid={`explore-dub-hub-chip-${hub.path.replace(/\//g, '-').replace(/^-/, '')}`}
-                onClick={(e) => {
-                  const segments = hub.path.split('/').filter(Boolean);
-                  if (segments[0] === 'dubs' && segments[1]) {
-                    recordSoftFilterAffinity({ language: segments[1] });
-                  } else if (segments[0] === 'ott' && segments[1]) {
-                    recordSoftFilterAffinity({
-                      platform: segments[1].replace(/-/g, ' '),
-                      language: segments[2] || undefined,
-                    });
-                  }
-                  if (onNavigateDubHub) {
-                    e.preventDefault();
-                    onNavigateDubHub(hub.path);
-                  }
-                }}
-                className={`h-[32px] min-h-[32px] px-2.5 rounded-full text-[11px] font-bold shrink-0 inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
-                  isFree
-                    ? 'bg-emerald-500/12 hover:bg-emerald-500/20 text-[#34D399] border-emerald-500/30'
-                    : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
-                }`}
-              >
-                <span
-                  className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
-                    isFree
-                      ? 'bg-emerald-500/25 text-[#34D399]'
-                      : 'bg-[var(--accent-primary)]/20 text-[var(--accent-hover)]'
-                  }`}
-                >
-                  {hub.badge}
-                </span>
-                <span>{hub.label}</span>
-              </a>
-            );
-          })}
-        </div>
-
         {/* 3. FLAGSHIP "FILTER & SORT ANIME" BOTTOM SHEET (Eclipse Dark, Zero Native select dropdown) */}
         {isSmartFilterOpen && (
           <div className="fixed inset-0 z-[75] flex items-end sm:items-center sm:justify-center sm:p-4">
@@ -2380,9 +2326,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       )}
 
       {/* 2. POSTER-FIRST ANIME CATALOG GRID (Hybrid Infinite Scroll) */}
-      <div ref={gridTopRef} className="pt-3 sm:pt-5">
+      <div ref={gridTopRef} className="pt-2.5 sm:pt-3.5">
         {/* Single Clean Catalog Count Indicator */}
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center space-x-1.5 text-xs min-w-0">
             <span
               data-testid="catalog-count-indicator"

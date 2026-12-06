@@ -86,6 +86,20 @@ export const EXPLORE_QUICK_DUB_HUBS = [
   { label: 'Anime Times', path: '/ott/anime-times', badge: 'AT' },
 ] as const;
 
+export const FOOTER_POPULAR_DUB_HUBS = [
+  { label: 'Free Dubs', path: '/free-dubbed-anime', badge: 'FREE' },
+  { label: 'Crunchyroll Tamil', path: '/ott/crunchyroll/tamil', badge: 'CR' },
+  { label: 'Crunchyroll Hindi', path: '/ott/crunchyroll/hindi', badge: 'CR' },
+  { label: 'JioHotstar Hindi', path: '/ott/jiohotstar/hindi', badge: 'JH' },
+  { label: 'JioHotstar Tamil', path: '/ott/jiohotstar/tamil', badge: 'JH' },
+  { label: 'Netflix Hindi', path: '/ott/netflix/hindi', badge: 'NF' },
+  { label: 'Netflix Tamil', path: '/ott/netflix/tamil', badge: 'NF' },
+  { label: 'Prime Video', path: '/ott/prime-video', badge: 'PV' },
+  { label: 'Anime Times', path: '/ott/anime-times', badge: 'AT' },
+  { label: 'Muse India', path: '/ott/muse-india', badge: 'MI' },
+  { label: 'Sony YAY!', path: '/ott/sony-yay', badge: 'SY' },
+] as const;
+
 export type DubHubKind = 'free' | 'language' | 'ott';
 
 export interface ParsedDubHubRoute {

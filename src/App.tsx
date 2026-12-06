@@ -1497,7 +1497,6 @@ export default function App() {
                 onToggleSubscriptionPlatform={handleToggleSubscriptionPlatform}
                 onToggleMySubscriptionsEnabled={handleToggleMySubscriptionsEnabled}
                 onClearSubscriptions={handleClearSubscriptions}
-                onNavigateDubHub={handleNavigateDubHub}
                 onInitialCatalogLoaded={handleInitialCatalogLoaded}
                 onRequestFullCatalogIndex={ensureFullCatalogIndex}
               />

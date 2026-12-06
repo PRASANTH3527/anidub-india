@@ -265,13 +265,15 @@ export interface TelegramStatusResponse {
 
 export interface AdminCorrectionReport {
   id: number | string;
-  anime_id?: number | null;
+  anime_id?: number | string | null;
   anime_title: string;
   issue_type: string;
+  details?: string | null;
   description?: string | null;
   reporter_user_id?: string | null;
   status: 'open' | 'in_progress' | 'resolved' | 'dismissed' | string;
   created_at?: string;
+  resolved_at?: string | null;
 }
 
 export interface HttpStatusError extends Error {
@@ -2307,7 +2309,7 @@ class CloudflareApiService {
   }
 
   /**
-   * REPORT: Submits an issue report for an anime to POST /api/report
+   * REPORT: Submits an issue report for an anime to POST /api/reports
    */
   public async reportIssue(payload: {
     animeId?: number | string;
@@ -2321,6 +2323,7 @@ class CloudflareApiService {
     issueType?: string;
     issue_type?: string;
     reason?: string;
+    details?: string;
     description?: string;
     notes?: string;
   }): Promise<{ success: boolean; reportId?: number | null; deliveredToTelegram?: boolean; error?: string }> {
@@ -2329,21 +2332,26 @@ class CloudflareApiService {
     const resolvedLanguage = payload.language ? String(payload.language).trim() : '';
     const resolvedSourceUrl = payload.sourceUrl ? String(payload.sourceUrl).trim() : '';
     const resolvedIssueType = payload.issueType || payload.issue_type || payload.reason || resolvedField || '';
-    const resolvedDescription = payload.description ?? payload.notes ?? '';
+    const resolvedDetails = payload.details ?? payload.description ?? payload.notes ?? '';
+    const resolvedDescription = payload.description ?? payload.details ?? payload.notes ?? '';
     const resolvedAnimeId = payload.animeId ?? payload.anime_id;
     const resolvedAnimeTitle = payload.animeTitle || payload.anime_title || 'Anime';
-    const res = await this.smartFetch(CLOUDFLARE_ENDPOINTS.REPORT, {
+    const res = await this.smartFetch('/api/reports', {
       method: 'POST',
       headers: this.getHeaders(false),
       body: JSON.stringify({
         animeId: resolvedAnimeId,
+        anime_id: resolvedAnimeId,
         animeTitle: resolvedAnimeTitle,
+        anime_title: resolvedAnimeTitle,
         field: resolvedField || undefined,
         season: resolvedSeason || undefined,
         language: resolvedLanguage || undefined,
         sourceUrl: resolvedSourceUrl || undefined,
         issueType: resolvedIssueType,
+        issue_type: resolvedIssueType,
         reason: resolvedIssueType,
+        details: resolvedDetails,
         description: resolvedDescription,
         notes: resolvedDescription,
       })
@@ -2378,7 +2386,7 @@ class CloudflareApiService {
   public async updateAdminReportStatus(
     id: number | string,
     status: 'open' | 'in_progress' | 'resolved' | 'dismissed'
-  ): Promise<{ success: boolean; status?: string; error?: string }> {
+  ): Promise<{ success: boolean; status?: string; resolved_at?: string | null; error?: string }> {
     const res = await this.smartFetch(`/api/admin/reports/${encodeURIComponent(String(id))}`, {
       method: 'PATCH',
       headers: this.getHeaders(true),
@@ -2388,7 +2396,11 @@ class CloudflareApiService {
     if (!res.ok || data.success === false) {
       return { success: false, error: data.error || `Failed to update report #${id}` };
     }
-    return { success: true, status: data.status || status };
+    return {
+      success: true,
+      status: data.status || status,
+      resolved_at: data.resolved_at ?? null,
+    };
   }
 
   /**
