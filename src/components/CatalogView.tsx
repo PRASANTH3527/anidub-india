@@ -25,7 +25,6 @@ import {
 } from 'lucide-react';
 import { AnimeCard } from './AnimeCard';
 import { OttHubSection } from './OttHubSection';
-import { LatestDubUpdatesCard } from './LatestDubUpdatesCard';
 import { Button } from './ui/Button';
 import { ExploreIcon } from './IconRegistry';
 import { cloudflareApi, type CatalogMeta, type CatalogSummary } from '../services/cloudflareApi';
@@ -2727,21 +2726,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         )}
       </div>
 
-      {/* Compact Latest Dub Updates Feed (below catalog so above-the-fold stays search-first) */}
-      <LatestDubUpdatesCard
-        className="mt-8"
-        limit={6}
-        onSelectAnime={(animeId) => {
-          const found =
-            displayedAnime.find((a) => String(a.id) === String(animeId)) ||
-            (fullCatalogIndex || []).find((a: any) => String(a.id) === String(animeId));
-          if (found) {
-            handleSelectAnimeWithScrollSave(found as any);
-          } else {
-            handleSelectAnimeWithScrollSave({ id: Number(animeId) } as any);
-          }
-        }}
-      />
+
 
       {/* Recently Viewed Row (kept below catalog on Homepage so cards show above the fold) */}
       {recentlyViewed && recentlyViewed.length > 0 && (
