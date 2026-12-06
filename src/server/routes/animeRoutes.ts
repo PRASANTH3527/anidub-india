@@ -15,6 +15,7 @@ import {
   normalizePlatformString,
   normalizeSeasonEpisodeCount,
   normalizeStreamingPartners,
+  normalizeStreamingPartnerUrlKey,
   resolveAnimeStreamingPartners,
   deriveAggregateLanguagesFromPartners,
   parseOptionalEpisodesCount,
@@ -181,6 +182,7 @@ interface PartnerEntry {
   platform?: string;
   url?: string;
   languages?: string[];
+  label?: string;
 }
 
 interface MixedEntry {
@@ -1026,8 +1028,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
         const runPrimaryInsert = async (slugToUse: string) =>
           env.DB!.prepare(`
-            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, season, year, genres, popularity, languages, platform, type, platforms_data, watch_url, studio, mixedEntries, mixed_entries, episodes_per_season, broadcast_day, broadcast_time, season_episode_count, official_source_url, approval_status, is_published, airing_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, season, year, genres, popularity, languages, platform, type, platforms_data, watch_url, studio, mixedEntries, mixed_entries, episodes_per_season, broadcast_day, broadcast_time, season_episode_count, official_source_url, approval_status, is_published, airing_status, streaming_partners)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
             .bind(
               body.title,
@@ -1058,11 +1060,46 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               officialSourceUrl,
               finalSubmissionStatus,
               finalIsPublished,
-              finalStatus
+              finalStatus,
+              partnersJson
             )
             .run();
 
         const runFallbackInsert = async (slugToUse: string) =>
+          env.DB!.prepare(`
+            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, season, year, genres, popularity, languages, platform, type, platforms_data, watch_url, studio, mixedEntries, mixed_entries, episodes_per_season, approval_status, is_published, streaming_partners)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+            .bind(
+              body.title,
+              slugToUse,
+              body.synopsis || '',
+              safeCoverUrl,
+              safeBannerUrl,
+              parseFloat(String(body.rating)) || 8.5,
+              parsedEpisodes,
+              finalStatus,
+              finalSubmissionStatus,
+              parsedSeason,
+              parsedReleaseYear,
+              body.genres || 'Action',
+              0,
+              resolvedLanguages,
+              normalizedPlatform,
+              resolvedType,
+              partnersJson,
+              resolvedWatchUrl,
+              String(body.studio || 'Unknown Studio').trim() || 'Unknown Studio',
+              mixedJson,
+              mixedJson,
+              episodesPerSeasonStr,
+              finalSubmissionStatus,
+              finalIsPublished,
+              partnersJson
+            )
+            .run();
+
+        const runMinimalFallbackInsert = async (slugToUse: string) =>
           env.DB!.prepare(`
             INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, season, year, genres, popularity, languages, platform, type, platforms_data, watch_url, studio, mixedEntries, mixed_entries, episodes_per_season, approval_status, is_published)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1113,6 +1150,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 existingSlugs.add(resolvedSlug);
                 resolvedSlug = pickUniqueSlugFromSet(baseSlugInput, existingSlugs, parsedReleaseYear);
                 const retryRes = await runFallbackInsert(resolvedSlug);
+                createdId = retryRes.meta?.last_row_id || null;
+              } else if (isMissingColumnError(fallbackErr)) {
+                const retryRes = await runMinimalFallbackInsert(resolvedSlug);
                 createdId = retryRes.meta?.last_row_id || null;
               } else {
                 throw fallbackErr;
@@ -1381,13 +1421,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 );
                 const mUrl = String(mRow.source_url || '').trim();
                 if (!mPlat || !mUrl) continue;
-                const existing = streamingPartners.find(
+                const mUrlKey = normalizeStreamingPartnerUrlKey(mUrl);
+                const alreadyHasUrl = streamingPartners.some(
+                  (p) => normalizeStreamingPartnerUrlKey(p.url) === mUrlKey
+                );
+                if (alreadyHasUrl) continue;
+                const emptyMatch = streamingPartners.find(
                   (p) =>
+                    !p.url &&
                     matchCanonicalPlatformName(p.name).toLowerCase() === mPlat.toLowerCase()
                 );
-                if (existing && !existing.url) {
-                  existing.url = mUrl;
-                } else if (!existing) {
+                if (emptyMatch) {
+                  emptyMatch.url = mUrl;
+                } else if (
+                  !streamingPartners.some(
+                    (p) => matchCanonicalPlatformName(p.name).toLowerCase() === mPlat.toLowerCase()
+                  )
+                ) {
                   streamingPartners.push({
                     name: mPlat,
                     platform: mPlat,
@@ -1644,19 +1694,31 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 includePlatformNamesFallback: false,
               })
             : [];
-          const normalizedPartners = hasPartnersUpdate
+          const resolvedIncomingPartners = hasPartnersUpdate
             ? resolveAnimeStreamingPartners(body, {
                 defaultWhenEmpty: false,
                 includePlatformNamesFallback: false,
-              }).map((p) => {
+              })
+            : [];
+          const incomingUrlKeys = new Set(
+            resolvedIncomingPartners
+              .map((p) => normalizeStreamingPartnerUrlKey(p.url))
+              .filter(Boolean)
+          );
+          const normalizedPartners = hasPartnersUpdate
+            ? resolvedIncomingPartners.map((p) => {
                 if (!p.url && existingSavedPartners.length > 0) {
                   const canonical = matchCanonicalPlatformName(p.name).toLowerCase();
-                  const prevMatch = existingSavedPartners.find(
-                    (ep) =>
-                      Boolean(ep.url) &&
+                  const prevMatch = existingSavedPartners.find((ep) => {
+                    const epKey = normalizeStreamingPartnerUrlKey(ep.url);
+                    return (
+                      Boolean(epKey) &&
+                      !incomingUrlKeys.has(epKey) &&
                       matchCanonicalPlatformName(ep.name).toLowerCase() === canonical
-                  );
+                    );
+                  });
                   if (prevMatch?.url) {
+                    incomingUrlKeys.add(normalizeStreamingPartnerUrlKey(prevMatch.url));
                     return { ...p, url: prevMatch.url };
                   }
                 }
@@ -1826,7 +1888,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 season_episode_count = CASE WHEN ? = 1 THEN ? ELSE season_episode_count END,
                 official_source_url = CASE WHEN ? = 1 THEN ? ELSE official_source_url END,
                 last_verified_at = COALESCE(?, last_verified_at),
-                airing_status = COALESCE(?, airing_status)
+                airing_status = COALESCE(?, airing_status),
+                streaming_partners = CASE WHEN ? IS NOT NULL THEN ? ELSE streaming_partners END
               WHERE id = ? OR slug = ?`
             )
               .bind(
@@ -1869,6 +1932,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                       ? new Date().toISOString().slice(0, 10)
                       : null),
                 incomingStatus || null,
+                partnersJson,
+                partnersJson,
                 id,
                 id
               )
@@ -1900,7 +1965,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   mixedEntries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixedEntries END,
                   mixed_entries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixed_entries END,
                   episodes_per_season = CASE WHEN ? IS NOT NULL THEN ? ELSE episodes_per_season END,
-                  airing_status = COALESCE(?, airing_status)
+                  airing_status = COALESCE(?, airing_status),
+                  streaming_partners = CASE WHEN ? IS NOT NULL THEN ? ELSE streaming_partners END
                 WHERE id = ? OR slug = ?`
               )
                 .bind(
@@ -1930,6 +1996,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   episodesPerSeasonStr,
                   episodesPerSeasonStr,
                   incomingStatus || null,
+                  partnersJson,
+                  partnersJson,
                   id,
                   id
                 )
@@ -1938,60 +2006,123 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               if (!isMissingColumnError(legacyUpdErr)) {
                 throw legacyUpdErr;
               }
-              updateRes = await env.DB.prepare(
-                `UPDATE anime SET 
-                  title = COALESCE(?, title),
-                  synopsis = COALESCE(?, synopsis),
-                  cover_image = COALESCE(?, cover_image),
-                  banner_image = COALESCE(?, banner_image),
-                  rating = COALESCE(?, rating),
-                  episodes_count = COALESCE(?, episodes_count),
-                  status = COALESCE(?, status),
-                  submissionStatus = COALESCE(?, submissionStatus),
-                  season = NULLIF(COALESCE(?, season), ''),
-                  year = COALESCE(?, year),
-                  genres = COALESCE(?, genres),
-                  languages = COALESCE(?, languages),
-                  platform = COALESCE(?, platform),
-                  type = COALESCE(?, type),
-                  studio = COALESCE(?, studio),
-                  platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
-                  watch_url = CASE WHEN ? IS NOT NULL THEN ? ELSE watch_url END,
-                  mixedEntries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixedEntries END,
-                  mixed_entries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixed_entries END,
-                  episodes_per_season = CASE WHEN ? IS NOT NULL THEN ? ELSE episodes_per_season END
-                WHERE id = ? OR slug = ?`
-              )
-                .bind(
-                  body.title || null,
-                  body.synopsis || null,
-                  body.cover_image || null,
-                  body.banner_image || null,
-                  body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '' ? parseFloat(String(body.rating)) : null,
-                  updatedEpisodes,
-                  incomingStatus || null,
-                  body.submissionStatus || null,
-                  seasonBindValue,
-                  parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
-                  body.genres || null,
-                  resolvedUpdateLanguages,
-                  normalizedPlatformUpdate,
-                  resolvedType,
-                  body.studio || null,
-                  partnersJson,
-                  partnersJson,
-                  resolvedWatchUrl,
-                  resolvedWatchUrl,
-                  mixedJson,
-                  mixedJson,
-                  mixedJson,
-                  mixedJson,
-                  episodesPerSeasonStr,
-                  episodesPerSeasonStr,
-                  id,
-                  id
+              try {
+                updateRes = await env.DB.prepare(
+                  `UPDATE anime SET 
+                    title = COALESCE(?, title),
+                    synopsis = COALESCE(?, synopsis),
+                    cover_image = COALESCE(?, cover_image),
+                    banner_image = COALESCE(?, banner_image),
+                    rating = COALESCE(?, rating),
+                    episodes_count = COALESCE(?, episodes_count),
+                    status = COALESCE(?, status),
+                    submissionStatus = COALESCE(?, submissionStatus),
+                    season = NULLIF(COALESCE(?, season), ''),
+                    year = COALESCE(?, year),
+                    genres = COALESCE(?, genres),
+                    languages = COALESCE(?, languages),
+                    platform = COALESCE(?, platform),
+                    type = COALESCE(?, type),
+                    studio = COALESCE(?, studio),
+                    platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
+                    watch_url = CASE WHEN ? IS NOT NULL THEN ? ELSE watch_url END,
+                    mixedEntries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixedEntries END,
+                    mixed_entries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixed_entries END,
+                    episodes_per_season = CASE WHEN ? IS NOT NULL THEN ? ELSE episodes_per_season END,
+                    streaming_partners = CASE WHEN ? IS NOT NULL THEN ? ELSE streaming_partners END
+                  WHERE id = ? OR slug = ?`
                 )
-                .run();
+                  .bind(
+                    body.title || null,
+                    body.synopsis || null,
+                    body.cover_image || null,
+                    body.banner_image || null,
+                    body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '' ? parseFloat(String(body.rating)) : null,
+                    updatedEpisodes,
+                    incomingStatus || null,
+                    body.submissionStatus || null,
+                    seasonBindValue,
+                    parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
+                    body.genres || null,
+                    resolvedUpdateLanguages,
+                    normalizedPlatformUpdate,
+                    resolvedType,
+                    body.studio || null,
+                    partnersJson,
+                    partnersJson,
+                    resolvedWatchUrl,
+                    resolvedWatchUrl,
+                    mixedJson,
+                    mixedJson,
+                    mixedJson,
+                    mixedJson,
+                    episodesPerSeasonStr,
+                    episodesPerSeasonStr,
+                    partnersJson,
+                    partnersJson,
+                    id,
+                    id
+                  )
+                  .run();
+              } catch (minimalUpdErr) {
+                if (!isMissingColumnError(minimalUpdErr)) {
+                  throw minimalUpdErr;
+                }
+                updateRes = await env.DB.prepare(
+                  `UPDATE anime SET 
+                    title = COALESCE(?, title),
+                    synopsis = COALESCE(?, synopsis),
+                    cover_image = COALESCE(?, cover_image),
+                    banner_image = COALESCE(?, banner_image),
+                    rating = COALESCE(?, rating),
+                    episodes_count = COALESCE(?, episodes_count),
+                    status = COALESCE(?, status),
+                    submissionStatus = COALESCE(?, submissionStatus),
+                    season = NULLIF(COALESCE(?, season), ''),
+                    year = COALESCE(?, year),
+                    genres = COALESCE(?, genres),
+                    languages = COALESCE(?, languages),
+                    platform = COALESCE(?, platform),
+                    type = COALESCE(?, type),
+                    studio = COALESCE(?, studio),
+                    platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
+                    watch_url = CASE WHEN ? IS NOT NULL THEN ? ELSE watch_url END,
+                    mixedEntries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixedEntries END,
+                    mixed_entries = CASE WHEN ? IS NOT NULL THEN ? ELSE mixed_entries END,
+                    episodes_per_season = CASE WHEN ? IS NOT NULL THEN ? ELSE episodes_per_season END
+                  WHERE id = ? OR slug = ?`
+                )
+                  .bind(
+                    body.title || null,
+                    body.synopsis || null,
+                    body.cover_image || null,
+                    body.banner_image || null,
+                    body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '' ? parseFloat(String(body.rating)) : null,
+                    updatedEpisodes,
+                    incomingStatus || null,
+                    body.submissionStatus || null,
+                    seasonBindValue,
+                    parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
+                    body.genres || null,
+                    resolvedUpdateLanguages,
+                    normalizedPlatformUpdate,
+                    resolvedType,
+                    body.studio || null,
+                    partnersJson,
+                    partnersJson,
+                    resolvedWatchUrl,
+                    resolvedWatchUrl,
+                    mixedJson,
+                    mixedJson,
+                    mixedJson,
+                    mixedJson,
+                    episodesPerSeasonStr,
+                    episodesPerSeasonStr,
+                    id,
+                    id
+                  )
+                  .run();
+              }
             }
           }
 

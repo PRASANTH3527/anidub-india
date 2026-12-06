@@ -54,6 +54,7 @@ export interface AdminAnimeEditorViewProps {
 interface PartnerDraft {
   name: string;
   url: string;
+  label: string;
   languages: string[];
   episodeCount: string;
   isTvBroadcast?: boolean;
@@ -434,6 +435,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           return {
             name: pName,
             url: String(p.url || '').trim(),
+            label: String(p.label || '').trim(),
             languages: Array.isArray(p.languages) ? p.languages : [],
             episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
             isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
@@ -448,6 +450,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             return {
               name: pName,
               url: String(p.url || '').trim(),
+              label: String(p.label || '').trim(),
               languages: Array.isArray(p.languages) ? p.languages : [],
               episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
               isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
@@ -778,11 +781,13 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         .filter((p) => p.name.trim())
         .map((p) => {
           const cleanName = p.name.trim();
+          const cleanLabel = String(p.label || '').trim().slice(0, 80);
           const tvChannel = Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(cleanName));
           return {
             name: cleanName,
             platform: cleanName,
             url: p.url.trim(),
+            ...(cleanLabel ? { label: cleanLabel } : {}),
             languages: p.languages,
             episodeCount: p.episodeCount.trim() ? Number(p.episodeCount) : null,
             ...(tvChannel ? { isTvBroadcast: true, deliveryType: 'tv' } : {}),
@@ -1623,7 +1628,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                     onClick={() => {
                       setPartners((prev) => [
                         ...prev,
-                        { name: '', url: '', languages: [], episodeCount: '', isTvBroadcast: false },
+                        { name: '', url: '', label: '', languages: [], episodeCount: '', isTvBroadcast: false },
                       ]);
                       setIsDirty(true);
                     }}
@@ -1712,8 +1717,23 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <input
+                          type="text"
+                          value={partner.label || ''}
+                          maxLength={80}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, label: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder="Optional label (e.g. S1, Tamil Playlist)"
+                          aria-label={`Optional label for platform row ${idx + 1}`}
+                          className="sm:col-span-6 min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                        />
+                        <label className="sm:col-span-6 inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={isPartnerTv}
@@ -1731,6 +1751,43 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                           <span>TV Broadcast (Watch URL optional)</span>
                         </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]/70">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                          Dubs on this link:
+                        </span>
+                        {OFFICIAL_INDIAN_LANGUAGES.slice(0, 6).map((lang) => {
+                          const checked = Array.isArray(partner.languages) && partner.languages.includes(lang);
+                          return (
+                            <button
+                              key={`${idx}-${lang}`}
+                              type="button"
+                              onClick={() => {
+                                setPartners((prev) =>
+                                  prev.map((item, i) => {
+                                    if (i !== idx) return item;
+                                    const langs = Array.isArray(item.languages) ? item.languages : [];
+                                    return {
+                                      ...item,
+                                      languages: langs.includes(lang)
+                                        ? langs.filter((l) => l !== lang)
+                                        : [...langs, lang],
+                                    };
+                                  })
+                                );
+                                setIsDirty(true);
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${
+                                checked
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {lang}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   );

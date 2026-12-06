@@ -28,9 +28,12 @@ export interface PartnerEntry {
   platform?: string;
   url?: string;
   languages?: string[];
+  label?: string;
   title?: string;
   type?: string;
   episodeCount?: number | string | null;
+  isTvBroadcast?: boolean;
+  deliveryType?: string;
 }
 
 export interface MixedEntry {

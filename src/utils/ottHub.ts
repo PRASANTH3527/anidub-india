@@ -4,7 +4,12 @@
  * and matches anime records across platform aliases cleanly.
  */
 
-import { parsePlatformList } from './dataNormalization';
+import {
+  matchCanonicalPlatformName,
+  normalizeStreamingPartnerUrlKey,
+  parsePlatformList,
+  resolveAnimeStreamingPartners,
+} from './dataNormalization';
 import {
   readScopedJson,
   readScopedString,
@@ -360,6 +365,9 @@ export interface ResolvedPlatformWatchEntry {
   isTvBroadcast: boolean;
   isExplicitTvChannel: boolean;
   hasValidUrl: boolean;
+  label?: string;
+  languages?: string[];
+  key?: string;
 }
 
 const PLATFORM_DOMAIN_HINTS: Array<{ match: string; domains: string[] }> = [
@@ -480,6 +488,89 @@ export function resolvePlatformWatchEntry(
     isExplicitTvChannel: isExplicitTvChannel || explicitTvFlag,
     hasValidUrl,
   };
+}
+
+/**
+ * Resolves ALL watch entries for an anime's "Where to Watch" hub without collapsing
+ * multiple saved links that share the same platform name (e.g., two YouTube (Muse India)
+ * playlists for Tamil and Telugu dubs). Preserves each entry's directUrl, optional label,
+ * and per-entry dub languages while remaining 100% compatible with legacy single-entry records.
+ */
+export function resolveAllPlatformWatchEntries(
+  anime: Record<string, any> | null | undefined,
+  fallbackPlatformNames?: string[]
+): ResolvedPlatformWatchEntry[] {
+  const results: ResolvedPlatformWatchEntry[] = [];
+  const coveredCanonicalNames = new Set<string>();
+
+  const structuredPartners = resolveAnimeStreamingPartners(anime, {
+    defaultWhenEmpty: false,
+    includePlatformNamesFallback: false,
+  });
+
+  if (structuredPartners.length > 0) {
+    const allNames = structuredPartners.map((p) => p.name).filter(Boolean);
+    structuredPartners.forEach((partner, idx) => {
+      const cleanName = String(partner.name || partner.platform || '').trim();
+      if (!cleanName) return;
+      const canonicalLower = matchCanonicalPlatformName(cleanName).toLowerCase();
+      coveredCanonicalNames.add(canonicalLower);
+
+      const isExplicitTvChannel =
+        isTvBroadcastPlatformName(cleanName) || Boolean(partner.isTvBroadcast);
+      let directUrl: string | null = hasValidExternalStreamUrl(partner.url)
+        ? String(partner.url).trim()
+        : null;
+
+      // Only fall back to single-URL resolver if this platform appears once and has no direct URL
+      const sameNameCount = structuredPartners.filter(
+        (p) => matchCanonicalPlatformName(p.name || p.platform).toLowerCase() === canonicalLower
+      ).length;
+      if (!directUrl && !isExplicitTvChannel && sameNameCount === 1) {
+        const fallbackResolved = resolvePlatformWatchEntry(cleanName, anime, allNames);
+        if (fallbackResolved.hasValidUrl && fallbackResolved.directUrl) {
+          directUrl = fallbackResolved.directUrl;
+        }
+      }
+
+      const hasValidUrl = hasValidExternalStreamUrl(directUrl);
+      const isTvBroadcast = isExplicitTvChannel || !hasValidUrl;
+      const cleanLabel = String(partner.label || '').trim() || undefined;
+      const cleanLangs = Array.isArray(partner.languages)
+        ? partner.languages.map((l) => String(l || '').trim()).filter(Boolean)
+        : [];
+      const urlKey = normalizeStreamingPartnerUrlKey(directUrl || '');
+
+      results.push({
+        key: `${canonicalLower}::${urlKey || cleanLabel || cleanLangs.join(',') || idx}::${idx}`,
+        name: cleanName,
+        directUrl: isTvBroadcast ? null : directUrl,
+        isTvBroadcast,
+        isExplicitTvChannel,
+        hasValidUrl,
+        ...(cleanLabel ? { label: cleanLabel } : {}),
+        ...(cleanLangs.length > 0 ? { languages: cleanLangs } : {}),
+      });
+    });
+  }
+
+  const fallbackList = Array.isArray(fallbackPlatformNames)
+    ? fallbackPlatformNames.filter((p) => Boolean(p && p.trim().length > 0))
+    : [];
+
+  for (let i = 0; i < fallbackList.length; i++) {
+    const platformName = fallbackList[i].trim();
+    const canonicalLower = matchCanonicalPlatformName(platformName).toLowerCase();
+    if (coveredCanonicalNames.has(canonicalLower)) continue;
+    coveredCanonicalNames.add(canonicalLower);
+    const resolved = resolvePlatformWatchEntry(platformName, anime, fallbackList);
+    results.push({
+      ...resolved,
+      key: `${canonicalLower}::fallback::${i}`,
+    });
+  }
+
+  return results;
 }
 
 /**

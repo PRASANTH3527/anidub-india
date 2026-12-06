@@ -34,7 +34,10 @@ import {
   isMissingTranslationsTableError,
   normalizeTranslationLocale,
 } from '../../utils/animeTranslations';
-import { normalizeStreamingPartners } from '../../utils/dataNormalization';
+import {
+  normalizeStreamingPartners,
+  normalizeStreamingPartnerUrlKey,
+} from '../../utils/dataNormalization';
 import { scanExtendedDataHealth } from '../../utils/adminPhase35Polish';
 import {
   archiveEntityToRecycleBin,
@@ -250,22 +253,28 @@ async function syncDubMatrixToPublicAnimeRow(
         url: string;
         languages: Set<string>;
         episodeCount: number | null;
+        label?: string;
       }
     >();
     let primarySourceUrl = String(animeRow.official_source_url || '').trim();
 
-    // Preserve existing streaming partners and merge matrix updates
+    // Preserve existing streaming partners (including multiple entries for the same platform with distinct URLs)
     const existingPartners = normalizeStreamingPartners(animeRow.platforms_data);
-    for (const p of existingPartners) {
-      if (!p.name) continue;
+    existingPartners.forEach((p, idx) => {
+      if (!p.name) return;
       const pAny = p as unknown as Record<string, unknown>;
-      platformMap.set(p.name.toLowerCase(), {
+      const urlKey = normalizeStreamingPartnerUrlKey(p.url);
+      const mapKey = urlKey
+        ? `${p.name.toLowerCase()}::${urlKey}`
+        : `${p.name.toLowerCase()}::blank::${idx}`;
+      platformMap.set(mapKey, {
         name: p.name,
         url: p.url || '',
         languages: new Set(Array.isArray(p.languages) ? p.languages : []),
         episodeCount: typeof pAny.episodeCount === 'number' ? pAny.episodeCount : null,
+        ...(p.label ? { label: p.label } : {}),
       });
-    }
+    });
 
     for (const row of verifiedMatrixRows) {
       const langName = languageCodeToName(row.language_code);
@@ -274,7 +283,24 @@ async function syncDubMatrixToPublicAnimeRow(
         primarySourceUrl = row.source_url;
       }
       if (row.platform_name) {
-        const key = row.platform_name.toLowerCase();
+        const rowUrlKey = normalizeStreamingPartnerUrlKey(row.source_url || '');
+        const platLower = row.platform_name.toLowerCase();
+        // Match existing entry by (name + URL) first, then fall back to a single-entry platform match
+        let matchedKey: string | null = null;
+        if (rowUrlKey) {
+          const exactKey = `${platLower}::${rowUrlKey}`;
+          if (platformMap.has(exactKey)) matchedKey = exactKey;
+        }
+        if (!matchedKey) {
+          const samePlatKeys = Array.from(platformMap.entries())
+            .filter(([, val]) => val.name.toLowerCase() === platLower)
+            .map(([k]) => k);
+          if (samePlatKeys.length === 1 && (!rowUrlKey || !platformMap.get(samePlatKeys[0])?.url)) {
+            matchedKey = samePlatKeys[0];
+          }
+        }
+
+        const key = matchedKey || (rowUrlKey ? `${platLower}::${rowUrlKey}` : `${platLower}::matrix`);
         const existing = platformMap.get(key) || {
           name: row.platform_name,
           url: row.source_url || '',
@@ -282,7 +308,7 @@ async function syncDubMatrixToPublicAnimeRow(
           episodeCount: row.dubbed_episodes,
         };
         if (langName) existing.languages.add(langName);
-        if (row.source_url) existing.url = row.source_url;
+        if (row.source_url && !existing.url) existing.url = row.source_url;
         if (row.dubbed_episodes !== null) existing.episodeCount = row.dubbed_episodes;
         platformMap.set(key, existing);
       }
@@ -295,6 +321,7 @@ async function syncDubMatrixToPublicAnimeRow(
       platform: p.name,
       url: p.url,
       languages: Array.from(p.languages),
+      ...(p.label ? { label: p.label } : {}),
       ...(p.episodeCount !== null ? { episodeCount: p.episodeCount } : {}),
     }));
     const nextPlatformStr =

@@ -27,6 +27,7 @@ import {
   matchCanonicalPlatformName,
   normalizePlatformString,
   normalizePartnerLanguages,
+  normalizeStreamingPartnerUrlKey,
   resolveAnimeStreamingPartners,
   buildStreamingPartnersPayload,
   normalizeBroadcastDay,
@@ -219,8 +220,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const [currentlyAiringEpisode, setCurrentlyAiringEpisode] = useState<number | ''>(initialData?.episodes_count || '');
 
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
-  const parseStreamingPartners = (data: any): { name: string; url: string; languages: string[] }[] => {
-    if (!data) return [{ name: 'Crunchyroll', url: '', languages: [] }];
+  const parseStreamingPartners = (
+    data: any
+  ): { name: string; url: string; languages: string[]; label?: string }[] => {
+    if (!data) return [{ name: 'Crunchyroll', url: '', languages: [], label: '' }];
     const resolved = resolveAnimeStreamingPartners(data, {
       fallbackLanguages: data.languages,
       defaultWhenEmpty: true,
@@ -230,6 +233,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
       url: String(partner.url || '').trim(),
       languages: Array.isArray(partner.languages) ? partner.languages : [],
+      label: String(partner.label || '').trim(),
     }));
   };
 
@@ -238,6 +242,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     name: string; 
     url: string;
     languages: string[];
+    label?: string;
   }[]>(() => parseStreamingPartners(initialData));
 
   const resolveEditableStatus = (animeObj: any, resolvedType?: string): string => {
@@ -368,28 +373,54 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
             if (!prevHasAnyUrl) {
               return hydratedPartners;
             }
+            const usedHydratedIndices = new Set<number>();
             const next = prev.map((item) => {
               const canonical = matchCanonicalPlatformName(item.name).toLowerCase();
-              const match = hydratedPartners.find(
-                (hp) => matchCanonicalPlatformName(hp.name).toLowerCase() === canonical
+              const itemUrlKey = normalizeStreamingPartnerUrlKey(item.url);
+              // Prefer exact (platform + URL) match; otherwise match an unused hydrated entry of same platform
+              let matchIdx = hydratedPartners.findIndex(
+                (hp, i) =>
+                  !usedHydratedIndices.has(i) &&
+                  matchCanonicalPlatformName(hp.name).toLowerCase() === canonical &&
+                  Boolean(itemUrlKey) &&
+                  normalizeStreamingPartnerUrlKey(hp.url) === itemUrlKey
               );
-              if (!match) return item;
+              if (matchIdx === -1 && !itemUrlKey) {
+                matchIdx = hydratedPartners.findIndex(
+                  (hp, i) =>
+                    !usedHydratedIndices.has(i) &&
+                    matchCanonicalPlatformName(hp.name).toLowerCase() === canonical
+                );
+              }
+              if (matchIdx === -1) return item;
+              usedHydratedIndices.add(matchIdx);
+              const match = hydratedPartners[matchIdx];
               return {
                 ...item,
                 url: item.url?.trim() ? item.url : match.url,
+                label: item.label?.trim() ? item.label : match.label || '',
                 languages:
                   item.languages && item.languages.length > 0 ? item.languages : match.languages,
               };
             });
-            for (const hp of hydratedPartners) {
+            // Preserve every additional hydrated partner with a distinct (name + URL) or label
+            hydratedPartners.forEach((hp, i) => {
+              if (usedHydratedIndices.has(i)) return;
               const canonical = matchCanonicalPlatformName(hp.name).toLowerCase();
-              const exists = next.some(
-                (item) => matchCanonicalPlatformName(item.name).toLowerCase() === canonical
-              );
-              if (!exists && hp.url) {
+              const hpUrlKey = normalizeStreamingPartnerUrlKey(hp.url);
+              const existsExact = next.some((item) => {
+                const sameName = matchCanonicalPlatformName(item.name).toLowerCase() === canonical;
+                if (!sameName) return false;
+                const itemUrlKey = normalizeStreamingPartnerUrlKey(item.url);
+                if (hpUrlKey || itemUrlKey) {
+                  return hpUrlKey === itemUrlKey;
+                }
+                return String(item.label || '').trim().toLowerCase() === String(hp.label || '').trim().toLowerCase();
+              });
+              if (!existsExact && (hp.url || hp.label || (hp.languages && hp.languages.length > 0))) {
                 next.push(hp);
               }
-            }
+            });
             return next;
           });
         }
@@ -483,7 +514,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         }
         return partner;
       });
-      return [...updated, { name: 'Crunchyroll', url: '', languages: [] }];
+      return [...updated, { name: 'Crunchyroll', url: '', languages: [], label: '' }];
     });
   };
 
@@ -493,7 +524,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     }
   };
 
-  const updateStreamingPartner = (index: number, field: 'name' | 'url' | 'languages', value: any) => {
+  const updateStreamingPartner = (
+    index: number,
+    field: 'name' | 'url' | 'languages' | 'label',
+    value: any
+  ) => {
     setStreamingPartners(prev => {
       const updated = [...prev];
       if (updated[index]) {
@@ -1160,10 +1195,24 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                 type="button"
                                 onClick={() => removeStreamingPartner(idx)}
                                 className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[#F87171] hover:border-[#F87171]/40 transition-colors cursor-pointer"
+                                aria-label="Remove platform link"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
+                          </div>
+
+                          {/* Optional label to differentiate multiple links from the same platform (e.g. YouTube playlists) */}
+                          <div>
+                            <input
+                              type="text"
+                              value={partner.label || ''}
+                              onChange={(e) => updateStreamingPartner(idx, 'label', e.target.value)}
+                              maxLength={80}
+                              placeholder="Optional label (e.g. S1, Tamil Playlist)"
+                              aria-label={`Optional label for ${activePlatformLabel} link ${idx + 1}`}
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                            />
                           </div>
 
                           {/* Per-Platform Language Selection Checkboxes */}
@@ -1172,6 +1221,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">
                                   Languages on {activePlatformLabel}
+                                  {partner.label?.trim() ? ` (${partner.label.trim()})` : ''}
                                 </span>
                                 <span className="text-[10px] text-[var(--accent-primary)] font-semibold truncate max-w-[55%]">
                                   {partner.languages && partner.languages.length > 0

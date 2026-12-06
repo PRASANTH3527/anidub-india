@@ -17,8 +17,9 @@ import { cloudflareApi, type AnimeTranslationItem } from '../services/cloudflare
 import { generateOttUrl } from '../utils/ottRedirect';
 import {
   formatWhereToWatchCtaBadge,
-  resolvePlatformWatchEntry,
+  resolveAllPlatformWatchEntries,
 } from '../utils/ottHub';
+import { matchCanonicalPlatformName } from '../utils/dataNormalization';
 import { OptimizedImage } from './OptimizedImage';
 import {
   buildDubProgressBreakdown,
@@ -1151,12 +1152,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     : [];
 
   const resolvedWatchPlatforms = useMemo(
-    () =>
-      verifiedPlatforms.map((platform) =>
-        resolvePlatformWatchEntry(platform, anime as any, verifiedPlatforms)
-      ),
+    () => resolveAllPlatformWatchEntries(anime as any, verifiedPlatforms),
     [verifiedPlatforms, anime]
   );
+
+  const platformOccurrenceCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of resolvedWatchPlatforms) {
+      const key = matchCanonicalPlatformName(entry.name).toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }, [resolvedWatchPlatforms]);
 
   const allTvBroadcastOnly =
     resolvedWatchPlatforms.length > 0 &&
@@ -1988,18 +1995,33 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
                     {resolvedWatchPlatforms.length > 0 ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {resolvedWatchPlatforms.map((entry) => {
+                        {resolvedWatchPlatforms.map((entry, idx) => {
                           const platform = entry.name;
-                          const platformLanguages = getLanguagesForPlatform(platform);
+                          const canonicalKey = matchCanonicalPlatformName(platform).toLowerCase();
+                          const isMultiLinkPlatform = (platformOccurrenceCounts.get(canonicalKey) || 0) > 1;
+                          const entrySpecificLanguages =
+                            Array.isArray(entry.languages) && entry.languages.length > 0
+                              ? entry.languages
+                              : [];
+                          const platformLanguages =
+                            entrySpecificLanguages.length > 0
+                              ? entrySpecificLanguages
+                              : getLanguagesForPlatform(platform);
+                          const displaySubLabel = entry.label?.trim()
+                            ? entry.label.trim()
+                            : isMultiLinkPlatform && entrySpecificLanguages.length > 0
+                              ? entrySpecificLanguages.slice(0, 2).join(', ')
+                              : '';
                           const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
                             anime,
                             platform
                           );
+                          const entryRenderKey = entry.key || `${platform}-${idx}`;
 
                           if (entry.isTvBroadcast) {
                             return (
                               <div
-                                key={platform}
+                                key={entryRenderKey}
                                 data-testid="platform-tv-broadcast-card"
                                 className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-start justify-between gap-3"
                               >
@@ -2014,6 +2036,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                       <span className="text-[14px] font-bold text-[var(--text-primary)] break-words">
                                         {platform}
+                                        {displaySubLabel ? (
+                                          <span className="font-semibold text-[var(--accent-primary)]">
+                                            {' '}• {displaySubLabel}
+                                          </span>
+                                        ) : null}
                                       </span>
                                       {isPlatformExplicitlyVerified && (
                                         <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
@@ -2057,7 +2084,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             generateOttUrl(platform, anime.title, anime.streamingLinks?.[platform]);
                           return (
                             <a
-                              key={platform}
+                              key={entryRenderKey}
+                              data-testid="platform-ott-watch-card"
                               href={ottUrl}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -2065,7 +2093,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 void cloudflareApi.trackDemandEvent({
                                   event_type: 'ott_click',
                                   anime_id: String(anime.id),
-                                  platform_name: platform,
+                                  platform_name: displaySubLabel
+                                    ? `${platform} (${displaySubLabel})`
+                                    : platform,
                                   language_code: uiLocale,
                                 });
                               }}
@@ -2080,8 +2110,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 </div>
                                 <div className="min-w-0 space-y-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                                    <span className="text-[14px] font-bold text-[var(--text-primary)] break-words">
                                       {platform}
+                                      {displaySubLabel ? (
+                                        <span className="font-semibold text-[var(--accent-primary)]">
+                                          {' '}• {displaySubLabel}
+                                        </span>
+                                      ) : null}
                                     </span>
                                     {isPlatformExplicitlyVerified && (
                                       <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">

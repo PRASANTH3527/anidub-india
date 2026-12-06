@@ -236,6 +236,30 @@ export interface NormalizedStreamingPartner {
   platform: string;
   url: string;
   languages: string[];
+  label?: string;
+  episodeCount?: number | null;
+  isTvBroadcast?: boolean;
+  deliveryType?: string;
+}
+
+/**
+ * Normalizes a streaming partner URL into a stable comparison key for exact-duplicate detection.
+ * Preserves query parameters (e.g. YouTube `?list=...` playlist IDs) while ignoring case in scheme/host
+ * and redundant trailing slashes.
+ */
+export function normalizeStreamingPartnerUrlKey(rawUrl: unknown): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    const search = parsed.search || '';
+    const hash = parsed.hash || '';
+    return `${parsed.protocol.toLowerCase()}//${host}${pathname}${search}${hash}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
 }
 
 export const CANONICAL_STREAMING_PLATFORMS = [
@@ -296,6 +320,7 @@ export function matchCanonicalPlatformName(rawName: unknown): string {
 /**
  * Parses a CSV `platforms` cell supporting:
  * - Multi-platform with URLs: `PlatformName::URL|PlatformName2::URL2`
+ * - Multiple links for the same platform (e.g. two YouTube playlists with different URLs)
  * - Single platform with URL: `Prime Video::https://www.primevideo.com/detail/xyz`
  * - Backward-compatible single or pipe/comma-separated names without URLs: `Crunchyroll`, `JioHotstar|Crunchyroll`, `Netflix, Crunchyroll`
  * - Already-structured partner arrays or JSON strings
@@ -317,13 +342,23 @@ export function parseCsvPlatformsField(
     typeof fallbackWatchUrl === 'string' ? fallbackWatchUrl.trim() : '';
 
   const deduped = new Map<string, NormalizedStreamingPartner>();
-  const upsertPartner = (rawName: unknown, rawUrl: unknown, rawLangs?: unknown) => {
+  const upsertPartner = (
+    rawName: unknown,
+    rawUrl: unknown,
+    rawLangs?: unknown,
+    rawLabel?: unknown
+  ) => {
     const canonicalName = matchCanonicalPlatformName(rawName);
     if (!canonicalName) return;
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : String(rawUrl ?? '').trim();
+    const label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
     const explicitLangs = normalizePartnerLanguages(rawLangs);
     const languages = explicitLangs.length > 0 ? explicitLangs : [...cleanLangs];
-    const key = canonicalName.toLowerCase();
+    const urlKey = normalizeStreamingPartnerUrlKey(url);
+    const langSignature = [...languages].map((l) => l.toLowerCase()).sort().join(',');
+    const key = urlKey
+      ? `${canonicalName.toLowerCase()}::${urlKey}`
+      : `${canonicalName.toLowerCase()}::::${label.toLowerCase()}::${langSignature}`;
     const existing = deduped.get(key);
     if (!existing) {
       deduped.set(key, {
@@ -331,10 +366,14 @@ export function parseCsvPlatformsField(
         platform: canonicalName,
         url,
         languages,
+        ...(label ? { label } : {}),
       });
     } else {
       if (!existing.url && url) {
         existing.url = url;
+      }
+      if (!existing.label && label) {
+        existing.label = label;
       }
       if (existing.languages.length === 0 && languages.length > 0) {
         existing.languages = languages;
@@ -347,14 +386,14 @@ export function parseCsvPlatformsField(
     handledStructured = true;
     const normalized = normalizeStreamingPartners(rawInput);
     for (const p of normalized) {
-      upsertPartner(p.name || p.platform, p.url, p.languages);
+      upsertPartner(p.name || p.platform, p.url, p.languages, p.label);
     }
   } else if (typeof rawInput === 'string' && rawInput.trim().startsWith('[')) {
     const normalized = normalizeStreamingPartners(rawInput);
     if (normalized.length > 0) {
       handledStructured = true;
       for (const p of normalized) {
-        upsertPartner(p.name || p.platform, p.url, p.languages);
+        upsertPartner(p.name || p.platform, p.url, p.languages, p.label);
       }
     }
   }
@@ -421,7 +460,7 @@ export function normalizePartnerLanguages(rawLanguages: unknown): string[] {
 
 /**
  * Normalizes nested streaming partner payloads (JSON string or array of objects)
- * so every platform item preserves its name, platform alias, url, and languages array.
+ * so every platform item preserves its name, platform alias, url, languages array, and optional label.
  */
 export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStreamingPartner[] {
   let list: unknown[] = [];
@@ -494,9 +533,25 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
         rec.href ??
         ''
     ).trim();
+    const rawLabel = String(rec.label ?? rec.subtitle ?? rec.playlistLabel ?? '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
     const languages = normalizePartnerLanguages(
       rec.languages ?? rec.dubs ?? rec.audio_languages ?? rec.dubLanguages
     );
+    const rawEpisodeCount = rec.episodeCount ?? rec.episode_count;
+    const parsedEpCount =
+      rawEpisodeCount !== undefined && rawEpisodeCount !== null && String(rawEpisodeCount).trim() !== ''
+        ? Number(rawEpisodeCount)
+        : null;
+    const isTvBroadcast =
+      rec.isTvBroadcast === true ||
+      rec.is_tv_broadcast === true ||
+      String(rec.deliveryType ?? rec.delivery_type ?? '')
+        .trim()
+        .toLowerCase() === 'tv';
     if (!rawName && !rawUrl && languages.length === 0) continue;
     const resolvedName = rawName || 'Crunchyroll';
     normalized.push({
@@ -504,6 +559,9 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       platform: resolvedName,
       url: rawUrl,
       languages,
+      ...(rawLabel ? { label: rawLabel } : {}),
+      ...(parsedEpCount !== null && Number.isFinite(parsedEpCount) ? { episodeCount: parsedEpCount } : {}),
+      ...(isTvBroadcast ? { isTvBroadcast: true, deliveryType: 'tv' } : {}),
     });
   }
   return normalized;
@@ -644,36 +702,110 @@ export function resolveAnimeStreamingPartners(
       : parsedSourceLists;
 
   const partners: NormalizedStreamingPartner[] = [];
-  const findPartnerMatch = (name: string): NormalizedStreamingPartner | undefined => {
-    const lower = name.trim().toLowerCase();
-    const canonical = matchCanonicalPlatformName(name).toLowerCase();
-    return partners.find((p) => {
-      const pLower = p.name.trim().toLowerCase();
-      const pCanonical = matchCanonicalPlatformName(p.name).toLowerCase();
-      return pLower === lower || pCanonical === canonical;
-    });
+  const samePlatformName = (a: string, b: string): boolean => {
+    const aLower = a.trim().toLowerCase();
+    const bLower = b.trim().toLowerCase();
+    if (!aLower || !bLower) return false;
+    if (aLower === bLower) return true;
+    const aCanonical = matchCanonicalPlatformName(a).toLowerCase();
+    const bCanonical = matchCanonicalPlatformName(b).toLowerCase();
+    return Boolean(aCanonical && bCanonical && aCanonical === bCanonical);
+  };
+  const findPartnerByName = (name: string): NormalizedStreamingPartner | undefined =>
+    partners.find((p) => samePlatformName(p.name, name));
+
+  const langSignature = (langs: string[]): string =>
+    [...langs].map((l) => l.trim().toLowerCase()).filter(Boolean).sort().join(',');
+
+  const mergeMissingFields = (
+    target: NormalizedStreamingPartner,
+    source: NormalizedStreamingPartner
+  ) => {
+    if (!target.url && source.url) {
+      target.url = source.url;
+    }
+    if (!target.label && source.label) {
+      target.label = source.label;
+    }
+    if (source.languages.length > 0) {
+      target.languages = normalizePartnerLanguages([...target.languages, ...source.languages]);
+    }
+    if (
+      (target.episodeCount === undefined || target.episodeCount === null) &&
+      source.episodeCount !== undefined &&
+      source.episodeCount !== null
+    ) {
+      target.episodeCount = source.episodeCount;
+    }
+    if (!target.isTvBroadcast && source.isTvBroadcast) {
+      target.isTvBroadcast = true;
+      target.deliveryType = source.deliveryType || 'tv';
+    }
   };
 
   for (let listIdx = 0; listIdx < orderedLists.length; listIdx++) {
     const list = orderedLists[listIdx];
     for (const item of list) {
-      const existing = findPartnerMatch(item.name || item.platform);
-      if (!existing) {
-        if (listIdx === 0 || Boolean(item.url)) {
-          partners.push({
-            name: item.name,
-            platform: item.platform || item.name,
-            url: item.url,
-            languages: [...item.languages],
-          });
-        }
+      const itemName = item.name || item.platform;
+      const itemUrlKey = normalizeStreamingPartnerUrlKey(item.url);
+      const itemLabelLower = String(item.label || '').trim().toLowerCase();
+      const itemLangSig = langSignature(item.languages);
+
+      // 1. Check for exact duplicate: same platform name AND same normalized URL (when non-empty)
+      let exactMatch: NormalizedStreamingPartner | undefined;
+      if (itemUrlKey) {
+        exactMatch = partners.find(
+          (p) =>
+            samePlatformName(p.name, itemName) &&
+            normalizeStreamingPartnerUrlKey(p.url) === itemUrlKey
+        );
       } else {
-        if (!existing.url && item.url) {
-          existing.url = item.url;
+        // When URL is empty:
+        // - In the primary list (listIdx === 0), only treat as duplicate if name, label, AND languages all match
+        // - In secondary fallback lists (listIdx > 0), treat as already covered if any entry for that platform exists
+        exactMatch =
+          listIdx === 0
+            ? partners.find(
+                (p) =>
+                  samePlatformName(p.name, itemName) &&
+                  !normalizeStreamingPartnerUrlKey(p.url) &&
+                  String(p.label || '').trim().toLowerCase() === itemLabelLower &&
+                  langSignature(p.languages) === itemLangSig
+              )
+            : findPartnerByName(itemName);
+      }
+
+      if (exactMatch) {
+        mergeMissingFields(exactMatch, item);
+        continue;
+      }
+
+      // 2. For secondary fallback lists with a URL, backfill an existing empty-URL partner of the same platform if present
+      if (listIdx > 0 && itemUrlKey) {
+        const emptyTarget = partners.find(
+          (p) => samePlatformName(p.name, itemName) && !normalizeStreamingPartnerUrlKey(p.url)
+        );
+        if (emptyTarget) {
+          mergeMissingFields(emptyTarget, item);
+          continue;
         }
-        if (existing.languages.length === 0 && item.languages.length > 0) {
-          existing.languages = [...item.languages];
-        }
+      }
+
+      // 3. Preserve entry (primary list items always preserved; secondary list items preserved when they carry a distinct URL)
+      if (listIdx === 0 || Boolean(item.url)) {
+        partners.push({
+          name: item.name,
+          platform: item.platform || item.name,
+          url: item.url,
+          languages: [...item.languages],
+          ...(item.label ? { label: item.label } : {}),
+          ...(item.episodeCount !== undefined && item.episodeCount !== null
+            ? { episodeCount: item.episodeCount }
+            : {}),
+          ...(item.isTvBroadcast
+            ? { isTvBroadcast: true, deliveryType: item.deliveryType || 'tv' }
+            : {}),
+        });
       }
     }
   }
@@ -707,7 +839,7 @@ export function resolveAnimeStreamingPartners(
     });
     for (const platName of platList) {
       const canonical = matchCanonicalPlatformName(platName) || platName;
-      if (!findPartnerMatch(canonical)) {
+      if (!findPartnerByName(canonical)) {
         partners.push({
           name: canonical,
           platform: canonical,
@@ -720,8 +852,9 @@ export function resolveAnimeStreamingPartners(
 
   // 4. Backfill any missing partner URL from single-URL columns (only when that URL isn't already assigned to a partner)
   for (const candidateUrl of fallbackUrls) {
+    const candidateKey = normalizeStreamingPartnerUrlKey(candidateUrl);
     const alreadyAssigned = partners.some(
-      (p) => p.url.trim().toLowerCase() === candidateUrl.toLowerCase()
+      (p) => normalizeStreamingPartnerUrlKey(p.url) === candidateKey
     );
     if (alreadyAssigned) continue;
 
@@ -791,14 +924,19 @@ export interface StreamingPartnerInput {
   platform?: string;
   url?: string;
   languages?: string[];
+  label?: string;
+  episodeCount?: number | null;
+  isTvBroadcast?: boolean;
+  deliveryType?: string;
 }
 
 /**
  * Serializes streaming partners for backend submission:
  * - When there is only 1 platform, auto-syncs its `languages` array from the
  *   globally selected languages (Mixed Entries 'Available Languages').
- * - When there are 2+ platforms, preserves each platform's own selected
- *   `languages` array and derives the global dubs union across all platforms.
+ * - When there are 2+ platforms (including multiple links for the same platform),
+ *   preserves each row's URL, optional label, and selected `languages` array,
+ *   deduplicating ONLY exact `(platform name + normalized URL)` duplicates.
  */
 export function buildStreamingPartnersPayload(
   partners: StreamingPartnerInput[],
@@ -825,6 +963,7 @@ export function buildStreamingPartnersPayload(
     const p = partners[0] || {};
     const resolvedName =
       String(p.name || p.platform || defaultPlatform).trim() || defaultPlatform;
+    const cleanLabel = String(p.label || '').trim().slice(0, 80);
     return {
       serializedPartners: [
         {
@@ -832,22 +971,63 @@ export function buildStreamingPartnersPayload(
           platform: resolvedName,
           url: String(p.url || '').trim(),
           languages: resolvedGlobalOrFallback,
+          ...(cleanLabel ? { label: cleanLabel } : {}),
+          ...(p.episodeCount !== undefined && p.episodeCount !== null
+            ? { episodeCount: p.episodeCount }
+            : {}),
+          ...(p.isTvBroadcast ? { isTvBroadcast: true, deliveryType: p.deliveryType || 'tv' } : {}),
         },
       ],
       derivedGlobalDubs: resolvedGlobalOrFallback,
     };
   }
 
-  const serializedPartners: NormalizedStreamingPartner[] = partners.map((p) => {
+  const deduped: NormalizedStreamingPartner[] = [];
+  for (const p of partners) {
     const resolvedName =
       String(p?.name || p?.platform || defaultPlatform).trim() || defaultPlatform;
-    return {
+    const cleanUrl = String(p?.url || '').trim();
+    const cleanLabel = String(p?.label || '').trim().slice(0, 80);
+    const cleanLangs = normalizePartnerLanguages(p?.languages);
+    const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
+    const canonicalLower = matchCanonicalPlatformName(resolvedName).toLowerCase();
+
+    // Only deduplicate if BOTH platform name AND normalized URL are exact duplicates
+    const existingExact = urlKey
+      ? deduped.find(
+          (item) =>
+            matchCanonicalPlatformName(item.name).toLowerCase() === canonicalLower &&
+            normalizeStreamingPartnerUrlKey(item.url) === urlKey
+        )
+      : undefined;
+
+    if (existingExact) {
+      if (!existingExact.label && cleanLabel) {
+        existingExact.label = cleanLabel;
+      }
+      if (cleanLangs.length > 0) {
+        existingExact.languages = normalizePartnerLanguages([
+          ...existingExact.languages,
+          ...cleanLangs,
+        ]);
+      }
+      continue;
+    }
+
+    deduped.push({
       name: resolvedName,
       platform: resolvedName,
-      url: String(p?.url || '').trim(),
-      languages: normalizePartnerLanguages(p?.languages),
-    };
-  });
+      url: cleanUrl,
+      languages: cleanLangs,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
+      ...(p?.episodeCount !== undefined && p?.episodeCount !== null
+        ? { episodeCount: p.episodeCount }
+        : {}),
+      ...(p?.isTvBroadcast ? { isTvBroadcast: true, deliveryType: p.deliveryType || 'tv' } : {}),
+    });
+  }
+
+  const serializedPartners = deduped;
 
   const partnerLanguages = normalizePartnerLanguages(
     serializedPartners.flatMap((p) => p.languages)
