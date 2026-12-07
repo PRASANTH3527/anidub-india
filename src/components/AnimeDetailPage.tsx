@@ -67,10 +67,7 @@ import {
 import { OfficialTrailerCard } from './details/OfficialTrailerCard';
 import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
-import {
-  QuickDubRatingCard,
-  RegionalDubReviewsPanel,
-} from './details/RegionalDubReviewsPanel';
+import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
 import { hasExplicitPlatformVerification } from '../utils/ottHub';
 import {
   extractMovieRuntimeLabel,
@@ -1069,16 +1066,12 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handleHeroRateDubClick = () => {
-    if (activeTab !== 'overview' && activeTab !== 'reviews') {
-      setActiveTab('overview');
-    }
+    setActiveTab('reviews');
     setQuickRateForceEditCounter((c) => c + 1);
     setTimeout(() => {
-      const targetId =
-        activeTab === 'reviews' ? 'reviews-quick-rate-dub' : 'overview-quick-rate-dub';
-      const el = document.getElementById(targetId) || document.getElementById('overview-quick-rate-dub');
+      const el = document.getElementById('reviews-quick-rate-dub');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 60);
+    }, 80);
   };
 
   const handleLikeReview = (reviewId: string) => {
@@ -1929,27 +1922,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       </div>
                     )}
                   </section>
-
-                  {/* Upfront Always-Visible "Rate this Dub" Quick-Rate Card inside Overview Tab */}
-                  <QuickDubRatingCard
-                    animeTitle={anime.title}
-                    availableLanguages={
-                      indianDubCards.length > 0
-                        ? indianDubCards.map((c) => c.language)
-                        : anime.languages || []
-                    }
-                    dubReviews={dubReviews}
-                    summary={dubReviewsSummary}
-                    byLanguage={dubReviewsByLanguage}
-                    submitState={dubReviewSubmitState}
-                    submitError={dubReviewSubmitError || wsReviewError}
-                    onSubmitDubReview={handleSubmitDubReview}
-                    onSwitchToReviewsTab={() => setActiveTab('reviews')}
-                    postingLabel={t('animeDetails:posting', 'Posting…')}
-                    retryLabel={t('animeDetails:failedRetry', 'Failed — Retry')}
-                    variant="overview"
-                    forceOpenEditCounter={quickRateForceEditCounter}
-                  />
 
                   {/* Where to Watch (India) Card with per-platform dub language pills */}
                   <section
@@ -2869,7 +2841,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                 <div className="space-y-4" role="tabpanel" data-testid="detail-panel-reviews">
                   <RegionalDubReviewsPanel
                     animeTitle={anime.title}
-                    availableLanguages={indianDubCards.map((c) => c.language)}
+                    availableLanguages={
+                      indianDubCards.length > 0
+                        ? indianDubCards.map((c) => c.language)
+                        : anime.languages || []
+                    }
                     dubReviews={dubReviews}
                     summary={dubReviewsSummary}
                     byLanguage={dubReviewsByLanguage}
@@ -2884,6 +2860,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     onDeleteDubReview={handleDeleteDubReview}
                     postingLabel={t('animeDetails:reviews.posting', 'Posting…')}
                     retryLabel={t('animeDetails:reviews.failedRetry', 'Failed — Retry')}
+                    forceOpenEditCounter={quickRateForceEditCounter}
                   />
 
                   {wsReviewError && (

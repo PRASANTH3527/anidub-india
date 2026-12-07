@@ -500,12 +500,12 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           </button>
         </div>
       ) : (
-        /* Signed-in Layout: [ + (44x44) ] + [ Flexible Input (min 44px height, 230px+ wide on 390px) ] + [ Emoji (44x44) ] + [ Send (44x44) ] */
+        /* Sticky Modern Bottom Composer: Rounded Pill Input Bar + Inline Emoji Picker Button + Prominent Circular Purple Send Button */
         <form
           onSubmit={onSubmit}
-          className="min-h-[60px] px-2 sm:px-3 py-2 flex items-center gap-1 sm:gap-1.5"
+          className="min-h-[60px] px-2.5 sm:px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex items-center gap-2"
         >
-          {/* Single [ + ] Attachment & Spoiler Sheet Button (44x44px) */}
+          {/* Single [ + ] Attachment & Spoiler Sheet Button (44x44px circular) */}
           <button
             type="button"
             onClick={() => setIsAttachmentMenuOpen((prev) => !prev)}
@@ -513,10 +513,10 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             aria-label="Open message attachments and spoiler shield"
             aria-expanded={isAttachmentMenuOpen}
             title="Attach Anime Card or Spoiler Shield"
-            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer border ${
               isAttachmentMenuOpen || hasActiveAttachmentOrSpoiler
-                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/35'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border border-transparent'
+                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border-[var(--accent-primary)]/35'
+                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
             }`}
           >
             <Plus
@@ -526,8 +526,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             />
           </button>
 
-          {/* Flexible Message Input (min 44px height, 230px+ wide on 390px mobile) */}
-          <div className="flex-1 min-w-0">
+          {/* Rounded Pill Input Bar with Inline Emoji Picker Button */}
+          <div className="flex-1 min-w-0 h-11 min-h-[44px] pl-4 pr-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] flex items-center gap-1 transition-colors">
             <input
               ref={inputRef}
               type="text"
@@ -541,36 +541,36 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               aria-label={`Message #${room.fallback}`}
               data-testid="chat-message-input"
               maxLength={480}
-              className="w-full h-11 min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
+              className="flex-1 min-w-0 h-10 bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
+
+            {/* Inline Emoji Toggle Button */}
+            <button
+              type="button"
+              onClick={onToggleEmojiStrip}
+              data-testid="chat-emoji-toggle-btn"
+              aria-label="Toggle quick emojis"
+              aria-pressed={isEmojiStripOpen}
+              title="Quick Emojis"
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isEmojiStripOpen
+                  ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
+              }`}
+            >
+              <Smile className="w-4.5 h-4.5" />
+            </button>
           </div>
 
-          {/* Emoji Toggle Button (44x44px) */}
-          <button
-            type="button"
-            onClick={onToggleEmojiStrip}
-            data-testid="chat-emoji-toggle-btn"
-            aria-label="Toggle quick emojis"
-            aria-pressed={isEmojiStripOpen}
-            title="Quick Emojis"
-            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-              isEmojiStripOpen
-                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            <Smile className="w-4 h-4" />
-          </button>
-
-          {/* Send Button (44x44px) */}
+          {/* Prominent Circular Purple Send Button (44x44px) */}
           <button
             type="submit"
             data-testid="chat-send-btn"
             aria-label={editingMessage ? 'Save edited message' : 'Send message'}
             disabled={!inputValue.trim() && !composerAttachment}
-            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-colors cursor-pointer"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 shadow-sm active:scale-95 transition-all cursor-pointer"
           >
-            <Send className="w-4 h-4" />
+            <Send className="w-4 h-4 translate-x-[0.5px]" />
           </button>
         </form>
       )}

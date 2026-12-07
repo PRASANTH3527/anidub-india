@@ -1,16 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  Hash,
-  ShieldCheck,
-  MessageSquare,
-  Flame,
-  Sparkles,
+  MessageCircle,
   ArrowBigUp,
   Radio,
-  Clock,
   ChevronRight,
   Plus,
-  MessageCircle,
   Share2,
   EyeOff,
   Eye,
@@ -30,6 +24,9 @@ import {
   Bookmark,
   Bell,
   Mail,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
@@ -99,6 +96,7 @@ export interface CommunityChatViewProps {
   onSelectAnime?: (anime: any) => void;
   initialProfileHandle?: string | null;
   initialHubTab?: CommunityHubTab;
+  onMobileFullScreenChange?: (isFullScreen: boolean) => void;
 }
 
 export const CHAT_ROOMS = [
@@ -107,54 +105,63 @@ export const CHAT_ROOMS = [
     key: 'community:rooms.general',
     fallback: 'General',
     shortBadge: 'IN',
-    roleLabel: 'Anime Fan',
-    description: 'All Indian anime dubs, daily watch parties & chatter',
+    description: 'All-India anime lounge, daily watch parties & chatter',
   },
   {
     id: 'Tamil',
     key: 'community:rooms.tamil',
-    fallback: 'Tamil Dubs',
+    fallback: 'Tamil Lounge',
     shortBadge: 'த',
-    roleLabel: 'Tamil Dub Fan',
     description: 'Tamil dub releases, voice actors & Crunchyroll/OTT drops',
   },
   {
     id: 'Hindi',
     key: 'community:rooms.hindi',
-    fallback: 'Hindi Dubs',
+    fallback: 'Hindi Lounge',
     shortBadge: 'हि',
-    roleLabel: 'Hindi Dub Fan',
     description: 'Hindi dub releases, voice actors & OTT simulcasts',
   },
   {
     id: 'Telugu',
     key: 'community:rooms.telugu',
-    fallback: 'Telugu Dubs',
+    fallback: 'Telugu Lounge',
     shortBadge: 'తె',
-    roleLabel: 'Telugu Dub Fan',
     description: 'Telugu dub releases, voice actors & regional updates',
   },
   {
     id: 'Malayalam',
     key: 'community:rooms.malayalam',
-    fallback: 'Malayalam',
+    fallback: 'Malayalam Lounge',
     shortBadge: 'മ',
-    roleLabel: 'Malayalam Dub Fan',
     description: 'Malayalam anime dub releases, news & community picks',
+  },
+  {
+    id: 'Kannada',
+    key: 'community:rooms.kannada',
+    fallback: 'Kannada Lounge',
+    shortBadge: 'ಕ',
+    description: 'Kannada anime dub updates, fan requests & discussions',
+  },
+  {
+    id: 'Bengali',
+    key: 'community:rooms.bengali',
+    fallback: 'Bengali Lounge',
+    shortBadge: 'বা',
+    description: 'Bengali anime dub releases, regional news & watchlist picks',
   },
 ] as const;
 
-const HUB_NAV_TABS: { id: CommunityHubTab; label: string; badge?: string }[] = [
-  { id: 'pulse', label: 'Pulse' },
+const HUB_NAV_TABS: { id: CommunityHubTab; label: string; isLive?: boolean }[] = [
+  { id: 'rooms', label: 'Rooms', isLive: true },
   { id: 'feed', label: 'Feed' },
-  { id: 'rooms', label: 'Rooms', badge: 'LIVE' },
+  { id: 'watch_parties', label: 'Watch Parties' },
 ];
 
 const FEED_MODE_TABS: { id: CommunityFeedMode; label: string }[] = [
   { id: 'for_you', label: 'For You' },
-  { id: 'following', label: 'Following' },
-  { id: 'trending', label: 'Trending' },
   { id: 'dub_updates', label: 'Dub Updates' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'following', label: 'Following' },
 ];
 
 const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
@@ -165,6 +172,32 @@ const FEED_FILTERS: { id: 'All' | FeedPostCategory; label: string }[] = [
   { id: 'Recommend Me', label: 'Recommend Me' },
 ];
 
+const FEED_STARTER_PROMPTS: {
+  id: string;
+  label: string;
+  category: FeedPostCategory;
+  defaultTitle: string;
+}[] = [
+  {
+    id: 'rate-tamil-dub',
+    label: 'Rate a Tamil dub',
+    category: 'Hot Takes',
+    defaultTitle: 'My rating & thoughts on the Tamil dub localization:',
+  },
+  {
+    id: 'share-ott-release',
+    label: 'Share OTT release',
+    category: 'Dub Intel',
+    defaultTitle: 'New regional dub drop spotted on OTT:',
+  },
+  {
+    id: 'ask-recommendations',
+    label: 'Ask for recommendations',
+    category: 'Recommend Me',
+    defaultTitle: 'What regional dubbed anime should I watch next?',
+  },
+];
+
 export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   user: userProp,
   catalogList = [],
@@ -172,9 +205,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   onShowToast,
   onSelectAnime,
   initialProfileHandle = null,
-  initialHubTab = 'pulse',
+  initialHubTab = 'rooms',
+  onMobileFullScreenChange,
 }) => {
   const { t } = useTranslation(['community']);
+  void t;
   const { isSignedIn, user: clerkUser } = useUser();
   const { openSignIn } = useClerk();
 
@@ -220,17 +255,18 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     return null;
   }, []);
 
-  // Core Hub Navigation State
+  // Core Hub Navigation State (Default active tab: 'rooms')
   const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(() => {
     if (initialUrlRoom) return 'rooms';
     if (initialUrlTab) return initialUrlTab;
     return resolveCommunityHubTab(initialHubTab);
   });
-  const [roomsMode, setRoomsMode] = useState<'chat' | 'watchparty'>('chat');
   const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'Global');
   const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(
     Boolean(initialUrlRoom)
   );
+  const [isHubSearchOpen, setIsHubSearchOpen] = useState(false);
+  const [hubSearchQuery, setHubSearchQuery] = useState('');
 
   // Own Profile & Public @handle Modal State
   const [ownProfile, setOwnProfile] = useState<CommunityProfile>(() =>
@@ -519,7 +555,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
   // Free-Tier Watch Party & Companion Chat Cursor Polling (ONLY while viewing Watch Parties tab & !document.hidden)
   useEffect(() => {
-    const isViewingParties = activeHubTab === 'rooms' && roomsMode === 'watchparty';
+    const isViewingParties = activeHubTab === 'watch_parties';
     if (!isViewingParties) return;
 
     let active = true;
@@ -607,7 +643,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [activeHubTab, roomsMode, selectedPartyId]);
+  }, [activeHubTab, selectedPartyId]);
 
   // Sync watch party playback clock locally every second when playing
   useEffect(() => {
@@ -1274,11 +1310,32 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   };
 
   const filteredFeedPosts = useMemo(() => {
-    if (feedFilter === 'All') return feedPosts;
-    return feedPosts.filter((p) => p.category === feedFilter);
-  }, [feedPosts, feedFilter]);
+    const byCat =
+      feedFilter === 'All'
+        ? feedPosts
+        : feedPosts.filter((p) => p.category === feedFilter);
+    const q = hubSearchQuery.trim().toLowerCase();
+    if (!q) return byCat;
+    return byCat.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.body.toLowerCase().includes(q) ||
+        p.authorHandle.toLowerCase().includes(q) ||
+        (p.attachedAnime?.title && p.attachedAnime.title.toLowerCase().includes(q))
+    );
+  }, [feedPosts, feedFilter, hubSearchQuery]);
 
-
+  const filteredWatchParties = useMemo(() => {
+    const q = hubSearchQuery.trim().toLowerCase();
+    if (!q) return watchParties;
+    return watchParties.filter(
+      (wp) =>
+        wp.animeTitle.toLowerCase().includes(q) ||
+        wp.platform.toLowerCase().includes(q) ||
+        wp.language.toLowerCase().includes(q) ||
+        wp.hostHandle.toLowerCase().includes(q)
+    );
+  }, [watchParties, hubSearchQuery]);
 
   const liveCreatorsList = useMemo(() => {
     if (pulseTopCreators.length > 0) {
@@ -1309,797 +1366,710 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   }, [pulseTopCreators, ownProfile.handle]);
 
   const isMobileFullScreenChatRoom =
-    activeHubTab === 'rooms' && roomsMode === 'chat' && isMobileRoomConversationOpen;
+    activeHubTab === 'rooms' && isMobileRoomConversationOpen;
 
-  const roomsModeToggle = (
-    <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)]/60 shrink-0">
-      <button
-        type="button"
-        data-testid="rooms-mode-chat"
-        onClick={() => setRoomsMode('chat')}
-        className={`h-7 px-3 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-          roomsMode === 'chat'
-            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
+  useEffect(() => {
+    onMobileFullScreenChange?.(Boolean(isMobileFullScreenChatRoom || isDmInboxOpen));
+    return () => {
+      onMobileFullScreenChange?.(false);
+    };
+  }, [isMobileFullScreenChatRoom, isDmInboxOpen, onMobileFullScreenChange]);
+
+  const handleSelectStarterPrompt = (prompt: (typeof FEED_STARTER_PROMPTS)[number]) => {
+    setNewPostCategory(prompt.category);
+    setNewPostTitle(prompt.defaultTitle);
+    setIsNewPostModalOpen(true);
+  };
+
+  const renderActiveMembersStrip = (showAlwaysForOwnProfile: boolean) => {
+    if (!showAlwaysForOwnProfile && liveCreatorsList.length === 0) return null;
+    return (
+      <div
+        data-testid="hub-active-members-strip"
+        className="px-3.5 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 shrink-0"
       >
-        <MessageSquare className="w-3.5 h-3.5" />
-        <span>Chat Rooms</span>
-      </button>
-      <button
-        type="button"
-        data-testid="rooms-mode-watchparty"
-        onClick={() => setRoomsMode('watchparty')}
-        className={`h-7 px-3 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-          roomsMode === 'watchparty'
-            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
-      >
-        <Radio className="w-3.5 h-3.5" />
-        <span>Watch Parties</span>
-      </button>
-    </div>
-  );
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0">
+          {/* Own Profile Pill + Account Menu Trigger */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              data-testid="hub-own-handle-pill"
+              aria-haspopup="menu"
+              aria-expanded={isAvatarMenuOpen}
+              aria-label={`Account menu for @${ownProfile.handle}`}
+              onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
+              className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              title="Profile & Settings"
+            >
+              <span className="w-6 h-6 rounded-full border border-[var(--accent-primary)] bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
+                {ownProfile.avatar ? (
+                  <img
+                    src={ownProfile.avatar}
+                    alt={ownProfile.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  ownProfile.displayName.slice(0, 2).toUpperCase()
+                )}
+              </span>
+              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[110px] truncate">
+                @{ownProfile.handle}
+              </span>
+            </button>
+
+            {isAvatarMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setIsAvatarMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  data-testid="hub-avatar-dropdown-menu"
+                  className="absolute left-0 top-[calc(100%+6px)] z-40 w-52 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 flex flex-col gap-0.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="hub-menu-view-profile"
+                    onClick={() => {
+                      setIsAvatarMenuOpen(false);
+                      handleOpenProfile(ownProfile.handle);
+                    }}
+                    className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                    <span>View My Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="hub-edit-handle-btn"
+                    onClick={() => {
+                      setIsAvatarMenuOpen(false);
+                      setIsEditHandleOpen(true);
+                    }}
+                    className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                    <span>Edit Profile &amp; Handle</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Active Community Members Avatar Pills */}
+          {liveCreatorsList.map((creator) => (
+            <button
+              key={creator.handle}
+              type="button"
+              data-testid={`creator-circle-${creator.handle}`}
+              onClick={() => handleOpenProfile(creator.handle)}
+              className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            >
+              <span className="relative w-6 h-6 rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
+                {creator.avatar ? (
+                  <img
+                    src={creator.avatar}
+                    alt={creator.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
+                )}
+              </span>
+              <span className="text-[11.5px] font-semibold text-[var(--text-secondary)] truncate max-w-[96px]">
+                @{creator.handle}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          data-testid="hub-discover-people-btn"
+          onClick={() => setIsDiscoverOpen(true)}
+          aria-label="Discover People"
+          title="Discover anime fans & regional dub creators"
+          className="h-8 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 border border-[var(--border-subtle)] text-[11.5px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+        >
+          <Users className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+          <span>People</span>
+        </button>
+      </div>
+    );
+  };
 
   return (
     <section
       data-testid="community-chat-viewport"
-      className="w-full max-w-[1280px] mx-auto px-0 sm:px-4 lg:px-6 h-[calc(100dvh-115px)] lg:h-[calc(100dvh-104px)] lg:max-h-[860px] text-[var(--text-primary)] flex flex-col overflow-hidden"
+      className={
+        isMobileFullScreenChatRoom
+          ? 'fixed inset-0 z-[60] w-full h-[100dvh] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden lg:static lg:z-auto lg:max-w-[1280px] lg:mx-auto lg:px-6 lg:h-[calc(100dvh-104px)] lg:max-h-[860px]'
+          : 'w-full max-w-[1280px] mx-auto px-0 sm:px-4 lg:px-6 h-[calc(100dvh-58px)] lg:h-[calc(100dvh-104px)] lg:max-h-[860px] text-[var(--text-primary)] flex flex-col overflow-hidden'
+      }
     >
       <div className="relative flex-1 min-h-0 w-full sm:rounded-2xl bg-[var(--bg-surface)] sm:border border-[var(--border-subtle)]/70 flex flex-col overflow-hidden">
         <>
-        {/* 1. Slim Sticky Community Hub Header (56px mobile h-14 / 64px desktop sm:h-16) */}
+        {/* 1. ONE COMPACT STICKY COMMUNITY HEADER (Title on left + 3 clean icon actions on right: Search, Notifications, DMs) */}
         <header
+          data-testid="community-sticky-header"
           className={`${
             isMobileFullScreenChatRoom ? 'hidden lg:flex' : 'flex'
-          } h-14 sm:h-16 px-4 bg-[var(--bg-surface)]/95 backdrop-blur-md items-center justify-between gap-3 shrink-0`}
+          } flex-col bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/70 shrink-0`}
         >
-          <h1 className="hub-title-text text-[22px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
-            Community
-          </h1>
+          <div className="h-13 sm:h-14 px-3.5 sm:px-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="hub-title-text text-[19px] sm:text-[21px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+                Community
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-[10.5px] font-bold text-emerald-400 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>LIVE</span>
+              </span>
+            </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="hub-discover-people-btn"
-              onClick={() => setIsDiscoverOpen(true)}
-              aria-label="Discover People"
-              title="Discover anime fans & regional dub creators"
-              className="min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
-            >
-              <Users className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
-              <span className="hidden md:inline">Discover</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="hub-activity-btn"
-              onClick={() => setIsActivityOpen(true)}
-              title="Social Activity & Notifications"
-              aria-label="Open Social Activity Center"
-              className="relative min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
-            >
-              <Bell className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
-              <span className="hidden md:inline">Activity</span>
-              {activityUnreadCount > 0 && (
-                <span
-                  data-testid="hub-activity-unread-badge"
-                  className="px-1.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold leading-none"
-                >
-                  {activityUnreadCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              data-testid="hub-dm-inbox-btn"
-              onClick={() => setIsDmInboxOpen(true)}
-              title="Private Direct Messages"
-              aria-label="Open Private Direct Messages"
-              className="relative min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[14px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
-            >
-              <Mail className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
-              <span className="hidden md:inline">DMs</span>
-              {dmUnreadCount > 0 && (
-                <span
-                  data-testid="hub-dm-unread-badge"
-                  className="px-1.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold leading-none"
-                >
-                  {dmUnreadCount}
-                </span>
-              )}
-            </button>
-
-            {/* Single Avatar Button + Clean Profile Action Menu */}
-            <div className="relative">
+            {/* Strictly 3 Clean Icon Actions on Right: Search Toggle, Notifications Bell, Direct Messages Inbox */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                data-testid="hub-own-handle-pill"
-                aria-haspopup="menu"
-                aria-expanded={isAvatarMenuOpen}
-                aria-label={`Account menu for @${ownProfile.handle}`}
-                onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
-                className="min-w-[44px] min-h-[44px] px-1.5 lg:px-2.5 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
-                title="Profile, Saved Messages & Privacy"
+                data-testid="hub-search-toggle-btn"
+                onClick={() => {
+                  setIsHubSearchOpen((prev) => {
+                    const next = !prev;
+                    if (!next) setHubSearchQuery('');
+                    return next;
+                  });
+                }}
+                title="Search Community"
+                aria-label="Toggle community search"
+                aria-expanded={isHubSearchOpen}
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  isHubSearchOpen || hubSearchQuery.trim().length > 0
+                    ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                    : 'bg-transparent hover:bg-[var(--bg-elevated)] border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
               >
-                <span className="w-8 h-8 rounded-full border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
-                  {ownProfile.avatar ? (
-                    <img
-                      src={ownProfile.avatar}
-                      alt={ownProfile.displayName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    ownProfile.displayName.slice(0, 2).toUpperCase()
-                  )}
-                </span>
-                <span className="hidden lg:inline text-[13px] font-semibold text-[var(--text-primary)] max-w-[120px] truncate">
-                  @{ownProfile.handle}
-                </span>
+                <Search className="w-5 h-5 shrink-0" />
               </button>
 
-              {isAvatarMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setIsAvatarMenuOpen(false)}
-                  />
-                  <div
-                    role="menu"
-                    data-testid="hub-avatar-dropdown-menu"
-                    className="absolute right-0 top-[calc(100%+6px)] z-40 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 flex flex-col gap-0.5"
+              <button
+                type="button"
+                data-testid="hub-activity-btn"
+                onClick={() => setIsActivityOpen(true)}
+                title="Social Activity & Notifications"
+                aria-label="Open Social Activity Center"
+                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <Bell className="w-5 h-5 shrink-0" />
+                {activityUnreadCount > 0 && (
+                  <span
+                    data-testid="hub-activity-unread-badge"
+                    className="absolute top-1.5 right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-extrabold flex items-center justify-center leading-none tabular-nums"
                   >
-                    <div className="px-3 py-2 border-b border-[var(--border-subtle)] mb-1">
-                      <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
-                        {ownProfile.displayName}
-                      </p>
-                      <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                        @{ownProfile.handle}
-                      </p>
-                    </div>
+                    {activityUnreadCount > 99 ? '99+' : activityUnreadCount}
+                  </span>
+                )}
+              </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hub-menu-view-profile"
-                      onClick={() => {
-                        setIsAvatarMenuOpen(false);
-                        handleOpenProfile(ownProfile.handle);
-                      }}
-                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                      <span>View Profile</span>
-                    </button>
+              <button
+                type="button"
+                data-testid="hub-dm-inbox-btn"
+                onClick={() => setIsDmInboxOpen(true)}
+                title="Private Direct Messages"
+                aria-label="Open Private Direct Messages"
+                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <Mail className="w-5 h-5 shrink-0" />
+                {dmUnreadCount > 0 && (
+                  <span
+                    data-testid="hub-dm-unread-badge"
+                    className="absolute top-1.5 right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-extrabold flex items-center justify-center leading-none tabular-nums"
+                  >
+                    {dmUnreadCount > 99 ? '99+' : dmUnreadCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hub-edit-handle-btn"
-                      onClick={() => {
-                        setIsAvatarMenuOpen(false);
-                        setIsEditHandleOpen(true);
-                      }}
-                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <Edit3 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                      <span>Edit Profile</span>
-                    </button>
+          {/* Collapsible Header Search Bar */}
+          {isHubSearchOpen && (
+            <div className="px-3.5 pb-2.5">
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 pointer-events-none" />
+                <input
+                  type="text"
+                  data-testid="hub-global-search-input"
+                  value={hubSearchQuery}
+                  onChange={(e) => setHubSearchQuery(e.target.value)}
+                  placeholder={
+                    activeHubTab === 'rooms'
+                      ? 'Filter rooms, regional lounges, or anime threads...'
+                      : activeHubTab === 'feed'
+                        ? 'Search community discussions, dub reviews, or @handles...'
+                        : 'Filter active watch parties...'
+                  }
+                  autoFocus
+                  className="w-full h-10 pl-9 pr-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                />
+                {hubSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setHubSearchQuery('')}
+                    aria-label="Clear community search"
+                    className="absolute right-2.5 w-6 h-6 rounded-full bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hub-menu-saved-messages"
-                      onClick={() => {
-                        setIsAvatarMenuOpen(false);
-                        setRoomsMode('chat');
-                        setActiveHubTab('rooms');
-                      }}
-                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <Bookmark className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                      <span>Saved Messages</span>
-                    </button>
+          {/* 2. ONE SLEEK SEGMENTED PILL TAB BAR (Rooms | Feed | Watch Parties) */}
+          <div className="px-3.5 pb-2.5">
+            <nav
+              role="tablist"
+              aria-label="Community Hub sections"
+              data-testid="community-hub-tabs"
+              className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/80"
+            >
+              {HUB_NAV_TABS.map((tab) => {
+                const active = activeHubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`hub-tab-${tab.id}`}
+                    onClick={() => setActiveHubTab(tab.id)}
+                    className={`h-9 min-h-[36px] px-2.5 rounded-xl text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-extrabold shadow-xs'
+                        : 'font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/50'
+                    }`}
+                  >
+                    {tab.isLive && (
+                      <span
+                        aria-label="Live"
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          active ? 'bg-emerald-300' : 'bg-emerald-400'
+                        }`}
+                      />
+                    )}
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </header>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hub-menu-privacy"
-                      onClick={() => {
-                        setIsAvatarMenuOpen(false);
-                        setIsEditHandleOpen(true);
-                      }}
-                      className="min-h-[44px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <Lock className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                      <span>Privacy</span>
-                    </button>
+        {/* 3. Active Sub-Tab Body */}
+        {activeHubTab === 'rooms' ? (
+          /* TAB 1: ROOMS (Telegram / Discord-Style Directory -> Full-Screen Native Mobile Conversation) */
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {!isMobileFullScreenChatRoom && renderActiveMembersStrip(false)}
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <LiveChat
+                user={user}
+                onSignInClick={onOpenAuth}
+                defaultRoom={selectedRoom}
+                onActiveRoomChange={setSelectedRoom}
+                onOpenUserProfile={handleOpenProfile}
+                animeCatalog={catalogList}
+                onSelectAnime={onSelectAnime}
+                onMobileConversationChange={setIsMobileRoomConversationOpen}
+                onOpenWatchParties={() => setActiveHubTab('watch_parties')}
+                onOpenDirectMessages={() => setIsDmInboxOpen(true)}
+                dmUnreadCount={dmUnreadCount}
+                externalSearchQuery={hubSearchQuery}
+              />
+            </div>
+          </div>
+        ) : activeHubTab === 'watch_parties' ? (
+          /* TAB 3: WATCH PARTIES (Official OTT Companion Sync View) */
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <span className="text-[12.5px] font-bold text-[var(--text-secondary)] truncate">
+                  Official OTT Companion Sync Rooms
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="host-watch-party-btn"
+                onClick={() => setIsHostPartyModalOpen(true)}
+                className="h-9 px-3.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Host a Watch Party</span>
+              </button>
+            </div>
+
+            <div
+              data-testid="watch-parties-view"
+              className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4"
+            >
+              {filteredWatchParties.length === 0 ? (
+                <div
+                  data-testid="watch-parties-empty-state"
+                  className="rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/60 p-7 text-center flex flex-col items-center justify-center gap-3 my-2"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                    <Radio className="w-5 h-5" />
                   </div>
+                  <div className="space-y-1 max-w-md">
+                    <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                      No Active Watch Parties Right Now
+                    </h3>
+                    <p className="text-[12.5px] text-[var(--text-secondary)]">
+                      Host an official OTT sync room for Crunchyroll, JioHotstar, or Netflix India and watch regional dubs together with live episode chat.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsHostPartyModalOpen(true)}
+                    className="mt-1 h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Host a Watch Party</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Room Selector Strip */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {filteredWatchParties.map((wp) => {
+                      const isSelected = wp.id === activeWatchParty?.id;
+                      return (
+                        <button
+                          key={wp.id}
+                          type="button"
+                          onClick={() => setSelectedPartyId(wp.id)}
+                          className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[var(--bg-elevated)]/80 border-[var(--accent-primary)]/60 shadow-xs'
+                              : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/35'
+                          }`}
+                        >
+                          <AnimePosterThumb
+                            catalogList={catalogList}
+                            title={wp.animeTitle}
+                            size="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 mb-0.5">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-500">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                                {wp.status}
+                              </span>
+                            </div>
+                            <div className="text-[13.5px] font-extrabold text-[var(--text-primary)] truncate">
+                              {wp.animeTitle}
+                            </div>
+                            <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                              {wp.episodeLabel}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                              <span className="font-semibold text-[var(--accent-primary)] truncate">
+                                {wp.language} · {wp.platform}
+                              </span>
+                              <span
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenProfile(wp.hostHandle);
+                                }}
+                                className="font-semibold hover:text-[var(--accent-primary)] shrink-0"
+                              >
+                                @{wp.hostHandle}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Watch Party Companion Console */}
+                  {activeWatchParty && (
+                    <div className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]/50">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-[15.5px] font-extrabold text-[var(--text-primary)]">
+                              {activeWatchParty.title}
+                            </h2>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-[10px] font-bold text-emerald-500">
+                              Official OTT Sync
+                            </span>
+                          </div>
+                          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                            {activeWatchParty.episodeLabel} · Hosted by{' '}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
+                              className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                            >
+                              @{activeWatchParty.hostHandle}
+                            </button>
+                          </p>
+                        </div>
+
+                        <a
+                          href={activeWatchParty.watchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+                        >
+                          <span>Watch on {activeWatchParty.platform}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+
+                      {/* Synced Playback Timer + Host-Only Sync Controls */}
+                      <div className="p-3 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)]/50 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {isCurrentUserPartyHost ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="watch-party-play-toggle"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
+                                  }
+                                  className="w-8 h-8 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
+                                  aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
+                                >
+                                  {isPartyPlaying ? (
+                                    <Pause className="w-4 h-4" />
+                                  ) : (
+                                    <Play className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({
+                                      playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
+                                    })
+                                  }
+                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                  title="Rewind 15 seconds"
+                                >
+                                  -15s
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({
+                                      playbackSeconds: activeWatchParty.elapsedSeconds + 15,
+                                    })
+                                  }
+                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
+                                  title="Forward 15 seconds"
+                                >
+                                  +15s
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
+                                  }
+                                  aria-label="Reset sync timer"
+                                  title="Reset to 00:00"
+                                  className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                                {activeWatchParty.isLiveD1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleHostSyncUpdate({ isActive: false })}
+                                    className="h-7 px-2.5 rounded-full bg-rose-500/12 hover:bg-rose-500/20 text-[10.5px] font-bold text-rose-500 inline-flex items-center gap-1 cursor-pointer"
+                                    title="End Watch Party"
+                                  >
+                                    <Power className="w-3 h-3" />
+                                    <span>End</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <span className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)]/80 text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                                <Lock className="w-3 h-3 text-[var(--accent-primary)]" />
+                                <span>Synced to @{activeWatchParty.hostHandle}</span>
+                              </span>
+                            )}
+                            <div>
+                              <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
+                                {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
+                                {formatTimer(activeWatchParty.durationSeconds)}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--text-secondary)]">
+                                Match your {activeWatchParty.platform} player to this time
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Floating Emoji Reaction Bar */}
+                          <div className="flex items-center gap-1">
+                            {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() =>
+                                  setPartyReactions((prev) => ({
+                                    ...prev,
+                                    [emoji]: prev[emoji] + 1,
+                                  }))
+                                }
+                                className="h-7 px-2 rounded-full bg-[var(--bg-elevated)]/75 hover:bg-[var(--bg-elevated)] text-[11px] font-semibold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
+                              >
+                                <span>{emoji}</span>
+                                {partyReactions[emoji] > 0 && (
+                                  <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
+                                    {partyReactions[emoji]}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (activeWatchParty.elapsedSeconds /
+                                    Math.max(1, activeWatchParty.durationSeconds)) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Live Companion Chat Stream */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                          Live Episode Reactions
+                        </div>
+                        <div className="max-h-44 overflow-y-auto divide-y divide-[var(--border-subtle)]/40 pr-1">
+                          {activeWatchParty.messages.map((c) => (
+                            <div
+                              key={c.id}
+                              className="py-2 flex items-start justify-between gap-2 text-[12.5px]"
+                            >
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenProfile(c.handle)}
+                                  className="font-bold text-[var(--accent-primary)] hover:underline mr-1.5 cursor-pointer"
+                                >
+                                  @{c.handle}
+                                </button>
+                                <span className="text-[var(--text-primary)]">{c.text}</span>
+                              </div>
+                              <span className="text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
+                                {c.timestamp}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={partyCommentDraft}
+                            onChange={(e) => setPartyCommentDraft(e.target.value)}
+                            placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
+                            className="flex-1 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                          />
+                          <button
+                            type="submit"
+                            className="h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Send</span>
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
           </div>
-        </header>
-
-        {/* 2. Balanced 44px 3-Tab Bar (Pulse, Feed, Rooms) with 2px Bottom Underline */}
-        <nav
-          role="tablist"
-          aria-label="Community Hub sections"
-          data-testid="community-hub-tabs"
-          className={`${
-            isMobileFullScreenChatRoom ? 'hidden lg:grid' : 'grid'
-          } grid-cols-3 sm:flex sm:items-center sm:gap-8 h-11 px-2 sm:px-4 bg-[var(--bg-surface)] border-y border-[var(--border-subtle)] shrink-0`}
-        >
-          {HUB_NAV_TABS.map((tab) => {
-            const active = activeHubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`hub-tab-${tab.id}`}
-                onClick={() => setActiveHubTab(tab.id)}
-                className={`relative h-11 min-h-[44px] px-2 sm:px-1 text-[14px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'font-semibold text-[var(--text-primary)]'
-                    : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.id === 'rooms' && (
-                  <span
-                    aria-label="Live"
-                    className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                  />
-                )}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 inset-x-2 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* 3. Active Sub-Tab Body */}
-        {activeHubTab === 'rooms' ? (
-          /* TAB 5: ROOMS (Modular 3-Column Desktop ChatWorkspace / Mobile Directory -> Full-Screen Conversation | Watch Parties) */
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {roomsMode === 'chat' ? (
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <LiveChat
-                  user={user}
-                  onSignInClick={onOpenAuth}
-                  defaultRoom={selectedRoom}
-                  onActiveRoomChange={setSelectedRoom}
-                  onOpenUserProfile={handleOpenProfile}
-                  animeCatalog={catalogList}
-                  onSelectAnime={onSelectAnime}
-                  onMobileConversationChange={setIsMobileRoomConversationOpen}
-                  onOpenWatchParties={() => setRoomsMode('watchparty')}
-                  onOpenDirectMessages={() => setIsDmInboxOpen(true)}
-                  dmUnreadCount={dmUnreadCount}
-                />
-              </div>
-            ) : (
-              /* Watch Parties Companion Sync View */
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div className="px-3 py-2 bg-[var(--bg-surface)]/95 border-b border-[var(--border-subtle)]/60 flex items-center justify-between gap-2 shrink-0">
-                  {roomsModeToggle}
-                  <button
-                    type="button"
-                    data-testid="host-watch-party-btn"
-                    onClick={() => setIsHostPartyModalOpen(true)}
-                    className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Host a Watch Party</span>
-                  </button>
-                </div>
-
-                <div
-                  data-testid="watch-parties-view"
-                  className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4"
-                >
-                  {watchParties.length === 0 ? (
-                    <div
-                      data-testid="watch-parties-empty-state"
-                      className="rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/60 p-8 text-center flex flex-col items-center justify-center gap-3 my-4"
-                    >
-                      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                        <Radio className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1 max-w-md">
-                        <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                          No Active Watch Parties Right Now
-                        </h3>
-                        <p className="text-[12.5px] text-[var(--text-secondary)]">
-                          Host an official OTT sync room for Crunchyroll, JioHotstar, or Netflix India and watch regional dubs together with live episode chat.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsHostPartyModalOpen(true)}
-                        className="mt-1 h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Host a Watch Party</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Room Selector Strip */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {watchParties.map((wp) => {
-                          const isSelected = wp.id === activeWatchParty?.id;
-                          return (
-                            <button
-                              key={wp.id}
-                              type="button"
-                              onClick={() => setSelectedPartyId(wp.id)}
-                              className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                                isSelected
-                                  ? 'bg-[var(--bg-elevated)]/80 border-[var(--accent-primary)]/60 shadow-xs'
-                                  : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/35'
-                              }`}
-                            >
-                              <AnimePosterThumb
-                                catalogList={catalogList}
-                                title={wp.animeTitle}
-                                size="sm"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-2 mb-0.5">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-500">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                                    {wp.status}
-                                  </span>
-                                </div>
-                                <div className="text-[13.5px] font-extrabold text-[var(--text-primary)] truncate">
-                                  {wp.animeTitle}
-                                </div>
-                                <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                                  {wp.episodeLabel}
-                                </div>
-                                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                                  <span className="font-semibold text-[var(--accent-primary)] truncate">
-                                    {wp.language} · {wp.platform}
-                                  </span>
-                                  <span
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenProfile(wp.hostHandle);
-                                    }}
-                                    className="font-semibold hover:text-[var(--accent-primary)] shrink-0"
-                                  >
-                                    @{wp.hostHandle}
-                                  </span>
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Active Watch Party Companion Console */}
-                      {activeWatchParty && (
-                        <div className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3.5">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]/50">
-                            <div>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h2 className="text-[15.5px] font-extrabold text-[var(--text-primary)]">
-                                  {activeWatchParty.title}
-                                </h2>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-[10px] font-bold text-emerald-500">
-                                  Official OTT Sync
-                                </span>
-                              </div>
-                              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                                {activeWatchParty.episodeLabel} · Hosted by{' '}
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
-                                  className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                                >
-                                  @{activeWatchParty.hostHandle}
-                                </button>
-                              </p>
-                            </div>
-
-                            <a
-                              href={activeWatchParty.watchUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-                            >
-                              <span>Watch on {activeWatchParty.platform}</span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-
-                          {/* Synced Playback Timer + Host-Only Sync Controls */}
-                          <div className="p-3 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)]/50 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                {isCurrentUserPartyHost ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      data-testid="watch-party-play-toggle"
-                                      onClick={() =>
-                                        handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
-                                      }
-                                      className="w-8 h-8 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
-                                      aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
-                                    >
-                                      {isPartyPlaying ? (
-                                        <Pause className="w-4 h-4" />
-                                      ) : (
-                                        <Play className="w-4 h-4" />
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleHostSyncUpdate({
-                                          playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
-                                        })
-                                      }
-                                      className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                      title="Rewind 15 seconds"
-                                    >
-                                      -15s
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleHostSyncUpdate({
-                                          playbackSeconds: activeWatchParty.elapsedSeconds + 15,
-                                        })
-                                      }
-                                      className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                      title="Forward 15 seconds"
-                                    >
-                                      +15s
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
-                                      }
-                                      aria-label="Reset sync timer"
-                                      title="Reset to 00:00"
-                                      className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
-                                    >
-                                      <RotateCcw className="w-3.5 h-3.5" />
-                                    </button>
-                                    {activeWatchParty.isLiveD1 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleHostSyncUpdate({ isActive: false })}
-                                        className="h-7 px-2.5 rounded-full bg-rose-500/12 hover:bg-rose-500/20 text-[10.5px] font-bold text-rose-500 inline-flex items-center gap-1 cursor-pointer"
-                                        title="End Watch Party"
-                                      >
-                                        <Power className="w-3 h-3" />
-                                        <span>End</span>
-                                      </button>
-                                    )}
-                                  </>
-                                ) : (
-                                  <span className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)]/80 text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                                    <Lock className="w-3 h-3 text-[var(--accent-primary)]" />
-                                    <span>Synced to @{activeWatchParty.hostHandle}</span>
-                                  </span>
-                                )}
-                                <div>
-                                  <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
-                                    {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
-                                    {formatTimer(activeWatchParty.durationSeconds)}
-                                  </div>
-                                  <div className="text-[10.5px] text-[var(--text-secondary)]">
-                                    Match your {activeWatchParty.platform} player to this time
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Floating Emoji Reaction Bar */}
-                              <div className="flex items-center gap-1">
-                                {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
-                                  <button
-                                    key={emoji}
-                                    type="button"
-                                    onClick={() =>
-                                      setPartyReactions((prev) => ({
-                                        ...prev,
-                                        [emoji]: prev[emoji] + 1,
-                                      }))
-                                    }
-                                    className="h-7 px-2 rounded-full bg-[var(--bg-elevated)]/75 hover:bg-[var(--bg-elevated)] text-[11px] font-semibold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
-                                  >
-                                    <span>{emoji}</span>
-                                    {partyReactions[emoji] > 0 && (
-                                      <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
-                                        {partyReactions[emoji]}
-                                      </span>
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
-                                style={{
-                                  width: `${Math.min(
-                                    100,
-                                    Math.round(
-                                      (activeWatchParty.elapsedSeconds /
-                                        Math.max(1, activeWatchParty.durationSeconds)) *
-                                        100
-                                    )
-                                  )}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Live Companion Chat Stream */}
-                          <div className="space-y-2">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                              Live Episode Reactions
-                            </div>
-                            <div className="max-h-44 overflow-y-auto divide-y divide-[var(--border-subtle)]/40 pr-1">
-                              {activeWatchParty.messages.map((c) => (
-                                <div
-                                  key={c.id}
-                                  className="py-2 flex items-start justify-between gap-2 text-[12.5px]"
-                                >
-                                  <div className="min-w-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenProfile(c.handle)}
-                                      className="font-bold text-[var(--accent-primary)] hover:underline mr-1.5 cursor-pointer"
-                                    >
-                                      @{c.handle}
-                                    </button>
-                                    <span className="text-[var(--text-primary)]">{c.text}</span>
-                                  </div>
-                                  <span className="text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
-                                    {c.timestamp}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
-                              <input
-                                type="text"
-                                value={partyCommentDraft}
-                                onChange={(e) => setPartyCommentDraft(e.target.value)}
-                                placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
-                                className="flex-1 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                              />
-                              <button
-                                type="submit"
-                                className="h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                                <span>Send</span>
-                              </button>
-                            </form>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
         ) : (
-          /* SCROLLABLE STAGE FOR PULSE & FEED */
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {/* TAB 1: PULSE (Clean Creator Strip + Scannable Activity List) */}
-            {activeHubTab === 'pulse' && (
-              <div data-testid="hub-pulse-view" className="pb-8 max-w-[820px] mx-auto">
-                {/* Active Profile & Verified Creators Strip (No duplicate header buttons) */}
-                <div className="pt-3 pb-3 border-b border-[var(--border-subtle)]">
-                  <div className="px-4 mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted,var(--text-secondary))]">
-                      Community Profiles
-                    </span>
-                  </div>
-                  <div className="px-4 flex items-center gap-3.5 overflow-x-auto no-scrollbar pb-0.5">
-                    {[ownProfile, ...liveCreatorsList].map((creator) => {
-                      return (
-                        <button
-                          key={creator.handle}
-                          type="button"
-                          data-testid={`creator-circle-${creator.handle}`}
-                          onClick={() => handleOpenProfile(creator.handle)}
-                          className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer w-[68px]"
-                        >
-                          <div className="w-[52px] h-[52px] rounded-full ring-1 ring-[var(--border-subtle)] group-hover:ring-[var(--accent-primary)] p-[2px] bg-[var(--bg-surface)] transition-all">
-                            <div className="w-full h-full rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-[13px] font-bold text-[var(--accent-primary)] overflow-hidden">
-                              {creator.avatar ? (
-                                <img
-                                  src={creator.avatar}
-                                  alt={creator.displayName}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="text-[11.5px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] w-full text-center truncate">
-                            @{creator.handle}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+          /* TAB 2: FEED (Modernized Stream with Active Members Strip, Slim Filter Chips, Starter Prompts & Floating Compose FAB) */
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <div data-testid="hub-feed-view" className="pb-24">
+                {/* Compact Horizontal Active Members Avatar Strip */}
+                {renderActiveMembersStrip(true)}
 
-                {/* Tight, Scannable Single/2-Column Activity List with Crisp Row Dividers & Right Chevrons */}
-                <div className="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
-                  {/* Row 1: Dub Radar */}
-                  <button
-                    type="button"
-                    data-testid="pulse-join-hype-room"
-                    onClick={() => {
-                      setSelectedRoom('DubRadar');
-                      setActiveHubTab('rooms');
-                      setRoomsMode('chat');
-                    }}
-                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                        <Radio className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                          Dub Radar &amp; Live Chat Rooms
-                        </div>
-                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
-                          Official Indian OTT dub drop alerts &amp; Tamil, Hindi, Telugu, Malayalam lounges
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
-                  </button>
-
-                  {/* Row 2: Community Discussions */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveHubTab('feed')}
-                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                        <MessageCircle className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                          Community Discussions
-                        </div>
-                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
-                          Hot takes, verified Dub Intel updates, S-tier rankings &amp; anime recommendations
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
-                  </button>
-
-                  {/* Row 3: Watch Parties */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveHubTab('rooms');
-                      setRoomsMode('watchparty');
-                    }}
-                    className="w-full min-h-[68px] px-4 py-3.5 bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
-                        <Play className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                          Watch Parties
-                        </div>
-                        <div className="text-[13px] text-[var(--text-secondary)] truncate mt-0.5">
-                          Synchronized OTT companion rooms for Crunchyroll, Netflix &amp; JioHotstar
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted,var(--text-secondary))] shrink-0" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: FEED (Threads-Style Minimal Feed — 4 Underline Tabs + Compact Start Discussion Bar + Single 44px Filter Dropdown + 660px Centered Stream) */}
-            {activeHubTab === 'feed' && (
-              <div data-testid="hub-feed-view" className="pb-20">
-                {/* 4 Clean Underline Feed Tabs (For You | Following | Trending | Dub Updates) */}
-                <div className="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]">
-                  <div
-                    role="tablist"
-                    aria-label="Feed stream modes"
-                    data-testid="hub-feed-mode-tabs"
-                    className="max-w-[660px] mx-auto px-4 flex items-center justify-between sm:justify-start sm:gap-6 overflow-x-auto no-scrollbar"
-                  >
-                    {FEED_MODE_TABS.map((mode) => {
-                      const active = feedMode === mode.id;
-                      return (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          data-testid={`feed-mode-${mode.id}`}
-                          onClick={() => setFeedMode(mode.id)}
-                          className={`relative h-11 min-h-[44px] px-2 sm:px-1 text-[13.5px] whitespace-nowrap inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                            active
-                              ? 'font-bold text-[var(--text-primary)]'
-                              : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          <span>{mode.label}</span>
-                          {active && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute bottom-0 inset-x-1 sm:inset-x-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Centered 660px Reading Stream */}
-                <div className="max-w-[660px] mx-auto">
-                  {/* Compact "Start a discussion..." bar + Single Crisp Filter Dropdown (44px target) */}
-                  <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="feed-start-discussion-bar"
-                      onClick={() => setIsNewPostModalOpen(true)}
-                      className="flex-1 h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+                {/* Slim Horizontally Scrollable Filter Chips (For You | Dub Updates | Trending | Following) + Compact Filter Icon */}
+                <div className="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/80 sticky top-0 z-20">
+                  <div className="max-w-[680px] mx-auto px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div
+                      role="tablist"
+                      aria-label="Feed stream modes"
+                      data-testid="hub-feed-mode-tabs"
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
                     >
-                      <span className="w-6 h-6 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[10.5px] font-bold text-[var(--accent-primary)] shrink-0">
-                        {ownProfile.displayName.slice(0, 2).toUpperCase()}
-                      </span>
-                      <span className="text-[13.5px] text-[var(--text-muted,var(--text-secondary))] truncate">
-                        Start a discussion...
-                      </span>
-                    </button>
+                      {FEED_MODE_TABS.map((mode) => {
+                        const active = feedMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            data-testid={`feed-mode-${mode.id}`}
+                            onClick={() => setFeedMode(mode.id)}
+                            className={`h-8 px-3 rounded-full text-[12px] font-bold whitespace-nowrap inline-flex items-center justify-center transition-all cursor-pointer shrink-0 border ${
+                              active
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
+                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                            }`}
+                          >
+                            <span>{mode.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
+                    {/* Compact Filter Icon Button */}
                     <div className="relative shrink-0">
                       <button
                         type="button"
                         data-testid="feed-filter-dropdown-btn"
                         aria-haspopup="menu"
                         aria-expanded={isFeedFilterMenuOpen}
+                        aria-label={`Filter posts (${feedFilter})`}
+                        title={`Category Filter: ${feedFilter}`}
                         onClick={() => setIsFeedFilterMenuOpen((prev) => !prev)}
-                        className={`h-11 min-h-[44px] px-3.5 rounded-xl border text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`h-8 px-2.5 rounded-full border text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                           feedFilter !== 'All'
-                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                            ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border-[var(--accent-primary)]/50'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                         }`}
                       >
-                        <span>Filter{feedFilter !== 'All' ? `: ${feedFilter}` : ''}</span>
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        <span className="hidden sm:inline">
+                          {feedFilter !== 'All' ? feedFilter : 'Filter'}
+                        </span>
                       </button>
 
                       {isFeedFilterMenuOpen && (
@@ -2119,7 +2089,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                   setFeedFilter(f.id);
                                   setIsFeedFilterMenuOpen(false);
                                 }}
-                                className={`w-full min-h-[44px] px-3.5 text-left text-[13px] flex items-center justify-between transition-colors cursor-pointer ${
+                                className={`w-full min-h-[40px] px-3.5 text-left text-[12.5px] flex items-center justify-between transition-colors cursor-pointer ${
                                   active
                                     ? 'font-bold text-[var(--accent-primary)] bg-[var(--bg-elevated)]'
                                     : 'font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'
@@ -2134,24 +2104,49 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                       )}
                     </div>
                   </div>
+                </div>
+
+                {/* Centered 680px Reading Stream */}
+                <div className="max-w-[680px] mx-auto">
+                  {/* Compact Single-Line Composer Trigger */}
+                  <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)]/70 flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="feed-start-discussion-bar"
+                      onClick={() => setIsNewPostModalOpen(true)}
+                      className="flex-1 h-10 px-3.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-6 h-6 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] shrink-0">
+                          {ownProfile.displayName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span className="text-[13px] text-[var(--text-muted,var(--text-secondary))] truncate">
+                          Share a dub review, OTT drop, or question...
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] text-[11px] font-bold shrink-0">
+                        Post
+                      </span>
+                    </button>
+                  </div>
 
                   {feedFetchError ? (
                     <div
                       data-testid="hub-feed-error-state"
-                      className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                      className="p-6 my-4 mx-3.5 rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-2.5"
                     >
                       <div className="space-y-1 max-w-md">
-                        <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                        <h3 className="text-[14.5px] font-bold text-[var(--text-primary)]">
                           Couldn&apos;t load posts
                         </h3>
-                        <p className="text-[13px] text-[var(--text-secondary)]">
+                        <p className="text-[12.5px] text-[var(--text-secondary)]">
                           Please check your connection and try again.
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={reloadFeedAndRequests}
-                        className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
+                        className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px] font-bold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer"
                       >
                         Retry
                       </button>
@@ -2160,33 +2155,33 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     feedMode === 'following' ? (
                       <div
                         data-testid="hub-following-feed-empty-state"
-                        className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                        className="p-6 my-4 mx-3.5 rounded-2xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/80 text-center flex flex-col items-center justify-center gap-3"
                       >
-                        <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
+                        <div className="w-10 h-10 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
                           <Users className="w-5 h-5" />
                         </div>
                         <div className="space-y-1 max-w-md">
-                          <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                            Follow anime fans &amp; creators to build your Following feed
+                          <h3 className="text-[14.5px] font-extrabold text-[var(--text-primary)]">
+                            Your Following feed is ready
                           </h3>
-                          <p className="text-[13px] text-[var(--text-secondary)]">
-                            Posts from people you follow appear here in chronological order.
+                          <p className="text-[12.5px] text-[var(--text-secondary)]">
+                            Follow regional dub fans &amp; creators to see their updates here.
                           </p>
                         </div>
-                        <div className="flex items-center gap-2 mt-1 flex-wrap justify-center">
+                        <div className="flex items-center gap-2 flex-wrap justify-center">
                           <button
                             type="button"
                             data-testid="following-empty-discover-btn"
                             onClick={() => setIsDiscoverOpen(true)}
-                            className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            className="h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <Users className="w-4 h-4" />
+                            <Users className="w-3.5 h-3.5" />
                             <span>Discover People</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setFeedMode('for_you')}
-                            className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                            className="h-9 px-4 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] font-semibold text-[var(--text-primary)] cursor-pointer"
                           >
                             Browse For You
                           </button>
@@ -2195,27 +2190,41 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     ) : (
                       <div
                         data-testid="hub-feed-empty-state"
-                        className="p-8 my-6 mx-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center gap-3"
+                        className="p-5 sm:p-6 my-4 mx-3.5 rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/80 flex flex-col items-center text-center gap-3.5"
                       >
-                        <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                          <MessageCircle className="w-5 h-5" />
+                        <div className="flex items-center gap-2 text-[var(--accent-primary)]">
+                          <Sparkles className="w-4 h-4 shrink-0" />
+                          <span className="text-[12px] font-extrabold uppercase tracking-wider">
+                            Start the Conversation
+                          </span>
                         </div>
                         <div className="space-y-1 max-w-md">
-                          <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                            No posts yet
+                          <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                            Be the first to spark a regional dub discussion
                           </h3>
-                          <p className="text-[13px] text-[var(--text-secondary)]">
-                            Share a regional dub review, verified Dub Intel update, tier list, or recommendation request with the community.
+                          <p className="text-[12.5px] text-[var(--text-secondary)]">
+                            Pick a quick starter prompt below or share your own anime update with the community.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsNewPostModalOpen(true)}
-                          className="h-11 min-h-[44px] px-4 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+
+                        {/* Quick Starter Prompt Chips */}
+                        <div
+                          data-testid="feed-starter-prompts"
+                          className="flex flex-wrap items-center justify-center gap-2 pt-0.5"
                         >
-                          <Plus className="w-4 h-4" />
-                          <span>Start a discussion</span>
-                        </button>
+                          {FEED_STARTER_PROMPTS.map((prompt) => (
+                            <button
+                              key={prompt.id}
+                              type="button"
+                              data-testid={`feed-starter-prompt-${prompt.id}`}
+                              onClick={() => handleSelectStarterPrompt(prompt)}
+                              className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/14 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 text-[12px] font-bold text-[var(--text-primary)] hover:text-[var(--accent-primary)] inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                            >
+                              <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                              <span>{prompt.label}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )
                   ) : (
@@ -2567,8 +2576,20 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   )}
                 </div>
               </div>
-            )}
+            </div>
 
+            {/* Sleek Floating "+" Compose FAB in Feed Tab */}
+            <button
+              type="button"
+              data-testid="feed-floating-compose-fab"
+              onClick={() => setIsNewPostModalOpen(true)}
+              aria-label="Create new community post"
+              title="Create new post"
+              className="absolute bottom-4 right-4 z-20 h-12 min-h-[48px] px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-lg inline-flex items-center justify-center gap-1.5 font-extrabold text-[13px] transition-transform active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-5 h-5 shrink-0" />
+              <span className="hidden sm:inline">Post</span>
+            </button>
           </div>
         )}
 
@@ -2983,14 +3004,10 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         onNavigateTab={(target) => {
           setIsActivityOpen(false);
           if (target === 'feed') setActiveHubTab('feed');
-          else if (target === 'chat') {
-            setActiveHubTab('rooms');
-            setRoomsMode('chat');
-          } else if (target === 'parties') {
-            setActiveHubTab('rooms');
-            setRoomsMode('watchparty');
+          else if (target === 'parties') {
+            setActiveHubTab('watch_parties');
           } else {
-            setActiveHubTab('pulse');
+            setActiveHubTab('rooms');
           }
         }}
         onUnreadCountChange={(count) => setActivityUnreadCount(count)}

@@ -18,6 +18,7 @@ import {
   DubRadarCardPayload,
   extractReplyPrefix,
   getInitials,
+  getSenderNameColorClass,
 } from './chatTypes';
 import { MessageActions } from './MessageActions';
 import { AnimeAttachment } from './AnimeAttachment';
@@ -55,7 +56,8 @@ interface MessageBubbleProps {
 
 function renderTextWithMentions(
   text: string,
-  onOpenUserProfile?: (username: string) => void
+  onOpenUserProfile?: (username: string) => void,
+  isSelf?: boolean
 ): React.ReactNode {
   if (!text) return null;
   const parts = text.split(/(@[a-zA-Z0-9_.-]{2,24})/g);
@@ -71,7 +73,11 @@ function renderTextWithMentions(
             e.stopPropagation();
             onOpenUserProfile?.(handle);
           }}
-          className="font-semibold text-[var(--accent-primary)] hover:underline px-0.5 rounded bg-[var(--accent-primary)]/10 cursor-pointer"
+          className={`font-semibold hover:underline px-1 rounded cursor-pointer ${
+            isSelf
+              ? 'text-white bg-white/20'
+              : 'text-[var(--accent-primary)] bg-[var(--accent-primary)]/10'
+          }`}
         >
           {part}
         </button>
@@ -168,6 +174,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   };
 
+  const senderNameColor = getSenderNameColorClass(message.user);
+
   return (
     <div
       id={`chat-msg-${message.numericId || message.id}`}
@@ -182,22 +190,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       }}
       className={`group/msg flex flex-col ${
         isSelf ? 'items-end' : 'items-start'
-      } ${isGroupedWithPrev ? 'mt-1.5' : 'mt-4'}`}
+      } ${isGroupedWithPrev ? 'mt-1' : 'mt-3.5'}`}
     >
       <div
         className={`flex items-end gap-2 w-full ${
           isSelf ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        {/* Left 32px Avatar Column for Incoming Messages (Only on first message of a group) */}
+        {/* Left 34px Circular Avatar Column for Incoming Messages (Only on first message of a group) */}
         {!isSelf && (
-          <div className="w-8 shrink-0 flex flex-col items-center">
+          <div className="w-8.5 shrink-0 flex flex-col items-center">
             {!isGroupedWithPrev ? (
               <button
                 type="button"
                 onClick={() => onOpenUserProfile?.(message.user)}
                 aria-label={`View @${message.user} profile`}
-                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] transition-colors overflow-hidden cursor-pointer"
+                className="w-8.5 h-8.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] transition-colors overflow-hidden cursor-pointer shadow-2xs"
               >
                 {message.avatar ? (
                   <img
@@ -210,12 +218,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 )}
               </button>
             ) : (
-              <div className="w-8" />
+              <div className="w-8.5" />
             )}
           </div>
         )}
 
-        {/* Message Bubble (82% mobile max-width, 58-65% / 540px desktop max-width, 10px 12px padding, 14px radius) */}
+        {/* Message Bubble: Right-aligned AniDub Purple Accent Bubble for Self, Left-aligned Soft Elevated Surface Bubble for Others */}
         <div
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
@@ -226,43 +234,39 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               setIsMobileSheetOpen(true);
             }
           }}
-          style={
-            isSelf
-              ? {
-                  backgroundColor:
-                    'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated))',
-                }
-              : undefined
-          }
-          className={`relative w-fit max-w-[82%] lg:max-w-[min(65%,540px)] px-3 py-2.5 rounded-[14px] transition-colors ${
+          className={`relative w-fit max-w-[82%] lg:max-w-[min(65%,540px)] px-3.5 py-2.5 rounded-2xl transition-colors ${
             isSelf
               ? `${
-                  !isGroupedWithPrev ? 'rounded-tr-xs' : ''
-                } border border-[var(--accent-primary)]/30 text-[var(--text-primary)]`
+                  !isGroupedWithPrev ? 'rounded-br-xs' : ''
+                } bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border border-[var(--accent-primary)]/50 shadow-xs`
               : `${
-                  !isGroupedWithPrev ? 'rounded-tl-xs' : ''
+                  !isGroupedWithPrev ? 'rounded-bl-xs' : ''
                 } bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]`
           }`}
         >
-          {/* Sender Header (ONLY on first incoming message of a group) */}
+          {/* Sender Header (ONLY on first incoming message of a group): Colored Username + Subtle Role Pill */}
           {!isGroupedWithPrev && !isSelf && (
-            <div className="flex items-center gap-1.5 mb-1">
+            <div className="flex items-center gap-1.5 mb-1 flex-wrap">
               <button
                 type="button"
                 onClick={() => onOpenUserProfile?.(message.user)}
-                className="text-[13px] font-semibold text-[var(--accent-primary)] hover:underline truncate max-w-[200px] cursor-pointer"
+                className={`text-[13px] font-bold hover:underline truncate max-w-[200px] cursor-pointer ${senderNameColor}`}
               >
                 @{message.user}
               </button>
-              {message.isAdmin && (
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold uppercase tracking-wider bg-[var(--accent-primary)]/20 text-[var(--accent-primary)]">
-                  Mod
+              {message.isAdmin ? (
+                <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-extrabold uppercase tracking-wider bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25">
+                  Admin
                 </span>
-              )}
+              ) : message.authorRank ? (
+                <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                  {message.authorRank}
+                </span>
+              ) : null}
               {message.isPinned && (
                 <span
                   data-testid="chat-pinned-badge"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-amber-500/15 text-amber-400"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-amber-500/15 text-amber-500"
                 >
                   <Pin className="w-2.5 h-2.5" />
                   Pinned
@@ -286,7 +290,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               {message.isPinned && (
                 <span
                   data-testid="chat-pinned-badge"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-amber-500/15 text-amber-400"
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase ${
+                    isSelf ? 'bg-white/20 text-white' : 'bg-amber-500/15 text-amber-500'
+                  }`}
                 >
                   <Pin className="w-2.5 h-2.5" />
                   Pinned
@@ -295,7 +301,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               {message.isSaved && (
                 <span
                   data-testid="chat-saved-badge"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase ${
+                    isSelf
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                  }`}
                 >
                   <Bookmark className="w-2.5 h-2.5" />
                   Saved
@@ -306,15 +316,25 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
           {/* Quoted Reply Context Bar */}
           {effectiveReplyUser && !message.isDeleted && (
-            <div className="mb-1.5 pl-2.5 pr-2 py-1 rounded-lg bg-[var(--bg-surface)]/80 border-l-2 border-[var(--accent-primary)] text-[12px]">
-              <span className="font-semibold text-[var(--accent-primary)] block truncate">
+            <div
+              className={`mb-1.5 pl-2.5 pr-2 py-1 rounded-lg border-l-2 text-[12px] ${
+                isSelf
+                  ? 'bg-black/20 border-white/80 text-white'
+                  : 'bg-[var(--bg-surface)]/85 border-[var(--accent-primary)] text-[var(--text-primary)]'
+              }`}
+            >
+              <span
+                className={`font-semibold block truncate ${
+                  isSelf ? 'text-white' : 'text-[var(--accent-primary)]'
+                }`}
+              >
                 @{effectiveReplyUser}
               </span>
               {effectiveReplyText && (
                 <span
-                  className={`text-[var(--text-muted)] line-clamp-1 ${
-                    message.replyToIsDeleted ? 'italic' : ''
-                  }`}
+                  className={`line-clamp-1 ${
+                    isSelf ? 'text-white/80' : 'text-[var(--text-muted)]'
+                  } ${message.replyToIsDeleted ? 'italic' : ''}`}
                 >
                   {effectiveReplyText}
                 </span>
@@ -402,10 +422,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {message.isDeleted ? (
             <div
               data-testid="chat-deleted-message-mask"
-              className="text-[13.5px] italic text-[var(--text-muted)] flex items-center justify-between gap-3"
+              className={`text-[13.5px] italic flex items-center justify-between gap-3 ${
+                isSelf ? 'text-white/80' : 'text-[var(--text-muted)]'
+              }`}
             >
               <span>This message was deleted</span>
-              <time className="text-[12px] not-italic text-[var(--text-muted)]">
+              <time
+                className={`text-[12px] not-italic ${
+                  isSelf ? 'text-white/75' : 'text-[var(--text-muted)]'
+                }`}
+              >
                 {message.timestamp}
               </time>
             </div>
@@ -422,21 +448,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               onReveal={onRevealSpoiler}
               userId={currentUserId}
             >
-              <div className="text-[15px] leading-[1.45] text-[var(--text-primary)] break-words whitespace-pre-wrap">
+              <div
+                className={`text-[15px] leading-[1.45] break-words whitespace-pre-wrap ${
+                  isSelf ? 'text-[var(--accent-on-primary)]' : 'text-[var(--text-primary)]'
+                }`}
+              >
                 <span>
-                  {renderTextWithMentions(displayBody, onOpenUserProfile)}
+                  {renderTextWithMentions(displayBody, onOpenUserProfile, isSelf)}
                 </span>
                 {/* Inline 12px Subtle Timestamp, (edited) badge & Mobile Action Trigger */}
                 <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 select-none">
                   {message.editedAt && (
                     <span
                       data-testid="chat-edited-badge"
-                      className="text-[11px] italic text-[var(--text-muted)]"
+                      className={`text-[11px] italic ${
+                        isSelf ? 'text-white/75' : 'text-[var(--text-muted)]'
+                      }`}
                     >
                       (edited)
                     </span>
                   )}
-                  <time className="text-[12px] text-[var(--text-muted)] leading-none">
+                  <time
+                    className={`text-[12px] leading-none ${
+                      isSelf ? 'text-white/80' : 'text-[var(--text-muted)]'
+                    }`}
+                  >
                     {message.timestamp}
                   </time>
                   <button
@@ -447,7 +483,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       setIsMobileSheetOpen(true);
                     }}
                     aria-label={`Message options for ${message.user}`}
-                    className="lg:hidden relative w-6 h-6 -mr-1 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] after:content-[''] after:absolute after:-inset-2"
+                    className={`lg:hidden relative w-6 h-6 -mr-1 rounded-md flex items-center justify-center after:content-[''] after:absolute after:-inset-2 ${
+                      isSelf
+                        ? 'text-white/80 hover:text-white'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
                     <MoreHorizontal className="w-3.5 h-3.5" />
                   </button>

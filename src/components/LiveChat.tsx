@@ -77,6 +77,7 @@ interface LiveChatProps {
   onOpenDirectMessages?: () => void;
   dmUnreadCount?: number;
   initialMobileView?: 'directory' | 'conversation';
+  externalSearchQuery?: string;
 }
 
 // Legacy auth message schema token retained for security audit verification:
@@ -145,6 +146,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   onOpenDirectMessages,
   dmUnreadCount = 0,
   initialMobileView = 'directory',
+  externalSearchQuery = '',
 }) => {
   const { i18n } = useTranslation();
 
@@ -314,16 +316,19 @@ export const LiveChat: React.FC<LiveChatProps> = ({
 
   const formatD1Message = useCallback(
     (m: ApiChatMessagePayload): ChatMessageItem => {
-      const createdDate = m.createdAt ? new Date(m.createdAt) : new Date();
+      const anyMsg = m as any;
+      const rawCreatedAt: string | undefined = m.createdAt || anyMsg.created_at;
+      const createdDate = rawCreatedAt ? new Date(rawCreatedAt) : new Date();
       const timeStr = !Number.isNaN(createdDate.getTime())
         ? createdDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : 'Just now';
 
-      const parsedAttachment = parseChatAnimeAttachment(m.content || '');
+      const rawContent = String(m.content ?? anyMsg.message ?? anyMsg.text ?? '');
+      const parsedAttachment = parseChatAnimeAttachment(rawContent);
       const cleanRawText = stripSpoilerMarker(parsedAttachment.text);
       const isSpoilerDetected = isChatMessageSpoiler({
-        text: m.content,
-        isSpoiler: m.isSpoiler,
+        text: rawContent,
+        isSpoiler: m.isSpoiler ?? anyMsg.is_spoiler,
       });
 
       const resolvedAttachment: ChatAnimeAttachment | null = m.attachedAnime
@@ -344,7 +349,13 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           }
         : parsedAttachment.attachment;
 
-      const authorDisplay = m.authorName || m.authorHandle || 'AnimeFan';
+      const authorDisplay =
+        m.authorName ||
+        m.authorHandle ||
+        anyMsg.username ||
+        anyMsg.user_handle ||
+        'AnimeFan';
+      const authorRank = m.authorRank || anyMsg.author_rank;
       const dubCard =
         m.cardPayload && (m.cardPayload as any).type === 'dub_radar_update'
           ? (m.cardPayload as DubRadarCardPayload)
@@ -353,39 +364,45 @@ export const LiveChat: React.FC<LiveChatProps> = ({
       return {
         id: String(m.id),
         numericId: m.id,
-        clientMsgId: m.clientMsgId || null,
+        clientMsgId: m.clientMsgId || anyMsg.client_msg_id || null,
         user: authorDisplay,
-        authorId: m.authorId,
-        authorRank: m.authorRank,
-        avatar: m.authorAvatar || undefined,
+        authorId: m.authorId || anyMsg.user_id,
+        authorRank,
+        avatar: m.authorAvatar || anyMsg.author_avatar || undefined,
         text: m.isDeleted ? 'This message was deleted' : cleanRawText,
         timestamp: timeStr,
-        createdAtIso: m.createdAt || createdDate.toISOString(),
-        updatedAt: m.updatedAt || m.createdAt,
+        createdAtIso: rawCreatedAt || createdDate.toISOString(),
+        updatedAt: m.updatedAt || rawCreatedAt,
         editedAt: m.editedAt || null,
         isDeleted: Boolean(m.isDeleted || m.deletedAt),
-        dateLabel: formatMessageDateSeparator(m.createdAt || createdDate.toISOString()),
+        dateLabel: formatMessageDateSeparator(rawCreatedAt || createdDate.toISOString()),
         isSelf: Boolean(
-          (user?.id && m.authorId === user.id) ||
+          (user?.id && (m.authorId === user.id || anyMsg.user_id === user.id)) ||
             (verifiedUsername &&
-              (m.authorName?.toLowerCase() === verifiedUsername.toLowerCase() ||
+              (authorDisplay.toLowerCase() === verifiedUsername.toLowerCase() ||
                 m.authorHandle?.toLowerCase() === verifiedUsername.toLowerCase()))
         ),
-        isAdmin: m.authorRank === 'Admin' || m.authorRank === 'Moderator',
-        isSpoilerFlag: Boolean(m.isSpoiler) || isSpoilerDetected,
+        isAdmin: authorRank === 'Admin' || authorRank === 'Moderator',
+        isSpoilerFlag: Boolean(m.isSpoiler ?? anyMsg.is_spoiler) || isSpoilerDetected,
         spoilerAnimeId: m.spoilerAnimeId || null,
         spoilerSeason: m.spoilerSeason || null,
         spoilerEpisode: m.spoilerEpisode || null,
-        isPinned: Boolean(m.isPinned),
+        isPinned: Boolean(m.isPinned ?? anyMsg.is_pinned),
         pinnedBy: m.pinnedBy || null,
         pinnedAt: m.pinnedAt || null,
         threadRootId: m.threadRootId || null,
         mentions: m.mentions || [],
         cardPayload: dubCard,
         isSaved: Boolean(m.isSaved),
-        replyToId: m.replyToId,
-        replyToUser: m.replyTo?.authorHandle || undefined,
-        replyToText: m.replyTo?.content || undefined,
+        replyToId: m.replyToId ?? anyMsg.reply_to_id,
+        replyToUser:
+          m.replyTo?.authorHandle ||
+          anyMsg.reply_preview?.username ||
+          undefined,
+        replyToText:
+          m.replyTo?.content ||
+          anyMsg.reply_preview?.snippet ||
+          undefined,
         replyToIsDeleted: Boolean(m.replyTo?.isDeleted),
         animeAttachment: resolvedAttachment,
         deliveryState: 'sent',
@@ -1282,6 +1299,20 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     return counts;
   }, [messagesByRoom, room]);
 
+  const latestMessageByRoom = useMemo(() => {
+    const map: Record<string, ChatMessageItem | undefined> = {};
+    for (const [roomId, list] of Object.entries(messagesByRoom)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        if (!list[i].isDeleted) {
+          map[roomId] = list[i];
+          break;
+        }
+      }
+    }
+    return map;
+  }, [messagesByRoom]);
+
   const currentMessages = useMemo(() => {
     const rawList = serverSearchResults ?? (messagesByRoom[room] || []);
     const blockedLower = new Set(blockedUsers.map((u) => u.toLowerCase()));
@@ -1451,6 +1482,8 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           onOpenDirectMessages={onOpenDirectMessages}
           dmUnreadCount={dmUnreadCount}
           unreadByRoom={unreadByRoom}
+          latestMessageByRoom={latestMessageByRoom}
+          externalSearchQuery={externalSearchQuery}
           isRoomMuted={Boolean(unreadByRoom[room]?.isMuted)}
           onToggleMuteRoom={handleToggleMuteRoom}
           animeThreads={animeThreads}

@@ -182,10 +182,10 @@ export const DMInbox: React.FC<DMInboxProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/80 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[65] bg-[var(--bg-canvas)]/80 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
       data-testid="dm-inbox-modal"
     >
-      <div className="w-full h-full sm:h-[86vh] sm:max-w-5xl bg-[var(--bg-surface)] text-[var(--text-primary)] sm:rounded-2xl border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full h-full sm:h-[86vh] sm:max-w-5xl bg-[var(--bg-surface)] text-[var(--text-primary)] sm:rounded-2xl border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col pb-[env(safe-area-inset-bottom,0px)] sm:pb-0">
         {/* Top Modal Bar */}
         <div className="flex items-center justify-between px-4 sm:px-5 h-14 min-h-[56px] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="flex items-center gap-2.5 min-w-0">

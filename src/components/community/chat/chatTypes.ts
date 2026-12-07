@@ -73,6 +73,14 @@ export interface ChatRoomConfig {
   fallback: string;
   shortTag: string;
   badgeText: string;
+  /**
+   * Distinct color-tinted rounded icon badge classes for instant visual scanning
+   */
+  iconTintClass: string;
+  /**
+   * Concise 1-line room subtitle fallback when no live latest message is cached yet
+   */
+  subtitle: string;
   description: string;
   pinnedNotice: string;
   readOnlyForNonAdmin?: boolean;
@@ -89,10 +97,15 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'official',
     key: 'community:rooms.announcements',
     fallback: 'Announcements',
-    shortTag: 'Official',
+    shortTag: 'OFFICIAL',
     badgeText: '📢',
-    description: 'Official AniDub India platform announcements, feature releases & community milestones.',
-    pinnedNotice: 'Read-only official broadcast channel • Only verified AniDub editors can publish here.',
+    iconTintClass:
+      'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
+    subtitle: 'Platform news, feature releases & community milestones',
+    description:
+      'Official AniDub India platform announcements, feature releases & community milestones.',
+    pinnedNotice:
+      'Read-only official broadcast channel • Only verified AniDub editors can publish here.',
     readOnlyForNonAdmin: true,
   },
   {
@@ -101,10 +114,15 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'official',
     key: 'community:rooms.dubRadar',
     fallback: 'Dub Radar',
-    shortTag: 'Dub Radar',
+    shortTag: 'LIVE RADAR',
     badgeText: '📡',
-    description: 'Official verified regional dub release alerts, simuldub episode drops & OTT streaming updates across India.',
-    pinnedNotice: 'Official Dub Radar feed • Only verified AniDub editors can publish here.',
+    iconTintClass:
+      'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30',
+    subtitle: 'Verified OTT simuldub & episode drop alerts across India',
+    description:
+      'Official verified regional dub release alerts, simuldub episode drops & OTT streaming updates across India.',
+    pinnedNotice:
+      'Official Dub Radar feed • Only verified AniDub editors can publish here.',
     readOnlyForNonAdmin: true,
   },
 
@@ -115,10 +133,14 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.general',
     fallback: 'General',
-    shortTag: 'Anime Fan',
+    shortTag: 'India Hub',
     badgeText: 'IN',
+    iconTintClass:
+      'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30',
+    subtitle: 'All Indian anime dubs, daily episode chatter & watchlists',
     description: 'All Indian anime dubs, daily episode discussions & community chatter.',
-    pinnedNotice: 'Respectful regional discussion • Tag spoilers with the spoiler shield • Official OTT links only.',
+    pinnedNotice:
+      'Respectful regional discussion • Tag spoilers with the spoiler shield • Official OTT links only.',
   },
   {
     id: 'Tamil',
@@ -126,10 +148,15 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.tamil',
     fallback: 'Tamil Lounge',
-    shortTag: 'Tamil Dub Fan',
+    shortTag: 'தமிழ்',
     badgeText: 'த',
-    description: 'Tamil dub releases, voice cast appreciation & Crunchyroll / JioHotstar drops.',
-    pinnedNotice: 'Discuss Tamil dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
+    iconTintClass:
+      'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30',
+    subtitle: 'Tamil dub drops, voice cast reviews & Crunchyroll / JioHotstar',
+    description:
+      'Tamil dub releases, voice cast appreciation & Crunchyroll / JioHotstar drops.',
+    pinnedNotice:
+      'Discuss Tamil dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
   },
   {
     id: 'Hindi',
@@ -137,10 +164,14 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.hindi',
     fallback: 'Hindi Lounge',
-    shortTag: 'Hindi Dub Fan',
+    shortTag: 'हिन्दी',
     badgeText: 'हि',
+    iconTintClass:
+      'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30',
+    subtitle: 'Hindi simulcasts, voice actors & weekly OTT episode threads',
     description: 'Hindi dub releases, voice actors & weekly simulcast discussions.',
-    pinnedNotice: 'Discuss Hindi dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
+    pinnedNotice:
+      'Discuss Hindi dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
   },
   {
     id: 'Telugu',
@@ -148,10 +179,14 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.telugu',
     fallback: 'Telugu Lounge',
-    shortTag: 'Telugu Dub Fan',
+    shortTag: 'తెలుగు',
     badgeText: 'తె',
+    iconTintClass:
+      'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+    subtitle: 'Telugu dub releases, voice cast appreciation & OTT updates',
     description: 'Telugu dub releases, voice actors & regional streaming updates.',
-    pinnedNotice: 'Discuss Telugu dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
+    pinnedNotice:
+      'Discuss Telugu dubbed anime • Tag spoilers before posting • Attach anime cards with the film icon.',
   },
   {
     id: 'Malayalam',
@@ -159,8 +194,11 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.malayalam',
     fallback: 'Malayalam Lounge',
-    shortTag: 'Malayalam Dub Fan',
+    shortTag: 'മലയാളം',
     badgeText: 'മ',
+    iconTintClass:
+      'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
+    subtitle: 'Malayalam anime dub releases, news & community picks',
     description: 'Malayalam anime dub releases, news & community recommendations.',
     pinnedNotice: 'Discuss Malayalam dubbed anime • Tag spoilers • Official OTT links only.',
   },
@@ -170,10 +208,14 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.kannada',
     fallback: 'Kannada Lounge',
-    shortTag: 'Kannada Dub Fan',
+    shortTag: 'ಕನ್ನಡ',
     badgeText: 'ಕ',
+    iconTintClass:
+      'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
+    subtitle: 'Kannada anime dub fans, regional voice cast wishes & OTT picks',
     description: 'Kannada anime dub fans, regional voice cast wishes & OTT discussions.',
-    pinnedNotice: 'Discuss Kannada dubbed anime & regional dub requests • Official OTT links only.',
+    pinnedNotice:
+      'Discuss Kannada dubbed anime & regional dub requests • Official OTT links only.',
   },
   {
     id: 'Bengali',
@@ -181,10 +223,14 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.bengali',
     fallback: 'Bengali Lounge',
-    shortTag: 'Bengali Dub Fan',
+    shortTag: 'বাংলা',
     badgeText: 'বা',
+    iconTintClass:
+      'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30',
+    subtitle: 'Bengali anime dub fans, regional streaming updates & top picks',
     description: 'Bengali anime dub fans, regional streaming updates & community picks.',
-    pinnedNotice: 'Discuss Bengali dubbed anime & regional dub requests • Official OTT links only.',
+    pinnedNotice:
+      'Discuss Bengali dubbed anime & regional dub requests • Official OTT links only.',
   },
 ];
 
@@ -267,8 +313,12 @@ export function resolveCanonicalRoomConfig(
       fallback: title,
       shortTag: 'Anime Thread',
       badgeText: '🎬',
+      iconTintClass:
+        'bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30',
+      subtitle: `Episode & regional dub discussion thread for ${title}`,
       description: `Dedicated episode & regional dub discussion thread for ${title}.`,
-      pinnedNotice: 'Tag episode spoilers with the Episode Spoiler Shield so fellow fans can watch spoiler-free.',
+      pinnedNotice:
+        'Tag episode spoilers with the Episode Spoiler Shield so fellow fans can watch spoiler-free.',
       animeId,
       posterUrl: animeMetadata?.poster,
     };
@@ -316,6 +366,87 @@ export function formatMessageDateSeparator(isoOrDate?: string | null): string {
     month: 'short',
     day: 'numeric',
   });
+}
+
+/**
+ * Formats an ISO timestamp into a compact Telegram/Discord-style relative time label
+ * (e.g., 'Now', '2m', '1h', '3d', 'Apr 12'). Returns '' when no valid date is provided.
+ */
+export function formatRelativeRoomTimestamp(
+  isoOrDate?: string | null,
+  nowMs = Date.now()
+): string {
+  if (!isoOrDate) return '';
+  const trimmed = String(isoOrDate).trim();
+  if (!trimmed) return '';
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return '';
+
+  const diffSeconds = Math.max(0, Math.floor((nowMs - parsed.getTime()) / 1000));
+  if (diffSeconds < 60) return 'Now';
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d`;
+
+  return parsed.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/**
+ * Resolves the 1-line preview text and right-side timestamp for a room row in the directory.
+ * Never returns meaningless filler labels like "Hindi Dub Fan".
+ */
+export function resolveRoomPreviewAndTime(
+  room: ChatRoomConfig,
+  latestMessage?: ChatMessageItem | null,
+  nowMs = Date.now()
+): { preview: string; timeLabel: string; hasLiveMessage: boolean } {
+  if (latestMessage && !latestMessage.isDeleted && latestMessage.text.trim()) {
+    const cleanText = latestMessage.text.replace(/\s+/g, ' ').trim();
+    const authorPrefix = latestMessage.user ? `@${latestMessage.user}: ` : '';
+    const timeLabel =
+      formatRelativeRoomTimestamp(
+        latestMessage.createdAtIso || latestMessage.updatedAt,
+        nowMs
+      ) ||
+      latestMessage.timestamp ||
+      '';
+    return {
+      preview: `${authorPrefix}${cleanText}`,
+      timeLabel,
+      hasLiveMessage: true,
+    };
+  }
+  return {
+    preview: room.subtitle || room.description,
+    timeLabel: '',
+    hasLiveMessage: false,
+  };
+}
+
+const SENDER_NAME_COLOR_CLASSES = [
+  'text-purple-600 dark:text-purple-400',
+  'text-emerald-600 dark:text-emerald-400',
+  'text-amber-600 dark:text-amber-400',
+  'text-sky-600 dark:text-sky-400',
+  'text-rose-600 dark:text-rose-400',
+  'text-indigo-600 dark:text-indigo-400',
+  'text-teal-600 dark:text-teal-400',
+] as const;
+
+export function getSenderNameColorClass(username: string): string {
+  const clean = String(username || '').replace(/^@+/, '').toLowerCase().trim();
+  if (!clean) return SENDER_NAME_COLOR_CLASSES[0];
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return SENDER_NAME_COLOR_CLASSES[hash % SENDER_NAME_COLOR_CLASSES.length];
 }
 
 export function getInitials(name: string): string {

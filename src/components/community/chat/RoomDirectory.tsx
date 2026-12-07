@@ -1,27 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  Search,
-  Tv,
-  ChevronRight,
-  Radio,
   Lock,
-  BellOff,
+  Search,
+  VolumeX,
+  Film,
   Bookmark,
   Plus,
-  Film,
   X,
-  MessageCircle,
-  Hash,
+  MessageSquare,
+  Sparkles,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Anime } from '../../../types';
 import {
-  type ApiRoomReadSummary,
-  type ApiAnimeDiscussionThread,
+  ApiAnimeDiscussionThread,
+  ApiRoomReadSummary,
 } from '../../../services/communityApi';
-import { AnimePosterThumb } from '../AnimePosterThumb';
 import {
   CHAT_DIRECTORY_ROOMS,
+  ChatMessageItem,
   ChatRoomConfig,
+  formatRelativeRoomTimestamp,
+  resolveRoomPreviewAndTime,
 } from './chatTypes';
 
 interface RoomDirectoryProps {
@@ -31,163 +31,273 @@ interface RoomDirectoryProps {
   onOpenDirectMessages?: () => void;
   dmUnreadCount?: number;
   unreadByRoom?: Record<string, ApiRoomReadSummary>;
+  latestMessageByRoom?: Record<string, ChatMessageItem | undefined>;
+  externalSearchQuery?: string;
   animeThreads?: ApiAnimeDiscussionThread[];
   animeCatalog?: Anime[];
   onStartAnimeThread?: (anime: Anime) => void;
   savedMessagesCount?: number;
+  onOpenSavedDrawer?: () => void;
   onOpenSavedMessages?: () => void;
+  isShowingSavedDrawer?: boolean;
+  savedMessages?: ChatMessageItem[];
+  onJumpToSavedMessage?: (msg: ChatMessageItem) => void;
+  onUnsaveMessage?: (msg: ChatMessageItem) => void;
   className?: string;
 }
 
 export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
   activeRoomId,
   onSelectRoom,
-  onOpenWatchParties,
-  onOpenDirectMessages,
-  dmUnreadCount = 0,
   unreadByRoom = {},
+  latestMessageByRoom = {},
+  externalSearchQuery = '',
   animeThreads = [],
   animeCatalog = [],
   onStartAnimeThread,
   savedMessagesCount = 0,
+  onOpenSavedDrawer,
   onOpenSavedMessages,
+  isShowingSavedDrawer = false,
+  savedMessages = [],
+  onJumpToSavedMessage,
+  onUnsaveMessage,
   className = '',
 }) => {
-  const [directoryQuery, setDirectoryQuery] = useState('');
+  const { t } = useTranslation();
+  const [directoryFilter, setDirectoryFilter] = useState('');
   const [isStartThreadOpen, setIsStartThreadOpen] = useState(false);
-  const [threadAnimeQuery, setThreadAnimeQuery] = useState('');
+  const [threadPickerQuery, setThreadPickerQuery] = useState('');
+  const [localSavedOpen, setLocalSavedOpen] = useState(false);
 
-  const filteredRooms = useMemo(() => {
-    const q = directoryQuery.trim().toLowerCase();
-    if (!q) return CHAT_DIRECTORY_ROOMS;
-    return CHAT_DIRECTORY_ROOMS.filter(
-      (r) =>
-        r.fallback.toLowerCase().includes(q) ||
-        r.shortTag.toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q) ||
-        r.id.toLowerCase().includes(q)
-    );
-  }, [directoryQuery]);
+  const effectiveSavedDrawerOpen = isShowingSavedDrawer || localSavedOpen;
+  const handleToggleSaved = () => {
+    if (onOpenSavedDrawer) {
+      onOpenSavedDrawer();
+    } else if (savedMessages.length > 0) {
+      setLocalSavedOpen((prev) => !prev);
+    } else if (onOpenSavedMessages) {
+      onOpenSavedMessages();
+    } else {
+      setLocalSavedOpen((prev) => !prev);
+    }
+  };
 
-  const filteredAnimeThreads = useMemo(() => {
-    const q = directoryQuery.trim().toLowerCase();
-    if (!q) return animeThreads;
-    return animeThreads.filter(
-      (th) =>
-        th.title.toLowerCase().includes(q) ||
-        th.roomId.toLowerCase().includes(q)
-    );
-  }, [animeThreads, directoryQuery]);
-
-  const pickableCatalogAnime = useMemo(() => {
-    const q = threadAnimeQuery.trim().toLowerCase();
-    const list = Array.isArray(animeCatalog) ? animeCatalog : [];
-    if (!q) return list.slice(0, 12);
-    return list
-      .filter((a) => String(a.title || '').toLowerCase().includes(q))
-      .slice(0, 15);
-  }, [animeCatalog, threadAnimeQuery]);
+  const effectiveFilter = (directoryFilter || externalSearchQuery).trim();
 
   const officialRooms = useMemo(
-    () => filteredRooms.filter((r) => r.section === 'official'),
-    [filteredRooms]
+    () =>
+      CHAT_DIRECTORY_ROOMS.filter(
+        (r) =>
+          r.section === 'official' &&
+          (!effectiveFilter ||
+            r.fallback.toLowerCase().includes(effectiveFilter.toLowerCase()) ||
+            r.subtitle.toLowerCase().includes(effectiveFilter.toLowerCase()))
+      ),
+    [effectiveFilter]
   );
 
   const regionalRooms = useMemo(
-    () => filteredRooms.filter((r) => r.section === 'regional'),
-    [filteredRooms]
+    () =>
+      CHAT_DIRECTORY_ROOMS.filter(
+        (r) =>
+          r.section === 'regional' &&
+          (!effectiveFilter ||
+            r.fallback.toLowerCase().includes(effectiveFilter.toLowerCase()) ||
+            r.subtitle.toLowerCase().includes(effectiveFilter.toLowerCase()) ||
+            r.shortTag.toLowerCase().includes(effectiveFilter.toLowerCase()))
+      ),
+    [effectiveFilter]
   );
 
-  const renderRoomItem = (room: ChatRoomConfig) => {
-    const isActive = activeRoomId.toLowerCase() === room.id.toLowerCase();
-    const summary = unreadByRoom[room.id];
-    const isMuted = Boolean(summary?.isMuted);
-    const unread = isActive ? 0 : summary?.unreadCount || 0;
+  const filteredAnimeThreads = useMemo(() => {
+    const q = effectiveFilter.toLowerCase();
+    if (!q) return animeThreads;
+    return animeThreads.filter((th) => th.title.toLowerCase().includes(q));
+  }, [animeThreads, effectiveFilter]);
 
-    const isRadarRoom = room.id === 'DubRadar';
-    const subtitleText = room.description;
+  const pickableCatalogAnime = useMemo(() => {
+    const q = threadPickerQuery.trim().toLowerCase();
+    const list = Array.isArray(animeCatalog) ? animeCatalog : [];
+    const filtered = q
+      ? list.filter((a) => a.title.toLowerCase().includes(q))
+      : list;
+    return filtered.slice(0, 8);
+  }, [animeCatalog, threadPickerQuery]);
+
+  const renderOfficialCard = (room: ChatRoomConfig) => {
+    const isActive = activeRoomId.toLowerCase() === room.id.toLowerCase();
+    const label = t(room.key, room.fallback);
+    const summary = unreadByRoom[room.id];
+    const unread = summary && !summary.isMuted ? summary.unreadCount : 0;
+    const isMuted = Boolean(summary?.isMuted);
+    const latestMsg = latestMessageByRoom[room.id];
+    const { preview, timeLabel } = resolveRoomPreviewAndTime(room, latestMsg);
 
     return (
       <button
         key={room.id}
         type="button"
-        onClick={() => onSelectRoom(room.id)}
         data-testid={`chat-room-tab-${room.id}`}
+        onClick={() => onSelectRoom(room.id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`group w-full min-h-[64px] max-h-[72px] px-3 py-2 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+        className={`group relative w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 min-h-[88px] ${
           isActive
-            ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-            : 'bg-transparent hover:bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)]'
+            ? 'bg-[var(--accent-primary)]/12 border-[var(--accent-primary)]/50 shadow-xs'
+            : 'bg-[var(--bg-elevated)]/75 hover:bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/35'
         }`}
       >
-        {/* 44-48px Rounded-XL Avatar / Channel Icon */}
-        <div
-          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center text-[12px] font-bold shrink-0 border transition-colors ${
-            isActive
-              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-              : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] group-hover:border-[var(--accent-primary)]/40'
-          }`}
-        >
-          {isRadarRoom ? <Radio className="w-4 h-4" /> : room.badgeText}
+        <div className="flex items-center justify-between gap-2 w-full">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center text-[13px] font-bold shrink-0 ${room.iconTintClass}`}
+            >
+              {room.badgeText}
+            </div>
+            <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] truncate">
+              {room.shortTag}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {isMuted && (
+              <VolumeX
+                className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                aria-label="Room muted"
+              />
+            )}
+            {unread > 0 ? (
+              <span
+                data-testid={`room-unread-badge-${room.id}`}
+                className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10.5px] font-extrabold flex items-center justify-center"
+              >
+                {unread > 99 ? '99+' : unread}
+              </span>
+            ) : timeLabel ? (
+              <span className="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                {timeLabel}
+              </span>
+            ) : (
+              <Lock
+                className="w-3 h-3 text-[var(--text-muted)] shrink-0"
+                aria-label="Official read-only broadcast channel"
+              />
+            )}
+          </div>
         </div>
 
-        {/* Title + Strict Single-Line Subtitle */}
+        <div className="min-w-0 w-full">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+              {label}
+            </span>
+          </div>
+          <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+            {preview}
+          </p>
+        </div>
+      </button>
+    );
+  };
+
+  const renderRegionalRoomRow = (room: ChatRoomConfig) => {
+    const isActive = activeRoomId.toLowerCase() === room.id.toLowerCase();
+    const label = t(room.key, room.fallback);
+    const summary = unreadByRoom[room.id];
+    const unread = summary && !summary.isMuted ? summary.unreadCount : 0;
+    const isMuted = Boolean(summary?.isMuted);
+    const latestMsg = latestMessageByRoom[room.id];
+    const { preview, timeLabel, hasLiveMessage } = resolveRoomPreviewAndTime(
+      room,
+      latestMsg
+    );
+
+    return (
+      <button
+        key={room.id}
+        type="button"
+        data-testid={`chat-room-tab-${room.id}`}
+        onClick={() => onSelectRoom(room.id)}
+        aria-current={isActive ? 'page' : undefined}
+        className={`w-full min-h-[64px] px-3 py-2.5 rounded-2xl flex items-center gap-3 text-left transition-all cursor-pointer border ${
+          isActive
+            ? 'bg-[var(--accent-primary)]/12 border-[var(--accent-primary)]/45 text-[var(--text-primary)] shadow-xs'
+            : 'bg-transparent border-transparent hover:bg-[var(--bg-elevated)]/70 hover:border-[var(--border-subtle)]/70 text-[var(--text-primary)]'
+        }`}
+      >
+        {/* Vibrant Color-Tinted Regional Icon Badge */}
+        <div
+          data-testid={`room-icon-badge-${room.id}`}
+          className={`relative w-11 h-11 rounded-2xl border flex items-center justify-center text-[13.5px] font-extrabold shrink-0 transition-transform ${room.iconTintClass}`}
+        >
+          <span>{room.badgeText}</span>
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[var(--bg-surface)]"
+          />
+        </div>
+
+        {/* Room Title + 1-Line Latest Message Preview / Subtitle */}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
-                className={`text-[15px] sm:text-[15.5px] truncate leading-tight ${
+                className={`text-[15px] truncate ${
                   isActive || unread > 0
-                    ? 'font-semibold text-[var(--text-primary)]'
-                    : 'font-medium text-[var(--text-primary)]'
+                    ? 'font-bold text-[var(--text-primary)]'
+                    : 'font-semibold text-[var(--text-primary)]'
                 }`}
               >
-                {room.fallback}
+                {label}
               </span>
-              {room.readOnlyForNonAdmin && (
-                <Lock
-                  className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
-                  aria-label="Official Read-Only Feed"
-                />
-              )}
-              {isMuted && (
-                <BellOff
-                  className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
-                  aria-label="Muted room"
-                />
-              )}
             </div>
 
+            {/* Real Chat Metadata: Relative Timestamp or Muted Icon */}
             <div className="flex items-center gap-1.5 shrink-0">
-              {unread > 0 ? (
+              {isMuted && (
+                <VolumeX
+                  className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                  aria-label="Room muted"
+                />
+              )}
+              {timeLabel && (
                 <span
-                  data-testid={`chat-room-unread-${room.id}`}
-                  aria-label={`${unread} unread messages`}
-                  className={`min-w-[20px] h-[20px] px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                    isMuted
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-                      : 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                  data-testid={`room-timestamp-${room.id}`}
+                  className={`text-[11.5px] tabular-nums ${
+                    unread > 0
+                      ? 'font-bold text-[var(--accent-primary)]'
+                      : 'font-medium text-[var(--text-muted)]'
                   }`}
                 >
-                  {unread > 99 ? '99+' : unread}
-                </span>
-              ) : (
-                <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                  {room.shortTag}
+                  {timeLabel}
                 </span>
               )}
             </div>
           </div>
 
-          <p
-            className={`text-[13px] truncate mt-0.5 leading-snug ${
-              unread > 0 && !isMuted
-                ? 'text-[var(--text-primary)] font-medium'
-                : 'text-[var(--text-muted)]'
-            }`}
-          >
-            {subtitleText}
-          </p>
+          <div className="flex items-center justify-between gap-2 mt-0.5">
+            <p
+              data-testid={`room-preview-${room.id}`}
+              className={`text-[13px] truncate ${
+                unread > 0
+                  ? 'font-semibold text-[var(--text-primary)]'
+                  : hasLiveMessage
+                    ? 'text-[var(--text-secondary)]'
+                    : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {preview}
+            </p>
+
+            {unread > 0 && (
+              <span
+                data-testid={`room-unread-badge-${room.id}`}
+                className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold flex items-center justify-center shrink-0"
+              >
+                {unread > 99 ? '99+' : unread}
+              </span>
+            )}
+          </div>
         </div>
       </button>
     );
@@ -195,305 +305,321 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
 
   return (
     <aside
-      aria-label="Community Chat Rooms"
-      className={`flex flex-col bg-[var(--bg-surface)] ${className}`}
+      aria-label="Community rooms directory"
+      className={`w-full h-full flex flex-col bg-[var(--bg-surface)] lg:border-r lg:border-[var(--border-subtle)] select-none overflow-hidden ${className}`}
     >
-      {/* Top Search & Compact Single Horizontal Utility Row */}
-      <div className="p-3 border-b border-[var(--border-subtle)] space-y-2 shrink-0">
-        {/* Clean 44px Height Search Bar */}
-        <div className="relative flex items-center">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 pointer-events-none" />
+      {/* Top Row: Compact Search Input + Small Saved Pill Button Near Search (No duplicate Messages card) */}
+      <div className="px-3.5 pt-3 pb-2.5 border-b border-[var(--border-subtle)]/70 flex items-center gap-2 shrink-0">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="search"
-            value={directoryQuery}
-            onChange={(e) => setDirectoryQuery(e.target.value)}
-            placeholder="Search rooms..."
-            aria-label="Search rooms"
+            type="text"
             data-testid="room-directory-search"
-            className="w-full h-11 min-h-[44px] pl-10 pr-8 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
+            value={directoryFilter}
+            onChange={(e) => setDirectoryFilter(e.target.value)}
+            placeholder="Search rooms or anime threads..."
+            className="w-full h-10 pl-9 pr-8 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
           />
-          {directoryQuery && (
+          {directoryFilter && (
             <button
               type="button"
-              onClick={() => setDirectoryQuery('')}
-              aria-label="Clear room search"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-2"
+              onClick={() => setDirectoryFilter('')}
+              aria-label="Clear room filter"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Compact Single Horizontal Utility Row (Messages + Saved) - 44px height */}
-        {(onOpenDirectMessages || onOpenSavedMessages) && (
-          <div className="grid grid-cols-2 gap-2">
-            {onOpenDirectMessages ? (
-              <button
-                type="button"
-                onClick={onOpenDirectMessages}
-                data-testid="room-directory-direct-messages-btn"
-                className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <MessageCircle className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                  <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                    Messages
-                  </span>
-                </span>
-                {dmUnreadCount > 0 ? (
-                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold inline-flex items-center justify-center shrink-0">
-                    {dmUnreadCount > 99 ? '99+' : dmUnreadCount}
-                  </span>
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                )}
-              </button>
-            ) : (
-              <div />
-            )}
-
-            {onOpenSavedMessages ? (
-              <button
-                type="button"
-                onClick={onOpenSavedMessages}
-                data-testid="room-directory-saved-messages-btn"
-                className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Bookmark className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                  <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                    Saved
-                  </span>
-                </span>
-                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
-                  {savedMessagesCount}
-                </span>
-              </button>
-            ) : (
-              <div />
-            )}
-          </div>
-        )}
+        {/* Compact Saved Pill / Icon Button Near Search */}
+        <button
+          type="button"
+          data-testid="room-directory-saved-toggle"
+          onClick={handleToggleSaved}
+          aria-label="Saved Messages"
+          title="View Saved Messages"
+          className={`h-10 min-h-[40px] px-3 rounded-xl border text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+            effectiveSavedDrawerOpen
+              ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/50 text-[var(--accent-primary)]'
+              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/35'
+          }`}
+        >
+          <Bookmark className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+          <span>Saved</span>
+          {savedMessagesCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-bold">
+              {savedMessagesCount}
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* Scrollable Telegram-Style Room List */}
-      <div className="flex-1 overflow-y-auto py-2 custom-scrollbar">
-        {/* Section 1: Official Channels */}
-        {officialRooms.length > 0 && (
-          <div className="mb-2">
-            <div className="px-3.5 py-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Official Channels
-              </span>
-              <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                {officialRooms.length}
-              </span>
-            </div>
-            <div className="divide-y divide-[var(--border-subtle)]/55 border-y border-[var(--border-subtle)]/55">
-              {officialRooms.map(renderRoomItem)}
-            </div>
-          </div>
-        )}
-
-        {/* Section 2: Regional Communities */}
-        {regionalRooms.length > 0 && (
-          <div className="mb-2">
-            <div className="px-3.5 py-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Regional Communities
-              </span>
-              <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                {regionalRooms.length}
-              </span>
-            </div>
-            <div className="divide-y divide-[var(--border-subtle)]/55 border-y border-[var(--border-subtle)]/55">
-              {regionalRooms.map(renderRoomItem)}
-            </div>
-          </div>
-        )}
-
-        {/* Section 3: Anime Discussions */}
-        <div className="mb-2">
-          <div className="px-3.5 py-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-              <Film className="w-3 h-3 text-[var(--accent-primary)]" />
-              Anime Discussions
+      {/* Inline Saved Messages Drawer (when toggled) */}
+      {effectiveSavedDrawerOpen ? (
+        <div
+          data-testid="saved-messages-drawer"
+          className="flex-1 overflow-y-auto p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between px-1 mb-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Saved Messages ({savedMessages.length})
             </span>
-            {onStartAnimeThread && (
-              <button
-                type="button"
-                data-testid="room-directory-start-anime-thread-btn"
-                onClick={() => setIsStartThreadOpen((prev) => !prev)}
-                className="min-h-[28px] px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-                <span>New</span>
-              </button>
-            )}
-          </div>
-
-          {isStartThreadOpen && onStartAnimeThread && (
-            <div
-              data-testid="room-directory-anime-thread-picker"
-              className="mx-3 mb-2 p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2"
+            <button
+              type="button"
+              onClick={handleToggleSaved}
+              className="text-[11.5px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
             >
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  type="search"
-                  data-testid="room-directory-anime-thread-search"
-                  value={threadAnimeQuery}
-                  onChange={(e) => setThreadAnimeQuery(e.target.value)}
-                  placeholder="Pick an anime for discussion..."
-                  className="flex-1 h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setIsStartThreadOpen(false)}
-                  aria-label="Close anime discussion picker"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              Back to Rooms
+            </button>
+          </div>
+          {savedMessages.length === 0 ? (
+            <div className="p-6 rounded-2xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] text-center space-y-1.5">
+              <Bookmark className="w-5 h-5 text-[var(--text-muted)] mx-auto" />
+              <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                No saved messages yet
+              </p>
+              <p className="text-[12px] text-[var(--text-muted)]">
+                Bookmark important dub updates or recommendations from any room to access them anytime.
+              </p>
+            </div>
+          ) : (
+            savedMessages.map((msg) => (
+              <div
+                key={msg.id}
+                data-testid="saved-message-card"
+                className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-[var(--accent-primary)] truncate">
+                    @{msg.user} • #{msg.room || 'General'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onJumpToSavedMessage && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToSavedMessage(msg)}
+                        className="font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
+                      >
+                        Open
+                      </button>
+                    )}
+                    {onUnsaveMessage && (
+                      <button
+                        type="button"
+                        onClick={() => onUnsaveMessage(msg)}
+                        aria-label="Remove saved message"
+                        className="text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[12.5px] text-[var(--text-primary)] line-clamp-3 break-words">
+                  {msg.text}
+                </p>
               </div>
-              <div className="max-h-40 overflow-y-auto divide-y divide-[var(--border-subtle)]/50 custom-scrollbar">
-                {pickableCatalogAnime.map((anime) => (
-                  <button
-                    key={anime.id}
-                    type="button"
-                    data-testid={`start-anime-thread-option-${anime.id}`}
-                    onClick={() => {
-                      onStartAnimeThread(anime);
-                      setIsStartThreadOpen(false);
-                      setThreadAnimeQuery('');
-                    }}
-                    className="w-full px-2 py-2 hover:bg-[var(--bg-surface)] flex items-center gap-2.5 text-left transition-colors"
-                  >
-                    <AnimePosterThumb
-                      catalog={animeCatalog}
-                      animeId={anime.id}
-                      title={anime.title}
-                      posterUrl={anime.poster}
-                      className="w-6 h-8 rounded shrink-0"
-                    />
-                    <span className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
-                      {anime.title}
-                    </span>
-                  </button>
-                ))}
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+          {/* 1. Pinned / Official 2-Column Top Strip */}
+          {officialRooms.length > 0 && (
+            <div data-testid="room-directory-official-strip" className="space-y-1.5">
+              <div className="px-1 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                  <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
+                  <span>Pinned &amp; Official</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {officialRooms.map(renderOfficialCard)}
               </div>
             </div>
           )}
 
-          {filteredAnimeThreads.length === 0 ? (
-            <div className="mx-3 px-3 py-2.5 rounded-xl bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)]/70 text-[12px] text-[var(--text-muted)] flex items-center justify-between gap-2">
-              <span className="truncate">No active anime threads yet.</span>
+          {/* 2. Vibrant Regional Lounges */}
+          {regionalRooms.length > 0 && (
+            <div data-testid="room-directory-regional-list" className="space-y-1">
+              <div className="px-1 pb-0.5 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Regional Lounges
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span>Live</span>
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {regionalRooms.map(renderRegionalRoomRow)}
+              </div>
+            </div>
+          )}
+
+          {/* 3. Compact Anime Discussions + "+ New Thread" Pill */}
+          <div data-testid="room-directory-anime-threads" className="space-y-2 pt-1">
+            <div className="px-1 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Anime Discussions
+              </span>
               {onStartAnimeThread && (
                 <button
                   type="button"
-                  onClick={() => setIsStartThreadOpen(true)}
-                  className="text-[12px] font-semibold text-[var(--accent-primary)] hover:underline shrink-0"
+                  data-testid="start-anime-thread-btn"
+                  onClick={() => setIsStartThreadOpen((prev) => !prev)}
+                  className="h-7 px-2.5 rounded-full bg-[var(--accent-primary)]/12 hover:bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/30 text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
-                  Start one
+                  <Plus className="w-3 h-3" />
+                  <span>New Thread</span>
                 </button>
               )}
             </div>
-          ) : (
-            <div className="divide-y divide-[var(--border-subtle)]/55 border-y border-[var(--border-subtle)]/55">
-              {filteredAnimeThreads.map((th) => {
-                const isActive =
-                  activeRoomId.toLowerCase() === th.roomId.toLowerCase();
-                const summary = unreadByRoom[th.roomId];
-                const unread = isActive ? 0 : summary?.unreadCount || 0;
-                return (
+
+            {/* Start Anime Thread Inline Picker */}
+            {isStartThreadOpen && onStartAnimeThread && (
+              <div
+                data-testid="start-anime-thread-picker"
+                className="p-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                    Select an anime to open its discussion room
+                  </span>
                   <button
-                    key={th.roomId}
                     type="button"
-                    data-testid={`chat-room-tab-${th.roomId}`}
-                    onClick={() => onSelectRoom(th.roomId)}
-                    className={`w-full min-h-[64px] max-h-[72px] px-3 py-2 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'bg-transparent hover:bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)]'
-                    }`}
+                    onClick={() => setIsStartThreadOpen(false)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
-                    <AnimePosterThumb
-                      catalog={animeCatalog}
-                      animeId={th.animeId}
-                      title={th.title}
-                      posterUrl={th.poster}
-                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover shrink-0 border border-[var(--border-subtle)]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[15px] font-medium text-[var(--text-primary)] truncate">
-                          {th.title}
-                        </span>
-                        {unread > 0 ? (
-                          <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
-                            {unread > 99 ? '99+' : unread}
-                          </span>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  data-testid="anime-thread-picker-input"
+                  value={threadPickerQuery}
+                  onChange={(e) => setThreadPickerQuery(e.target.value)}
+                  placeholder="Search catalog anime..."
+                  className="w-full h-9 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                />
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {pickableCatalogAnime.map((anime) => (
+                    <button
+                      key={anime.id}
+                      type="button"
+                      data-testid={`start-thread-option-${anime.id}`}
+                      onClick={() => {
+                        onStartAnimeThread(anime);
+                        setIsStartThreadOpen(false);
+                        setThreadPickerQuery('');
+                      }}
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--bg-surface)] flex items-center gap-2 text-left transition-colors cursor-pointer"
+                    >
+                      {anime.poster ? (
+                        <img
+                          src={anime.poster}
+                          alt={anime.title}
+                          className="w-6 h-8 rounded object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-6 h-8 rounded bg-[var(--bg-surface)] flex items-center justify-center shrink-0">
+                          <Film className="w-3 h-3 text-[var(--text-muted)]" />
+                        </div>
+                      )}
+                      <span className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                        {anime.title}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {filteredAnimeThreads.length === 0 ? (
+              <div className="px-3 py-3 rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/70 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    Episode &amp; dub discussion threads
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-muted)] truncate">
+                    Tap + New Thread to open a dedicated chat for any anime.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-1.5">
+                {filteredAnimeThreads.slice(0, 12).map((thread) => {
+                  const isActive =
+                    activeRoomId.toLowerCase() === thread.roomId.toLowerCase();
+                  const summary = unreadByRoom[thread.roomId];
+                  const unread = summary && !summary.isMuted ? summary.unreadCount : 0;
+                  const relTime = formatRelativeRoomTimestamp(thread.lastMessageAt);
+
+                  return (
+                    <button
+                      key={thread.roomId}
+                      type="button"
+                      data-testid={`chat-room-tab-${thread.roomId}`}
+                      onClick={() => onSelectRoom(thread.roomId)}
+                      className={`w-full min-h-[54px] px-3 py-2 rounded-2xl border flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--accent-primary)]/12 border-[var(--accent-primary)]/45 text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/60 hover:bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/30 text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {thread.poster ? (
+                          <img
+                            src={thread.poster}
+                            alt={thread.title}
+                            className="w-8 h-10 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0"
+                          />
                         ) : (
-                          <span className="text-[11px] font-medium text-[var(--text-muted)] shrink-0">
-                            {th.messageCount} msgs
+                          <div className="w-8 h-10 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                            <Film className="w-4 h-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate block">
+                            {thread.title}
+                          </span>
+                          <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                            <span className="inline-flex items-center gap-1">
+                              <MessageSquare className="w-3 h-3 text-[var(--accent-primary)]" />
+                              {thread.messageCount}{' '}
+                              {thread.messageCount === 1 ? 'msg' : 'msgs'}
+                            </span>
+                            {Array.isArray(thread.languages) &&
+                              thread.languages.length > 0 && (
+                                <span className="truncate">
+                                  • {thread.languages.slice(0, 2).join(', ')}
+                                </span>
+                              )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        {relTime && (
+                          <span className="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                            {relTime}
+                          </span>
+                        )}
+                        {unread > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-bold flex items-center justify-center">
+                            {unread}
                           </span>
                         )}
                       </div>
-                      <p className="text-[13px] text-[var(--text-muted)] truncate mt-0.5">
-                        {Array.isArray(th.languages) && th.languages.length > 0
-                          ? `${th.languages.slice(0, 2).join(', ')} Dub Discussion`
-                          : 'Official Anime Discussion'}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-
-        {/* Section 4: Watch Parties */}
-        {onOpenWatchParties && (
-          <div className="mb-2">
-            <div className="px-3.5 py-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Watch Parties
-              </span>
-            </div>
-            <div className="border-y border-[var(--border-subtle)]/55">
-              <button
-                type="button"
-                onClick={onOpenWatchParties}
-                data-testid="room-directory-watch-parties"
-                className="w-full min-h-[64px] max-h-[72px] px-3 py-2 bg-transparent hover:bg-[var(--bg-elevated)]/65 flex items-center gap-3 text-left transition-colors cursor-pointer"
-              >
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
-                  <Tv className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[15px] font-medium text-[var(--text-primary)] truncate">
-                      Live Watch Parties
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  </div>
-                  <p className="text-[13px] text-[var(--text-muted)] truncate mt-0.5">
-                    Co-watch regional anime dubs with synchronized chat
-                  </p>
-                </div>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {filteredRooms.length === 0 && filteredAnimeThreads.length === 0 && (
-          <div className="px-4 py-8 text-center">
-            <Hash className="w-6 h-6 text-[var(--text-muted)] mx-auto mb-1.5 opacity-60" />
-            <p className="text-[13px] font-medium text-[var(--text-secondary)]">
-              No rooms match "{directoryQuery}"
-            </p>
-          </div>
-        )}
-      </div>
+      )}
     </aside>
   );
 };

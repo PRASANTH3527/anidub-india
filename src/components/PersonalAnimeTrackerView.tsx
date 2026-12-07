@@ -8,7 +8,6 @@ import {
   Trash2,
   Edit3,
   Star,
-  Sparkles,
   Tv,
   Film,
   Layers,
@@ -34,7 +33,6 @@ import {
   togglePersonalEpisodeWatched,
   upsertGuestPersonalAnime,
   writeGuestPersonalAnime,
-  type JikanSearchCandidate,
   type PersonalAnimeInput,
   type PersonalAnimeItem,
   type PersonalMediaType,
@@ -42,7 +40,6 @@ import {
   type PersonalWatchLanguage,
   type PersonalWatchStatus,
 } from '../utils/personalAnimeTracker';
-import { OptimizedImage } from './OptimizedImage';
 import { ConfirmDialog } from './ui/EclipseState';
 
 interface PersonalAnimeTrackerViewProps {
@@ -52,6 +49,68 @@ interface PersonalAnimeTrackerViewProps {
 }
 
 const EPISODE_CHUNK_SIZE = 50;
+
+/**
+ * Sleek stylized fallback poster card with initials and media type badge when poster URL is blank or fails to load.
+ */
+const PersonalPosterImage: React.FC<{
+  src?: string;
+  title: string;
+  mediaType: string;
+  className?: string;
+}> = ({ src, title, mediaType, className = '' }) => {
+  const [hasError, setHasError] = useState(false);
+  const initials =
+    (title || 'Anime')
+      .replace(/[^a-zA-Z0-9]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase() || 'AN';
+
+  if (!src || hasError) {
+    return (
+      <div
+        className={`w-full h-full flex flex-col items-center justify-between p-2.5 bg-gradient-to-br from-indigo-950/80 via-purple-950/90 to-slate-900 border border-[var(--accent-primary)]/30 text-white ${className}`}
+      >
+        <span className="px-1.5 py-0.5 rounded-md bg-[var(--accent-primary)]/30 text-[9px] font-extrabold uppercase tracking-wider text-purple-200 self-start">
+          {mediaType === 'Movie'
+            ? 'Movie'
+            : mediaType === 'OVA'
+              ? 'OVA'
+              : mediaType === 'Special'
+                ? 'Special'
+                : 'TV'}
+        </span>
+        <div className="flex flex-col items-center justify-center my-auto">
+          <span className="text-lg sm:text-xl font-display font-black tracking-tight text-purple-100">
+            {initials}
+          </span>
+          <span className="text-[10px] font-semibold text-purple-300/80 line-clamp-2 text-center mt-1">
+            {title}
+          </span>
+        </div>
+        <div className="w-full text-center">
+          <span className="text-[8px] font-bold text-[var(--accent-primary)] uppercase tracking-widest">
+            AniDub
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={title}
+      referrerPolicy="no-referrer"
+      onError={() => setHasError(true)}
+      className={`w-full h-full object-cover ${className}`}
+    />
+  );
+};
 
 export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> = ({
   isAuthenticated = false,
@@ -67,21 +126,13 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const [statusFilter, setStatusFilter] = useState<'All' | PersonalWatchStatus>('All');
   const [languageFilter, setLanguageFilter] = useState<'All' | PersonalWatchLanguage>('All');
 
-  // Add / Edit Modal state
+  // Add / Edit Manual Modal state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
-  const [editorMode, setEditorMode] = useState<'search' | 'manual'>('search');
   const [editingItem, setEditingItem] = useState<PersonalAnimeItem | null>(null);
   const [isSavingForm, setIsSavingForm] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Quick Search (Jikan / AniList) state
-  const [externalSearchQuery, setExternalSearchQuery] = useState('');
-  const [externalSearchResults, setExternalSearchResults] = useState<JikanSearchCandidate[]>([]);
-  const [isSearchingExternal, setIsSearchingExternal] = useState(false);
-  const [hasSearchedExternal, setHasSearchedExternal] = useState(false);
-
   // Manual Form fields
-  const [formExternalMalId, setFormExternalMalId] = useState<number | null>(null);
   const [formTitle, setFormTitle] = useState('');
   const [formPosterUrl, setFormPosterUrl] = useState('');
   const [formMediaType, setFormMediaType] = useState<PersonalMediaType>('TV Series');
@@ -166,38 +217,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
     void loadPersonalItems();
   }, [loadPersonalItems]);
 
-  // Debounced external anime search
-  useEffect(() => {
-    if (!isEditorOpen || editorMode !== 'search') return;
-    const trimmed = externalSearchQuery.trim();
-    if (trimmed.length < 2) {
-      setExternalSearchResults([]);
-      setHasSearchedExternal(false);
-      return;
-    }
-
-    let cancelled = false;
-    setIsSearchingExternal(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const results = await cloudflareApi.searchExternalAnimeForTracker(trimmed);
-        if (!cancelled) {
-          setExternalSearchResults(results);
-          setHasSearchedExternal(true);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsSearchingExternal(false);
-        }
-      }
-    }, 320);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [externalSearchQuery, isEditorOpen, editorMode]);
-
   const dashboardStats = useMemo(() => computePersonalTrackerDashboardStats(items), [items]);
 
   const filteredItems = useMemo(
@@ -234,11 +253,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
   const openAddModal = () => {
     setEditingItem(null);
-    setEditorMode('search');
-    setExternalSearchQuery('');
-    setExternalSearchResults([]);
-    setHasSearchedExternal(false);
-    setFormExternalMalId(null);
     setFormTitle('');
     setFormPosterUrl('');
     setFormMediaType('TV Series');
@@ -254,8 +268,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
   const openEditModal = (item: PersonalAnimeItem) => {
     setEditingItem(item);
-    setEditorMode('manual');
-    setFormExternalMalId(item.external_mal_id);
     setFormTitle(item.title);
     setFormPosterUrl(item.poster_url || '');
     setFormMediaType(item.media_type);
@@ -269,25 +281,8 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
     setIsEditorOpen(true);
   };
 
-  const handleSelectSearchCandidate = (candidate: JikanSearchCandidate) => {
-    setFormExternalMalId(candidate.external_mal_id);
-    setFormTitle(candidate.title);
-    setFormPosterUrl(candidate.poster_url);
-    setFormMediaType(candidate.media_type);
-    setFormTotalEpisodes(
-      candidate.total_episodes !== null
-        ? String(candidate.total_episodes)
-        : candidate.media_type === 'Movie'
-          ? '1'
-          : '12'
-    );
-    setEditorMode('manual');
-    setFormError(null);
-  };
-
   const persistUpdatedItem = useCallback(
     async (updated: PersonalAnimeItem, toastMessage?: string) => {
-      // Optimistically update React state immediately
       setItems((prev) =>
         prev.map((entry) => (String(entry.id) === String(updated.id) ? updated : entry))
       );
@@ -378,7 +373,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
     const payload: PersonalAnimeInput = {
       id: editingItem?.id,
-      external_mal_id: formExternalMalId,
+      external_mal_id: editingItem?.external_mal_id || null,
       title: cleanTitle,
       poster_url: formPosterUrl.trim(),
       media_type: formMediaType,
@@ -398,105 +393,88 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
           setItems((prev) =>
             prev.map((item) => (String(item.id) === String(editingItem.id) ? updated : item))
           );
-          notify(`Updated "${updated.title}" in your private tracker`);
         } else {
           const created = await cloudflareApi.createPersonalAnime(payload);
-          setItems((prev) => [created, ...prev]);
-          notify(`Added "${created.title}" to your private tracker`);
+          setItems((prev) => [created, ...prev.filter((i) => String(i.id) !== String(editingItem?.id))]);
         }
       } else {
         const res = upsertGuestPersonalAnime(payload);
-        if (!res.ok) {
+        if (res.ok) {
+          setItems(res.items);
+        } else {
           setFormError(res.error);
           setIsSavingForm(false);
           return;
         }
-        setItems(res.items);
-        notify(
-          editingItem
-            ? `Updated "${res.item.title}" in your private tracker`
-            : `Added "${res.item.title}" to your private tracker`
-        );
       }
+
       setIsEditorOpen(false);
+      notify(editingItem ? `Updated "${cleanTitle}"` : `Added "${cleanTitle}" to Personal Tracker`);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save entry');
+      setFormError(err instanceof Error ? err.message : 'Failed to save anime entry');
     } finally {
       setIsSavingForm(false);
     }
   };
 
-  const handleQuickPlusOneOnCard = (item: PersonalAnimeItem) => {
-    const prevStatus = item.status;
-    const nextItem = incrementPersonalAnimeEpisode(item);
-    const nextSummary = computePersonalAnimeProgress(nextItem);
-    const completedNow = prevStatus !== 'Completed' && nextItem.status === 'Completed';
-    void persistUpdatedItem(
-      nextItem,
-      completedNow
-        ? `Completed "${item.title}" (${nextSummary.totalWatchedCount}/${nextSummary.totalEpisodesCount} eps)!`
-        : `${item.title}: Marked Ep ${nextSummary.totalWatchedCount} watched`
-    );
-  };
-
   const handleOpenProgressModal = (item: PersonalAnimeItem) => {
     setActiveProgressId(item.id);
-    const firstSeason =
-      Array.isArray(item.seasons) && item.seasons.length > 0 ? item.seasons[0].seasonNumber : 1;
-    setActiveSeasonNum(firstSeason);
+    if (item.seasons.length > 0) {
+      setActiveSeasonNum(item.seasons[0].seasonNumber);
+    } else {
+      setActiveSeasonNum(1);
+    }
     setActiveEpisodeRangeIdx(0);
   };
 
-  const handleToggleEpisodeInModal = (episodeNumber: number) => {
-    if (!activeProgressItem) return;
-    const prevStatus = activeProgressItem.status;
-    const updated = togglePersonalEpisodeWatched(
-      activeProgressItem,
-      episodeNumber,
-      activeSeasonNum
-    );
-    const completedNow = prevStatus !== 'Completed' && updated.status === 'Completed';
-    void persistUpdatedItem(
-      updated,
-      completedNow ? `All episodes watched — status updated to Completed!` : undefined
-    );
+  const handleQuickPlusOneOnCard = async (item: PersonalAnimeItem) => {
+    const updated = incrementPersonalAnimeEpisode(item);
+    await persistUpdatedItem(updated, `Advanced 1 episode on "${item.title}"`);
   };
 
-  const handleMarkSeasonWatchedInModal = () => {
+  const handleToggleEpisodeInModal = async (epNum: number) => {
+    if (!activeProgressItem) return;
+    const updated = togglePersonalEpisodeWatched(activeProgressItem, activeSeasonNum, epNum);
+    setActiveProgressId(updated.id);
+    await persistUpdatedItem(updated);
+  };
+
+  const handleMarkSeasonWatchedInModal = async () => {
     if (!activeProgressItem) return;
     const updated = markPersonalSeasonWatched(activeProgressItem, activeSeasonNum);
-    void persistUpdatedItem(
-      updated,
-      updated.status === 'Completed'
-        ? `Season marked watched — "${updated.title}" is now Completed!`
-        : `Marked season watched for "${updated.title}"`
-    );
-  };
-
-  const handleStatusChangeInModal = (nextStatus: PersonalWatchStatus) => {
-    if (!activeProgressItem) return;
-    let updated: PersonalAnimeItem = {
-      ...activeProgressItem,
-      status: nextStatus,
-      updated_at: new Date().toISOString(),
-    };
-    if (
-      nextStatus === 'Completed' &&
-      updated.seasons.length === 0 &&
-      updated.total_episodes &&
-      updated.total_episodes > 0 &&
-      updated.watched_episodes.length < updated.total_episodes
-    ) {
-      updated = markPersonalSeasonWatched(updated);
-    }
-    void persistUpdatedItem(updated, `Status set to ${nextStatus}`);
+    setActiveProgressId(updated.id);
+    await persistUpdatedItem(updated, `Marked season ${activeSeasonNum} as fully watched!`);
   };
 
   const handleConfirmResetProgress = async () => {
     if (!confirmResetItem) return;
-    const updated = resetPersonalSeasonProgress(confirmResetItem, activeSeasonNum);
+    const updated = resetPersonalSeasonProgress(confirmResetItem);
+    await persistUpdatedItem(updated, `Reset progress for "${confirmResetItem.title}"`);
     setConfirmResetItem(null);
-    await persistUpdatedItem(updated, `Reset episode progress for "${updated.title}"`);
+    if (String(activeProgressId) === String(updated.id)) {
+      setActiveProgressId(updated.id);
+    }
+  };
+
+  const handleStatusChangeInModal = async (newStatus: PersonalWatchStatus) => {
+    if (!activeProgressItem) return;
+    let watched = [...activeProgressItem.watched_episodes];
+    if (
+      newStatus === 'Completed' &&
+      activeProgressItem.total_episodes &&
+      activeProgressItem.total_episodes > 0 &&
+      watched.length === 0
+    ) {
+      watched = Array.from({ length: activeProgressItem.total_episodes }, (_, i) => i + 1);
+    }
+    const updated: PersonalAnimeItem = {
+      ...activeProgressItem,
+      status: newStatus,
+      watched_episodes: watched,
+      updated_at: new Date().toISOString(),
+    };
+    setActiveProgressId(updated.id);
+    await persistUpdatedItem(updated, `Status updated to ${newStatus}`);
   };
 
   const handleConfirmDelete = async () => {
@@ -744,7 +722,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
           </h3>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
             {items.length === 0
-              ? 'Log Japanese Sub, English Dub, or non-Indian-dubbed anime here. Auto-fill from MyAnimeList in one tap or add custom series manually.'
+              ? 'Log Japanese Sub, English Dub, or non-Indian-dubbed anime here manually.'
               : 'Try clearing your search query or switching the status/language filter pills.'}
           </p>
           {items.length === 0 ? (
@@ -785,31 +763,19 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 className="group rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-primary)]/40 p-4 flex flex-col justify-between gap-4 transition-all shadow-sm"
               >
                 <div className="flex gap-3.5">
-                  {/* Poster thumbnail */}
+                  {/* Poster thumbnail with fallback */}
                   <button
                     type="button"
                     onClick={() => handleOpenProgressModal(item)}
                     className="relative w-20 h-28 sm:w-24 sm:h-32 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 text-left focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
                     aria-label={`Open watch progress for ${item.title}`}
                   >
-                    {item.poster_url ? (
-                      <OptimizedImage
-                        src={item.poster_url}
-                        alt={item.title}
-                        width={160}
-                        height={224}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center text-[var(--text-muted)]">
-                        {item.media_type === 'Movie' ? (
-                          <Film className="w-6 h-6 mb-1 opacity-60" />
-                        ) : (
-                          <Tv className="w-6 h-6 mb-1 opacity-60" />
-                        )}
-                        <span className="text-[10px] font-semibold line-clamp-2">{item.title}</span>
-                      </div>
-                    )}
+                    <PersonalPosterImage
+                      src={item.poster_url}
+                      title={item.title}
+                      mediaType={item.media_type}
+                      className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                    />
                   </button>
 
                   {/* Title, Unboxed Metadata, and Progress Bar */}
@@ -831,7 +797,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                         )}
                       </div>
 
-                      {/* Clean unboxed inline metadata line (Zero badge soup) */}
+                      {/* Clean unboxed inline metadata line */}
                       <p className="mt-1 text-xs font-medium text-[var(--text-secondary)] truncate">
                         <span
                           className={
@@ -882,7 +848,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                   </div>
                 </div>
 
-                {/* Action Footer Row (44px+ Mobile Touch Targets) */}
+                {/* Action Footer Row */}
                 <div className="flex items-center gap-2 pt-3 border-t border-[var(--border-subtle)]">
                   <button
                     type="button"
@@ -943,7 +909,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
       )}
 
       {/* =====================================================================
-          WATCH PROGRESS EPISODE GRID MODAL (Matches AnimeDetailPage.tsx Style)
+          WATCH PROGRESS EPISODE GRID MODAL
          ===================================================================== */}
       {activeProgressItem && activeProgressSummary && (
         <div
@@ -956,14 +922,14 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
-                {activeProgressItem.poster_url && (
-                  <img
+                <div className="w-12 h-16 rounded-xl overflow-hidden border border-[var(--border-subtle)] shrink-0">
+                  <PersonalPosterImage
                     src={activeProgressItem.poster_url}
-                    alt={activeProgressItem.title}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-16 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
+                    title={activeProgressItem.title}
+                    mediaType={activeProgressItem.media_type}
+                    className="w-full h-full"
                   />
-                )}
+                </div>
                 <div className="min-w-0">
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-primary)]">
                     <Lock className="w-3 h-3" />
@@ -987,7 +953,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
               </button>
             </div>
 
-            {/* Watch Progress Summary Box (Matching AnimeDetailPage Watch Progress Tab) */}
+            {/* Watch Progress Summary Box */}
             <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="shrink-0">
@@ -1080,7 +1046,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 />
               </div>
 
-              {/* Auto-Sync Completed Notice */}
               {activeProgressItem.status === 'Completed' && (
                 <div className="flex items-center gap-2 text-xs font-semibold text-emerald-500">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -1091,7 +1056,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
               )}
             </div>
 
-            {/* Multi-Season Selector Pills (if entry has multiple seasons) */}
+            {/* Multi-Season Selector Pills */}
             {activeProgressItem.seasons.length > 1 && (
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                 {activeProgressItem.seasons.map((season) => {
@@ -1120,7 +1085,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
               </div>
             )}
 
-            {/* Episode Range Chunk Pills for 50+ Episode Series */}
+            {/* Episode Range Chunk Pills */}
             {(() => {
               const totalSeasonEps = activeProgressSummary.activeSeasonTotalEpisodes;
               const rangeChunks: Array<{ label: string; start: number; end: number }> = [];
@@ -1161,7 +1126,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     </div>
                   )}
 
-                  {/* Tappable Purple Episode Number Grid */}
                   <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 max-h-[300px] overflow-y-auto pr-1">
                     {visibleEpisodes.map((ep) => {
                       const isWatched = watchedSet.has(ep);
@@ -1188,7 +1152,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
               );
             })()}
 
-            {/* Modal Footer: Edit Details / Delete / Done */}
+            {/* Modal Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center gap-2">
                 <button
@@ -1226,7 +1190,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
       )}
 
       {/* =====================================================================
-          ADD / EDIT PERSONAL ANIME MODAL (Quick Search Tab + Manual Add Tab)
+          NEW CLEAN MANUAL-ONLY "ADD / EDIT ANIME" MODAL
          ===================================================================== */}
       {isEditorOpen && (
         <div
@@ -1256,264 +1220,163 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
               </button>
             </div>
 
-            {/* Segmented Mode Tabs: Quick Search vs Manual Add */}
-            {!editingItem && (
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('search')}
-                  className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                    editorMode === 'search'
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Quick Search (Auto-Fill)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('manual')}
-                  data-testid="switch-to-manual-tab"
-                  className={`min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                    editorMode === 'manual'
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>Manual Entry</span>
-                </button>
-              </div>
-            )}
-
-            {editorMode === 'search' && !editingItem ? (
-              <div className="space-y-4">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={externalSearchQuery}
-                    onChange={(e) => setExternalSearchQuery(e.target.value)}
-                    placeholder="Search any anime (e.g., Frieren, Bocchi the Rock, Monster)..."
-                    autoFocus
-                    className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
-                  />
+            <form onSubmit={handleSaveEditorForm} className="space-y-4">
+              {formError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-semibold text-rose-500">
+                  {formError}
                 </div>
+              )}
 
-                {isSearchingExternal ? (
-                  <div className="py-10 flex flex-col items-center justify-center gap-2 text-[var(--text-muted)]">
-                    <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-                    <span className="text-xs font-medium">Searching MyAnimeList / AniList...</span>
-                  </div>
-                ) : externalSearchResults.length > 0 ? (
-                  <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                    {externalSearchResults.map((candidate, idx) => (
-                      <div
-                        key={`${candidate.external_mal_id || idx}-${candidate.title}`}
-                        className="flex items-center justify-between gap-3 p-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/40 transition-all"
+              {/* 1. Anime Title */}
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Anime Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  placeholder="e.g., Bocchi the Rock!"
+                  data-testid="personal-form-title"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                />
+              </div>
+
+              {/* 2. Media Type Segmented Pills */}
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Media Type
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {PERSONAL_MEDIA_TYPES.map((mt) => {
+                    const active = formMediaType === mt;
+                    return (
+                      <button
+                        key={mt}
+                        type="button"
+                        onClick={() => {
+                          setFormMediaType(mt);
+                          if (mt === 'Movie') {
+                            setFormTotalEpisodes('1');
+                          }
+                        }}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {candidate.poster_url ? (
-                            <img
-                              src={candidate.poster_url}
-                              alt={candidate.title}
-                              referrerPolicy="no-referrer"
-                              className="w-11 h-16 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
-                            />
-                          ) : (
-                            <div className="w-11 h-16 rounded-lg bg-[var(--bg-surface)] flex items-center justify-center shrink-0">
-                              <Tv className="w-4 h-4 text-[var(--text-muted)]" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-[var(--text-primary)] truncate">
-                              {candidate.title}
-                            </p>
-                            <p className="text-xs text-[var(--text-secondary)]">
-                              {candidate.media_type}
-                              {candidate.total_episodes
-                                ? ` • ${candidate.total_episodes} eps`
-                                : ''}
-                              {candidate.year ? ` • ${candidate.year}` : ''}
-                            </p>
-                          </div>
-                        </div>
+                        {mt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleSelectSearchCandidate(candidate)}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold shrink-0 transition-colors"
-                        >
-                          Select
-                        </button>
-                      </div>
+              {/* 3. Watch Language Segmented Pills */}
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Watch Language
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PERSONAL_WATCH_LANGUAGES.map((lang) => {
+                    const active = formWatchLanguage === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setFormWatchLanguage(lang)}
+                        data-testid={`personal-form-lang-${lang}`}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Watch Status Segmented Pills */}
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Watch Status
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {PERSONAL_WATCH_STATUSES.map((st) => {
+                    const active = formStatus === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setFormStatus(st)}
+                        data-testid={`personal-form-status-${st}`}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5. Seasons / Episodes: Numeric input + Quick preset chips + Add Season */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-[var(--text-secondary)]">
+                    Total Episodes
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[var(--text-muted)] mr-1">Presets:</span>
+                    {[1, 12, 13, 24, 26, 50].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setFormTotalEpisodes(String(preset))}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] tabular-nums cursor-pointer"
+                      >
+                        {preset}
+                      </button>
                     ))}
                   </div>
-                ) : hasSearchedExternal ? (
-                  <div className="py-8 text-center space-y-3">
-                    <p className="text-xs text-[var(--text-secondary)]">
-                      No external matches found for "{externalSearchQuery}".
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormTitle(externalSearchQuery.trim());
-                        setEditorMode('manual');
-                      }}
-                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] text-xs font-bold"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Add "{externalSearchQuery.trim()}" Manually</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="py-6 text-center space-y-2 text-xs text-[var(--text-muted)]">
-                    <p>
-                      Type an anime title above to auto-fill its poster, format, and total episodes.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setEditorMode('manual')}
-                      className="text-[var(--accent-primary)] font-bold hover:underline"
-                    >
-                      Or switch to Manual Entry →
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <form onSubmit={handleSaveEditorForm} className="space-y-4">
-                {formError && (
-                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-semibold text-rose-500">
-                    {formError}
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                    Anime Title *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
-                    placeholder="e.g., Bocchi the Rock!"
-                    data-testid="personal-form-title"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                  />
                 </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={5000}
+                  value={formTotalEpisodes}
+                  onChange={(e) => setFormTotalEpisodes(e.target.value)}
+                  placeholder="12"
+                  data-testid="personal-form-episodes"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent-primary)]"
+                />
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                      Watch Language
-                    </label>
-                    <select
-                      value={formWatchLanguage}
-                      onChange={(e) =>
-                        setFormWatchLanguage(e.target.value as PersonalWatchLanguage)
-                      }
-                      data-testid="personal-form-language"
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)]"
-                    >
-                      {PERSONAL_WATCH_LANGUAGES.map((lang) => (
-                        <option key={lang} value={lang}>
-                          {lang}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                      Watch Status
-                    </label>
-                    <select
-                      value={formStatus}
-                      onChange={(e) => setFormStatus(e.target.value as PersonalWatchStatus)}
-                      data-testid="personal-form-status"
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)]"
-                    >
-                      {PERSONAL_WATCH_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                      Media Type
-                    </label>
-                    <select
-                      value={formMediaType}
-                      onChange={(e) => setFormMediaType(e.target.value as PersonalMediaType)}
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)]"
-                    >
-                      {PERSONAL_MEDIA_TYPES.map((mt) => (
-                        <option key={mt} value={mt}>
-                          {mt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                      Total Episodes
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={5000}
-                      value={formTotalEpisodes}
-                      onChange={(e) => setFormTotalEpisodes(e.target.value)}
-                      placeholder="12"
-                      data-testid="personal-form-episodes"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] tabular-nums"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                      Personal Rating (1–10, Optional)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      step="0.5"
-                      value={formPersonalRating}
-                      onChange={(e) => setFormPersonalRating(e.target.value)}
-                      placeholder="e.g., 9.5"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                {/* Optional Multi-Season Breakdown */}
-                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                {/* Optional Multi-Season Breakdown Toggle */}
+                <div className="pt-2">
+                  <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-bold text-[var(--text-secondary)]">
                       Multi-Season Breakdown (Optional)
                     </span>
                     <button
                       type="button"
                       onClick={handleAddSeasonRow}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-primary)] hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Add Season</span>
+                      <span>+ Add Season</span>
                     </button>
                   </div>
 
                   {formSeasons.length > 0 && (
-                    <div className="space-y-2">
+                    <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 p-3">
                       {formSeasons.map((season, idx) => (
                         <div key={idx} className="flex items-center gap-2">
                           <input
@@ -1541,7 +1404,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                             type="button"
                             onClick={() => handleRemoveSeasonRow(idx)}
                             aria-label={`Remove ${season.title}`}
-                            className="p-2 text-[var(--text-muted)] hover:text-rose-500"
+                            className="p-2 text-[var(--text-muted)] hover:text-rose-500 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1550,59 +1413,82 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     </div>
                   )}
                 </div>
+              </div>
 
+              {/* 6. Poster URL (Optional) */}
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Poster Image URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={formPosterUrl}
+                  onChange={(e) => setFormPosterUrl(e.target.value)}
+                  placeholder="https://example.com/poster.jpg"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                />
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Leave blank to auto-render a stylized dark/purple badge poster with your anime's initials.
+                </p>
+              </div>
+
+              {/* 7. Personal Rating (1–10) & Private Notes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                    Poster Image URL (Optional)
+                    Personal Rating (1–10, Optional)
                   </label>
                   <input
-                    type="url"
-                    value={formPosterUrl}
-                    onChange={(e) => setFormPosterUrl(e.target.value)}
-                    placeholder="https://cdn.myanimelist.net/images/anime/..."
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    type="number"
+                    min={1}
+                    max={10}
+                    step="0.5"
+                    value={formPersonalRating}
+                    onChange={(e) => setFormPersonalRating(e.target.value)}
+                    placeholder="e.g., 9.5"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] tabular-nums"
                   />
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                    Private Notes (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={1000}
-                    value={formPersonalNotes}
-                    onChange={(e) => setFormPersonalNotes(e.target.value)}
-                    placeholder="Favorite episodes, where you're watching, or personal thoughts..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] resize-none focus:outline-none focus:border-[var(--accent-primary)]"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                  Private Notes (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={formPersonalNotes}
+                  onChange={(e) => setFormPersonalNotes(e.target.value)}
+                  placeholder="Favorite episodes, where you're watching, or personal thoughts..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] resize-none focus:outline-none focus:border-[var(--accent-primary)]"
+                />
+              </div>
 
-                <div className="flex items-center justify-end gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsEditorOpen(false)}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingForm}
-                    data-testid="personal-form-submit"
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold transition-all shadow-sm disabled:opacity-50"
-                  >
-                    {isSavingForm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{editingItem ? 'Save Changes' : 'Add to Personal Tracker'}</span>
-                  </button>
-                </div>
-              </form>
-            )}
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditorOpen(false)}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingForm}
+                  data-testid="personal-form-submit"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingForm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingItem ? 'Save Changes' : 'Add to Personal Tracker'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* Confirm Reset Episode Progress Dialog */}
+      {/* Confirm Reset Progress Dialog */}
       <ConfirmDialog
         open={Boolean(confirmResetItem)}
         title="Reset Episode Progress?"

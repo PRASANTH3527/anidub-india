@@ -3,9 +3,9 @@
   "subtitle": "Live discussion with Indian anime dub fans",
   "rooms": {
     "general": "General",
-    "tamil": "Tamil Dubs",
-    "hindi": "Hindi Dubs",
-    "telugu": "Telugu Dubs",
+    "tamil": "Tamil Lounge",
+    "hindi": "Hindi Lounge",
+    "telugu": "Telugu Lounge",
     "requests": "Dub Requests"
   },
   "composerPlaceholder": "Write a message...",

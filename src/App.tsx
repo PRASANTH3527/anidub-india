@@ -645,7 +645,7 @@ export default function App() {
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', '/');
       }
-    } else if (pathname === '/chat') {
+    } else if (pathname === '/chat' || pathname === '/hub' || pathname === '/community') {
       setInitialCommunityHandle(null);
       setActiveTab('chat');
     } else if (pathname.startsWith('/u/')) {
@@ -736,7 +736,7 @@ export default function App() {
           setIsCompareOpen(true);
         } else if (pathname === '/submit') {
           setIsDubModalOpen(true);
-        } else if (pathname === '/chat') {
+        } else if (pathname === '/chat' || pathname === '/hub' || pathname === '/community') {
           setInitialCommunityHandle(null);
           setActiveTab('chat');
         } else if (pathname.startsWith('/u/')) {
@@ -1270,6 +1270,14 @@ export default function App() {
     setCatalogList((prev) => (prev.length === 0 ? items : prev));
   }, []);
 
+  const [isMobileChatRoomFullScreen, setIsMobileChatRoomFullScreen] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'chat' && isMobileChatRoomFullScreen) {
+      setIsMobileChatRoomFullScreen(false);
+    }
+  }, [activeTab, isMobileChatRoomFullScreen]);
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col font-sans selection:bg-[var(--accent-primary)] selection:text-[var(--accent-on-primary)] transition-colors duration-200 box-border">
       
@@ -1309,6 +1317,7 @@ export default function App() {
           onLogout={handleAdminLogout}
           currentLang={currentLang}
           setCurrentLang={setCurrentLang}
+          hideMobileBottomNav={activeTab === 'chat' && isMobileChatRoomFullScreen}
         />
       )}
 
@@ -1693,6 +1702,7 @@ export default function App() {
                   onShowToast={handleAppToast}
                   onNavigateToCatalog={() => handleNavigateTab('explore')}
                   initialProfileHandle={initialCommunityHandle}
+                  onMobileFullScreenChange={setIsMobileChatRoomFullScreen}
                   onSelectAnime={(anime) => {
                     handleOpenAnime(anime);
                     addToRecentlyViewed(anime);

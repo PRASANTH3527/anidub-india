@@ -1,11 +1,20 @@
-export type CommunityHubTab = 'pulse' | 'feed' | 'rooms';
+export type CommunityHubTab = 'rooms' | 'feed' | 'watch_parties';
 
 export function resolveCommunityHubTab(rawTab?: string | null): CommunityHubTab {
   const normalized = (rawTab || '').trim().toLowerCase();
-  if (normalized === 'feed' || normalized === 'rooms' || normalized === 'pulse') {
-    return normalized;
+  if (normalized === 'feed') {
+    return 'feed';
   }
-  return 'pulse';
+  if (
+    normalized === 'watch_parties' ||
+    normalized === 'watch-parties' ||
+    normalized === 'watchparties' ||
+    normalized === 'watchparty' ||
+    normalized === 'parties'
+  ) {
+    return 'watch_parties';
+  }
+  return 'rooms';
 }
 
 export type RankTier = 'Genin' | 'Jonin' | 'Hashira' | 'Dub Legend';

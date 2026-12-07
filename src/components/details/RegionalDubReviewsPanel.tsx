@@ -69,6 +69,7 @@ export interface RegionalDubReviewsPanelProps {
   onDeleteDubReview: (reviewId: number) => Promise<void>;
   postingLabel?: string;
   retryLabel?: string;
+  forceOpenEditCounter?: number;
 }
 
 const DEFAULT_INDIAN_DUB_LANGUAGES = [
@@ -670,6 +671,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
   onDeleteDubReview,
   postingLabel = 'Posting…',
   retryLabel = 'Failed — Retry',
+  forceOpenEditCounter = 0,
 }) => {
   const selectableLanguages = useMemo(
     () => resolveSelectableLanguages(availableLanguages, byLanguage),
@@ -729,6 +731,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
         postingLabel={postingLabel}
         retryLabel={retryLabel}
         variant="reviews-tab"
+        forceOpenEditCounter={forceOpenEditCounter}
       />
 
       {/* 2. Compact Community Score Summary Card + Language Filters */}

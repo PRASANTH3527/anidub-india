@@ -38,6 +38,7 @@ interface NavbarProps {
   currentLang?: string;
   setCurrentLang?: (lang: string) => void;
   unreadAlertsCount?: number;
+  hideMobileBottomNav?: boolean;
 }
 
 interface NavTabConfig {
@@ -69,6 +70,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   setFeedView,
   isAdminAuthenticated,
   unreadAlertsCount = 0,
+  hideMobileBottomNav = false,
 }) => {
   const { user, isSignedIn } = useUser();
   const { t } = useTranslation(['navigation', 'common']);
@@ -306,7 +308,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-50 w-full bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] transition-colors duration-180">
+      <header
+        className={`${
+          isChatActive ? 'hidden lg:block' : 'block'
+        } sticky top-0 z-50 w-full bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] transition-colors duration-180`}
+      >
         {/* SINGLE-ROW FLAGSHIP HEADER (56px mobile / 64px desktop) */}
         <nav
           aria-label="Primary desktop navigation"
@@ -703,11 +709,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       )}
 
-      {/* MOBILE BOTTOM NAVIGATION BAR (<1024px: Exactly 5 Evenly Spaced Primary Tabs) */}
+      {/* MOBILE BOTTOM NAVIGATION BAR (<1024px: Exactly 5 Evenly Spaced Primary Tabs; hidden inside active full-screen mobile chat rooms) */}
       <nav
         aria-label="Mobile primary navigation"
         data-testid="mobile-bottom-nav"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] transition-colors duration-180"
+        aria-hidden={hideMobileBottomNav ? 'true' : undefined}
+        className={`${hideMobileBottomNav ? 'hidden ' : ''}lg:hidden fixed bottom-0 inset-x-0 z-50 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] transition-colors duration-180`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <div className="grid grid-cols-5 h-[58px] px-1">

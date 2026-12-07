@@ -26,6 +26,8 @@ interface ChatWorkspaceProps {
   onOpenDirectMessages?: () => void;
   dmUnreadCount?: number;
   unreadByRoom?: Record<string, ApiRoomReadSummary>;
+  latestMessageByRoom?: Record<string, ChatMessageItem | undefined>;
+  externalSearchQuery?: string;
   isRoomMuted?: boolean;
   onToggleMuteRoom?: () => void;
   animeThreads?: ApiAnimeDiscussionThread[];
@@ -116,6 +118,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenDirectMessages,
   dmUnreadCount = 0,
   unreadByRoom,
+  latestMessageByRoom,
+  externalSearchQuery,
   isRoomMuted,
   onToggleMuteRoom,
   animeThreads,
@@ -209,16 +213,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         onOpenDirectMessages={onOpenDirectMessages}
         dmUnreadCount={dmUnreadCount}
         unreadByRoom={unreadByRoom}
+        latestMessageByRoom={latestMessageByRoom}
+        externalSearchQuery={externalSearchQuery}
         animeThreads={animeThreads}
         animeCatalog={animeCatalog}
         onStartAnimeThread={onStartAnimeThread}
         savedMessagesCount={savedMessages.length}
+        savedMessages={savedMessages}
+        onUnsaveMessage={onToggleSaveMessage}
         onOpenSavedMessages={() => {
           if (!isRoomInfoOpen) onToggleRoomInfo();
         }}
         className={`${
           mobileView === 'directory' ? 'flex w-full' : 'hidden'
-        } lg:flex lg:w-[256px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
+        } lg:flex lg:w-[272px] xl:w-[292px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
       />
 
       {/* Center Column: Active Conversation Canvas */}
@@ -240,6 +248,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           isRoomInfoOpen={isRoomInfoOpen}
           onToggleRoomInfo={onToggleRoomInfo}
           onBackToDirectory={onBackToDirectory}
+          isRoomMuted={isRoomMuted}
+          onToggleMuteRoom={onToggleMuteRoom}
+          pinnedCount={pinnedMessages.length}
+          onTogglePinnedBanner={onToggleRoomInfo}
+          onOpenSavedMessages={onToggleRoomInfo}
+          savedCount={savedMessages.length}
         />
 
         <MessageList
