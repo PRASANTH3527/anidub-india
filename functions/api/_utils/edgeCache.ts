@@ -296,6 +296,8 @@ export function resolvePublicCachePolicy(request: Request): PublicCachePolicy {
       path.endsWith('/vote') ||
       path.endsWith('/like') ||
       path.endsWith('/rate') ||
+      path.endsWith('/user-ratings') ||
+      path.endsWith('/dub-reviews') ||
       path.endsWith('/synopsis') ||
       path === '/api/anime/submit'
     ) {

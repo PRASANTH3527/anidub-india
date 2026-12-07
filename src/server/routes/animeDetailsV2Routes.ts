@@ -19,13 +19,19 @@
 import { getAuth, getAdminAuth } from '../../utils/auth';
 import { getVerifiedClerkUsername } from '../../utils/chatIdentity';
 import {
+  buildRatingDistributionFromRows,
   computeDubReviewAggregates,
   computeDubReviewAggregatesByLanguage,
+  createEmptyRatingDistribution,
   groupVerifiedCastByLanguage,
   isMissingDetailsV2TableError,
   sanitizeOptionalHttpsImageUrl,
   sortSmartWatchOrderEntries,
+  validateAnimeUserRatingPayload,
   validateDubReviewPayload,
+  type AnimeUserRatingRecord,
+  type AnimeUserRatingsData,
+  type CurrentUserAnimeRating,
   type DubReviewRecord,
   type FranchiseLinkItem,
   type VerifiedCastEntry,
@@ -119,6 +125,106 @@ function mapDubReviewRow(row: Record<string, any>, viewerUserId?: string | null)
     is_owner: Boolean(viewerUserId && rawUserId && viewerUserId === rawUserId),
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || ''),
+  };
+}
+
+function mapAnimeUserRatingRow(
+  row: Record<string, any>,
+  viewerUserId?: string | null
+): AnimeUserRatingRecord {
+  const rawUserId = String(row.user_id || '');
+  return {
+    id: Number(row.id),
+    anime_id: String(row.anime_id),
+    user_name: String(row.user_name || 'AnimeFan_IN'),
+    rating: Number(row.rating),
+    review_text: row.review_text ? String(row.review_text) : '',
+    has_spoilers: Number(row.has_spoilers) === 1 || row.has_spoilers === true,
+    is_owner: Boolean(viewerUserId && rawUserId && viewerUserId === rawUserId),
+    created_at: String(row.created_at || ''),
+    updated_at: String(row.updated_at || ''),
+  };
+}
+
+async function fetchAnimeUserRatingsPayload(
+  db: NonNullable<RouteContext['env']['DB']>,
+  animeId: string,
+  viewerUserId?: string | null
+): Promise<AnimeUserRatingsData> {
+  const [statsRow, distRes, rowsRes, ownRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT ROUND(AVG(rating), 1) AS average_rating, COUNT(*) AS total_ratings
+         FROM anime_user_ratings
+         WHERE anime_id = ?`
+      )
+      .bind(animeId)
+      .first(),
+    db
+      .prepare(
+        `SELECT rating, COUNT(*) AS cnt
+         FROM anime_user_ratings
+         WHERE anime_id = ?
+         GROUP BY rating`
+      )
+      .bind(animeId)
+      .all(),
+    db
+      .prepare(
+        `SELECT id, anime_id, user_id, user_name, rating, review_text, has_spoilers, created_at, updated_at
+         FROM anime_user_ratings
+         WHERE anime_id = ?
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 200`
+      )
+      .bind(animeId)
+      .all(),
+    viewerUserId
+      ? db
+          .prepare(
+            `SELECT id, rating, review_text, has_spoilers, created_at, updated_at
+             FROM anime_user_ratings
+             WHERE anime_id = ? AND user_id = ?
+             LIMIT 1`
+          )
+          .bind(animeId, viewerUserId)
+          .first()
+      : Promise.resolve(null),
+  ]);
+
+  const totalRatings = Number(statsRow?.total_ratings || 0);
+  const averageRating =
+    totalRatings > 0 && statsRow?.average_rating !== null && statsRow?.average_rating !== undefined
+      ? Number(statsRow.average_rating)
+      : null;
+
+  const distribution = buildRatingDistributionFromRows(
+    (distRes?.results || []) as Array<{ rating?: unknown; cnt?: unknown }>
+  );
+
+  const currentUserRating: CurrentUserAnimeRating | null = ownRow
+    ? {
+        id: Number(ownRow.id),
+        rating: Number(ownRow.rating),
+        review_text: ownRow.review_text ? String(ownRow.review_text) : '',
+        has_spoilers: Number(ownRow.has_spoilers) === 1 || ownRow.has_spoilers === true,
+        created_at: String(ownRow.created_at || ''),
+        updated_at: String(ownRow.updated_at || ''),
+      }
+    : null;
+
+  const reviews = (rowsRes?.results || []).map((row) =>
+    mapAnimeUserRatingRow(row, viewerUserId)
+  );
+
+  return {
+    tableReady: true,
+    anime_id: animeId,
+    averageRating,
+    totalRatings,
+    distribution,
+    currentUserRating,
+    reviews,
   };
 }
 
@@ -404,6 +510,275 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         return jsonResponse({ success: false, tableReady: false, error: 'Table not ready.' }, 503, request);
       }
       return jsonResponse({ success: false, error: 'Failed to delete review.' }, 500, request);
+    }
+  }
+
+  // ============================================================================
+  // 1B. WEBSITE USER ANIME RATINGS (1–10) & COMMUNITY AVERAGE
+  // ============================================================================
+
+  const userRatingsMatch = path.match(/^\/api\/anime\/([0-9a-zA-Z_-]+)\/user-ratings\/?$/);
+  if (userRatingsMatch && method === 'GET') {
+    const idOrSlug = decodeURIComponent(userRatingsMatch[1]).trim();
+    if (!env.DB) {
+      return jsonResponse(
+        {
+          success: true,
+          tableReady: false,
+          anime_id: idOrSlug,
+          averageRating: null,
+          totalRatings: 0,
+          distribution: createEmptyRatingDistribution(),
+          currentUserRating: null,
+          reviews: [],
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    try {
+      const animeId = await resolveCanonicalAnimeId(env.DB, idOrSlug);
+      const viewerSession = await getAuth(request, env).catch(() => ({ userId: null }));
+      const payload = await fetchAnimeUserRatingsPayload(
+        env.DB,
+        animeId,
+        viewerSession?.userId || null
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          ...payload,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      if (!isMissingDetailsV2TableError(err)) {
+        console.warn('[anime_user_ratings GET fallback]:', getErrorMessage(err));
+      }
+      return jsonResponse(
+        {
+          success: true,
+          tableReady: false,
+          anime_id: idOrSlug,
+          averageRating: null,
+          totalRatings: 0,
+          distribution: createEmptyRatingDistribution(),
+          currentUserRating: null,
+          reviews: [],
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  if (userRatingsMatch && method === 'POST') {
+    const auth = await requireClerkUser(ctx);
+    if (!auth.ok) return auth.response;
+
+    if (!env.DB) {
+      return jsonResponse(
+        { success: false, error: 'Database is currently unavailable.' },
+        503,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ success: false, error: 'Invalid JSON request body.' }, 400, request);
+    }
+
+    const validation = validateAnimeUserRatingPayload(body);
+    if (!validation.ok) {
+      return jsonResponse({ success: false, error: validation.error }, 400, request);
+    }
+
+    const idOrSlug = decodeURIComponent(userRatingsMatch[1]).trim();
+    const verifiedSessionName = getVerifiedClerkUsername(
+      (auth.session as any).clerkUser,
+      auth.session.claims,
+      auth.session.email,
+      auth.session.userId
+    );
+    const clientSubmittedName = String(body.user_name || '').trim();
+    const validClientName =
+      clientSubmittedName && !/^User_[A-Za-z0-9]{4,8}$/.test(clientSubmittedName)
+        ? clientSubmittedName
+        : '';
+    const displayName = String(
+      (verifiedSessionName && !/^User_[A-Za-z0-9]{4,8}$/.test(verifiedSessionName)
+        ? verifiedSessionName
+        : '') ||
+        validClientName ||
+        verifiedSessionName ||
+        auth.session.email?.split('@')[0] ||
+        'AnimeFan_IN'
+    )
+      .trim()
+      .slice(0, 60);
+
+    try {
+      const animeId = await resolveCanonicalAnimeId(env.DB, idOrSlug);
+      const { rating, review_text, has_spoilers } = validation.data;
+
+      await env.DB.prepare(
+        `INSERT INTO anime_user_ratings (
+           anime_id, user_id, user_name, rating, review_text, has_spoilers, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+         ON CONFLICT(anime_id, user_id) DO UPDATE SET
+           user_name = excluded.user_name,
+           rating = excluded.rating,
+           review_text = excluded.review_text,
+           has_spoilers = excluded.has_spoilers,
+           updated_at = datetime('now')`
+      )
+        .bind(animeId, auth.session.userId, displayName, rating, review_text, has_spoilers)
+        .run();
+
+      const payload = await fetchAnimeUserRatingsPayload(
+        env.DB,
+        animeId,
+        auth.session.userId
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          ...payload,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      if (isMissingDetailsV2TableError(err)) {
+        return jsonResponse(
+          {
+            success: false,
+            tableReady: false,
+            error: 'Anime user ratings table is not yet initialized. Apply migration 0021_add_anime_user_ratings.sql.',
+          },
+          503,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+      console.error('[anime_user_ratings POST error]:', getErrorMessage(err));
+      return jsonResponse(
+        { success: false, error: 'Failed to save your anime rating.' },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  if (userRatingsMatch && method === 'DELETE') {
+    const auth = await requireClerkUser(ctx);
+    if (!auth.ok) return auth.response;
+
+    if (!env.DB) {
+      return jsonResponse({ success: false, error: 'Database unavailable.' }, 503, request);
+    }
+
+    const idOrSlug = decodeURIComponent(userRatingsMatch[1]).trim();
+    try {
+      const animeId = await resolveCanonicalAnimeId(env.DB, idOrSlug);
+      await env.DB.prepare(
+        'DELETE FROM anime_user_ratings WHERE anime_id = ? AND user_id = ?'
+      )
+        .bind(animeId, auth.session.userId)
+        .run();
+
+      const payload = await fetchAnimeUserRatingsPayload(
+        env.DB,
+        animeId,
+        auth.session.userId
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          ...payload,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      if (isMissingDetailsV2TableError(err)) {
+        return jsonResponse({ success: false, tableReady: false, error: 'Table not ready.' }, 503, request);
+      }
+      return jsonResponse({ success: false, error: 'Failed to delete your rating.' }, 500, request);
+    }
+  }
+
+  // DELETE /api/anime/:id/user-ratings/:ratingId (Owner or Admin deletion by record ID)
+  const deleteUserRatingByIdMatch = path.match(
+    /^\/api\/anime\/([0-9a-zA-Z_-]+)\/user-ratings\/(\d+)\/?$/
+  );
+  if (deleteUserRatingByIdMatch && method === 'DELETE') {
+    const auth = await requireClerkUser(ctx);
+    if (!auth.ok) return auth.response;
+
+    if (!env.DB) {
+      return jsonResponse({ success: false, error: 'Database unavailable.' }, 503, request);
+    }
+
+    const idOrSlug = decodeURIComponent(deleteUserRatingByIdMatch[1]).trim();
+    const ratingId = Number(deleteUserRatingByIdMatch[2]);
+    try {
+      const animeId = await resolveCanonicalAnimeId(env.DB, idOrSlug);
+      const existing = await env.DB.prepare(
+        'SELECT id, user_id FROM anime_user_ratings WHERE id = ? AND anime_id = ? LIMIT 1'
+      )
+        .bind(ratingId, animeId)
+        .first();
+
+      if (!existing) {
+        return jsonResponse({ success: false, error: 'Rating not found.' }, 404, request);
+      }
+
+      if (String(existing.user_id) !== auth.session.userId && !auth.session.isAdmin) {
+        return jsonResponse(
+          { success: false, error: 'Forbidden: You can only delete your own rating.' },
+          403,
+          request
+        );
+      }
+
+      await env.DB.prepare('DELETE FROM anime_user_ratings WHERE id = ?').bind(ratingId).run();
+      const payload = await fetchAnimeUserRatingsPayload(
+        env.DB,
+        animeId,
+        auth.session.userId
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          deletedId: ratingId,
+          ...payload,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      if (isMissingDetailsV2TableError(err)) {
+        return jsonResponse({ success: false, tableReady: false, error: 'Table not ready.' }, 503, request);
+      }
+      return jsonResponse({ success: false, error: 'Failed to delete rating.' }, 500, request);
     }
   }
 

@@ -45,7 +45,7 @@ import {
 } from '../utils/animeDetailIntelligence';
 import { DetailModalSkeleton } from './ui/EclipseState';
 import { buildAnimeBreadcrumbJsonLd, buildAnimeJsonLd } from '../utils/seo';
-import { useAuth } from '../lib/clerk';
+import { useAuth, useClerk } from '../lib/clerk';
 import { getCloudflareWsUrl } from '../config/cloudflare';
 import { getVerifiedClerkUsername } from '../utils/chatIdentity';
 import { useTranslation } from 'react-i18next';
@@ -54,11 +54,13 @@ import { formatLocaleDate, formatLocaleNumber, LANGUAGE_REGISTRY } from '../i18n
 import {
   computeDubReviewAggregates,
   computeDubReviewAggregatesByLanguage,
+  createEmptyAnimeUserRatingsData,
   deleteLocalDubReviewForAnime,
   mergeRemoteAndLocalDubReviews,
   readLocalDubReviewsForAnime,
   resolveOfficialTrailerFromAnime,
   upsertLocalDubReviewForAnime,
+  type AnimeUserRatingsData,
   type DubReviewAggregate,
   type DubReviewRecord,
   type FranchiseLinkItem,
@@ -68,6 +70,7 @@ import { OfficialTrailerCard } from './details/OfficialTrailerCard';
 import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
 import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
+import type { AnimeUserRatingSubmitPayload } from './details/AnimeUserRatingsSection';
 import { hasExplicitPlatformVerification } from '../utils/ottHub';
 import {
   extractMovieRuntimeLabel,
@@ -247,6 +250,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   isLoading: isLoadingProp = false,
 }) => {
   const { getToken } = useAuth();
+  const { openSignIn } = useClerk();
   const { t } = useTranslation(['animeDetails', 'common', 'library']);
   const { language: uiLocale } = useLanguage();
   const [fetchedRecord, setFetchedRecord] = useState<any | null>(null);
@@ -469,6 +473,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   );
   const [dubReviewSubmitError, setDubReviewSubmitError] = useState<string | null>(null);
   const [quickRateForceEditCounter, setQuickRateForceEditCounter] = useState<number>(0);
+  const [reviewsRateMode, setReviewsRateMode] = useState<'anime' | 'dub'>('anime');
+  const [animeUserRatings, setAnimeUserRatings] = useState<AnimeUserRatingsData>(() =>
+    createEmptyAnimeUserRatingsData()
+  );
+  const [animeUserRatingSubmitState, setAnimeUserRatingSubmitState] = useState<
+    'idle' | 'posting' | 'failed'
+  >('idle');
+  const [animeUserRatingSubmitError, setAnimeUserRatingSubmitError] = useState<string | null>(
+    null
+  );
   const [d1FranchiseEntries, setD1FranchiseEntries] = useState<FranchiseLinkItem[]>([]);
   const [verifiedCastEntries, setVerifiedCastEntries] = useState<VerifiedCastEntry[]>([]);
   const [verifiedCastLanguages, setVerifiedCastLanguages] = useState<string[]>([]);
@@ -601,6 +615,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     setActiveDubLangFilter('All');
     setDubReviewSubmitState('idle');
     setDubReviewSubmitError(null);
+    setReviewsRateMode('anime');
+    setAnimeUserRatingSubmitState('idle');
+    setAnimeUserRatingSubmitError(null);
+    setAnimeUserRatings(createEmptyAnimeUserRatingsData(nextId));
     setWsReviewError(null);
     setD1FranchiseEntries([]);
     setVerifiedCastEntries([]);
@@ -624,12 +642,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }
       }
 
-      const [legacyRes, dubReviewsRes, franchiseRes, castRes] = await Promise.allSettled([
-        cloudflareApi.getReviews(nextId),
-        cloudflareApi.fetchDubReviews(nextId, undefined, token),
-        cloudflareApi.fetchAnimeFranchise(nextId),
-        cloudflareApi.fetchAnimeCast(nextId),
-      ]);
+      const [legacyRes, dubReviewsRes, userRatingsRes, franchiseRes, castRes] =
+        await Promise.allSettled([
+          cloudflareApi.getReviews(nextId),
+          cloudflareApi.fetchDubReviews(nextId, undefined, token),
+          cloudflareApi.fetchAnimeUserRatings(nextId, token),
+          cloudflareApi.fetchAnimeFranchise(nextId),
+          cloudflareApi.fetchAnimeCast(nextId),
+        ]);
 
       if (cancelled) return;
 
@@ -652,6 +672,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       setDubReviewsSummary(computeDubReviewAggregates(mergedDubReviews));
       setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(mergedDubReviews));
 
+      if (userRatingsRes.status === 'fulfilled') {
+        setAnimeUserRatings(userRatingsRes.value);
+      }
+
       if (franchiseRes.status === 'fulfilled') {
         setD1FranchiseEntries(franchiseRes.value.entries);
       }
@@ -668,6 +692,36 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       cancelled = true;
     };
   }, [anime?.id]);
+
+  // Refresh viewer-scoped ratings & ownership flags if user signs in/out while viewing this anime (never resets activeTab)
+  useEffect(() => {
+    const animeIdStr = anime?.id ? String(anime.id) : null;
+    if (!animeIdStr || !user?.id) return;
+    let cancelled = false;
+    const syncAuthRatings = async () => {
+      try {
+        const token = await getToken();
+        if (cancelled || !token) return;
+        const [userRatingsData, dubData] = await Promise.all([
+          cloudflareApi.fetchAnimeUserRatings(animeIdStr, token),
+          cloudflareApi.fetchDubReviews(animeIdStr, undefined, token),
+        ]);
+        if (cancelled) return;
+        setAnimeUserRatings(userRatingsData);
+        const localDubReviews = readLocalDubReviewsForAnime(animeIdStr);
+        const mergedDubReviews = mergeRemoteAndLocalDubReviews(dubData.reviews, localDubReviews);
+        setDubReviews(mergedDubReviews);
+        setDubReviewsSummary(computeDubReviewAggregates(mergedDubReviews));
+        setDubReviewsByLanguage(computeDubReviewAggregatesByLanguage(mergedDubReviews));
+      } catch {
+        // non-fatal auth refresh
+      }
+    };
+    void syncAuthRatings();
+    return () => {
+      cancelled = true;
+    };
+  }, [anime?.id, user?.id]);
 
   // Separate effect for Follow state sync (never resets activeTab or progress)
   const followedIdsKey = Array.isArray(followedIds) ? followedIds.join(',') : '__local__';
@@ -1065,11 +1119,70 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     }
   };
 
+  const handleSubmitAnimeUserRating = async (payload: AnimeUserRatingSubmitPayload) => {
+    if (!user?.id) {
+      openSignIn?.();
+      return;
+    }
+
+    setAnimeUserRatingSubmitState('posting');
+    setAnimeUserRatingSubmitError(null);
+
+    const reviewerName =
+      getVerifiedClerkUsername(user) || user?.name || 'AnimeFan_IN';
+
+    try {
+      const token = await getToken();
+      const updated = await cloudflareApi.submitAnimeUserRating(
+        anime.id,
+        {
+          ...payload,
+          user_name: reviewerName,
+        },
+        token
+      );
+      setAnimeUserRatings(updated);
+      setAnimeUserRatingSubmitState('idle');
+      onShowToast?.('Your anime rating has been saved', 'success');
+    } catch (err: any) {
+      const msg = err?.message || 'Could not save your anime rating. Tap Retry.';
+      setAnimeUserRatingSubmitError(msg);
+      setAnimeUserRatingSubmitState('failed');
+      onShowToast?.(msg, 'error');
+      throw err;
+    }
+  };
+
+  const handleDeleteAnimeUserRating = async (ratingId?: number) => {
+    if (!user?.id) {
+      openSignIn?.();
+      return;
+    }
+    try {
+      const token = await getToken();
+      const updated = await cloudflareApi.deleteAnimeUserRating(anime.id, token, ratingId);
+      setAnimeUserRatings(updated);
+      onShowToast?.('Anime rating removed', 'info');
+    } catch (err: any) {
+      onShowToast?.(err?.message || 'Could not delete anime rating', 'error');
+    }
+  };
+
   const handleHeroRateDubClick = () => {
+    setReviewsRateMode('dub');
     setActiveTab('reviews');
     setQuickRateForceEditCounter((c) => c + 1);
     setTimeout(() => {
       const el = document.getElementById('reviews-quick-rate-dub');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const handleHeroUserRatingClick = () => {
+    setReviewsRateMode('anime');
+    setActiveTab('reviews');
+    setTimeout(() => {
+      const el = document.getElementById('reviews-user-anime-summary');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 80);
   };
@@ -1206,7 +1319,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const isSpecialOrOva = contentMode === 'special';
   const movieRuntimeLabel = isMovie ? extractMovieRuntimeLabel(anime as any) : null;
 
-  const totalReviewCount = dubReviews.length + reviews.length;
+  const totalReviewCount = animeUserRatings.reviews.length + dubReviews.length + reviews.length;
 
   const tabs: { id: DetailTabId; label: string; shortLabel?: string }[] = [
     { id: 'overview', label: t('animeDetails:tabs.overview', 'Overview') },
@@ -1726,6 +1839,21 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                       Indian dub availability not verified yet
                     </span>
+                  )}
+
+                  {animeUserRatings.totalRatings > 0 && animeUserRatings.averageRating !== null && (
+                    <button
+                      type="button"
+                      data-testid="hero-user-rating-pill"
+                      onClick={handleHeroUserRatingClick}
+                      className="min-h-[30px] px-2.5 py-1 rounded-[9px] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/35 inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer"
+                    >
+                      <Star className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span className="tabular-nums">
+                        Users ★ {animeUserRatings.averageRating.toFixed(1)} (
+                        {animeUserRatings.totalRatings})
+                      </span>
+                    </button>
                   )}
 
                   <button
@@ -2861,6 +2989,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     postingLabel={t('animeDetails:reviews.posting', 'Posting…')}
                     retryLabel={t('animeDetails:reviews.failedRetry', 'Failed — Retry')}
                     forceOpenEditCounter={quickRateForceEditCounter}
+                    rateMode={reviewsRateMode}
+                    onRateModeChange={setReviewsRateMode}
+                    animeUserRatings={animeUserRatings}
+                    animeUserRatingSubmitState={animeUserRatingSubmitState}
+                    animeUserRatingSubmitError={animeUserRatingSubmitError}
+                    onSubmitAnimeUserRating={handleSubmitAnimeUserRating}
+                    onDeleteAnimeUserRating={handleDeleteAnimeUserRating}
+                    onSignInClick={() => openSignIn?.()}
                   />
 
                   {wsReviewError && (

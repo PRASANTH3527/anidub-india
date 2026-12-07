@@ -420,7 +420,8 @@ export function isPublicCacheableGet(path: string, method?: string): boolean {
     pathname.startsWith('/api/config') ||
     pathname.startsWith('/api/auth-config') ||
     pathname.endsWith('/vote-status') ||
-    pathname.endsWith('/dub-reviews')
+    pathname.endsWith('/dub-reviews') ||
+    pathname.endsWith('/user-ratings')
   ) {
     return false;
   }
@@ -1473,6 +1474,159 @@ class CloudflareApiService {
     }
     queryCache.invalidatePrefix(['anime:', 'catalog:']);
     return { success: true };
+  }
+
+  /**
+   * Fetches Website User Anime Ratings (1–10), calculated average, distribution, and reviews.
+   */
+  public async fetchAnimeUserRatings(
+    animeId: number | string,
+    clerkToken?: string | null
+  ): Promise<import('../utils/animeDetailsV2').AnimeUserRatingsData> {
+    const fallback: import('../utils/animeDetailsV2').AnimeUserRatingsData = {
+      tableReady: false,
+      anime_id: String(animeId),
+      averageRating: null,
+      totalRatings: 0,
+      distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0 },
+      currentUserRating: null,
+      reviews: [],
+    };
+    try {
+      const safeId = encodeURIComponent(String(animeId).trim());
+      const headers: Record<string, string> = {
+        ...this.getHeaders(false),
+        ...(clerkToken ? { Authorization: `Bearer ${clerkToken}` } : {}),
+      };
+      const res = await this.smartFetch(`/api/anime/${safeId}/user-ratings`, {
+        method: 'GET',
+        headers,
+      });
+      if (!res.ok) return fallback;
+      const json = await res.json().catch(() => null);
+      if (!json) return fallback;
+      return {
+        tableReady: json.tableReady !== false,
+        anime_id: String(json.anime_id || animeId),
+        averageRating:
+          typeof json.averageRating === 'number' && Number.isFinite(json.averageRating)
+            ? json.averageRating
+            : null,
+        totalRatings: Number(json.totalRatings || 0),
+        distribution:
+          json.distribution && typeof json.distribution === 'object'
+            ? json.distribution
+            : fallback.distribution,
+        currentUserRating: json.currentUserRating || null,
+        reviews: Array.isArray(json.reviews) ? json.reviews : [],
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /**
+   * Submits or updates the logged-in user's 1–10 anime rating + optional review.
+   */
+  public async submitAnimeUserRating(
+    animeId: number | string,
+    payload: {
+      rating: number;
+      review_text?: string;
+      has_spoilers?: boolean;
+      user_name?: string;
+    },
+    clerkToken?: string | null
+  ): Promise<import('../utils/animeDetailsV2').AnimeUserRatingsData> {
+    const safeId = encodeURIComponent(String(animeId).trim());
+    const headers: Record<string, string> = {
+      ...this.getHeaders(false),
+      ...(clerkToken ? { Authorization: `Bearer ${clerkToken}` } : {}),
+    };
+    const res = await this.smartFetch(`/api/anime/${safeId}/user-ratings`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to save your anime rating (HTTP ${res.status})`);
+    }
+    queryCache.invalidatePrefix(['anime:', 'catalog:']);
+    return {
+      tableReady: json.tableReady !== false,
+      anime_id: String(json.anime_id || animeId),
+      averageRating:
+        typeof json.averageRating === 'number' && Number.isFinite(json.averageRating)
+          ? json.averageRating
+          : null,
+      totalRatings: Number(json.totalRatings || 0),
+      distribution: json.distribution || {
+        1: 0,
+        2: 0,
+        3: 0,
+        4: 0,
+        5: 0,
+        6: 0,
+        7: 0,
+        8: 0,
+        9: 0,
+        10: 0,
+      },
+      currentUserRating: json.currentUserRating || null,
+      reviews: Array.isArray(json.reviews) ? json.reviews : [],
+    };
+  }
+
+  /**
+   * Deletes the logged-in user's own rating (or specific record if admin/owner deletes by ID).
+   */
+  public async deleteAnimeUserRating(
+    animeId: number | string,
+    clerkToken?: string | null,
+    ratingId?: number
+  ): Promise<import('../utils/animeDetailsV2').AnimeUserRatingsData> {
+    const safeId = encodeURIComponent(String(animeId).trim());
+    const headers: Record<string, string> = {
+      ...this.getHeaders(false),
+      ...(clerkToken ? { Authorization: `Bearer ${clerkToken}` } : {}),
+    };
+    const endpoint =
+      typeof ratingId === 'number' && ratingId > 0
+        ? `/api/anime/${safeId}/user-ratings/${ratingId}`
+        : `/api/anime/${safeId}/user-ratings`;
+    const res = await this.smartFetch(endpoint, {
+      method: 'DELETE',
+      headers,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to delete rating (HTTP ${res.status})`);
+    }
+    queryCache.invalidatePrefix(['anime:', 'catalog:']);
+    return {
+      tableReady: json.tableReady !== false,
+      anime_id: String(json.anime_id || animeId),
+      averageRating:
+        typeof json.averageRating === 'number' && Number.isFinite(json.averageRating)
+          ? json.averageRating
+          : null,
+      totalRatings: Number(json.totalRatings || 0),
+      distribution: json.distribution || {
+        1: 0,
+        2: 0,
+        3: 0,
+        4: 0,
+        5: 0,
+        6: 0,
+        7: 0,
+        8: 0,
+        9: 0,
+        10: 0,
+      },
+      currentUserRating: json.currentUserRating ?? null,
+      reviews: Array.isArray(json.reviews) ? json.reviews : [],
+    };
   }
 
   /**

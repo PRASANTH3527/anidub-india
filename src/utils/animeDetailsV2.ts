@@ -120,13 +120,45 @@ export interface OfficialTrailerInfo {
   watchUrl: string;
 }
 
+export interface AnimeUserRatingRecord {
+  id: number;
+  anime_id: string;
+  user_name: string;
+  rating: number;
+  review_text: string;
+  has_spoilers: boolean;
+  is_owner?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CurrentUserAnimeRating {
+  id: number;
+  rating: number;
+  review_text: string;
+  has_spoilers: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnimeUserRatingsData {
+  tableReady: boolean;
+  anime_id: string;
+  averageRating: number | null;
+  totalRatings: number;
+  distribution: Record<number, number>;
+  currentUserRating: CurrentUserAnimeRating | null;
+  reviews: AnimeUserRatingRecord[];
+}
+
 export function isMissingDetailsV2TableError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();
   return (
     msg.includes('no such table') ||
     msg.includes('dub_reviews') ||
     msg.includes('anime_franchise_links') ||
-    msg.includes('anime_cast_entries')
+    msg.includes('anime_cast_entries') ||
+    msg.includes('anime_user_ratings')
   );
 }
 
@@ -623,3 +655,92 @@ export function sanitizeOptionalHttpsImageUrl(raw: unknown): string | null {
     return null;
   }
 }
+
+export function createEmptyRatingDistribution(): Record<number, number> {
+  return {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+    6: 0,
+    7: 0,
+    8: 0,
+    9: 0,
+    10: 0,
+  };
+}
+
+export function getAnimeScoreVerdictLabel(score: number): string {
+  const rounded = Math.round(score);
+  if (rounded <= 2) return 'Poor';
+  if (rounded <= 4) return 'Fair';
+  if (rounded <= 6) return 'Decent';
+  if (rounded <= 8) return 'Great';
+  return 'Masterpiece';
+}
+
+export function validateAnimeUserRatingPayload(input: Record<string, unknown>): {
+  ok: true;
+  data: {
+    rating: number;
+    review_text: string;
+    has_spoilers: number;
+  };
+} | {
+  ok: false;
+  error: string;
+} {
+  const rawRating = input.rating;
+  if (rawRating === null || rawRating === undefined || rawRating === '') {
+    return { ok: false, error: 'Rating must be an integer between 1 and 10.' };
+  }
+  const num = Number(rawRating);
+  if (!Number.isInteger(num) || num < 1 || num > 10) {
+    return { ok: false, error: 'Rating must be an integer between 1 and 10.' };
+  }
+
+  const rawText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
+  if (rawText.length > 2000) {
+    return { ok: false, error: 'Review text must be 2000 characters or fewer.' };
+  }
+
+  const autoSpoiler = rawText.length > 0 && /spoiler|dies|death|ending|betray|final boss/i.test(rawText);
+  const hasSpoilers = Boolean(input.has_spoilers) || autoSpoiler ? 1 : 0;
+
+  return {
+    ok: true,
+    data: {
+      rating: num,
+      review_text: rawText,
+      has_spoilers: hasSpoilers,
+    },
+  };
+}
+
+export function buildRatingDistributionFromRows(
+  rows: Array<{ rating?: unknown; count?: unknown; cnt?: unknown }>
+): Record<number, number> {
+  const dist = createEmptyRatingDistribution();
+  for (const row of rows) {
+    const score = Math.round(Number(row.rating));
+    const cnt = Math.max(0, Math.round(Number(row.count ?? row.cnt ?? 0)));
+    if (score >= 1 && score <= 10) {
+      dist[score] = cnt;
+    }
+  }
+  return dist;
+}
+
+export function createEmptyAnimeUserRatingsData(animeId = ''): AnimeUserRatingsData {
+  return {
+    tableReady: false,
+    anime_id: String(animeId),
+    averageRating: null,
+    totalRatings: 0,
+    distribution: createEmptyRatingDistribution(),
+    currentUserRating: null,
+    reviews: [],
+  };
+}
+

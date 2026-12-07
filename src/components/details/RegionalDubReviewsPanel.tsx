@@ -12,18 +12,26 @@ import {
   MessageSquare,
   CheckCircle2,
   Edit3,
+  Mic,
 } from 'lucide-react';
 import {
   DUB_REVIEW_DIMENSIONS,
   buildQuickDubScores,
   computeOverallDubScore,
+  getAnimeScoreVerdictLabel,
   getDubScoreVerdictLabel,
+  type AnimeUserRatingRecord,
+  type AnimeUserRatingsData,
   type DubReviewAggregate,
   type DubReviewDimensionKey,
   type DubReviewRecord,
   type DubReviewScores,
 } from '../../utils/animeDetailsV2';
 import { getLanguageScriptBadge } from '../../utils/animeDetailIntelligence';
+import {
+  AnimeUserRatingsSection,
+  type AnimeUserRatingSubmitPayload,
+} from './AnimeUserRatingsSection';
 
 export interface DubReviewSubmitPayload {
   dub_language: string;
@@ -70,6 +78,14 @@ export interface RegionalDubReviewsPanelProps {
   postingLabel?: string;
   retryLabel?: string;
   forceOpenEditCounter?: number;
+  rateMode?: 'anime' | 'dub';
+  onRateModeChange?: (mode: 'anime' | 'dub') => void;
+  animeUserRatings?: AnimeUserRatingsData;
+  animeUserRatingSubmitState?: 'idle' | 'posting' | 'failed';
+  animeUserRatingSubmitError?: string | null;
+  onSubmitAnimeUserRating?: (payload: AnimeUserRatingSubmitPayload) => Promise<void>;
+  onDeleteAnimeUserRating?: (ratingId?: number) => Promise<void>;
+  onSignInClick?: () => void;
 }
 
 const DEFAULT_INDIAN_DUB_LANGUAGES = [
@@ -672,16 +688,35 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
   postingLabel = 'Posting…',
   retryLabel = 'Failed — Retry',
   forceOpenEditCounter = 0,
+  rateMode: controlledRateMode,
+  onRateModeChange,
+  animeUserRatings,
+  animeUserRatingSubmitState = 'idle',
+  animeUserRatingSubmitError = null,
+  onSubmitAnimeUserRating,
+  onDeleteAnimeUserRating,
+  onSignInClick,
 }) => {
   const selectableLanguages = useMemo(
     () => resolveSelectableLanguages(availableLanguages, byLanguage),
     [availableLanguages, byLanguage]
   );
 
-  const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [internalRateMode, setInternalRateMode] = useState<'anime' | 'dub'>('anime');
+  const activeRateMode = controlledRateMode ?? internalRateMode;
+  const setRateMode = (mode: 'anime' | 'dub') => {
+    setInternalRateMode(mode);
+    onRateModeChange?.(mode);
+  };
 
-  const filteredReviews = useMemo(() => {
+  const [reviewCategoryFilter, setReviewCategoryFilter] = useState<'all' | 'anime' | 'dub'>('all');
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [isDeletingOwnAnimeRating, setIsDeletingOwnAnimeRating] = useState<boolean>(false);
+
+  const animeRatingReviews = animeUserRatings?.reviews ?? [];
+
+  const filteredDubReviews = useMemo(() => {
     if (activeLangFilter === 'All') return dubReviews;
     return dubReviews.filter(
       (r) => r.dub_language.toLowerCase() === activeLangFilter.toLowerCase()
@@ -707,203 +742,492 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
     };
   }, [activeLangFilter, summary, byLanguage]);
 
-  const handleDelete = async (reviewId: number) => {
-    setDeletingId(reviewId);
+  type UnifiedReviewEntry =
+    | {
+        kind: 'anime';
+        uniqueKey: string;
+        timestamp: number;
+        record: AnimeUserRatingRecord;
+      }
+    | {
+        kind: 'dub';
+        uniqueKey: string;
+        timestamp: number;
+        record: DubReviewRecord;
+      };
+
+  const unifiedReviews = useMemo<UnifiedReviewEntry[]>(() => {
+    const parseTimestamp = (raw?: string) => {
+      if (!raw) return 0;
+      const ms = Date.parse(raw);
+      return Number.isNaN(ms) ? 0 : ms;
+    };
+
+    const list: UnifiedReviewEntry[] = [];
+    if (reviewCategoryFilter === 'all' || reviewCategoryFilter === 'anime') {
+      for (const rev of animeRatingReviews) {
+        list.push({
+          kind: 'anime',
+          uniqueKey: `anime-${rev.id}`,
+          timestamp: parseTimestamp(rev.updated_at || rev.created_at),
+          record: rev,
+        });
+      }
+    }
+    if (reviewCategoryFilter === 'all' || reviewCategoryFilter === 'dub') {
+      for (const rev of filteredDubReviews) {
+        list.push({
+          kind: 'dub',
+          uniqueKey: `dub-${rev.id}`,
+          timestamp: parseTimestamp(rev.updated_at || rev.created_at),
+          record: rev,
+        });
+      }
+    }
+
+    list.sort((a, b) => b.timestamp - a.timestamp);
+    return list;
+  }, [animeRatingReviews, filteredDubReviews, reviewCategoryFilter]);
+
+  const handleDeleteDub = async (reviewId: number) => {
+    const key = `dub-${reviewId}`;
+    setDeletingKey(key);
     try {
       await onDeleteDubReview(reviewId);
     } finally {
-      setDeletingId(null);
+      setDeletingKey(null);
     }
   };
 
+  const handleDeleteAnimeRatingRecord = async (ratingId: number) => {
+    if (!onDeleteAnimeUserRating) return;
+    const key = `anime-${ratingId}`;
+    setDeletingKey(key);
+    try {
+      await onDeleteAnimeUserRating(ratingId);
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  const handleDeleteOwnAnimeRating = async () => {
+    if (!onDeleteAnimeUserRating) return;
+    setIsDeletingOwnAnimeRating(true);
+    try {
+      await onDeleteAnimeUserRating();
+    } finally {
+      setIsDeletingOwnAnimeRating(false);
+    }
+  };
+
+  const totalCombinedCount = animeRatingReviews.length + dubReviews.length;
+
   return (
     <div className="space-y-4" data-testid="regional-dub-reviews-panel">
-      {/* 1. Open-by-default 1-Tap Quick Dub Rating Card (with collapsible 5-slider breakdown) */}
-      <QuickDubRatingCard
-        animeTitle={animeTitle}
-        availableLanguages={availableLanguages}
-        dubReviews={dubReviews}
-        summary={summary}
-        byLanguage={byLanguage}
-        submitState={submitState}
-        submitError={submitError}
-        onSubmitDubReview={onSubmitDubReview}
-        postingLabel={postingLabel}
-        retryLabel={retryLabel}
-        variant="reviews-tab"
-        forceOpenEditCounter={forceOpenEditCounter}
-      />
-
-      {/* 2. Compact Community Score Summary Card + Language Filters */}
-      <section
-        data-testid="dub-quality-summary"
-        className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
+      {/* 0. Sleek 2-Pill Mode Switcher: Rate Anime | Rate Dub */}
+      <div
+        role="tablist"
+        aria-label="Choose rating mode"
+        data-testid="reviews-rate-mode-switcher"
+        className="inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {activeSummary.count > 0 && activeSummary.overall !== null ? (
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center shrink-0">
-                <div className="flex items-baseline justify-center gap-0.5">
-                  <Star className="w-4 h-4 text-[#F59E0B] fill-current self-center mr-0.5" />
-                  <span
-                    data-testid="dub-summary-overall-score"
-                    className="text-[26px] font-extrabold text-[var(--text-primary)] leading-none tabular-nums"
-                  >
-                    {activeSummary.overall.toFixed(1)}
-                  </span>
-                  <span className="text-[12px] font-semibold text-[var(--text-muted)]">/10</span>
-                </div>
-                <div className="mt-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                  {activeSummary.count} {activeSummary.count === 1 ? 'Rating' : 'Ratings'}
-                </div>
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
-                  {activeLangFilter === 'All'
-                    ? 'Community Regional Dub Score'
-                    : `${activeLangFilter} Dub Quality Verdict`}
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {DUB_REVIEW_DIMENSIONS.map((dim) => {
-                    const avg = activeSummary[dim.key];
-                    if (avg === null) return null;
-                    return (
-                      <span
-                        key={dim.key}
-                        className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums"
-                      >
-                        {dim.shortLabel}:{' '}
-                        <strong className="text-[var(--text-primary)]">{avg.toFixed(1)}</strong>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
-                <Star className="w-5 h-5 text-[var(--accent-primary)]" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[14px] font-bold text-[var(--text-primary)]">
-                  No ratings yet — be the first!
-                </div>
-                <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                  Tap a score above to publish the first dub rating for {animeTitle}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Language Filter Pills */}
-        <div
-          role="tablist"
-          aria-label="Filter dub quality reviews by language"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1"
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeRateMode === 'anime'}
+          data-testid="rate-mode-tab-anime"
+          onClick={() => setRateMode('anime')}
+          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeRateMode === 'anime'
+              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+          }`}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeLangFilter === 'All'}
-            data-testid="dub-review-filter-all"
-            onClick={() => onSelectLangFilter('All')}
-            className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
-              activeLangFilter === 'All'
-                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
-            }`}
-          >
-            <span>All Dubs</span>
-            {summary.count > 0 && (
-              <span className="text-[11px] tabular-nums opacity-85">({summary.count})</span>
-            )}
-          </button>
+          <Star className={`w-3.5 h-3.5 ${activeRateMode === 'anime' ? 'fill-current' : ''}`} />
+          <span>Rate Anime</span>
+          {animeUserRatings && animeUserRatings.totalRatings > 0 && (
+            <span className="text-[11px] opacity-85 tabular-nums">
+              ({animeUserRatings.totalRatings})
+            </span>
+          )}
+        </button>
 
-          {selectableLanguages.map((lang) => {
-            const isActive = activeLangFilter.toLowerCase() === lang.toLowerCase();
-            const langAgg =
-              byLanguage[lang] ||
-              byLanguage[
-                Object.keys(byLanguage).find((k) => k.toLowerCase() === lang.toLowerCase()) || ''
-              ];
-            const count = langAgg?.count || 0;
-            return (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeRateMode === 'dub'}
+          data-testid="rate-mode-tab-dub"
+          onClick={() => setRateMode('dub')}
+          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeRateMode === 'dub'
+              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <Mic className="w-3.5 h-3.5" />
+          <span>Rate Dub</span>
+          {summary.count > 0 && (
+            <span className="text-[11px] opacity-85 tabular-nums">({summary.count})</span>
+          )}
+        </button>
+      </div>
+
+      {/* 1A. RATE ANIME VIEW (Community Score Summary + 1–10 Interactive Card) */}
+      {activeRateMode === 'anime' && animeUserRatings && onSubmitAnimeUserRating && onDeleteAnimeUserRating && (
+        <AnimeUserRatingsSection
+          animeTitle={animeTitle}
+          data={animeUserRatings}
+          user={user}
+          submitState={animeUserRatingSubmitState}
+          submitError={animeUserRatingSubmitError}
+          isDeleting={isDeletingOwnAnimeRating}
+          onSubmitRating={onSubmitAnimeUserRating}
+          onDeleteOwnRating={handleDeleteOwnAnimeRating}
+          onSignInClick={onSignInClick}
+          postingLabel={postingLabel}
+          retryLabel={retryLabel}
+        />
+      )}
+
+      {/* 1B. RATE DUB VIEW (Quick Dub Rating Card + Community Dub Quality Summary) */}
+      {activeRateMode === 'dub' && (
+        <div className="space-y-4">
+          <QuickDubRatingCard
+            animeTitle={animeTitle}
+            availableLanguages={availableLanguages}
+            dubReviews={dubReviews}
+            summary={summary}
+            byLanguage={byLanguage}
+            submitState={submitState}
+            submitError={submitError}
+            onSubmitDubReview={onSubmitDubReview}
+            postingLabel={postingLabel}
+            retryLabel={retryLabel}
+            variant="reviews-tab"
+            forceOpenEditCounter={forceOpenEditCounter}
+          />
+
+          <section
+            data-testid="dub-quality-summary"
+            className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {activeSummary.count > 0 && activeSummary.overall !== null ? (
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center shrink-0">
+                    <div className="flex items-baseline justify-center gap-0.5">
+                      <Star className="w-4 h-4 text-[#F59E0B] fill-current self-center mr-0.5" />
+                      <span
+                        data-testid="dub-summary-overall-score"
+                        className="text-[26px] font-extrabold text-[var(--text-primary)] leading-none tabular-nums"
+                      >
+                        {activeSummary.overall.toFixed(1)}
+                      </span>
+                      <span className="text-[12px] font-semibold text-[var(--text-muted)]">/10</span>
+                    </div>
+                    <div className="mt-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      {activeSummary.count} {activeSummary.count === 1 ? 'Rating' : 'Ratings'}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+                      {activeLangFilter === 'All'
+                        ? 'Community Regional Dub Score'
+                        : `${activeLangFilter} Dub Quality Verdict`}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {DUB_REVIEW_DIMENSIONS.map((dim) => {
+                        const avg = activeSummary[dim.key];
+                        if (avg === null) return null;
+                        return (
+                          <span
+                            key={dim.key}
+                            className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums"
+                          >
+                            {dim.shortLabel}:{' '}
+                            <strong className="text-[var(--text-primary)]">{avg.toFixed(1)}</strong>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
+                    <Star className="w-5 h-5 text-[var(--accent-primary)]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-bold text-[var(--text-primary)]">
+                      No dub ratings yet — be the first!
+                    </div>
+                    <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                      Tap a score above to publish the first dub rating for {animeTitle}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Language Filter Pills */}
+            <div
+              role="tablist"
+              aria-label="Filter dub quality reviews by language"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1"
+            >
               <button
-                key={lang}
                 type="button"
                 role="tab"
-                aria-selected={isActive}
-                data-testid={`dub-review-filter-${lang.toLowerCase()}`}
-                onClick={() => onSelectLangFilter(lang)}
+                aria-selected={activeLangFilter === 'All'}
+                data-testid="dub-review-filter-all"
+                onClick={() => onSelectLangFilter('All')}
                 className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
-                  isActive
+                  activeLangFilter === 'All'
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
                 }`}
               >
-                <span
-                  className={`w-4 h-4 rounded-[5px] text-[10px] font-bold flex items-center justify-center ${
-                    isActive
-                      ? 'bg-black/15 text-[var(--accent-on-primary)]'
-                      : 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                  }`}
-                >
-                  {getLanguageScriptBadge(lang)}
-                </span>
-                <span>{lang}</span>
-                {count > 0 && (
-                  <span className="text-[11px] tabular-nums opacity-85">({count})</span>
+                <span>All Dubs</span>
+                {summary.count > 0 && (
+                  <span className="text-[11px] tabular-nums opacity-85">({summary.count})</span>
                 )}
+              </button>
+
+              {selectableLanguages.map((lang) => {
+                const isActive = activeLangFilter.toLowerCase() === lang.toLowerCase();
+                const langAgg =
+                  byLanguage[lang] ||
+                  byLanguage[
+                    Object.keys(byLanguage).find((k) => k.toLowerCase() === lang.toLowerCase()) || ''
+                  ];
+                const count = langAgg?.count || 0;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`dub-review-filter-${lang.toLowerCase()}`}
+                    onClick={() => onSelectLangFilter(lang)}
+                    className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-[5px] text-[10px] font-bold flex items-center justify-center ${
+                        isActive
+                          ? 'bg-black/15 text-[var(--accent-on-primary)]'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                      }`}
+                    >
+                      {getLanguageScriptBadge(lang)}
+                    </span>
+                    <span>{lang}</span>
+                    {count > 0 && (
+                      <span className="text-[11px] tabular-nums opacity-85">({count})</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* 2. Unified Community Reviews Header + Spoiler Shield Toggle */}
+      <div className="space-y-2.5 pt-1">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <MessageSquare className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+            <h3 className="text-[14px] font-bold text-[var(--text-primary)] truncate">
+              Community Reviews ({unifiedReviews.length})
+            </h3>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={spoilerShieldEnabled}
+            onClick={onToggleSpoilerShield}
+            data-testid="spoiler-shield-toggle"
+            className={`min-h-[36px] px-3 rounded-[9px] text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors duration-180 shrink-0 cursor-pointer ${
+              spoilerShieldEnabled
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+            }`}
+          >
+            {spoilerShieldEnabled ? (
+              <EyeOff className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{spoilerShieldEnabled ? 'Spoiler Shield: ON' : 'Spoiler Shield: OFF'}</span>
+          </button>
+        </div>
+
+        {/* Unified Type Filter Chips: All | Anime Reviews | Dub Reviews */}
+        <div
+          role="tablist"
+          aria-label="Filter community reviews by type"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar px-0.5"
+        >
+          {(
+            [
+              { id: 'all', label: 'All', count: totalCombinedCount },
+              { id: 'anime', label: 'Anime Reviews', count: animeRatingReviews.length },
+              { id: 'dub', label: 'Dub Reviews', count: dubReviews.length },
+            ] as const
+          ).map((chip) => {
+            const active = reviewCategoryFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`unified-review-filter-${chip.id}`}
+                onClick={() => setReviewCategoryFilter(chip.id)}
+                className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                }`}
+              >
+                <span>{chip.label}</span>
+                <span className="text-[11px] tabular-nums opacity-85">({chip.count})</span>
               </button>
             );
           })}
         </div>
-      </section>
 
-      {/* 3. Reviews List Header + Compact Inline Spoiler Shield Toggle */}
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <MessageSquare className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-          <h3 className="text-[14px] font-bold text-[var(--text-primary)] truncate">
-            Community Reviews ({filteredReviews.length})
-          </h3>
-        </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={spoilerShieldEnabled}
-          onClick={onToggleSpoilerShield}
-          data-testid="spoiler-shield-toggle"
-          className={`min-h-[36px] px-3 rounded-[9px] text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors duration-180 shrink-0 cursor-pointer ${
-            spoilerShieldEnabled
-              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
-              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-          }`}
-        >
-          {spoilerShieldEnabled ? (
-            <EyeOff className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <Eye className="w-3.5 h-3.5 shrink-0" />
-          )}
-          <span>{spoilerShieldEnabled ? 'Spoiler Shield: ON' : 'Spoiler Shield: OFF'}</span>
-        </button>
+        {/* Inline Dub Language Chips when inspecting Dub Reviews */}
+        {reviewCategoryFilter === 'dub' && dubReviews.length > 0 && activeRateMode === 'anime' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5">
+            <button
+              type="button"
+              onClick={() => onSelectLangFilter('All')}
+              className={`min-h-[30px] px-2.5 rounded-[8px] border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                activeLangFilter === 'All'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+              }`}
+            >
+              All Dubs
+            </button>
+            {selectableLanguages.map((lang) => {
+              const active = activeLangFilter.toLowerCase() === lang.toLowerCase();
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => onSelectLangFilter(lang)}
+                  className={`min-h-[30px] px-2.5 rounded-[8px] border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {lang}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* 4. Community Regional Dub Reviews List */}
-      {filteredReviews.length > 0 ? (
+      {/* 3. Unified Community Reviews List */}
+      {unifiedReviews.length > 0 ? (
         <div className="space-y-3" data-testid="dub-reviews-list">
-          {filteredReviews.map((rev) => {
+          {unifiedReviews.map((entry) => {
+            if (entry.kind === 'anime') {
+              const rev = entry.record;
+              const isMasked = Boolean(
+                rev.has_spoilers && spoilerShieldEnabled && !revealedIds[entry.uniqueKey]
+              );
+              const canDelete = Boolean(rev.is_owner || user?.isAdmin);
+              const hasComment = Boolean(rev.review_text && rev.review_text.trim().length > 0);
+
+              return (
+                <article
+                  key={entry.uniqueKey}
+                  data-testid={`anime-user-review-card-${rev.id}`}
+                  className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <span className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                        {rev.user_name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-[6px] bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/35 text-[11px] font-bold tabular-nums inline-flex items-center gap-1">
+                        <Star className="w-3 h-3 fill-current" />
+                        Anime Rating • {rev.rating}/10
+                      </span>
+                      {rev.has_spoilers && (
+                        <span className="px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#FBBF24]/30 text-[10px] font-bold uppercase">
+                          Spoiler
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {formatReviewDate(rev.updated_at || rev.created_at)}
+                      </span>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={deletingKey === entry.uniqueKey}
+                          onClick={() => void handleDeleteAnimeRatingRecord(rev.id)}
+                          aria-label="Delete anime review"
+                          className="min-h-[36px] min-w-[36px] rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[#F87171]/15 text-[var(--text-secondary)] hover:text-[#DC2626] dark:hover:text-[#F87171] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {hasComment ? (
+                    isMasked ? (
+                      <div className="p-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[12px] text-[var(--text-secondary)]">
+                          Hidden by Spoiler Shield
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedIds((prev) => ({ ...prev, [entry.uniqueKey]: true }))
+                          }
+                          className="min-h-[34px] px-3 rounded-[8px] bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold cursor-pointer"
+                        >
+                          Reveal Spoiler
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-[13px] text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap break-words">
+                        {rev.review_text}
+                      </p>
+                    )
+                  ) : (
+                    <p className="text-[12px] text-[var(--text-muted)] italic">
+                      Rated {rev.rating}/10 ({getAnimeScoreVerdictLabel(rev.rating)})
+                    </p>
+                  )}
+                </article>
+              );
+            }
+
+            const rev = entry.record;
             const isMasked = Boolean(
-              rev.has_spoilers && spoilerShieldEnabled && !revealedIds[rev.id]
+              rev.has_spoilers && spoilerShieldEnabled && !revealedIds[entry.uniqueKey]
             );
             const canDelete = Boolean(rev.is_owner || user?.isAdmin);
             return (
               <article
-                key={rev.id}
+                key={entry.uniqueKey}
                 data-testid={`dub-review-card-${rev.id}`}
                 className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3"
               >
@@ -912,12 +1236,9 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                     <span className="text-[13px] font-bold text-[var(--text-primary)] truncate">
                       {rev.user_name}
                     </span>
-                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 text-[11px] font-bold">
-                      {rev.dub_language} Dub
-                    </span>
-                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[#B45309] dark:text-[#FBBF24] border border-[var(--border-subtle)] text-[11px] font-bold tabular-nums inline-flex items-center gap-1">
-                      <Star className="w-3 h-3 fill-current" />
-                      {Number(rev.overall_score).toFixed(1)}/10
+                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 text-[11px] font-bold tabular-nums inline-flex items-center gap-1">
+                      <Mic className="w-3 h-3" />
+                      {rev.dub_language} Dub • {Number(rev.overall_score).toFixed(1)}/10
                     </span>
                     {rev.has_spoilers && (
                       <span className="px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#FBBF24]/30 text-[10px] font-bold uppercase">
@@ -933,8 +1254,8 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                     {canDelete && (
                       <button
                         type="button"
-                        disabled={deletingId === rev.id}
-                        onClick={() => handleDelete(rev.id)}
+                        disabled={deletingKey === entry.uniqueKey}
+                        onClick={() => void handleDeleteDub(rev.id)}
                         aria-label="Delete dub review"
                         className="min-h-[36px] min-w-[36px] rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[#F87171]/15 text-[var(--text-secondary)] hover:text-[#DC2626] dark:hover:text-[#F87171] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
                       >
@@ -970,7 +1291,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                       <button
                         type="button"
                         onClick={() =>
-                          setRevealedIds((prev) => ({ ...prev, [rev.id]: true }))
+                          setRevealedIds((prev) => ({ ...prev, [entry.uniqueKey]: true }))
                         }
                         className="min-h-[34px] px-3 rounded-[8px] bg-[var(--bg-surface)] text-[var(--accent-primary)] border border-[var(--border-subtle)] text-[11px] font-semibold cursor-pointer"
                       >
@@ -978,7 +1299,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                       </button>
                     </div>
                   ) : (
-                    <p className="text-[13px] text-[var(--text-primary)] leading-relaxed break-words">
+                    <p className="text-[13px] text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap break-words">
                       {rev.review_text}
                     </p>
                   )
@@ -993,10 +1314,14 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
           className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center text-[13px] text-[var(--text-secondary)] space-y-2"
         >
           <p className="font-bold text-[var(--text-primary)]">
-            No {activeLangFilter === 'All' ? 'regional dub' : activeLangFilter} reviews yet
+            {reviewCategoryFilter === 'anime'
+              ? 'No anime ratings yet'
+              : reviewCategoryFilter === 'dub'
+                ? `No ${activeLangFilter === 'All' ? 'regional dub' : activeLangFilter} reviews yet`
+                : 'No community reviews yet'}
           </p>
           <p className="text-[12px]">
-            Use the <strong>Rate this Dub</strong> card above to submit the first community rating in 1 tap.
+            Use the rating card above to submit the first AniDub community score.
           </p>
         </div>
       )}
