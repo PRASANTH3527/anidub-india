@@ -51,6 +51,7 @@ export interface ProfileViewProps {
   onOpenSubmitDub?: () => void;
   onOpenFeedback?: () => void;
   onOpenLegal?: (page?: 'privacy' | 'terms' | 'dmca') => void;
+  onOpenPersonalTracker?: () => void;
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
   isLoading?: boolean;
 }
@@ -125,6 +126,7 @@ export function ProfileView({
   onOpenSubmitDub,
   onOpenFeedback,
   onOpenLegal,
+  onOpenPersonalTracker,
   onShowToast,
   isLoading = false,
 }: ProfileViewProps) {
@@ -575,6 +577,37 @@ export function ProfileView({
           </button>
         </div>
       </div>
+
+      {/* 1.75 Private Personal Anime Tracker Shortcut Card */}
+      {onOpenPersonalTracker && (
+        <button
+          type="button"
+          onClick={onOpenPersonalTracker}
+          data-testid="profile-personal-tracker-shortcut"
+          className="w-full rounded-[16px] bg-[var(--bg-surface)] hover:border-[var(--accent-primary)]/40 border border-[var(--border-subtle)] p-4 sm:p-5 flex items-center justify-between gap-4 text-left transition-all cursor-pointer group"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5 text-[var(--accent-primary)]" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[15px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors">
+                  Personal Anime Tracker (Other Languages)
+                </span>
+              </div>
+              <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+                My Private Anime Log • Only visible to you (Japanese Sub, English Dub & more)
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] shrink-0">
+            <span>Open Log</span>
+            <ChevronRight className="w-4 h-4" />
+          </div>
+        </button>
+      )}
 
       {/* 2. Unified Grouped Settings List (44px+ touch rows) */}
       <div

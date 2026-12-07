@@ -150,15 +150,19 @@ export function auditAnimeDataHealth(anime: any): {
 
 export interface AdminFeedbackItem {
   id: number | string;
+  name_or_insta?: string;
+  email?: string;
+  feedback_text?: string;
+  created_at?: string;
+  status?: FeedbackStatus;
+  // Aliases
   name?: string;
   author?: string;
-  email?: string;
   message?: string;
+  feedback?: string;
   content?: string;
   date?: string;
-  created_at?: string;
   type?: string;
-  status?: FeedbackStatus;
 }
 
 export interface AdminOverviewStats {

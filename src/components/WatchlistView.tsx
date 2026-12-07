@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Bookmark, Trash2, Play, Sparkles, Search, Plus, ArrowUpDown, Download, Cloud,
-  CheckCircle2, Clock, MoreHorizontal, RotateCcw
+  CheckCircle2, Clock, MoreHorizontal, RotateCcw, Lock
 } from 'lucide-react';
 import {
   Anime,
@@ -15,6 +15,7 @@ import { normalizeDubSeasonBreakdowns } from '../utils/dubProgress';
 import { cloudflareApi } from '../services/cloudflareApi';
 import { useTranslation } from 'react-i18next';
 import { MyAnimeCardModal } from './MyAnimeCardModal';
+import { PersonalAnimeTrackerView } from './PersonalAnimeTrackerView';
 
 export interface WatchlistViewProps {
   watchlist: any[];
@@ -34,6 +35,8 @@ export interface WatchlistViewProps {
   onOpenAuth?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'info' | 'error') => void;
   isLoading?: boolean;
+  librarySection?: 'watchlist' | 'personal';
+  onChangeLibrarySection?: (section: 'watchlist' | 'personal') => void;
 }
 
 const STATUS_TABS: ('All' | WatchlistStatus)[] = [
@@ -72,10 +75,29 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   onOpenAuth,
   onShowToast,
   isLoading = false,
+  librarySection: librarySectionProp,
+  onChangeLibrarySection,
 }) => {
   const onExplore = onExploreProp || onNavigateToCatalog || (() => {});
   const user = userProp ?? (isSignedIn ? { id: userId || 'user', name: 'Member', email: '' } : null);
   const { t } = useTranslation(['library', 'common']);
+
+  const [internalLibrarySection, setInternalLibrarySection] = useState<'watchlist' | 'personal'>(
+    librarySectionProp || 'watchlist'
+  );
+
+  useEffect(() => {
+    if (librarySectionProp) {
+      setInternalLibrarySection(librarySectionProp);
+    }
+  }, [librarySectionProp]);
+
+  const activeLibrarySection = librarySectionProp ?? internalLibrarySection;
+
+  const handleSelectLibrarySection = (next: 'watchlist' | 'personal') => {
+    setInternalLibrarySection(next);
+    onChangeLibrarySection?.(next);
+  };
 
   const getTabLabel = (status: 'All' | WatchlistStatus): string => {
     const keyMap: Record<'All' | WatchlistStatus, string> = {
@@ -306,9 +328,58 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     if (onShowToast) onShowToast('Exported Watchlist CSV', 'success');
   };
 
+  const libraryModeSwitcher = (
+    <div
+      data-testid="library-mode-switcher"
+      className="mb-5 inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-full sm:w-auto"
+    >
+      <button
+        type="button"
+        onClick={() => handleSelectLibrarySection('watchlist')}
+        data-testid="switch-anidub-watchlist-tab"
+        className={`flex-1 sm:flex-initial min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+          activeLibrarySection === 'watchlist'
+            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <Bookmark className="w-4 h-4 shrink-0" />
+        <span>AniDub Watchlist</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => handleSelectLibrarySection('personal')}
+        data-testid="switch-personal-tracker-tab"
+        className={`flex-1 sm:flex-initial min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+          activeLibrarySection === 'personal'
+            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <Lock className="w-3.5 h-3.5 shrink-0" />
+        <span>Personal Tracker (Other Languages)</span>
+      </button>
+    </div>
+  );
+
+  if (activeLibrarySection === 'personal') {
+    return (
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-5 pb-24 text-[var(--text-primary)]">
+        {libraryModeSwitcher}
+        <PersonalAnimeTrackerView
+          isAuthenticated={Boolean(user)}
+          onRequireAuth={onOpenAuth}
+          onShowToast={(msg) => onShowToast?.(msg, 'success')}
+        />
+      </section>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 pb-24">
+        {libraryModeSwitcher}
         <LibraryPageSkeleton />
       </div>
     );
@@ -319,6 +390,7 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   if (enrichedItems.length === 0) {
     return (
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-5 pb-24 text-[var(--text-primary)]">
+        {libraryModeSwitcher}
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
@@ -402,6 +474,7 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
 
   return (
     <section className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-5 pb-24 text-[var(--text-primary)]">
+      {libraryModeSwitcher}
       {/* Header & Utility Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>

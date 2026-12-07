@@ -93,7 +93,15 @@ const CompareAnimeModal = lazy(() => import('./components/CompareAnimeModal').th
 
 export default function App() {
   const { language: uiLocale } = useLanguage();
-  const [activeTab, setActiveTab] = useState('explore');
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window === 'undefined') return 'explore';
+    const p = window.location.pathname;
+    if (p === '/personal-tracker' || p === '/watchlist' || p === '/library') return 'watchlist';
+    if (p === '/profile') return 'profile';
+    if (p === '/schedule') return 'schedule';
+    if (p === '/chat' || p.startsWith('/u/')) return 'chat';
+    return 'explore';
+  });
   const [selectedSeoLanguage, setSelectedSeoLanguage] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const parsed = parseLanguageFromPath(window.location.pathname);
@@ -262,6 +270,11 @@ export default function App() {
 
   const exploreReturnScrollRef = useRef<number>(0);
   const [initialCommunityHandle, setInitialCommunityHandle] = useState<string | null>(null);
+  const [librarySection, setLibrarySection] = useState<'watchlist' | 'personal'>(() =>
+    typeof window !== 'undefined' && window.location.pathname === '/personal-tracker'
+      ? 'personal'
+      : 'watchlist'
+  );
   const isDetailRouteActive =
     selectedAnimeId !== null || deepLinkLoading || Boolean(deepLinkNotFoundSlug);
 
@@ -339,7 +352,20 @@ export default function App() {
   }, [isSignedIn, clerkUser, isClerkAdmin]);
 
   const handleNavigateTab = useCallback((nextTab: string) => {
-    const resolvedTab = nextTab === 'home' ? 'explore' : nextTab;
+    const isPersonalTracker = nextTab === 'personal-tracker';
+    const resolvedTab =
+      nextTab === 'home'
+        ? 'explore'
+        : isPersonalTracker || nextTab === 'library'
+          ? 'watchlist'
+          : nextTab;
+
+    if (isPersonalTracker) {
+      setLibrarySection('personal');
+    } else if (nextTab === 'watchlist' || nextTab === 'library') {
+      setLibrarySection('watchlist');
+    }
+
     setSelectedAnimeId(null);
     setSelectedAnimeRecord(null);
     setDeepLinkNotFoundSlug(null);
@@ -352,7 +378,7 @@ export default function App() {
         const pathByTab: Record<string, string> = {
           explore: '/',
           catalog: '/',
-          watchlist: '/watchlist',
+          watchlist: isPersonalTracker ? '/personal-tracker' : '/watchlist',
           schedule: '/schedule',
           chat: '/chat',
           tierlist: '/tierlist',
@@ -589,7 +615,11 @@ export default function App() {
       if (pathname === '/home' && typeof window !== 'undefined') {
         window.history.replaceState(null, '', '/');
       }
+    } else if (pathname === '/personal-tracker') {
+      setLibrarySection('personal');
+      setActiveTab('watchlist');
     } else if (pathname === '/watchlist' || pathname === '/library') {
+      setLibrarySection('watchlist');
       setActiveTab('watchlist');
     } else if (pathname === '/schedule') {
       setActiveTab('schedule');
@@ -676,7 +706,11 @@ export default function App() {
           setActiveTab('admin');
         } else if (pathname === '/explore' || pathname === '/catalog' || pathname === '/home') {
           setActiveTab('explore');
+        } else if (pathname === '/personal-tracker') {
+          setLibrarySection('personal');
+          setActiveTab('watchlist');
         } else if (pathname === '/watchlist' || pathname === '/library') {
+          setLibrarySection('watchlist');
           setActiveTab('watchlist');
         } else if (pathname === '/schedule') {
           setActiveTab('schedule');
@@ -1539,6 +1573,22 @@ export default function App() {
                   onOpenCompare={() => handleOpenCompare(null)}
                   isSignedIn={Boolean(isSignedIn)}
                   userId={activeUserId}
+                  onShowToast={handleAppToast}
+                  librarySection={librarySection}
+                  onChangeLibrarySection={(nextSection) => {
+                    setLibrarySection(nextSection);
+                    if (typeof window !== 'undefined') {
+                      const targetPath =
+                        nextSection === 'personal' ? '/personal-tracker' : '/watchlist';
+                      if (window.location.pathname !== targetPath) {
+                        window.history.pushState(
+                          { tab: 'watchlist', librarySection: nextSection },
+                          '',
+                          targetPath
+                        );
+                      }
+                    }
+                  }}
                 />
               </Suspense>
             )}
@@ -1559,10 +1609,6 @@ export default function App() {
               </Suspense>
             )}
 
-
-
-
-
             {/* PROFILE VIEW */}
             {activeTab === 'profile' && (
               <Suspense fallback={<ViewLoadingFallback />}>
@@ -1580,6 +1626,7 @@ export default function App() {
                   onOpenSubmitDub={() => setIsDubModalOpen(true)}
                   onOpenFeedback={() => handleNavigateTab('feedback')}
                   onOpenLegal={handleOpenLegal}
+                  onOpenPersonalTracker={() => handleNavigateTab('personal-tracker')}
                   onShowToast={handleAppToast}
                 />
               </Suspense>

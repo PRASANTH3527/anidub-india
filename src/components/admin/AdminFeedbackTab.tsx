@@ -8,12 +8,17 @@ import {
   RefreshCw,
   Loader2,
   RotateCcw,
+  Trash2,
+  Mail,
+  Tag,
 } from 'lucide-react';
 import type { AdminFeedbackItem, FeedbackStatus } from './types';
+import { normalizeFeedbackTicket } from '../../utils/feedbackTicketUtils';
 
 export interface AdminFeedbackTabProps {
   feedbackList: AdminFeedbackItem[];
-  onUpdateFeedbackStatus: (id: number | string, nextStatus: FeedbackStatus) => Promise<void>;
+  onUpdateFeedbackStatus: (id: number | string, nextStatus: FeedbackStatus) => Promise<void> | void;
+  onDeleteFeedback?: (id: number | string) => void;
   onRefreshFeedback?: () => void;
   updatingFeedbackId?: number | string | null;
   feedbackError?: string | null;
@@ -22,6 +27,7 @@ export interface AdminFeedbackTabProps {
 export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
   feedbackList,
   onUpdateFeedbackStatus,
+  onDeleteFeedback,
   onRefreshFeedback,
   updatingFeedbackId = null,
   feedbackError = null,
@@ -30,19 +36,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const normalizedList = useMemo(() => {
-    return (feedbackList || []).map((item) => {
-      const rawStatus = String(item.status || 'open').toLowerCase();
-      const status: FeedbackStatus =
-        rawStatus === 'resolved'
-          ? 'resolved'
-          : rawStatus === 'in_progress'
-            ? 'in_progress'
-            : 'open';
-      return {
-        ...item,
-        status,
-      };
-    });
+    return (feedbackList || []).map((item) => normalizeFeedbackTicket(item));
   }, [feedbackList]);
 
   const counts = useMemo(() => {
@@ -60,7 +54,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const hay = `${item.name || ''} ${item.author || ''} ${item.email || ''} ${item.message || ''} ${item.content || ''}`.toLowerCase();
+        const hay = `${item.name_or_insta || ''} ${item.senderDisplayName || ''} ${item.email || ''} ${item.feedback_text || ''} ${item.message || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -70,24 +64,24 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
   const getStatusBadge = (status?: FeedbackStatus) => {
     if (status === 'resolved') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase">
           <CheckCircle2 className="w-3.5 h-3.5" />
-          Resolved
+          RESOLVED
         </span>
       );
     }
     if (status === 'in_progress') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold uppercase">
           <Clock className="w-3.5 h-3.5" />
-          In Progress
+          IN PROGRESS
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-600 dark:text-sky-400 text-xs font-bold">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-600 dark:text-sky-400 text-xs font-bold uppercase">
         <MessageSquare className="w-3.5 h-3.5" />
-        Open
+        OPEN
       </span>
     );
   };
@@ -110,7 +104,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
             <button
               type="button"
               onClick={onRefreshFeedback}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold flex items-center gap-1.5 self-start sm:self-center"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Refresh Tickets
@@ -132,7 +126,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   statusFilter === tab.id
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
@@ -184,9 +178,9 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredList.map((fb) => {
             const isUpdating = updatingFeedbackId !== null && String(updatingFeedbackId) === String(fb.id);
-            const authorLabel = fb.name || fb.author || 'Anonymous User';
-            const messageText = fb.message || fb.content || '';
-            const timestampLabel = fb.date || fb.created_at || 'Recent';
+            const authorLabel = fb.senderDisplayName || 'Anonymous User';
+            const messageText = fb.feedback_text || fb.message || '(No feedback message text)';
+            const timestampLabel = fb.formattedCreatedAt;
 
             return (
               <div
@@ -201,21 +195,50 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         {authorLabel[0]?.toUpperCase() || 'U'}
                       </div>
                       <div className="min-w-0">
-                        <h4 className="font-bold text-[var(--text-primary)] text-sm truncate">
-                          {authorLabel}
-                        </h4>
-                        <span className="text-xs text-[var(--text-secondary)] block truncate">
-                          {fb.email ? `${fb.email} • ` : ''}
-                          {timestampLabel}
-                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-mono font-bold text-[var(--text-secondary)]">
+                            #{fb.id}
+                          </span>
+                          <h4 className="font-bold text-[var(--text-primary)] text-sm truncate">
+                            {authorLabel}
+                          </h4>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] mt-0.5">
+                          {fb.email && (
+                            <a
+                              href={`mailto:${fb.email}`}
+                              className="inline-flex items-center gap-1 text-cyan-600 dark:text-cyan-400 hover:underline font-medium"
+                            >
+                              <Mail className="w-3 h-3 shrink-0" />
+                              <span>{fb.email}</span>
+                            </a>
+                          )}
+                          <span>{timestampLabel}</span>
+                        </div>
                       </div>
                     </div>
                     <div className="shrink-0">{getStatusBadge(fb.status)}</div>
                   </div>
 
-                  <p className="text-sm text-[var(--text-primary)] leading-relaxed bg-[var(--bg-elevated)] p-3.5 rounded-xl border border-[var(--border-subtle)] break-words">
-                    &ldquo;{messageText}&rdquo;
-                  </p>
+                  {fb.smartTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {fb.smartTags.map((tag, idx) => (
+                        <span
+                          key={`${tag.label}-${tag.value}-${idx}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)]"
+                        >
+                          <Tag className="w-3 h-3 shrink-0" />
+                          <span>
+                            {tag.label}: {tag.value}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="text-sm text-[var(--text-primary)] leading-relaxed bg-[var(--bg-elevated)] p-3.5 rounded-xl border border-[var(--border-subtle)] whitespace-pre-wrap break-words">
+                    {messageText}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)]">
@@ -229,7 +252,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         type="button"
                         disabled={isUpdating}
                         onClick={() => void onUpdateFeedbackStatus(fb.id, 'open')}
-                        className="min-h-[44px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
+                        className="min-h-[44px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Reopen
@@ -241,7 +264,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         type="button"
                         disabled={isUpdating}
                         onClick={() => void onUpdateFeedbackStatus(fb.id, 'in_progress')}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
                       >
                         {isUpdating ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -258,7 +281,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         disabled={isUpdating}
                         data-testid={`resolve-feedback-btn-${fb.id}`}
                         onClick={() => void onUpdateFeedbackStatus(fb.id, 'resolved')}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
                       >
                         {isUpdating ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -266,6 +289,18 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                           <CheckCircle2 className="w-3.5 h-3.5" />
                         )}
                         Resolve
+                      </button>
+                    )}
+
+                    {onDeleteFeedback && (
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() => onDeleteFeedback(fb.id)}
+                        className="min-h-[44px] px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
                       </button>
                     )}
                   </div>

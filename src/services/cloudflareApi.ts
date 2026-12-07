@@ -215,12 +215,16 @@ export interface FeedbackSubmitPayload {
 
 export interface FeedbackRecord {
   id: number | string;
-  name?: string;
+  name_or_insta?: string;
   email?: string;
-  feedback: string;
-  type?: string;
-  status?: string;
+  feedback_text?: string;
   created_at?: string;
+  status?: string;
+  // Safe aliases
+  name?: string;
+  message?: string;
+  feedback?: string;
+  type?: string;
 }
 
 export interface ChatMessagePayload {
@@ -2777,14 +2781,46 @@ class CloudflareApiService {
       });
       if (res.ok) {
         const data = await res.json();
-        const list = Array.isArray(data.feedback) ? data.feedback : [];
-        return list.map((f: any) => ({
-          ...f,
-          status:
-            typeof f.status === 'string' && ['open', 'in_progress', 'resolved'].includes(f.status.toLowerCase())
-              ? f.status.toLowerCase()
-              : 'open',
-        }));
+        const list = Array.isArray(data.feedback) ? data.feedback : Array.isArray(data) ? data : [];
+        return list.map((f: any) => {
+          const nameOrInsta =
+            typeof f?.name_or_insta === 'string' && f.name_or_insta.trim()
+              ? f.name_or_insta.trim()
+              : typeof f?.name === 'string' && f.name.trim() && f.name.trim() !== 'Anonymous User'
+                ? f.name.trim()
+                : '';
+          const feedbackText =
+            typeof f?.feedback_text === 'string' && f.feedback_text.length > 0
+              ? f.feedback_text
+              : typeof f?.message === 'string' && f.message.length > 0
+                ? f.message
+                : typeof f?.feedback === 'string' && f.feedback.length > 0
+                  ? f.feedback
+                  : typeof f?.content === 'string' && f.content.length > 0
+                    ? f.content
+                    : '';
+          const email = typeof f?.email === 'string' ? f.email.trim() : '';
+          const createdAt = typeof f?.created_at === 'string' ? f.created_at : '';
+          const rawStatus =
+            typeof f?.status === 'string'
+              ? f.status.trim().toLowerCase().replace(/[\s-]+/g, '_')
+              : 'open';
+          const status = ['open', 'in_progress', 'resolved'].includes(rawStatus)
+            ? rawStatus
+            : 'open';
+          return {
+            ...f,
+            id: f?.id,
+            name_or_insta: nameOrInsta,
+            email,
+            feedback_text: feedbackText,
+            created_at: createdAt,
+            status,
+            name: nameOrInsta || 'Anonymous User',
+            message: feedbackText,
+            feedback: feedbackText,
+          };
+        });
       }
     } catch (err) {
       console.warn('Failed to fetch feedback:', err);
@@ -4581,6 +4617,175 @@ class CloudflareApiService {
       unchangedCount: Number(json?.unchangedCount || 0),
       updatedSamples: Array.isArray(json?.updatedSamples) ? json.updatedSamples : [],
     };
+  }
+
+  /**
+   * ============================================================================
+   * STRICTLY PRIVATE PERSONAL ANIME TRACKER (/api/personal-anime)
+   * ============================================================================
+   */
+  public async getPersonalAnimeList(): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem[]> {
+    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+    const res = await this.smartFetch('/api/personal-anime', {
+      method: 'GET',
+      headers: this.getHeaders(true),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to load personal anime tracker (HTTP ${res.status})`);
+    }
+    const rawList = Array.isArray(json?.data) ? json.data : [];
+    return rawList
+      .map((item: unknown) => normalizePersonalAnimeRow(item))
+      .filter(
+        (item: import('../utils/personalAnimeTracker').PersonalAnimeItem | null): item is import('../utils/personalAnimeTracker').PersonalAnimeItem =>
+          item !== null
+      );
+  }
+
+  public async createPersonalAnime(
+    payload: import('../utils/personalAnimeTracker').PersonalAnimeInput
+  ): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem> {
+    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+    const res = await this.smartFetch('/api/personal-anime', {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to save personal anime entry (HTTP ${res.status})`);
+    }
+    const normalized = normalizePersonalAnimeRow(json?.item);
+    if (!normalized) {
+      throw new Error('Server returned an invalid personal anime entry');
+    }
+    return normalized;
+  }
+
+  public async updatePersonalAnime(
+    id: number | string,
+    payload: Partial<import('../utils/personalAnimeTracker').PersonalAnimeInput>
+  ): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem> {
+    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+    const res = await this.smartFetch(`/api/personal-anime/${encodeURIComponent(String(id))}`, {
+      method: 'PUT',
+      headers: this.getHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to update personal anime entry (HTTP ${res.status})`);
+    }
+    const normalized = normalizePersonalAnimeRow(json?.item);
+    if (!normalized) {
+      throw new Error('Server returned an invalid personal anime entry');
+    }
+    return normalized;
+  }
+
+  public async deletePersonalAnime(id: number | string): Promise<{ success: boolean; deletedId: number | string }> {
+    const res = await this.smartFetch(`/api/personal-anime/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(true),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to delete personal anime entry (HTTP ${res.status})`);
+    }
+    return {
+      success: true,
+      deletedId: json?.deletedId ?? id,
+    };
+  }
+
+  /**
+   * Free public Jikan v4 API search with AniList GraphQL fallback for 1-tap auto-fill
+   */
+  public async searchExternalAnimeForTracker(
+    query: string
+  ): Promise<import('../utils/personalAnimeTracker').JikanSearchCandidate[]> {
+    const trimmed = (query || '').trim();
+    if (trimmed.length < 2) return [];
+    const { mapJikanAnimeToPersonalDraft } = await import('../utils/personalAnimeTracker');
+
+    try {
+      const url = `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(trimmed)}&limit=8&sfw=true`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const rawList = Array.isArray(json?.data) ? json.data : [];
+        const mapped = rawList
+          .map((entry: unknown) => mapJikanAnimeToPersonalDraft(entry))
+          .filter(
+            (
+              entry: import('../utils/personalAnimeTracker').JikanSearchCandidate | null
+            ): entry is import('../utils/personalAnimeTracker').JikanSearchCandidate => entry !== null
+          );
+        if (mapped.length > 0) {
+          return mapped;
+        }
+      }
+    } catch {
+      // Fall back to AniList GraphQL if Jikan is rate-limited or unreachable
+    }
+
+    try {
+      const graphqlQuery = `
+        query ($search: String) {
+          Page(page: 1, perPage: 8) {
+            media(search: $search, type: ANIME, isAdult: false) {
+              idMal
+              title {
+                english
+                romaji
+              }
+              format
+              episodes
+              seasonYear
+              averageScore
+              coverImage {
+                large
+              }
+            }
+          }
+        }
+      `;
+      const res = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query: graphqlQuery, variables: { search: trimmed } }),
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const mediaList = Array.isArray(json?.data?.Page?.media) ? json.data.Page.media : [];
+        return mediaList
+          .map((entry: any) =>
+            mapJikanAnimeToPersonalDraft({
+              mal_id: entry?.idMal,
+              title_english: entry?.title?.english,
+              title: entry?.title?.romaji || entry?.title?.english,
+              format: entry?.format,
+              episodes: entry?.episodes,
+              seasonYear: entry?.seasonYear,
+              averageScore: entry?.averageScore,
+              coverImage: entry?.coverImage,
+            })
+          )
+          .filter(
+            (
+              entry: import('../utils/personalAnimeTracker').JikanSearchCandidate | null
+            ): entry is import('../utils/personalAnimeTracker').JikanSearchCandidate => entry !== null
+          );
+      }
+    } catch {
+      // Ignore fallback error
+    }
+
+    return [];
   }
 }
 

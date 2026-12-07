@@ -1,4 +1,8 @@
 import { getAuth } from '../../utils/auth';
+import {
+  normalizePersonalAnimeRow,
+  validatePersonalAnimeInput,
+} from '../../utils/personalAnimeTracker';
 import { validateServerImageUpload, validateExternalImageUrl } from '../../utils/submissionValidation';
 import { getErrorMessage, type RouteContext } from './shared';
 
@@ -664,6 +668,347 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         'Cache-Control': 'no-store',
       });
     }
+  }
+
+  // 7. Strictly Private Personal Anime Tracker:
+  //    GET /api/personal-anime
+  //    POST /api/personal-anime
+  //    PUT /api/personal-anime/:id
+  //    DELETE /api/personal-anime/:id
+  const isPersonalAnimeBase = path === '/api/personal-anime';
+  const personalAnimeItemMatch = path.match(/^\/api\/personal-anime\/([^/]+)$/);
+  if (isPersonalAnimeBase || personalAnimeItemMatch) {
+    const session = await getAuth(request, env);
+    if (!session.userId) {
+      return jsonResponse(
+        { error: session.error || 'Unauthorized: Active Clerk user session required' },
+        401,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    const userId = String(session.userId);
+
+    if (!env.DB) {
+      return jsonResponse(
+        { success: false, error: 'Database binding (DB) is not configured' },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    // GET /api/personal-anime -> strictly filtered by logged-in user_id
+    if (isPersonalAnimeBase && method === 'GET') {
+      try {
+        const res = await env.DB.prepare(
+          `SELECT id, user_id, external_mal_id, title, poster_url, media_type,
+                  watch_language, status, total_episodes, watched_episodes_json,
+                  seasons_json, personal_rating, personal_notes, created_at, updated_at
+           FROM user_personal_anime
+           WHERE user_id = ?
+           ORDER BY updated_at DESC, id DESC`
+        )
+          .bind(userId)
+          .all();
+
+        const items = (res.results || [])
+          .map((row) => normalizePersonalAnimeRow(row))
+          .filter((row): row is NonNullable<typeof row> => row !== null);
+
+        return jsonResponse(
+          { success: true, data: items, user_id: userId },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { success: false, error: getErrorMessage(err), data: [] },
+          500,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+    }
+
+    // POST /api/personal-anime -> create new entry strictly owned by logged-in user_id
+    if (isPersonalAnimeBase && method === 'POST') {
+      try {
+        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        const validation = validatePersonalAnimeInput(body);
+        if (!validation.ok) {
+          return jsonResponse(
+            { success: false, error: validation.error },
+            400,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const s = validation.sanitized;
+        const nowIso = new Date().toISOString();
+
+        const insertRes = await env.DB.prepare(
+          `INSERT INTO user_personal_anime (
+             user_id, external_mal_id, title, poster_url, media_type,
+             watch_language, status, total_episodes, watched_episodes_json,
+             seasons_json, personal_rating, personal_notes, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            userId,
+            s.external_mal_id,
+            s.title,
+            s.poster_url,
+            s.media_type,
+            s.watch_language,
+            s.status,
+            s.total_episodes,
+            s.watched_episodes_json,
+            s.seasons_json,
+            s.personal_rating,
+            s.personal_notes,
+            nowIso,
+            nowIso
+          )
+          .run();
+
+        const insertedId = Number(insertRes?.meta?.last_row_id || 0);
+        let createdRow: Record<string, unknown> | null = null;
+        if (insertedId > 0) {
+          createdRow = await env.DB.prepare(
+            `SELECT * FROM user_personal_anime WHERE id = ? AND user_id = ?`
+          )
+            .bind(insertedId, userId)
+            .first();
+        }
+        if (!createdRow) {
+          createdRow = await env.DB.prepare(
+            `SELECT * FROM user_personal_anime WHERE user_id = ? ORDER BY id DESC LIMIT 1`
+          )
+            .bind(userId)
+            .first();
+        }
+
+        const item = normalizePersonalAnimeRow(createdRow);
+        return jsonResponse(
+          { success: true, item, user_id: userId },
+          201,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { success: false, error: getErrorMessage(err) },
+          500,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+    }
+
+    // PUT /api/personal-anime/:id -> update entry ONLY if owned by logged-in user_id
+    if ((personalAnimeItemMatch || isPersonalAnimeBase) && method === 'PUT') {
+      try {
+        const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        const rawId = personalAnimeItemMatch
+          ? decodeURIComponent(personalAnimeItemMatch[1])
+          : String(body.id ?? url.searchParams.get('id') ?? '');
+        const entryId = Number(rawId);
+        if (!Number.isInteger(entryId) || entryId <= 0) {
+          return jsonResponse(
+            { success: false, error: 'Valid positive entry id is required' },
+            400,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const existingRow = await env.DB.prepare(
+          `SELECT * FROM user_personal_anime WHERE id = ? AND user_id = ?`
+        )
+          .bind(entryId, userId)
+          .first();
+
+        if (!existingRow) {
+          return jsonResponse(
+            { success: false, error: 'Personal anime entry not found' },
+            404,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const existingNormalized = normalizePersonalAnimeRow(existingRow);
+        const mergedPayload = {
+          external_mal_id:
+            body.external_mal_id !== undefined
+              ? body.external_mal_id
+              : existingNormalized?.external_mal_id ?? null,
+          title: body.title !== undefined ? body.title : existingNormalized?.title ?? '',
+          poster_url:
+            body.poster_url !== undefined ? body.poster_url : existingNormalized?.poster_url ?? '',
+          media_type:
+            body.media_type !== undefined ? body.media_type : existingNormalized?.media_type ?? 'TV Series',
+          watch_language:
+            body.watch_language !== undefined
+              ? body.watch_language
+              : existingNormalized?.watch_language ?? 'Japanese Sub',
+          status:
+            body.status !== undefined ? body.status : existingNormalized?.status ?? 'Plan to Watch',
+          total_episodes:
+            body.total_episodes !== undefined
+              ? body.total_episodes
+              : existingNormalized?.total_episodes ?? null,
+          watched_episodes:
+            body.watched_episodes !== undefined
+              ? body.watched_episodes
+              : body.watched_episodes_json !== undefined
+                ? body.watched_episodes_json
+                : existingNormalized?.watched_episodes ?? [],
+          seasons:
+            body.seasons !== undefined
+              ? body.seasons
+              : body.seasons_json !== undefined
+                ? body.seasons_json
+                : existingNormalized?.seasons ?? [],
+          personal_rating:
+            body.personal_rating !== undefined
+              ? body.personal_rating
+              : existingNormalized?.personal_rating ?? null,
+          personal_notes:
+            body.personal_notes !== undefined
+              ? body.personal_notes
+              : existingNormalized?.personal_notes ?? '',
+        };
+
+        const validation = validatePersonalAnimeInput(mergedPayload);
+        if (!validation.ok) {
+          return jsonResponse(
+            { success: false, error: validation.error },
+            400,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const s = validation.sanitized;
+        const nowIso = new Date().toISOString();
+
+        await env.DB.prepare(
+          `UPDATE user_personal_anime
+           SET external_mal_id = ?,
+               title = ?,
+               poster_url = ?,
+               media_type = ?,
+               watch_language = ?,
+               status = ?,
+               total_episodes = ?,
+               watched_episodes_json = ?,
+               seasons_json = ?,
+               personal_rating = ?,
+               personal_notes = ?,
+               updated_at = ?
+           WHERE id = ? AND user_id = ?`
+        )
+          .bind(
+            s.external_mal_id,
+            s.title,
+            s.poster_url,
+            s.media_type,
+            s.watch_language,
+            s.status,
+            s.total_episodes,
+            s.watched_episodes_json,
+            s.seasons_json,
+            s.personal_rating,
+            s.personal_notes,
+            nowIso,
+            entryId,
+            userId
+          )
+          .run();
+
+        const updatedRow = await env.DB.prepare(
+          `SELECT * FROM user_personal_anime WHERE id = ? AND user_id = ?`
+        )
+          .bind(entryId, userId)
+          .first();
+
+        return jsonResponse(
+          { success: true, item: normalizePersonalAnimeRow(updatedRow), user_id: userId },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { success: false, error: getErrorMessage(err) },
+          500,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+    }
+
+    // DELETE /api/personal-anime/:id -> delete entry ONLY if owned by logged-in user_id
+    if ((personalAnimeItemMatch || isPersonalAnimeBase) && method === 'DELETE') {
+      try {
+        const rawId = personalAnimeItemMatch
+          ? decodeURIComponent(personalAnimeItemMatch[1])
+          : String(url.searchParams.get('id') ?? '');
+        const entryId = Number(rawId);
+        if (!Number.isInteger(entryId) || entryId <= 0) {
+          return jsonResponse(
+            { success: false, error: 'Valid positive entry id is required' },
+            400,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const existingRow = await env.DB.prepare(
+          `SELECT id FROM user_personal_anime WHERE id = ? AND user_id = ?`
+        )
+          .bind(entryId, userId)
+          .first();
+
+        if (!existingRow) {
+          return jsonResponse(
+            { success: false, error: 'Personal anime entry not found' },
+            404,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        await env.DB.prepare(`DELETE FROM user_personal_anime WHERE id = ? AND user_id = ?`)
+          .bind(entryId, userId)
+          .run();
+
+        return jsonResponse(
+          { success: true, deletedId: entryId, user_id: userId },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { success: false, error: getErrorMessage(err) },
+          500,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+    }
+
+    return jsonResponse(
+      { error: 'Method not allowed for /api/personal-anime' },
+      405,
+      request,
+      { 'Cache-Control': 'no-store' }
+    );
   }
 
   return null;

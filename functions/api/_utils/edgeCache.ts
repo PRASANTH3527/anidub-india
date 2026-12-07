@@ -53,6 +53,7 @@ const PRIVATE_PATH_PREFIXES = [
   '/api/admin/',
   '/api/profiles/me',
   '/api/watchlist',
+  '/api/personal-anime',
   '/api/progress',
   '/api/watch-progress',
   '/api/follows',

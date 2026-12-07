@@ -516,48 +516,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     fetchD1StatusSummary,
   ]);
 
-  // 6. Safe Non-Destructive Feedback Status Workflow (Open -> In Progress -> Resolved)
-  const handleUpdateFeedbackStatus = async (
-    id: number | string,
-    nextStatus: FeedbackStatus
-  ) => {
+  // 6. Safe Non-Destructive Feedback Status Workflow (Open -> In Progress -> Resolved) & Delete
+  const handleUpdateFeedbackStatus = async (id: number | string, nextStatus: FeedbackStatus) => {
     setUpdatingFeedbackId(id);
     setFeedbackError(null);
     try {
       const res = await cloudflareApi.updateFeedbackStatus(id, nextStatus);
       if (!res.success) {
-        const errText =
-          res.error ||
-          `Failed to update Ticket #${id} status. The ticket remains unchanged.`;
+        const errText = res.error || `Failed to update Ticket #${id} status.`;
         setFeedbackError(errText);
         showToast(errText, 'error');
         return;
       }
-
       setFeedbackList((prev) =>
-        prev.map((item) =>
-          String(item.id) === String(id)
-            ? { ...item, status: res.status || nextStatus }
-            : item
-        )
+        prev.map((item) => (String(item.id) === String(id) ? { ...item, status: res.status || nextStatus } : item))
       );
-      const label =
-        nextStatus === 'resolved'
-          ? 'Resolved'
-          : nextStatus === 'in_progress'
-            ? 'In Progress'
-            : 'Open';
+      const label = nextStatus === 'resolved' ? 'Resolved' : nextStatus === 'in_progress' ? 'In Progress' : 'Open';
       showToast(`Ticket #${id} marked as ${label}.`, 'success');
       void fetchD1StatusSummary();
     } catch (err: any) {
-      const errText =
-        err?.message ||
-        `Network error while updating Ticket #${id}. The ticket remains visible.`;
+      const errText = err?.message || `Network error while updating Ticket #${id}.`;
       setFeedbackError(errText);
       showToast(errText, 'error');
     } finally {
       setUpdatingFeedbackId(null);
     }
+  };
+
+  const handleDeleteFeedback = (id: number | string) => {
+    setConfirmDialog({
+      isOpen: true,
+      title: `Delete Feedback Ticket #${id}?`,
+      message: `Are you sure you want to permanently delete Feedback Ticket #${id} from Cloudflare D1?`,
+      confirmLabel: 'Delete Ticket',
+      isDanger: true,
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setUpdatingFeedbackId(id);
+        setFeedbackError(null);
+        try {
+          const res = await cloudflareApi.deleteFeedback(id);
+          if (!res.success) {
+            const errText = res.error || `Failed to delete Ticket #${id}.`;
+            setFeedbackError(errText);
+            showToast(errText, 'error');
+            return;
+          }
+          setFeedbackList((prev) => prev.filter((item) => String(item.id) !== String(id)));
+          showToast(`Ticket #${id} deleted from Cloudflare D1.`, 'success');
+          void fetchD1StatusSummary();
+        } catch (err: any) {
+          const errText = err?.message || `Network error while deleting Ticket #${id}.`;
+          setFeedbackError(errText);
+          showToast(errText, 'error');
+        } finally {
+          setUpdatingFeedbackId(null);
+        }
+      },
+    });
   };
 
   const handleUpdateReportStatus = async (
@@ -1909,6 +1925,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
               }}
               onUpdateFeedbackStatus={handleUpdateFeedbackStatus}
+              onDeleteFeedback={handleDeleteFeedback}
+              onRefreshFeedback={() => void fetchFeedbackItems()}
               onUpdateReportStatus={handleUpdateReportStatus}
               onSuccess={(msg) => showToast(msg, 'success')}
             />

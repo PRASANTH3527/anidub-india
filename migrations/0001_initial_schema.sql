@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS feedback (
   name_or_insta TEXT,
   email TEXT,
   feedback_text TEXT NOT NULL,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  status TEXT DEFAULT 'open'
 );
 
 CREATE TABLE IF NOT EXISTS cloudflare_logs (

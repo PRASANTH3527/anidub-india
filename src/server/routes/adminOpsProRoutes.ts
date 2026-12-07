@@ -1143,9 +1143,17 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         )
           .all<Record<string, any>>()
           .catch(() => ({ results: [] })),
-        env.DB.prepare('SELECT * FROM feedback ORDER BY id DESC LIMIT 100')
+        env.DB.prepare(
+          'SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback ORDER BY id DESC LIMIT 100'
+        )
           .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
+          .catch(() =>
+            env.DB!.prepare(
+              'SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback ORDER BY id DESC LIMIT 100'
+            )
+              .all<Record<string, any>>()
+              .catch(() => ({ results: [] }))
+          ),
         env.DB.prepare(
           "SELECT * FROM anime WHERE LOWER(COALESCE(status, '')) = 'pending' OR LOWER(COALESCE(submissionStatus, '')) = 'pending' OR LOWER(COALESCE(approval_status, '')) = 'pending' OR is_published = 0 OR is_published = false ORDER BY id DESC LIMIT 100"
         )
@@ -1153,12 +1161,34 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           .catch(() => ({ results: [] })),
       ]);
 
+      const normalizedFeedback = (fbRes.results || []).map((row: Record<string, any>) => {
+        const nameOrInsta = typeof row.name_or_insta === 'string' ? row.name_or_insta.trim() : '';
+        const feedbackText = typeof row.feedback_text === 'string' ? row.feedback_text : '';
+        const rawStatus =
+          typeof row.status === 'string'
+            ? row.status.trim().toLowerCase().replace(/[\s-]+/g, '_')
+            : 'open';
+        const status = ['open', 'in_progress', 'resolved'].includes(rawStatus) ? rawStatus : 'open';
+        return {
+          ...row,
+          id: Number(row.id ?? 0),
+          name_or_insta: nameOrInsta,
+          email: typeof row.email === 'string' ? row.email.trim() : '',
+          feedback_text: feedbackText,
+          created_at: typeof row.created_at === 'string' ? row.created_at : '',
+          status,
+          name: nameOrInsta || 'Anonymous User',
+          message: feedbackText,
+          feedback: feedbackText,
+        };
+      });
+
       return jsonResponse(
         {
           success: true,
           generalReviews: genRevRes.results || [],
           dubReviews: dubRevRes.results || [],
-          feedback: fbRes.results || [],
+          feedback: normalizedFeedback,
           pendingAnime: pendingRes.results || [],
         },
         200,

@@ -446,14 +446,53 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
     }
     try {
       if (env.DB) {
-        const res = await env.DB.prepare('SELECT * FROM feedback ORDER BY id DESC').all();
-        const rows = (res.results || []).map((row: Record<string, unknown>) => ({
-          ...row,
-          status:
-            typeof row.status === 'string' && ['open', 'in_progress', 'resolved'].includes(row.status.toLowerCase())
-              ? row.status.toLowerCase()
-              : 'open',
-        }));
+        let res;
+        try {
+          res = await env.DB.prepare(
+            'SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback ORDER BY id DESC'
+          ).all();
+        } catch {
+          res = await env.DB.prepare(
+            'SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback ORDER BY id DESC'
+          ).all();
+        }
+        const rows = (res.results || []).map((row: Record<string, unknown>) => {
+          const nameOrInsta =
+            typeof row.name_or_insta === 'string'
+              ? row.name_or_insta.trim()
+              : typeof row.name === 'string'
+                ? row.name.trim()
+                : '';
+          const email = typeof row.email === 'string' ? row.email.trim() : '';
+          const feedbackText =
+            typeof row.feedback_text === 'string'
+              ? row.feedback_text
+              : typeof row.message === 'string'
+                ? row.message
+                : typeof row.feedback === 'string'
+                  ? row.feedback
+                  : '';
+          const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
+          const rawStatus =
+            typeof row.status === 'string'
+              ? row.status.trim().toLowerCase().replace(/[\s-]+/g, '_')
+              : 'open';
+          const status = ['open', 'in_progress', 'resolved'].includes(rawStatus)
+            ? rawStatus
+            : 'open';
+          return {
+            id: Number(row.id ?? 0),
+            name_or_insta: nameOrInsta,
+            email,
+            feedback_text: feedbackText,
+            created_at: createdAt,
+            status,
+            // Safe aliases for backward compatibility while preserving original keys intact
+            name: nameOrInsta || 'Anonymous User',
+            message: feedbackText,
+            feedback: feedbackText,
+          };
+        });
         return jsonResponse({ feedback: rows }, 200, request);
       }
       return jsonResponse({ feedback: [] }, 200, request);
