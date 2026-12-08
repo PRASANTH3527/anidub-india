@@ -1,4 +1,5 @@
 import { computeGenreDistributionFromCatalog } from './adminLegacyRestore';
+import { isLiveCatalogEntry, isPendingSubmission, isPublicLiveRecord } from './moderationStatus';
 import type { AdminFeedbackItem, AdminOverviewStats } from '../components/admin/types';
 
 function escapeCsvCell(val: unknown): string {
@@ -119,7 +120,9 @@ export function computeAdminOverviewStats(input: {
 }): AdminOverviewStats {
   const { cfStatus, fullAdminIndex, catalogItems, catalogTotalItems, pendingItems, feedbackList } =
     input;
-  const sourcePool = fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems;
+  const rawPool = fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems;
+  const sourcePool = (Array.isArray(rawPool) ? rawPool : []).filter(isLiveCatalogEntry);
+  const filteredPending = (Array.isArray(pendingItems) ? pendingItems : []).filter(isPendingSubmission);
 
   const languageCounts: Record<string, number> = {
     Hindi: 0,
@@ -135,14 +138,7 @@ export function computeAdminOverviewStats(input: {
   let publishedCount = 0;
 
   for (const anime of sourcePool) {
-    const isPending =
-      String(anime?.status || '').toLowerCase() === 'pending' ||
-      String(anime?.submissionStatus || '').toLowerCase() === 'pending' ||
-      String(anime?.approval_status || '').toLowerCase() === 'pending' ||
-      anime?.is_published === 0 ||
-      anime?.is_published === false;
-
-    if (!isPending) {
+    if (isPublicLiveRecord(anime)) {
       publishedCount++;
     }
 
@@ -171,30 +167,42 @@ export function computeAdminOverviewStats(input: {
   }
 
   const d1Summary = cfStatus?.services?.d1;
-  const totalRecords = Math.max(
-    Number(d1Summary?.recordsCount || 0),
+  const serverPendingCount = Number(
+    d1Summary?.pendingModerationCount ?? d1Summary?.pendingAnimeCount ?? 0
+  );
+  const resolvedPendingCount = Math.max(filteredPending.length, serverPendingCount);
+
+  const serverPublishedCount = Number(
+    d1Summary?.publishedAnimeCount ?? d1Summary?.activeAnimeCount ?? 0
+  );
+  const serverCatalogCount =
+    d1Summary?.catalogAnimeCount !== undefined
+      ? Number(d1Summary.catalogAnimeCount || 0)
+      : serverPublishedCount > 0
+        ? serverPublishedCount
+        : Math.max(0, Number(d1Summary?.recordsCount || 0) - serverPendingCount);
+
+  const totalCatalogRecords = Math.max(
+    serverCatalogCount,
     Number(catalogTotalItems || 0),
     sourcePool.length
   );
   const resolvedPublished = Math.max(
     publishedCount,
-    Number(d1Summary?.publishedAnimeCount || 0),
-    Math.max(0, totalRecords - pendingItems.length)
+    serverPublishedCount,
+    totalCatalogRecords
   );
 
   const openFeedbackCount = (feedbackList || []).filter(
     (f) => String(f.status || 'open').toLowerCase() !== 'resolved'
   ).length;
 
-  const genreDist = computeGenreDistributionFromCatalog(sourcePool, totalRecords || 1);
+  const genreDist = computeGenreDistributionFromCatalog(sourcePool, totalCatalogRecords || 1);
 
   return {
     publishedAnimeCount: resolvedPublished,
-    totalAnimeCount: totalRecords,
-    pendingModerationCount: Math.max(
-      pendingItems.length,
-      Number(d1Summary?.pendingModerationCount || 0)
-    ),
+    totalAnimeCount: totalCatalogRecords,
+    pendingModerationCount: resolvedPendingCount,
     openFeedbackCount,
     totalFeedbackCount: Math.max(
       feedbackList.length,

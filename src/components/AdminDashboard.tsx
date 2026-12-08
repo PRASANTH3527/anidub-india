@@ -43,8 +43,9 @@ import {
 } from '../utils/adminExportHelpers';
 import { isLegacyReportFeedbackText } from '../utils/feedbackTicketUtils';
 import {
-  isApprovedCatalogRecord,
-  isPendingModerationRecord,
+  isLiveCatalogEntry,
+  isPendingSubmission,
+  isValidPosterUrl,
   resolveSafeApprovalStatus,
 } from '../utils/moderationStatus';
 
@@ -100,8 +101,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
 
-  // Server-Side Paginated Catalog State (restored from URL query params)
-  const [catalogItems, setCatalogItems] = useState<any[]>(catalogList);
+  // Server-Side Paginated Catalog State (restored from URL query params; strictly excluding pending/rejected)
+  const [catalogItems, setCatalogItems] = useState<any[]>(() =>
+    (Array.isArray(catalogList) ? catalogList : []).filter(isLiveCatalogEntry)
+  );
   const [catalogPage, setCatalogPage] = useState<number>(() => {
     if (typeof window !== 'undefined') {
       const p = Number(new URLSearchParams(window.location.search).get('page'));
@@ -110,7 +113,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 1;
   });
   const [catalogPageSize] = useState<number>(25);
-  const [catalogTotalItems, setCatalogTotalItems] = useState<number>(catalogList.length);
+  const [catalogTotalItems, setCatalogTotalItems] = useState<number>(() =>
+    (Array.isArray(catalogList) ? catalogList : []).filter(isLiveCatalogEntry).length
+  );
   const [catalogTotalPages, setCatalogTotalPages] = useState<number>(1);
   const [isCatalogLoading, setIsCatalogLoading] = useState<boolean>(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -120,9 +125,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [debouncedSearch, setDebouncedSearch] = useState<string>(() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') || '' : ''
   );
-  const [filterStatus, setFilterStatus] = useState<string>(() =>
-    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('status') || 'All' : 'All'
-  );
+  const [filterStatus, setFilterStatus] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'All';
+    const raw = (new URLSearchParams(window.location.search).get('status') || 'All').trim();
+    const lower = raw.toLowerCase();
+    return lower === 'pending' || lower === 'rejected' ? 'All' : raw || 'All';
+  });
   const [filterLanguage, setFilterLanguage] = useState<string>(() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('lang') || 'All' : 'All'
   );
@@ -131,8 +139,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   );
   const catalogAbortRef = useRef<AbortController | null>(null);
 
-  // Full Catalog Index for Data Health & Tools
-  const [fullAdminIndex, setFullAdminIndex] = useState<any[]>(catalogList);
+  // Full Catalog Index for Data Health & Tools (strictly live catalog entries)
+  const [fullAdminIndex, setFullAdminIndex] = useState<any[]>(() =>
+    (Array.isArray(catalogList) ? catalogList : []).filter(isLiveCatalogEntry)
+  );
 
   // Bulk Actions & Modals State
   const [selectedCatalogIds, setSelectedCatalogIds] = useState<number[]>([]);
@@ -328,9 +338,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (controller.signal.aborted) return;
 
         if (res.ok) {
-          const approvedCatalogRows = (res.data || []).filter(isApprovedCatalogRecord);
+          const rawRows = Array.isArray(res.data) ? res.data : [];
+          const approvedCatalogRows = rawRows.filter(isLiveCatalogEntry);
+          const droppedNonLiveCount = rawRows.length - approvedCatalogRows.length;
           setCatalogItems(approvedCatalogRows);
-          setCatalogTotalItems(res.meta.totalItems);
+          setCatalogTotalItems(Math.max(0, Number(res.meta.totalItems || 0) - droppedNonLiveCount));
           setCatalogTotalPages(res.meta.totalPages);
         } else {
           setCatalogError(res.error || 'Failed to load catalog page from Cloudflare D1.');
@@ -360,7 +372,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const idx = await cloudflareApi.fetchCatalogIndex(true);
       if (Array.isArray(idx) && idx.length > 0) {
-        setFullAdminIndex(idx);
+        setFullAdminIndex(idx.filter(isLiveCatalogEntry));
       }
     } catch {
       // Fallback to catalogItems
@@ -385,32 +397,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const list = await cloudflareApi.fetchPendingItems();
       if (Array.isArray(list)) {
-        const formatted = list.map((item: any) => {
-          const parsedLangs = Array.isArray(item.languages)
-            ? item.languages.filter(Boolean)
-            : typeof item.languages === 'string' && item.languages.trim()
-              ? item.languages
-                  .split(',')
-                  .map((s: string) => s.trim())
-                  .filter(Boolean)
-              : [];
-          return {
-            ...item,
-            id: item.id,
-            title: item.title || 'Untitled Anime',
-            languages: parsedLangs,
-            platform: item.platform || item.streamingPlatform || 'Unverified',
-            submittedBy: item.submitted_by || item.submittedBy || 'Community User',
-            date: item.created_at
-              ? new Date(item.created_at).toLocaleDateString()
-              : item.date || 'Just now',
-            poster: (() => {
-              const raw = String(item.cover_image || item.poster || item.posterUrl || '').trim();
-              return raw && raw !== '/logo.png' ? raw : '';
-            })(),
-            status: 'pending',
-          };
-        });
+        const formatted = list
+          .filter((item: any) => isPendingSubmission(item))
+          .map((item: any) => {
+            const parsedLangs = Array.isArray(item.languages)
+              ? item.languages.filter(Boolean)
+              : typeof item.languages === 'string' && item.languages.trim()
+                ? item.languages
+                    .split(',')
+                    .map((s: string) => s.trim())
+                    .filter(Boolean)
+                : [];
+            const rawPoster = String(item.cover_image || item.poster || item.posterUrl || '').trim();
+            return {
+              ...item,
+              id: item.id,
+              title: item.title || 'Untitled Anime',
+              languages: parsedLangs,
+              platform: item.platform || item.streamingPlatform || 'Unverified',
+              submittedBy: item.submitted_by || item.submittedBy || 'Community User',
+              date: item.created_at
+                ? new Date(item.created_at).toLocaleDateString()
+                : item.date || 'Just now',
+              poster: isValidPosterUrl(rawPoster) ? rawPoster : '',
+              status: 'pending',
+            };
+          });
         setPendingItems(formatted);
       }
     } catch (err) {
@@ -829,6 +841,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCatalogItems((prev) => prev.filter((item) => String(item.id) !== String(id)));
       showToast('Rejected pending submission.', 'success');
       void fetchPendingItems();
+      void fetchPaginatedAdminCatalog(catalogPage);
+      void fetchFullIndexForTools();
       void fetchD1StatusSummary();
     } catch (err: any) {
       showToast(`Failed to reject submission: ${err?.message || 'Unknown error'}`, 'error');
@@ -1033,7 +1047,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const isEditing = Boolean(editingAnime && editingAnime.id);
       const isPendingItem = Boolean(
         editingAnime &&
-          (isPendingModerationRecord(editingAnime) ||
+          (isPendingSubmission(editingAnime) ||
             pendingItems.some((p) => String(p.id) === String(editingAnime.id)))
       );
 

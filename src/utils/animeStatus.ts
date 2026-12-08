@@ -4,9 +4,14 @@
  * authoritative lifecycle value: 'Airing' | 'Completed' | 'Upcoming'.
  */
 
+import {
+  isPendingSubmission as isPendingModerationSubmission,
+  type ModerationRecordLike,
+} from './moderationStatus';
+
 export type CanonicalAnimeStatus = 'Airing' | 'Completed' | 'Upcoming';
 
-export interface AnimeStatusInput {
+export interface AnimeStatusInput extends ModerationRecordLike {
   status?: string | null;
   airing_status?: string | null;
   submissionStatus?: string | null;
@@ -52,11 +57,7 @@ function classifyStatusToken(raw?: string | null): CanonicalAnimeStatus | null {
 }
 
 export function isPendingSubmission(anime?: AnimeStatusInput | null): boolean {
-  if (!anime) return false;
-  const sub = String(anime.submissionStatus || anime.approval_status || '').trim().toLowerCase();
-  if (sub === 'pending') return true;
-  const rawStatus = String(anime.status || '').trim().toLowerCase();
-  return rawStatus === 'pending';
+  return isPendingModerationSubmission(anime);
 }
 
 /**

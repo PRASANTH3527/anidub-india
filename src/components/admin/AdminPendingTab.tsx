@@ -7,8 +7,14 @@ import {
   X,
   Clock,
   ShieldCheck,
+  Film,
 } from 'lucide-react';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
+import {
+  getPosterInitials,
+  isPendingSubmission,
+  isValidPosterUrl,
+} from '../../utils/moderationStatus';
 
 export interface AdminPendingTabProps {
   pendingItems: any[];
@@ -63,12 +69,14 @@ export const AdminPendingTab: React.FC<AdminPendingTabProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {pendingItems.map((item) => {
+          {pendingItems.filter(isPendingSubmission).map((item) => {
             const activeLangs: string[] = Array.isArray(item.languages)
               ? item.languages.filter(Boolean)
               : typeof item.languages === 'string' && item.languages.trim()
                 ? item.languages.split(',').map((s: string) => s.trim()).filter(Boolean)
                 : [];
+            const rawPosterSrc = String(item.poster || item.cover_image || item.posterUrl || '').trim();
+            const hasValidPoster = isValidPosterUrl(rawPosterSrc);
 
             return (
               <div
@@ -76,16 +84,24 @@ export const AdminPendingTab: React.FC<AdminPendingTabProps> = ({
                 className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm"
               >
                 <div className="flex items-start gap-4 min-w-0">
-                  <img
-                    src={
-                      item.poster ||
-                      item.cover_image ||
-                      'https://picsum.photos/seed/anime/100/150'
-                    }
-                    alt={item.title}
-                    loading="lazy"
-                    className="w-14 h-20 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
-                  />
+                  {hasValidPoster ? (
+                    <img
+                      src={rawPosterSrc}
+                      alt={item.title}
+                      loading="lazy"
+                      className="w-14 h-20 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
+                    />
+                  ) : (
+                    <div
+                      aria-label={`No poster submitted for ${item.title}`}
+                      className="w-14 h-20 rounded-xl bg-gradient-to-br from-slate-800 via-slate-900 to-[#090d16] border border-white/10 flex flex-col items-center justify-center gap-0.5 shrink-0 select-none"
+                    >
+                      <Film className="w-3.5 h-3.5 text-slate-500" />
+                      <span className="text-xs font-black tracking-tight text-slate-300">
+                        {getPosterInitials(item.title)}
+                      </span>
+                    </div>
+                  )}
                   <div className="space-y-2 min-w-0">
                     <div>
                       <h4 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base truncate">

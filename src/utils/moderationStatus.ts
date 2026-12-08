@@ -1,14 +1,14 @@
 /**
- * Shared moderation & visibility status helpers for AniDub India.
+ * Shared moderation, visibility, and poster validation helpers for AniDub India.
  *
  * Single source of truth used by:
  * - Public API routes (catalog, detail, schedule, index, summary, translations, sitemap, SEO)
- * - Admin API routes (status counts, pending queue, approve, reject)
+ * - Admin API routes (status counts, pending queue, approve, reject, diagnostics)
  * - Admin Command Console UI (Catalog Matrix vs Pending Moderation Queue)
  *
  * Guarantees zero overlap between Pending Reviews and Anime Catalog, and zero
- * leakage of `pending` or `rejected` rows into any public endpoint while keeping
- * all legacy live rows (`approved`, `live`, `published`, or `NULL`) visible.
+ * leakage of `pending`, `rejected`, or `is_hidden` rows into any public endpoint
+ * while keeping all legacy live rows (`approved`, `live`, `published`, or `NULL`) visible.
  */
 
 export interface ModerationD1Like {
@@ -20,12 +20,22 @@ export interface ModerationD1Like {
 export interface AnimeModerationSchemaCapabilities {
   hasSubmissionStatus: boolean;
   hasApprovalStatus: boolean;
+  hasModerationStatus?: boolean;
+  hasReviewStatus?: boolean;
+  hasAiringStatus?: boolean;
+  hasIsPending?: boolean;
+  hasIsHidden?: boolean;
   hasIsPublished: boolean;
 }
 
 const DEFAULT_CAPABILITIES: AnimeModerationSchemaCapabilities = {
   hasSubmissionStatus: true,
   hasApprovalStatus: true,
+  hasModerationStatus: false,
+  hasReviewStatus: false,
+  hasAiringStatus: false,
+  hasIsPending: false,
+  hasIsHidden: false,
   hasIsPublished: true,
 };
 
@@ -49,7 +59,7 @@ export async function getAnimeModerationCapabilities(
     const res = await db.prepare('PRAGMA table_info(anime)').all<{ name?: string }>();
     const rows = Array.isArray(res?.results) ? res.results : [];
     if (rows.length === 0) {
-      // Custom mock DB that does not implement PRAGMA table_info: assume full schema
+      // Custom mock DB that does not implement PRAGMA table_info: assume base schema
       return DEFAULT_CAPABILITIES;
     }
 
@@ -62,6 +72,11 @@ export async function getAnimeModerationCapabilities(
     const caps: AnimeModerationSchemaCapabilities = {
       hasSubmissionStatus: colSet.has('submissionstatus'),
       hasApprovalStatus: colSet.has('approval_status'),
+      hasModerationStatus: colSet.has('moderation_status'),
+      hasReviewStatus: colSet.has('review_status'),
+      hasAiringStatus: colSet.has('airing_status'),
+      hasIsPending: colSet.has('is_pending'),
+      hasIsHidden: colSet.has('is_hidden'),
       hasIsPublished: colSet.has('is_published'),
     };
     schemaCapabilitiesCache.set(db, caps);
@@ -78,8 +93,9 @@ function colRef(col: string, alias?: string): string {
 /**
  * Builds the strict SQL WHERE predicate for PUBLIC live catalog queries.
  * - Requires `is_published = 1` (or `true`) when the column exists.
- * - Excludes any row where `status`, `submissionStatus`, or `approval_status`
- *   is `'pending'` or `'rejected'` (case-insensitive).
+ * - Excludes `is_hidden = 1` (or `true`) and `is_pending = 1` (or `true`) when those columns exist.
+ * - Excludes any row where `status`, `airing_status`, `submissionStatus`, `approval_status`,
+ *   `moderation_status`, or `review_status` is `'pending'` or `'rejected'` (case-insensitive).
  * - Keeps all legacy live rows (`'approved'`, `'live'`, `'published'`, `''`, or `NULL`) visible.
  */
 export function buildPublicLiveSqlClause(
@@ -91,9 +107,22 @@ export function buildPublicLiveSqlClause(
     const pub = colRef('is_published', alias);
     parts.push(`(${pub} = 1 OR ${pub} = true)`);
   }
+  if (caps.hasIsHidden) {
+    const hidden = colRef('is_hidden', alias);
+    parts.push(`COALESCE(${hidden}, 0) = 0`);
+  }
+  if (caps.hasIsPending) {
+    const pend = colRef('is_pending', alias);
+    parts.push(`COALESCE(${pend}, 0) = 0`);
+  }
+
   const statusCol = colRef('status', alias);
   parts.push(`LOWER(COALESCE(${statusCol}, '')) NOT IN ('pending', 'rejected')`);
 
+  if (caps.hasAiringStatus) {
+    const airingCol = colRef('airing_status', alias);
+    parts.push(`LOWER(COALESCE(${airingCol}, '')) NOT IN ('pending', 'rejected')`);
+  }
   if (caps.hasSubmissionStatus) {
     const subCol = colRef('submissionStatus', alias);
     parts.push(`LOWER(COALESCE(${subCol}, 'approved')) NOT IN ('pending', 'rejected')`);
@@ -102,13 +131,21 @@ export function buildPublicLiveSqlClause(
     const appCol = colRef('approval_status', alias);
     parts.push(`LOWER(COALESCE(${appCol}, 'approved')) NOT IN ('pending', 'rejected')`);
   }
+  if (caps.hasModerationStatus) {
+    const modCol = colRef('moderation_status', alias);
+    parts.push(`LOWER(COALESCE(${modCol}, 'approved')) NOT IN ('pending', 'rejected')`);
+  }
+  if (caps.hasReviewStatus) {
+    const revCol = colRef('review_status', alias);
+    parts.push(`LOWER(COALESCE(${revCol}, 'approved')) NOT IN ('pending', 'rejected')`);
+  }
   return parts.join(' AND ');
 }
 
 /**
  * Builds the strict SQL WHERE predicate for the Admin **Anime Catalog** tab.
- * - Excludes ALL `pending` and `rejected` entries so pending submissions NEVER
- *   appear inside `Anime Catalog` or inflate `ACTIVE ENTRIES`.
+ * - Excludes ALL `pending` and `rejected` entries across every moderation/status column
+ *   so pending submissions NEVER appear inside `Anime Catalog` or inflate `ACTIVE ENTRIES`.
  * - Allows approved catalog entries (both published and admin-hidden `is_published = 0`)
  *   to remain manageable inside the Catalog Matrix.
  */
@@ -117,9 +154,18 @@ export function buildAdminCatalogSqlClause(
   alias?: string
 ): string {
   const parts: string[] = [];
+  if (caps.hasIsPending) {
+    const pend = colRef('is_pending', alias);
+    parts.push(`COALESCE(${pend}, 0) = 0`);
+  }
+
   const statusCol = colRef('status', alias);
   parts.push(`LOWER(COALESCE(${statusCol}, '')) NOT IN ('pending', 'rejected')`);
 
+  if (caps.hasAiringStatus) {
+    const airingCol = colRef('airing_status', alias);
+    parts.push(`LOWER(COALESCE(${airingCol}, '')) NOT IN ('pending', 'rejected')`);
+  }
   if (caps.hasSubmissionStatus) {
     const subCol = colRef('submissionStatus', alias);
     parts.push(`LOWER(COALESCE(${subCol}, 'approved')) NOT IN ('pending', 'rejected')`);
@@ -128,12 +174,20 @@ export function buildAdminCatalogSqlClause(
     const appCol = colRef('approval_status', alias);
     parts.push(`LOWER(COALESCE(${appCol}, 'approved')) NOT IN ('pending', 'rejected')`);
   }
+  if (caps.hasModerationStatus) {
+    const modCol = colRef('moderation_status', alias);
+    parts.push(`LOWER(COALESCE(${modCol}, 'approved')) NOT IN ('pending', 'rejected')`);
+  }
+  if (caps.hasReviewStatus) {
+    const revCol = colRef('review_status', alias);
+    parts.push(`LOWER(COALESCE(${revCol}, 'approved')) NOT IN ('pending', 'rejected')`);
+  }
   return parts.join(' AND ');
 }
 
 /**
  * Builds the strict SQL WHERE predicate for the Admin **Pending Reviews** queue.
- * - Matches entries explicitly marked `pending` in `status`, `submissionStatus`, or `approval_status`.
+ * - Matches entries explicitly marked `pending` in any status/moderation column (or `is_pending = 1`).
  * - Explicitly excludes `rejected` rows so rejected entries never linger in Pending Reviews.
  * - Mutually exclusive with `buildAdminCatalogSqlClause` and `buildPublicLiveSqlClause`.
  */
@@ -144,6 +198,11 @@ export function buildPendingModerationSqlClause(
   const pendingChecks: string[] = [`LOWER(COALESCE(${colRef('status', alias)}, '')) = 'pending'`];
   const notRejectedChecks: string[] = [`LOWER(COALESCE(${colRef('status', alias)}, '')) != 'rejected'`];
 
+  if (caps.hasAiringStatus) {
+    const airingCol = colRef('airing_status', alias);
+    pendingChecks.push(`LOWER(COALESCE(${airingCol}, '')) = 'pending'`);
+    notRejectedChecks.push(`LOWER(COALESCE(${airingCol}, '')) != 'rejected'`);
+  }
   if (caps.hasSubmissionStatus) {
     const subCol = colRef('submissionStatus', alias);
     pendingChecks.push(`LOWER(COALESCE(${subCol}, '')) = 'pending'`);
@@ -154,12 +213,26 @@ export function buildPendingModerationSqlClause(
     pendingChecks.push(`LOWER(COALESCE(${appCol}, '')) = 'pending'`);
     notRejectedChecks.push(`LOWER(COALESCE(${appCol}, '')) != 'rejected'`);
   }
+  if (caps.hasModerationStatus) {
+    const modCol = colRef('moderation_status', alias);
+    pendingChecks.push(`LOWER(COALESCE(${modCol}, '')) = 'pending'`);
+    notRejectedChecks.push(`LOWER(COALESCE(${modCol}, '')) != 'rejected'`);
+  }
+  if (caps.hasReviewStatus) {
+    const revCol = colRef('review_status', alias);
+    pendingChecks.push(`LOWER(COALESCE(${revCol}, '')) = 'pending'`);
+    notRejectedChecks.push(`LOWER(COALESCE(${revCol}, '')) != 'rejected'`);
+  }
+  if (caps.hasIsPending) {
+    const pendCol = colRef('is_pending', alias);
+    pendingChecks.push(`(${pendCol} = 1 OR ${pendCol} = true)`);
+  }
 
   return `(${pendingChecks.join(' OR ')}) AND ${notRejectedChecks.join(' AND ')}`;
 }
 
 /**
- * Default full-schema SQL clauses (for full D1 schemas with all moderation columns).
+ * Default full-schema SQL clauses (for base D1 schemas with standard moderation columns).
  */
 export const BASE_PUBLISHED_CLAUSE = buildPublicLiveSqlClause(DEFAULT_CAPABILITIES);
 export const BASE_ADMIN_CATALOG_CLAUSE = buildAdminCatalogSqlClause(DEFAULT_CAPABILITIES);
@@ -169,60 +242,109 @@ function normalizeModerationToken(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
+function isTruthyFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    return norm === '1' || norm === 'true' || norm === 'yes';
+  }
+  return false;
+}
+
+function isFalsyFlag(value: unknown): boolean {
+  if (value === false || value === 0) return true;
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    return norm === '0' || norm === 'false' || norm === 'no';
+  }
+  return false;
+}
+
 export interface ModerationRecordLike {
   status?: unknown;
   airing_status?: unknown;
   submissionStatus?: unknown;
   submission_status?: unknown;
   approval_status?: unknown;
+  moderation_status?: unknown;
+  moderationStatus?: unknown;
+  review_status?: unknown;
+  reviewStatus?: unknown;
+  is_pending?: unknown;
+  isPending?: unknown;
+  is_hidden?: unknown;
+  isHidden?: unknown;
   is_published?: unknown;
 }
 
 /**
- * Returns true if the record is rejected in any moderation field.
+ * Returns true if the record is rejected in any moderation or status field.
  */
 export function isRejectedModerationRecord(row: ModerationRecordLike | null | undefined): boolean {
   if (!row || typeof row !== 'object') return false;
   return (
     normalizeModerationToken(row.status) === 'rejected' ||
+    normalizeModerationToken(row.airing_status) === 'rejected' ||
     normalizeModerationToken(row.submissionStatus) === 'rejected' ||
     normalizeModerationToken(row.submission_status) === 'rejected' ||
-    normalizeModerationToken(row.approval_status) === 'rejected'
+    normalizeModerationToken(row.approval_status) === 'rejected' ||
+    normalizeModerationToken(row.moderation_status) === 'rejected' ||
+    normalizeModerationToken(row.moderationStatus) === 'rejected' ||
+    normalizeModerationToken(row.review_status) === 'rejected' ||
+    normalizeModerationToken(row.reviewStatus) === 'rejected'
   );
 }
 
 /**
- * Returns true if the record is pending moderation (and not rejected).
+ * Shared canonical helper: returns true if the record is pending moderation (and not rejected).
+ * Inspects all status/moderation fields case-insensitively plus `is_pending` / `isPending`.
  */
-export function isPendingModerationRecord(row: ModerationRecordLike | null | undefined): boolean {
+export function isPendingSubmission(row: ModerationRecordLike | null | undefined): boolean {
   if (!row || typeof row !== 'object') return false;
   if (isRejectedModerationRecord(row)) return false;
+  if (isTruthyFlag(row.is_pending) || isTruthyFlag(row.isPending)) {
+    return true;
+  }
   return (
     normalizeModerationToken(row.status) === 'pending' ||
+    normalizeModerationToken(row.airing_status) === 'pending' ||
     normalizeModerationToken(row.submissionStatus) === 'pending' ||
     normalizeModerationToken(row.submission_status) === 'pending' ||
-    normalizeModerationToken(row.approval_status) === 'pending'
+    normalizeModerationToken(row.approval_status) === 'pending' ||
+    normalizeModerationToken(row.moderation_status) === 'pending' ||
+    normalizeModerationToken(row.moderationStatus) === 'pending' ||
+    normalizeModerationToken(row.review_status) === 'pending' ||
+    normalizeModerationToken(row.reviewStatus) === 'pending'
   );
 }
 
 /**
- * Returns true if the record belongs in the Admin Anime Catalog (not pending, not rejected).
+ * Alias for `isPendingSubmission` for backward compatibility across existing callers.
  */
-export function isApprovedCatalogRecord(row: ModerationRecordLike | null | undefined): boolean {
+export const isPendingModerationRecord = isPendingSubmission;
+
+/**
+ * Shared canonical helper: returns true ONLY if the record belongs in the Admin Anime Catalog.
+ * Strictly returns `false` for ANY pending or rejected entry.
+ */
+export function isLiveCatalogEntry(row: ModerationRecordLike | null | undefined): boolean {
   if (!row || typeof row !== 'object') return false;
-  return !isPendingModerationRecord(row) && !isRejectedModerationRecord(row);
+  return !isPendingSubmission(row) && !isRejectedModerationRecord(row);
 }
 
 /**
- * Returns true ONLY if the record is both approved AND published live in D1.
+ * Alias for `isLiveCatalogEntry` for backward compatibility across existing callers.
+ */
+export const isApprovedCatalogRecord = isLiveCatalogEntry;
+
+/**
+ * Returns true ONLY if the record is approved, NOT hidden, AND published live in D1.
  * Used for both public visibility checks and the Admin `• Live D1` badge.
  */
 export function isPublicLiveRecord(row: ModerationRecordLike | null | undefined): boolean {
-  if (!isApprovedCatalogRecord(row)) return false;
-  const pub = row?.is_published;
-  if (pub === 0 || pub === false || pub === '0' || pub === 'false') {
-    return false;
-  }
+  if (!isLiveCatalogEntry(row)) return false;
+  if (isFalsyFlag(row?.is_published)) return false;
+  if (isTruthyFlag(row?.is_hidden) || isTruthyFlag(row?.isHidden)) return false;
   return true;
 }
 
@@ -238,4 +360,50 @@ export function resolveSafeApprovalStatus(rawStatus: unknown, animeType?: unknow
   }
   const typeLower = typeof animeType === 'string' ? animeType.trim().toLowerCase() : '';
   return typeLower === 'movie' ? 'Completed' : 'Completed';
+}
+
+const DISALLOWED_PLACEHOLDER_HOSTS = [
+  'picsum.photos',
+  'unsplash.com',
+  'source.unsplash.com',
+  'images.unsplash.com',
+];
+
+/**
+ * Returns true ONLY if `rawUrl` is a real, non-empty poster image URL and NOT a
+ * fallback site logo or random stock photo placeholder (`picsum.photos`, `unsplash.com`).
+ */
+export function isValidPosterUrl(rawUrl: unknown): boolean {
+  const cleaned = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!cleaned) return false;
+  const lower = cleaned.toLowerCase();
+  if (lower === '/logo.png' || lower === 'logo.png' || lower === 'null' || lower === 'undefined') {
+    return false;
+  }
+  const hasSafeScheme =
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    (cleaned.startsWith('/') && !cleaned.startsWith('//'));
+  if (!hasSafeScheme) return false;
+  for (const host of DISALLOWED_PLACEHOLDER_HOSTS) {
+    if (lower.includes(host)) return false;
+  }
+  return true;
+}
+
+/**
+ * Extracts clean 1-2 character uppercase initials from an anime title for dark poster placeholders.
+ */
+export function getPosterInitials(title: unknown): string {
+  const words = String(title || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'AN';
+  return (
+    words
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'AN'
+  );
 }

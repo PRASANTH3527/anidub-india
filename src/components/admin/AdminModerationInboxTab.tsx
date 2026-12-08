@@ -13,7 +13,12 @@ import {
   Clock,
   Tag,
   RefreshCw,
+  Film,
 } from 'lucide-react';
+import {
+  getPosterInitials,
+  isValidPosterUrl,
+} from '../../utils/moderationStatus';
 import {
   findPotentialCatalogDuplicates,
   REJECTION_REASON_PRESETS,
@@ -153,6 +158,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   const [moderatorNote, setModeratorNote] = useState<string>('');
   const [chatReports, setChatReports] = useState<ApiAdminChatReportItem[]>([]);
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+  const [failedPendingPosterIds, setFailedPendingPosterIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
@@ -955,16 +961,8 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               anime.posterUrl || anime.cover_image || anime.poster || anime.image || ''
             ).trim();
             const hasValidPoster =
-              Boolean(rawPosterSrc) &&
-              rawPosterSrc !== '/logo.png' &&
-              !rawPosterSrc.includes('picsum.photos/seed/pending');
-            const titleInitials = String(anime.title || 'AN')
-              .trim()
-              .split(/\s+/)
-              .filter(Boolean)
-              .slice(0, 2)
-              .map((word) => word[0]?.toUpperCase() || '')
-              .join('') || 'AN';
+              isValidPosterUrl(rawPosterSrc) && !failedPendingPosterIds[String(anime.id)];
+            const titleInitials = getPosterInitials(anime.title);
 
             return (
               <div
@@ -990,15 +988,19 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                         src={rawPosterSrc}
                         alt={anime.title}
                         loading="lazy"
+                        onError={() =>
+                          setFailedPendingPosterIds((prev) => ({ ...prev, [String(anime.id)]: true }))
+                        }
                         className="w-16 h-24 rounded-xl object-cover border border-white/10 shrink-0"
                       />
                     ) : (
                       <div
                         data-testid={`pending-anime-placeholder-${anime.id}`}
                         aria-label={`No poster submitted for ${anime.title}`}
-                        className="w-16 h-24 rounded-xl bg-gradient-to-br from-indigo-500/20 via-purple-500/15 to-slate-800 border border-white/10 flex flex-col items-center justify-center gap-1 shrink-0 select-none"
+                        className="w-16 h-24 rounded-xl bg-gradient-to-br from-slate-800 via-slate-900 to-[#090d16] border border-white/10 flex flex-col items-center justify-center gap-1 shrink-0 select-none"
                       >
-                        <span className="text-base font-black tracking-tight text-indigo-200">
+                        <Film className="w-4 h-4 text-slate-500" />
+                        <span className="text-sm font-black tracking-tight text-slate-200">
                           {titleInitials}
                         </span>
                         <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">

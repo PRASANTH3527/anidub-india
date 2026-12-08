@@ -463,6 +463,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
     const cfCountry = cfInfo?.country || 'IN';
 
     let totalAnimeCount = 0;
+    let catalogAnimeCount = 0;
     let activeAnimeCount = 0;
     let pendingAnimeCount = 0;
     let unverifiedDubsCount = 0;
@@ -497,6 +498,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         const countsRow = await env.DB.prepare(
           `SELECT
             COUNT(*) as totalCount,
+            SUM(CASE WHEN ${adminCatalogClause} THEN 1 ELSE 0 END) as catalogCount,
             SUM(CASE WHEN ${publicLiveClause} THEN 1 ELSE 0 END) as activeCount,
             SUM(CASE WHEN ${pendingClause} THEN 1 ELSE 0 END) as pendingCount,
             SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
@@ -511,6 +513,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           FROM anime`
         ).first<{
           totalCount?: number;
+          catalogCount?: number;
           activeCount?: number;
           pendingCount?: number;
           unverifiedCount?: number;
@@ -526,6 +529,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
 
         d1Connected = true;
         totalAnimeCount = Number(countsRow?.totalCount || 0);
+        catalogAnimeCount = Number(countsRow?.catalogCount || 0);
         activeAnimeCount = Number(countsRow?.activeCount || 0);
         pendingAnimeCount = Number(countsRow?.pendingCount || 0);
         unverifiedDubsCount = Number(countsRow?.unverifiedCount || 0);
@@ -559,7 +563,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           )
             .all()
             .catch(() => ({ results: [] })),
-          env.DB.prepare('SELECT genres FROM anime WHERE genres IS NOT NULL AND TRIM(genres) != ""')
+          env.DB.prepare(`SELECT genres FROM anime WHERE ${adminCatalogClause} AND genres IS NOT NULL AND TRIM(genres) != ""`)
             .all<{ genres?: string | null }>()
             .catch(() => ({ results: [] })),
         ]);
@@ -624,9 +628,13 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             connected: d1Connected,
             databaseId: D1_DATABASE_ID,
             databaseName: 'anime-db',
-            recordsCount: totalAnimeCount,
+            recordsCount: catalogAnimeCount,
+            totalRowsCount: totalAnimeCount,
+            catalogAnimeCount,
             activeAnimeCount,
+            publishedAnimeCount: activeAnimeCount,
             pendingAnimeCount,
+            pendingModerationCount: pendingAnimeCount,
             unverifiedDubsCount,
             missingTranslationsCount,
             reviewsCount,
@@ -1001,9 +1009,9 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             row['Poster'] ||
             row['Poster URL'] ||
             row['Cover Image'] ||
-            '/logo.png'
-        );
-        const banner_image = String(row.banner_image || row['Banner Image'] || cover_image);
+            ''
+        ).trim();
+        const banner_image = String(row.banner_image || row['Banner Image'] || cover_image).trim();
 
         const rawStatus = String(row.status || row.airing_status || row.Status || '').trim().toLowerCase();
         const resolvedStatus = rawStatus.includes('complete') ? 'Completed' : 'Airing';
@@ -1280,21 +1288,52 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       const isNonAiringApprove =
         targetStatus.toLowerCase().includes('complete') || targetStatus.toLowerCase().includes('upcoming');
       if (env.DB) {
+        const approveCaps = await getAnimeModerationCapabilities(env.DB);
+        const setParts: string[] = ['status = ?'];
+        const bindArgs: unknown[] = [targetStatus];
+
+        if (approveCaps.hasAiringStatus) {
+          setParts.push('airing_status = ?');
+          bindArgs.push(targetStatus);
+        }
+        if (isNonAiringApprove) {
+          setParts.push('broadcast_day = NULL', 'broadcast_time = NULL');
+        }
+        if (approveCaps.hasSubmissionStatus) {
+          setParts.push("submissionStatus = 'approved'");
+        }
+        if (approveCaps.hasApprovalStatus) {
+          setParts.push("approval_status = 'approved'");
+        }
+        if (approveCaps.hasModerationStatus) {
+          setParts.push("moderation_status = 'approved'");
+        }
+        if (approveCaps.hasReviewStatus) {
+          setParts.push("review_status = 'approved'");
+        }
+        if (approveCaps.hasIsPending) {
+          setParts.push('is_pending = 0');
+        }
+        if (approveCaps.hasIsHidden) {
+          setParts.push('is_hidden = 0');
+        }
+        if (approveCaps.hasIsPublished) {
+          setParts.push('is_published = 1');
+        }
+
         let res: { meta?: { changes?: number } } | undefined;
         try {
-          res = await env.DB.prepare(
-            isNonAiringApprove
-              ? "UPDATE anime SET status = ?, airing_status = ?, broadcast_day = NULL, broadcast_time = NULL, submissionStatus = 'approved', approval_status = 'approved', is_published = 1 WHERE id = ?"
-              : "UPDATE anime SET status = ?, airing_status = ?, submissionStatus = 'approved', approval_status = 'approved', is_published = 1 WHERE id = ?"
-          )
-            .bind(targetStatus, targetStatus, id)
+          res = await env.DB.prepare(`UPDATE anime SET ${setParts.join(', ')} WHERE id = ?`)
+            .bind(...bindArgs, id)
             .run();
         } catch (approveErr) {
           if (!isMissingColumnError(approveErr)) throw approveErr;
-          res = await env.DB.prepare(
-            "UPDATE anime SET status = ?, submissionStatus = 'approved', approval_status = 'approved', is_published = 1 WHERE id = ?"
-          )
-            .bind(targetStatus, id)
+          const safeSetParts = setParts.filter(
+            (part) => !part.startsWith('broadcast_') && !part.startsWith('airing_status')
+          );
+          const safeArgs = approveCaps.hasAiringStatus ? [targetStatus] : bindArgs;
+          res = await env.DB.prepare(`UPDATE anime SET ${safeSetParts.join(', ')} WHERE id = ?`)
+            .bind(...safeArgs, id)
             .run();
         }
         if (res?.meta?.changes === 0) {

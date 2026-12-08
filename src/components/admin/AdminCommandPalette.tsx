@@ -19,6 +19,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AdminActiveTab } from './types';
+import { isLiveCatalogEntry, isValidPosterUrl } from '../../utils/moderationStatus';
 
 export interface AdminCommandPaletteProps {
   isOpen: boolean;
@@ -60,6 +61,8 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
   filteredCatalog,
   onEditAnime,
 }) => {
+  const [failedPosterIds, setFailedPosterIds] = React.useState<Set<string>>(() => new Set());
+
   if (!isOpen) return null;
 
   const quickOperations = [
@@ -251,6 +254,7 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
   );
 
   const matchingCatalog = (filteredCatalog || [])
+    .filter(isLiveCatalogEntry)
     .filter((a) =>
       !cmdQuery.trim()
         ? true
@@ -356,16 +360,32 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
                   className="w-full min-h-[48px] flex items-center justify-between px-3 py-2 rounded-xl hover:bg-[var(--bg-elevated)] text-left transition-all cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={
-                        anime.posterUrl ||
-                        anime.image ||
-                        anime.cover_image ||
-                        'https://picsum.photos/seed/anime/40/60'
-                      }
-                      alt=""
-                      className="w-8 h-11 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
-                    />
+                    {(() => {
+                      const rawPoster = anime.posterUrl || anime.image || anime.cover_image || '';
+                      const posterKey = String(anime.id ?? anime.title ?? '');
+                      const showPoster = isValidPosterUrl(rawPoster) && !failedPosterIds.has(posterKey);
+                      return showPoster ? (
+                        <img
+                          src={rawPoster}
+                          alt=""
+                          onError={() => {
+                            setFailedPosterIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(posterKey);
+                              return next;
+                            });
+                          }}
+                          className="w-8 h-11 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
+                        />
+                      ) : (
+                        <div
+                          className="w-8 h-11 rounded-lg bg-slate-800/90 border border-white/10 flex items-center justify-center shrink-0"
+                          aria-label={`No poster for ${anime.title || 'Untitled'}`}
+                        >
+                          <Film className="w-3.5 h-3.5 text-slate-500" />
+                        </div>
+                      );
+                    })()}
                     <div className="min-w-0">
                       <div className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
                         {anime.title}

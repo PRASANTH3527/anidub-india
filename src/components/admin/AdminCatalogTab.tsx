@@ -32,7 +32,12 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 import type { CsvImportSummaryResult } from '../../utils/adminLegacyRestore';
-import { isApprovedCatalogRecord, isPublicLiveRecord } from '../../utils/moderationStatus';
+import {
+  getPosterInitials,
+  isLiveCatalogEntry,
+  isPublicLiveRecord,
+  isValidPosterUrl,
+} from '../../utils/moderationStatus';
 
 interface SavedCatalogFilterPreset {
   id: string;
@@ -145,10 +150,13 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   onDownloadFailedCsvRows,
   mode = 'catalog',
 }) => {
-  const visibleCatalogItems = items.filter(isApprovedCatalogRecord);
-  const startItem = totalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const endItem = Math.min(totalItems, currentPage * pageSize);
+  const visibleCatalogItems = items.filter(isLiveCatalogEntry);
+  const droppedNonLiveCount = items.length - visibleCatalogItems.length;
+  const effectiveTotalItems = Math.max(0, totalItems - droppedNonLiveCount);
+  const startItem = effectiveTotalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endItem = Math.min(effectiveTotalItems, currentPage * pageSize);
   const [showDuplicateTitlesList, setShowDuplicateTitlesList] = useState(false);
+  const [failedPosterIds, setFailedPosterIds] = useState<Record<string, boolean>>({});
 
   const [presets, setPresets] = useState<SavedCatalogFilterPreset[]>(() => {
     try {
@@ -335,7 +343,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center px-3 py-1 rounded-xl bg-white/5 border border-white/10 text-xs font-mono font-extrabold text-slate-300 uppercase tracking-wider">
-                {totalItems.toLocaleString()} ACTIVE ENTRIES
+                {effectiveTotalItems.toLocaleString()} ACTIVE ENTRIES
               </span>
             </div>
           </div>
@@ -582,7 +590,6 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               <option value="Airing">Airing</option>
               <option value="Completed">Completed</option>
               <option value="Upcoming">Upcoming</option>
-              <option value="Pending">Pending</option>
             </select>
           </div>
 
@@ -1017,18 +1024,38 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                 <div className="flex items-start gap-3.5">
                   {/* Poster Thumbnail with TV Series / Movie Overlay Pill */}
                   <div className="relative shrink-0">
-                    <img
-                      src={
-                        anime.posterUrl ||
-                        anime.image ||
-                        anime.cover_image ||
-                        anime.poster ||
-                        'https://picsum.photos/seed/anime/100/150'
+                    {(() => {
+                      const rawPosterSrc = String(
+                        anime.posterUrl || anime.image || anime.cover_image || anime.poster || ''
+                      ).trim();
+                      const showPosterImage =
+                        isValidPosterUrl(rawPosterSrc) && !failedPosterIds[String(anime.id)];
+                      if (showPosterImage) {
+                        return (
+                          <img
+                            src={rawPosterSrc}
+                            alt={anime.title}
+                            loading="lazy"
+                            onError={() =>
+                              setFailedPosterIds((prev) => ({ ...prev, [String(anime.id)]: true }))
+                            }
+                            className="w-20 h-28 rounded-xl object-cover border border-[var(--border-subtle)]"
+                          />
+                        );
                       }
-                      alt={anime.title}
-                      loading="lazy"
-                      className="w-20 h-28 rounded-xl object-cover border border-[var(--border-subtle)]"
-                    />
+                      return (
+                        <div
+                          data-testid={`catalog-anime-placeholder-${anime.id}`}
+                          aria-label={`No poster available for ${anime.title}`}
+                          className="w-20 h-28 rounded-xl bg-gradient-to-br from-slate-800 via-slate-900 to-[#090d16] border border-white/10 flex flex-col items-center justify-center gap-1 pb-4 select-none"
+                        >
+                          <Film className="w-4 h-4 text-slate-500" />
+                          <span className="text-sm font-black tracking-tight text-slate-300">
+                            {getPosterInitials(anime.title)}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     <span className="absolute bottom-1.5 left-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-xs text-[9px] font-extrabold text-white text-center truncate">
                       {anime.type || 'TV Series'}
                     </span>
@@ -1178,7 +1205,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         <div className="text-xs sm:text-sm text-[var(--text-secondary)] font-medium">
           Showing <strong className="text-[var(--text-primary)]">{startItem}</strong>–
           <strong className="text-[var(--text-primary)]">{endItem}</strong> of{' '}
-          <strong className="text-[var(--text-primary)]">{totalItems.toLocaleString()}</strong> anime
+          <strong className="text-[var(--text-primary)]">{effectiveTotalItems.toLocaleString()}</strong> anime
         </div>
 
         <div className="flex items-center gap-1.5">

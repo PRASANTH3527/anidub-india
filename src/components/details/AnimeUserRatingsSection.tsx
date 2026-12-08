@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Edit3,
   Send,
   Star,
@@ -57,6 +58,11 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
   const [lastSubmittedPayload, setLastSubmittedPayload] =
     useState<AnimeUserRatingSubmitPayload | null>(null);
   const [poppedScore, setPoppedScore] = useState<number | null>(null);
+  const [isBreakdownOpen, setIsBreakdownOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setIsBreakdownOpen(false);
+  }, [data.anime_id]);
 
   useEffect(() => {
     if (current) {
@@ -121,82 +127,132 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
 
   return (
     <div className="space-y-4">
-      {/* 1. Community Score Summary Card */}
+      {/* 1. Community Score Summary Card (Compact & Collapsible 1–10 Breakdown) */}
       <section
         id="reviews-user-anime-summary"
         data-testid="anime-user-ratings-summary"
-        className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-4"
+        className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3.5 sm:p-4"
       >
         {data.totalRatings > 0 && data.averageRating !== null ? (
-          <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] gap-4 items-center">
-            {/* Big Average Score Block */}
-            <div className="flex items-center gap-3.5 md:flex-col md:items-center md:justify-center md:text-center px-4 py-3 rounded-[14px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
-              <div className="flex items-baseline gap-1">
-                <Star className="w-5 h-5 text-[#F59E0B] fill-current self-center mr-0.5" />
-                <span
-                  data-testid="anime-user-average-score"
-                  className="text-[30px] sm:text-[34px] font-extrabold text-[var(--text-primary)] leading-none tabular-nums"
-                >
-                  {data.averageRating.toFixed(1)}
-                </span>
-                <span className="text-[13px] font-semibold text-[var(--text-muted)]">/ 10</span>
-              </div>
-
-              <div className="space-y-0.5">
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-bold">
-                  {getAnimeScoreVerdictLabel(data.averageRating)}
-                </div>
-                <div
-                  data-testid="anime-user-total-count"
-                  className="text-[11px] font-semibold text-[var(--text-secondary)] flex items-center gap-1 md:justify-center"
-                >
-                  <Users className="w-3 h-3 shrink-0" />
-                  <span>
-                    Based on {data.totalRatings} AniDub{' '}
-                    {data.totalRatings === 1 ? 'user' : 'users'}
+          <div>
+            {/* Clickable Compact Summary Header Row */}
+            <button
+              type="button"
+              data-testid="toggle-rating-breakdown-btn"
+              aria-expanded={isBreakdownOpen}
+              aria-controls="anime-rating-breakdown-panel"
+              aria-label={
+                isBreakdownOpen
+                  ? 'Hide 1 to 10 rating breakdown'
+                  : 'Show 1 to 10 rating breakdown'
+              }
+              onClick={() => setIsBreakdownOpen((prev) => !prev)}
+              className="group w-full flex items-center justify-between gap-3 text-left rounded-[12px] p-1 -m-1 hover:bg-[var(--bg-elevated)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
+                {/* Score Block */}
+                <div className="flex items-baseline gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
+                  <Star className="w-4 h-4 sm:w-5 sm:h-5 text-[#F59E0B] fill-current self-center mr-0.5" />
+                  <span
+                    data-testid="anime-user-average-score"
+                    className="text-[22px] sm:text-[30px] font-extrabold text-[var(--text-primary)] leading-none tabular-nums"
+                  >
+                    {data.averageRating.toFixed(1)}
+                  </span>
+                  <span className="text-[11.5px] sm:text-[13px] font-semibold text-[var(--text-muted)]">
+                    / 10
                   </span>
                 </div>
-              </div>
-            </div>
 
-            {/* Compact 1–10 Visual Distribution Bars */}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5" aria-label="Rating score distribution">
-              {DISTRIBUTION_ORDER.map((score) => {
-                const count = Number(data.distribution?.[score] || 0);
-                const pct = data.totalRatings > 0 ? (count / data.totalRatings) * 100 : 0;
-                const barWidth = count > 0 ? Math.max(8, (count / maxBucketCount) * 100) : 0;
-                const isUserScore = current?.rating === score;
-
-                return (
-                  <div key={score} className="flex items-center gap-2 text-[11px]">
-                    <span
-                      className={`w-4 text-right font-bold tabular-nums shrink-0 ${
-                        isUserScore ? 'text-[var(--accent-primary)]' : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {score}
-                    </span>
-                    <div className="flex-1 h-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          isUserScore
-                            ? 'bg-[var(--accent-primary)]'
-                            : score >= 8
-                              ? 'bg-[#F59E0B]'
-                              : 'bg-[var(--accent-primary)]/70'
-                        }`}
-                        style={{ width: `${barWidth}%` }}
-                      />
-                    </div>
-                    <span
-                      className="w-6 text-right text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums shrink-0"
-                      title={`${count} ratings (${Math.round(pct)}%)`}
-                    >
-                      {count}
+                {/* Verdict Badge + User Count */}
+                <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[10.5px] sm:text-[11px] font-bold">
+                    {getAnimeScoreVerdictLabel(data.averageRating)}
+                  </div>
+                  <div
+                    data-testid="anime-user-total-count"
+                    className="text-[11px] sm:text-[11.5px] font-semibold text-[var(--text-secondary)] flex items-center gap-1 leading-tight"
+                  >
+                    <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Based on {data.totalRatings} AniDub{' '}
+                      {data.totalRatings === 1 ? 'user' : 'users'}
                     </span>
                   </div>
-                );
-              })}
+                </div>
+              </div>
+
+              {/* Clean Chevron Dropdown Toggle */}
+              <span
+                className={`w-8 h-8 rounded-[9px] bg-[var(--bg-elevated)] border flex items-center justify-center shrink-0 transition-colors ${
+                  isBreakdownOpen
+                    ? 'border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] group-hover:border-[var(--accent-primary)]/35'
+                }`}
+              >
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                    isBreakdownOpen ? 'rotate-180' : 'rotate-0'
+                  }`}
+                />
+              </span>
+            </button>
+
+            {/* Collapsible 10-to-1 Visual Distribution Bars */}
+            <div
+              id="anime-rating-breakdown-panel"
+              data-testid="anime-rating-breakdown-panel"
+              aria-hidden={!isBreakdownOpen}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                isBreakdownOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+              }`}
+            >
+              <div className="overflow-hidden">
+                <div
+                  className="mt-3.5 pt-3.5 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-x-4 gap-y-1.5"
+                  aria-label="Rating score distribution"
+                >
+                  {DISTRIBUTION_ORDER.map((score) => {
+                    const count = Number(data.distribution?.[score] || 0);
+                    const pct = data.totalRatings > 0 ? (count / data.totalRatings) * 100 : 0;
+                    const barWidth = count > 0 ? Math.max(8, (count / maxBucketCount) * 100) : 0;
+                    const isUserScore = current?.rating === score;
+
+                    return (
+                      <div key={score} className="flex items-center gap-2 text-[11px]">
+                        <span
+                          className={`w-4 text-right font-bold tabular-nums shrink-0 ${
+                            isUserScore
+                              ? 'text-[var(--accent-primary)]'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {score}
+                        </span>
+                        <div className="flex-1 h-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              isUserScore
+                                ? 'bg-[var(--accent-primary)]'
+                                : score >= 8
+                                  ? 'bg-[#F59E0B]'
+                                  : 'bg-[var(--accent-primary)]/70'
+                            }`}
+                            style={{ width: `${barWidth}%` }}
+                          />
+                        </div>
+                        <span
+                          className="w-6 text-right text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums shrink-0"
+                          title={`${count} ratings (${Math.round(pct)}%)`}
+                        >
+                          {count}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         ) : (

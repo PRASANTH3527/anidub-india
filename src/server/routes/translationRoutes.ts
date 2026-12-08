@@ -805,8 +805,10 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
+      const caps = await getAnimeModerationCapabilities(env.DB);
+      const liveClause = buildPublicLiveSqlClause(caps);
       const animeRow = await env.DB.prepare(
-        "SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND (is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending' LIMIT 1"
+        `SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
       )
         .bind(idOrSlug, idOrSlug, idOrSlug)
         .first<{ id: string | number; title?: string; slug?: string; synopsis?: string }>();
@@ -1172,9 +1174,11 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
-      // Resolve canonical anime ID (only published anime)
+      // Resolve canonical anime ID (only live published anime)
+      const caps = await getAnimeModerationCapabilities(env.DB);
+      const liveClause = buildPublicLiveSqlClause(caps);
       const animeRow = await env.DB.prepare(
-        "SELECT id, slug FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND (is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending' LIMIT 1"
+        `SELECT id, slug FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
       )
         .bind(idOrSlug, idOrSlug, idOrSlug)
         .first();

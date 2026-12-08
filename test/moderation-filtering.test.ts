@@ -10,11 +10,15 @@ import { onRequest as onSitemapRequest } from '../functions/sitemap.xml';
 import { resolveAnimeSeoResponse } from '../src/utils/seoMeta';
 import {
   isApprovedCatalogRecord,
+  isLiveCatalogEntry,
   isPendingModerationRecord,
+  isPendingSubmission,
   isPublicLiveRecord,
   isRejectedModerationRecord,
+  isValidPosterUrl,
   resolveSafeApprovalStatus,
 } from '../src/utils/moderationStatus';
+import { computeAdminOverviewStats } from '../src/utils/adminExportHelpers';
 
 function base64UrlEncode(input: Buffer | string): string {
   const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
@@ -368,10 +372,23 @@ test('end-to-end moderation isolation: zero pending/rejected leakage across publ
   });
   assert.equal(statusRes.status, 200);
   const statusJson = (await statusRes.json()) as {
-    services: { d1: { activeAnimeCount: number; pendingAnimeCount: number } };
+    services: {
+      d1: {
+        recordsCount: number;
+        catalogAnimeCount: number;
+        activeAnimeCount: number;
+        publishedAnimeCount: number;
+        pendingAnimeCount: number;
+        pendingModerationCount: number;
+      };
+    };
   };
+  assert.equal(statusJson.services.d1.recordsCount, 4);
+  assert.equal(statusJson.services.d1.catalogAnimeCount, 4);
   assert.equal(statusJson.services.d1.activeAnimeCount, 4);
+  assert.equal(statusJson.services.d1.publishedAnimeCount, 4);
   assert.equal(statusJson.services.d1.pendingAnimeCount, 2);
+  assert.equal(statusJson.services.d1.pendingModerationCount, 2);
 
   // 11. APPROVE "Bb" (even with a bad 'pending' status passed in body) -> moves cleanly into live catalog!
   const approveRes = await onRequest({
@@ -461,7 +478,75 @@ test('end-to-end moderation isolation: zero pending/rejected leakage across publ
   assert.equal(adminCatalogAfterReject.meta.totalItems, 5);
 });
 
-test('Admin UI source contract: AdminDashboard uses adminCatalog=true and AdminCatalogTab guards Live D1 badge', () => {
+test('Shared moderation helpers handle all status/moderation flags and poster URL validation', () => {
+  // Pending variants across every supported column/field
+  assert.equal(isPendingSubmission({ status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ status: 'PENDING' }), true);
+  assert.equal(isPendingSubmission({ airing_status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ submissionStatus: 'pending' }), true);
+  assert.equal(isPendingSubmission({ submission_status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ approval_status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ moderation_status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ review_status: 'pending' }), true);
+  assert.equal(isPendingSubmission({ is_pending: 1 }), true);
+  assert.equal(isPendingSubmission({ is_pending: true }), true);
+
+  // None of those pending entries may pass isLiveCatalogEntry
+  assert.equal(isLiveCatalogEntry({ status: 'pending' }), false);
+  assert.equal(isLiveCatalogEntry({ approval_status: 'pending', status: 'Completed' }), false);
+  assert.equal(isLiveCatalogEntry({ moderation_status: 'pending', status: 'Ongoing' }), false);
+  assert.equal(isLiveCatalogEntry({ review_status: 'rejected', status: 'Completed' }), false);
+  assert.equal(isLiveCatalogEntry({ is_pending: 1, status: 'Completed' }), false);
+  assert.equal(isPublicLiveRecord({ is_hidden: 1, status: 'Completed' }), false);
+
+  // Approved / legacy live entries pass isLiveCatalogEntry
+  assert.equal(isLiveCatalogEntry({ status: 'Completed', is_published: 1 }), true);
+  assert.equal(isLiveCatalogEntry({ status: null, approval_status: null }), true);
+  assert.equal(isLiveCatalogEntry({ status: 'Ongoing', approval_status: 'approved', is_published: 0 }), true);
+
+  // Poster URL validation rejects empty, logo placeholder, picsum, unsplash, and unsafe schemes
+  assert.equal(isValidPosterUrl(''), false);
+  assert.equal(isValidPosterUrl('   '), false);
+  assert.equal(isValidPosterUrl('/logo.png'), false);
+  assert.equal(isValidPosterUrl('https://picsum.photos/seed/anime/100/150'), false);
+  assert.equal(isValidPosterUrl('https://images.unsplash.com/photo-12345'), false);
+  assert.equal(isValidPosterUrl('javascript:alert(1)'), false);
+  assert.equal(isValidPosterUrl('https://cdn.anidub.in/posters/naruto.webp'), true);
+  assert.equal(isValidPosterUrl('/posters/naruto.webp'), true);
+
+  // Overview stats exclude pending rows from totalAnimeCount even when legacy recordsCount included them
+  const statsWithCatalogCount = computeAdminOverviewStats({
+    cfStatus: {
+      ok: true,
+      services: {
+        d1: {
+          status: 'Connected',
+          recordsCount: 340,
+          catalogAnimeCount: 340,
+          activeAnimeCount: 340,
+          publishedAnimeCount: 340,
+          pendingAnimeCount: 1,
+          pendingModerationCount: 1,
+        },
+      },
+    },
+    catalogItems: [],
+    catalogTotalItems: 340,
+    pendingItems: [
+      { id: 2378, title: 'Hn', status: 'pending', approval_status: 'pending', is_published: 0 },
+    ],
+    fullAdminIndex: [
+      { id: 1, title: 'Naruto', status: 'Completed', is_published: 1 },
+      { id: 2378, title: 'Hn', status: 'pending', approval_status: 'pending', is_published: 0 },
+    ],
+    feedbackList: [],
+  });
+  assert.equal(statsWithCatalogCount.totalAnimeCount, 340);
+  assert.equal(statsWithCatalogCount.pendingModerationCount, 1);
+  assert.equal(statsWithCatalogCount.publishedAnimeCount, 340);
+});
+
+test('Admin UI source contract: strict live filtering and zero stock photo fallbacks', () => {
   const dashboardSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/AdminDashboard.tsx'),
     'utf8'
@@ -480,11 +565,41 @@ test('Admin UI source contract: AdminDashboard uses adminCatalog=true and AdminC
     'utf8'
   );
   assert.ok(
-    catalogTabSrc.includes('items.filter(isApprovedCatalogRecord)'),
+    catalogTabSrc.includes('items.filter(isLiveCatalogEntry)'),
     'AdminCatalogTab must defensively exclude pending/rejected entries'
   );
   assert.ok(
     catalogTabSrc.includes('isPublicLiveRecord(anime)'),
     'AdminCatalogTab must gate Live D1 badge on isPublicLiveRecord'
+  );
+  assert.ok(
+    !catalogTabSrc.includes('<option value="Pending">'),
+    'AdminCatalogTab must not offer a Pending status filter option'
+  );
+  assert.ok(
+    !catalogTabSrc.includes('picsum.photos'),
+    'AdminCatalogTab must not use picsum.photos stock fallback'
+  );
+
+  const pendingTabSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminPendingTab.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !pendingTabSrc.includes('picsum.photos'),
+    'AdminPendingTab must not use picsum.photos stock fallback'
+  );
+
+  const paletteSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminCommandPalette.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    paletteSrc.includes('.filter(isLiveCatalogEntry)'),
+    'AdminCommandPalette must filter catalog matches with isLiveCatalogEntry'
+  );
+  assert.ok(
+    !paletteSrc.includes('picsum.photos'),
+    'AdminCommandPalette must not use picsum.photos stock fallback'
   );
 });

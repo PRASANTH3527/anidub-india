@@ -39,6 +39,10 @@ import { computeHighDemandMissingDubs } from '../../utils/adminPhase35Polish';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from '../../utils/moderationStatus';
+import {
   getErrorMessage,
   isMissingColumnError,
   type D1DatabaseLike,
@@ -1496,21 +1500,23 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         })
         .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
 
-      // Compute real Catalog Completeness Gaps from D1 catalog
+      // Compute real Catalog Completeness Gaps from live D1 catalog (excluding pending/rejected)
       let animeRows: Array<Record<string, any>> = [];
+      const analyticsCaps = await getAnimeModerationCapabilities(env.DB);
+      const analyticsLiveClause = buildPublicLiveSqlClause(analyticsCaps);
       try {
         const res = await env.DB.prepare(
           `SELECT id, title, slug, synopsis, cover_image, banner_image, status, airing_status,
                   episodes_count, episodes_per_season, season_episode_count, languages,
                   platform, platforms_data, watch_url, official_source_url, last_verified_at
            FROM anime
-           WHERE (is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending'`
+           WHERE ${analyticsLiveClause}`
         ).all();
         animeRows = res.results || [];
       } catch (colErr) {
         if (!isMissingColumnError(colErr)) throw colErr;
         const fallback = await env.DB.prepare(
-          'SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime'
+          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime WHERE ${analyticsLiveClause}`
         ).all();
         animeRows = fallback.results || [];
       }

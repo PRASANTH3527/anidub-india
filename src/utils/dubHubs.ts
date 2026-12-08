@@ -8,6 +8,10 @@ import {
 } from './seoMeta';
 import { parsePlatformList } from './dataNormalization';
 import { FREE_LEGAL_PLATFORM_PATTERNS } from './ottHub';
+import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from './moderationStatus';
 
 export interface DubHubPlatformMeta {
   slug: string;
@@ -512,9 +516,11 @@ export async function resolveDubHubSeoResponse(params: {
   let matchedCount: number | null = null;
   if (db && typeof db.prepare === 'function') {
     try {
+      const caps = await getAnimeModerationCapabilities(db);
+      const liveClause = buildPublicLiveSqlClause(caps);
       const res = await db
         .prepare(
-          "SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE (is_published = 1 OR is_published = true) AND (status IS NULL OR status != 'pending')"
+          `SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
         )
         .all<Record<string, unknown>>();
       if (Array.isArray(res?.results)) {

@@ -40,6 +40,7 @@ import {
   type RouteContext,
 } from './shared';
 import {
+  buildPendingModerationSqlClause,
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
 } from '../../utils/moderationStatus';
@@ -861,11 +862,15 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
               .all<Record<string, any>>()
               .catch(() => ({ results: [] }))
           ),
-        env.DB.prepare(
-          "SELECT * FROM anime WHERE LOWER(COALESCE(status, '')) = 'pending' OR LOWER(COALESCE(submissionStatus, '')) = 'pending' OR LOWER(COALESCE(approval_status, '')) = 'pending' OR is_published = 0 OR is_published = false ORDER BY id DESC LIMIT 100"
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
+        (async () => {
+          const pendingCaps = await getAnimeModerationCapabilities(env.DB);
+          const pendingClause = buildPendingModerationSqlClause(pendingCaps);
+          return env.DB!.prepare(
+            `SELECT * FROM anime WHERE ${pendingClause} ORDER BY id DESC LIMIT 100`
+          )
+            .all<Record<string, any>>()
+            .catch(() => ({ results: [] }));
+        })(),
       ]);
 
       const normalizedFeedback = (fbRes.results || []).map((row: Record<string, any>) => {
