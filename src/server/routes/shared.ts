@@ -220,37 +220,133 @@ export function withLazySchemaRecovery(
   return wrappedDb;
 }
 
+const ensuredAppSettingsDbs = new WeakSet<D1DatabaseLike>();
+
+/**
+ * Self-healing D1 initializer for `app_settings`.
+ * Guarantees `no such table: app_settings` can never occur in production or preview
+ * environments even if migrations have not yet been manually applied.
+ */
+export async function ensureAppSettingsTable(
+  db: D1DatabaseLike | null | undefined
+): Promise<void> {
+  if (!db) return;
+  if (ensuredAppSettingsDbs.has(db)) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS app_settings (
+        setting_key TEXT PRIMARY KEY,
+        setting_value TEXT NOT NULL,
+        updated_by TEXT,
+        updated_at TEXT DEFAULT (datetime('now'))
+      )`
+    )
+    .run();
+  ensuredAppSettingsDbs.add(db);
+}
+
+/**
+ * Masks a Telegram Bot Token so the raw secret is never exposed in API responses or UI.
+ */
+export function maskTelegramToken(token: string): string {
+  const clean = String(token || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 10) return '••••••••';
+  return `${clean.slice(0, 4)}••••••${clean.slice(-4)}`;
+}
+
+/**
+ * Masks a Telegram Chat/Channel ID for safe status confirmation in the Admin UI.
+ */
+export function maskTelegramChatId(chatId: string): string {
+  const clean = String(chatId || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '••••';
+  return `${clean.slice(0, 3)}••••${clean.slice(-2)}`;
+}
+
+/**
+ * Converts Telegram Bot API error responses into clear, actionable human-readable messages
+ * without leaking any bot token or sensitive URL segment.
+ */
+export function formatTelegramApiError(
+  httpStatus: number,
+  description?: string | null
+): string {
+  const rawDesc = String(description || '')
+    .replace(/bot\d+:[A-Za-z0-9_-]{10,}/gi, 'bot[REDACTED]')
+    .trim();
+  const lower = rawDesc.toLowerCase();
+
+  if (
+    httpStatus === 401 ||
+    lower.includes('unauthorized') ||
+    (httpStatus === 404 && lower === 'not found')
+  ) {
+    return 'Invalid Telegram Bot Token (401 Unauthorized). Double-check the token from @BotFather and save again.';
+  }
+
+  if (
+    lower.includes("bot can't initiate conversation") ||
+    lower.includes('bot was blocked by the user') ||
+    lower.includes('user is deactivated')
+  ) {
+    return 'Telegram rejected the message: open your bot in Telegram and tap /start first (or unblock the bot), then retry.';
+  }
+
+  if (lower.includes('chat not found')) {
+    return 'Telegram Chat / Channel ID not found. Verify your numeric Chat ID (via @userinfobot), tap /start on your bot for personal chats, or add the bot as an Admin for channels/groups.';
+  }
+
+  if (
+    lower.includes('bot is not a member') ||
+    lower.includes('need administrator rights') ||
+    lower.includes('not enough rights') ||
+    lower.includes('have no rights to send a message')
+  ) {
+    return 'Your bot does not have permission to post in that chat or channel. Add the bot as an Administrator with message posting rights and retry.';
+  }
+
+  if (rawDesc) {
+    return `Telegram API error: ${rawDesc}`;
+  }
+
+  return `Telegram API returned HTTP ${httpStatus}. Check your Bot Token and Chat ID and try again.`;
+}
+
 export async function resolveTelegramCredentials(
   env: CloudflareEnv
 ): Promise<{ token: string; chatId: string; source: 'env' | 'd1' | 'none' }> {
-  let token = String(env.TELEGRAM_BOT_TOKEN || '').trim();
-  let chatId = String(env.TELEGRAM_CHAT_ID || '').trim();
-  if (token && chatId) {
-    return { token, chatId, source: 'env' };
-  }
+  const envToken = String(env.TELEGRAM_BOT_TOKEN || '').trim();
+  const envChatId = String(env.TELEGRAM_CHAT_ID || '').trim();
+  let d1Token = '';
+  let d1ChatId = '';
 
   if (env.DB) {
     try {
+      await ensureAppSettingsTable(env.DB);
       const res = await env.DB.prepare(
         "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('telegram_bot_token', 'telegram_chat_id')"
       ).all<{ setting_key?: string; setting_value?: string }>();
       for (const row of res?.results || []) {
-        if (row.setting_key === 'telegram_bot_token' && !token && row.setting_value) {
-          token = String(row.setting_value).trim();
+        if (row.setting_key === 'telegram_bot_token' && row.setting_value) {
+          d1Token = String(row.setting_value).trim();
         }
-        if (row.setting_key === 'telegram_chat_id' && !chatId && row.setting_value) {
-          chatId = String(row.setting_value).trim();
+        if (row.setting_key === 'telegram_chat_id' && row.setting_value) {
+          d1ChatId = String(row.setting_value).trim();
         }
-      }
-      if (token || chatId) {
-        return { token, chatId, source: 'd1' };
       }
     } catch {
-      // app_settings table may not exist yet; fail safely
+      // Fail safely back to env variables if D1 is transiently unavailable
     }
   }
 
-  return { token, chatId, source: token || chatId ? 'env' : 'none' };
+  const token = d1Token || envToken;
+  const chatId = d1ChatId || envChatId;
+  const source: 'env' | 'd1' | 'none' =
+    d1Token || d1ChatId ? 'd1' : envToken || envChatId ? 'env' : 'none';
+
+  return { token, chatId, source };
 }
 
 export async function sendTelegramAlert(

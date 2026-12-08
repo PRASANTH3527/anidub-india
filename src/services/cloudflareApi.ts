@@ -263,10 +263,14 @@ export interface ChatMessageRecord extends ChatMessagePayload {
 
 export interface TelegramStatusResponse {
   configured: boolean;
+  botTokenSet?: boolean;
+  chatIdSet?: boolean;
   hasToken?: boolean;
   hasChatId?: boolean;
+  maskedToken?: string;
   chatIdMasked?: string;
   chatId?: string;
+  source?: 'env' | 'd1' | 'none';
   error?: string;
 }
 
@@ -2968,7 +2972,19 @@ class CloudflareApiService {
   /**
    * TELEGRAM: Updates bot credentials (Admin Auth Required)
    */
-  public async updateTelegramSettings(payload: { token: string; chatId: string }): Promise<{ success?: boolean; error?: string; message?: string }> {
+  public async updateTelegramSettings(payload: { token: string; chatId: string }): Promise<{
+    success?: boolean;
+    configured?: boolean;
+    botTokenSet?: boolean;
+    chatIdSet?: boolean;
+    hasToken?: boolean;
+    hasChatId?: boolean;
+    maskedToken?: string;
+    chatIdMasked?: string;
+    source?: 'env' | 'd1' | 'none';
+    error?: string;
+    message?: string;
+  }> {
     const res = await this.smartFetch('/api/telegram/settings', {
       method: 'POST',
       headers: this.getHeaders(true),

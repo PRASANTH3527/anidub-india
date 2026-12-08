@@ -185,6 +185,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     configured: boolean;
     botTokenSet?: boolean;
     chatIdSet?: boolean;
+    maskedToken?: string;
+    chatIdMasked?: string;
+    source?: 'env' | 'd1' | 'none';
   }>({ configured: false });
   const [isSavingTg, setIsSavingTg] = useState<boolean>(false);
   const [isTestingTg, setIsTestingTg] = useState<boolean>(false);
@@ -1040,11 +1043,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         chatId: tgChatId,
       });
       if (res.success) {
+        const botTokenSet =
+          typeof res.botTokenSet === 'boolean'
+            ? res.botTokenSet
+            : Boolean(tgToken.trim() || tgStatus.botTokenSet);
+        const chatIdSet =
+          typeof res.chatIdSet === 'boolean'
+            ? res.chatIdSet
+            : Boolean(tgChatId.trim() || tgStatus.chatIdSet);
+        const configured =
+          typeof res.configured === 'boolean' ? res.configured : botTokenSet && chatIdSet;
         setTgStatus({
-          configured: Boolean(tgToken && tgChatId),
-          botTokenSet: Boolean(tgToken),
-          chatIdSet: Boolean(tgChatId),
+          configured,
+          botTokenSet,
+          chatIdSet,
+          maskedToken: res.maskedToken ?? tgStatus.maskedToken,
+          chatIdMasked: res.chatIdMasked ?? tgStatus.chatIdMasked,
+          source: res.source ?? tgStatus.source,
         });
+        setTgToken('');
+        setTgChatId('');
         showToast(res.message || 'Telegram Bot settings saved!', 'success');
       } else {
         showToast(res.error || 'Failed to save settings', 'error');

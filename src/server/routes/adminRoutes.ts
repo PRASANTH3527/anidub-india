@@ -35,8 +35,12 @@ import {
 } from '../../utils/slugUtils';
 import {
   D1_DATABASE_ID,
+  ensureAppSettingsTable,
+  formatTelegramApiError,
   getErrorMessage,
   isMissingColumnError,
+  maskTelegramChatId,
+  maskTelegramToken,
   resolveTelegramCredentials,
   type RouteContext,
 } from './shared';
@@ -1476,10 +1480,6 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       );
     }
 
-    const ensureSettingsTable = async () => {
-      // Handled by migrations/006_admin_polish_ops.sql
-    };
-
     if (path === '/api/telegram/status' && method === 'GET') {
       const creds = await resolveTelegramCredentials(env);
       const botTokenSet = Boolean(creds.token);
@@ -1489,6 +1489,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           configured: botTokenSet && chatIdSet,
           botTokenSet,
           chatIdSet,
+          hasToken: botTokenSet,
+          hasChatId: chatIdSet,
+          maskedToken: botTokenSet ? maskTelegramToken(creds.token) : '',
+          chatIdMasked: chatIdSet ? maskTelegramChatId(creds.chatId) : '',
           source: creds.source,
         },
         200,
@@ -1523,7 +1527,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           );
         }
 
-        await ensureSettingsTable();
+        await ensureAppSettingsTable(env.DB);
         const actor = session.email || session.userId || 'admin';
 
         if (incomingToken) {
@@ -1561,12 +1565,19 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         });
 
         const updatedCreds = await resolveTelegramCredentials(env);
+        const botTokenSet = Boolean(updatedCreds.token);
+        const chatIdSet = Boolean(updatedCreds.chatId);
         return jsonResponse(
           {
             success: true,
-            configured: Boolean(updatedCreds.token && updatedCreds.chatId),
-            botTokenSet: Boolean(updatedCreds.token),
-            chatIdSet: Boolean(updatedCreds.chatId),
+            configured: botTokenSet && chatIdSet,
+            botTokenSet,
+            chatIdSet,
+            hasToken: botTokenSet,
+            hasChatId: chatIdSet,
+            maskedToken: botTokenSet ? maskTelegramToken(updatedCreds.token) : '',
+            chatIdMasked: chatIdSet ? maskTelegramChatId(updatedCreds.chatId) : '',
+            source: updatedCreds.source,
             message: 'Telegram Bot credentials saved securely!',
           },
           200,
@@ -1624,7 +1635,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             {
               success: false,
               error: redactSensitiveTokens(
-                tgData?.description || `Telegram API returned HTTP ${tgRes.status}`
+                formatTelegramApiError(tgRes.status, tgData?.description)
               ),
             },
             502,

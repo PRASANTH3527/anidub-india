@@ -16,7 +16,14 @@ import {
 import { cloudflareApi } from '../../services/cloudflareApi';
 
 export interface AdminSettingsTabProps {
-  tgStatus: { configured: boolean; botTokenSet?: boolean; chatIdSet?: boolean };
+  tgStatus: {
+    configured: boolean;
+    botTokenSet?: boolean;
+    chatIdSet?: boolean;
+    maskedToken?: string;
+    chatIdMasked?: string;
+    source?: 'env' | 'd1' | 'none';
+  };
   tgToken: string;
   setTgToken: (val: string) => void;
   tgChatId: string;
@@ -225,7 +232,9 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 onChange={(e) => setTgToken(e.target.value)}
                 placeholder={
                   tgStatus.botTokenSet
-                    ? '•••••••••••••••••••••••••••••• (Saved)'
+                    ? tgStatus.maskedToken
+                      ? `${tgStatus.maskedToken} (Saved)`
+                      : '•••••••••••••••••••••••••••••• (Saved)'
                     : 'e.g. 123456789:ABCdefGHIjklMNOpqrSTUvwxYZ'
                 }
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)]/60 focus:outline-none focus:border-purple-500 transition-all font-mono"
@@ -248,7 +257,13 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 type="text"
                 value={tgChatId}
                 onChange={(e) => setTgChatId(e.target.value)}
-                placeholder={tgStatus.chatIdSet ? '•••••••••• (Saved)' : 'e.g. 987654321'}
+                placeholder={
+                  tgStatus.chatIdSet
+                    ? tgStatus.chatIdMasked
+                      ? `${tgStatus.chatIdMasked} (Saved)`
+                      : '•••••••••• (Saved)'
+                    : 'e.g. 987654321'
+                }
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-secondary)]/60 focus:outline-none focus:border-purple-500 transition-all font-mono"
               />
               <p className="text-xs text-[var(--text-secondary)]">
