@@ -149,11 +149,11 @@ export const Modal: React.FC<ModalProps> = ({
       aria-modal="true"
       aria-label={title}
       data-testid="eclipse-modal"
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 transition-opacity duration-180 motion-reduce:transition-none"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 animate-backdrop-fade motion-reduce:animate-none"
       onClick={onClose}
     >
       <div
-        className={`w-full ${maxWidthClass} rounded-t-3xl sm:rounded-[12px] bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-transform duration-180 motion-reduce:transition-none`}
+        className={`w-full ${maxWidthClass} rounded-t-3xl sm:rounded-[12px] bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-sheet-up motion-reduce:animate-none`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -173,7 +173,7 @@ export const Modal: React.FC<ModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-180 motion-reduce:transition-none cursor-pointer shrink-0"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

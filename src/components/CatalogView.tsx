@@ -1569,7 +1569,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     type="button"
                     onClick={() => setSelectedLanguage(langItem.value)}
                     aria-pressed={active}
-                    className={`h-[40px] min-h-[40px] min-w-[56px] px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center gap-1.5 border transition-all duration-180 motion-reduce:transition-none cursor-pointer ${
+                    className={`h-[40px] min-h-[40px] min-w-[56px] px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
@@ -1602,7 +1602,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             onClick={() => setIsSmartFilterOpen((prev) => !prev)}
             aria-expanded={isSmartFilterOpen}
             aria-label="Toggle Smart Filters"
-            className={`h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-full text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
+            className={`h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
               isSmartFilterOpen || activeAdvancedFilterCount > 0
                 ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] text-[var(--text-primary)]'
                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1628,7 +1628,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           aria-expanded={isOttHubOpen}
           aria-label="Toggle OTT Coverage Hub"
           data-testid="ott-coverage-trigger"
-          className="w-full h-[44px] min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] flex items-center justify-between gap-2 text-xs text-left transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+          className="w-full h-[44px] min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] flex items-center justify-between gap-2 text-xs text-left transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer"
         >
           <div className="flex items-center gap-2 min-w-0">
             <Tv className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
@@ -1668,7 +1668,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             {/* Dimmed Backdrop */}
             <div
               onClick={() => setIsSmartFilterOpen(false)}
-              className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-xs transition-opacity duration-180 motion-reduce:transition-none"
+              className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-xs animate-backdrop-fade motion-reduce:animate-none"
               aria-hidden="true"
             />
 
@@ -1677,7 +1677,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               aria-modal="true"
               aria-label="Filter & Sort Anime"
               data-testid="smart-filter-drawer"
-              className="relative z-10 w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden transition-transform duration-180 motion-reduce:transition-none"
+              className="relative z-10 w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden animate-sheet-up motion-reduce:animate-none"
             >
               {/* Mobile Drag Handle Pill */}
               <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-[var(--bg-surface)] shrink-0">
@@ -1729,7 +1729,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedSort(sortOpt.value)}
                           aria-pressed={active}
-                          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center text-center ${
+                          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center text-center ${
                             active
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1795,7 +1795,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         data-testid={`essential-filter-${opt.id}`}
                         aria-pressed={opt.active}
                         onClick={opt.onToggle}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 text-center ${
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 text-center ${
                           opt.active
                             ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1828,7 +1828,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedLanguage(langItem.value)}
                           aria-pressed={active}
-                          className={`min-h-[42px] min-w-[74px] px-4 py-2 rounded-full text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center ${
+                          className={`min-h-[42px] min-w-[74px] px-4 py-2 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center ${
                             active
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1876,7 +1876,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedPlatform(platformOpt)}
                           aria-pressed={active}
-                          className={`min-h-[40px] min-w-[60px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                          className={`min-h-[40px] min-w-[60px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                             active
                               ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--text-primary)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1906,7 +1906,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                             type="button"
                             onClick={() => setSelectedType(typeOpt)}
                             aria-pressed={active}
-                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-all duration-180 motion-reduce:transition-none cursor-pointer ${
+                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                               active
                                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1941,7 +1941,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                             type="button"
                             onClick={() => setSelectedStatus(statusOpt)}
                             aria-pressed={active}
-                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-all duration-180 motion-reduce:transition-none cursor-pointer ${
+                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                               active
                                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -2014,7 +2014,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedGenre(genreOpt)}
                           aria-pressed={active}
-                          className={`min-h-[38px] min-w-[56px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-all duration-180 motion-reduce:transition-none cursor-pointer ${
+                          className={`min-h-[38px] min-w-[56px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                             active
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -2185,7 +2185,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             {/* Dimmed Backdrop */}
             <div
               onClick={() => setIsOttHubOpen(false)}
-              className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-xs transition-opacity duration-180 motion-reduce:transition-none"
+              className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-xs animate-backdrop-fade motion-reduce:animate-none"
               aria-hidden="true"
             />
 
@@ -2194,7 +2194,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               aria-modal="true"
               aria-label="My Subscriptions & OTT Coverage"
               data-testid="ott-subscriptions-sheet"
-              className="relative z-10 w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden transition-transform duration-180 motion-reduce:transition-none"
+              className="relative z-10 w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden animate-sheet-up motion-reduce:animate-none"
             >
               {/* Mobile Drag Handle Pill */}
               <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-[var(--bg-surface)] shrink-0">

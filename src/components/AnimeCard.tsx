@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'motion/react';
 import Image from './OptimizedImage';
 import {
   CheckCircle2,
@@ -148,6 +147,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const [imageLoaded, setImageLoaded] = useState<boolean>(false);
   const [imageFailed, setImageFailed] = useState<boolean>(false);
   const [retryCount, setRetryCount] = useState<number>(0);
+  const [bookmarkPopped, setBookmarkPopped] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
 
@@ -314,12 +314,12 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
           >
             <div
               onClick={() => setMenuOpen(false)}
-              className="fixed inset-0 bg-black/80 transition-opacity duration-180"
+              className="fixed inset-0 bg-black/80 animate-backdrop-fade"
               aria-hidden="true"
             />
             <div
               ref={mobileSheetRef}
-              className="relative z-10 w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-6 space-y-3 shadow-2xl"
+              className="relative z-10 w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-6 space-y-3 shadow-2xl animate-sheet-up"
               style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -397,15 +397,10 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
 
   return (
     <>
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: "easeOut" }}
-        className="h-full"
-      >
+      <div className="h-full">
         <article
           data-testid="anime-card"
-          className="group relative h-full flex flex-col rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/60 sm:hover:scale-[1.02] active:scale-[0.99] overflow-hidden transition-all duration-180 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
+          className="group relative h-full flex flex-col rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/60 sm:hover:scale-[1.02] transition-transform duration-150 active:scale-[0.97] overflow-hidden motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
         >
           {/* Cinematic Poster-First 2:3 Artwork Container */}
           <div
@@ -416,7 +411,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
             {!imageLoaded && !imageFailed && (
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-[var(--bg-elevated)] animate-pulse motion-reduce:animate-none pointer-events-none"
+                className="absolute inset-0 bg-[var(--bg-elevated)] animate-shimmer motion-reduce:animate-none pointer-events-none"
               />
             )}
 
@@ -485,18 +480,27 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                   data-testid="anime-card-bookmark"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setBookmarkPopped(false);
+                    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                      window.requestAnimationFrame(() => setBookmarkPopped(true));
+                    } else {
+                      setBookmarkPopped(true);
+                    }
                     onToggleBookmark(anime.id);
                   }}
+                  onAnimationEnd={() => setBookmarkPopped(false)}
                   aria-label={
                     isBookmarked
                       ? `Remove ${anime.title} from Library`
                       : `Save ${anime.title} to Library`
                   }
                   aria-pressed={isBookmarked}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/70 rounded-[var(--radius-control)]"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer transition-transform duration-150 active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/70 rounded-[var(--radius-control)]"
                 >
                   <span
                     className={`w-9 h-9 rounded-[10px] border flex items-center justify-center transition-all duration-180 motion-reduce:transition-none ${
+                      bookmarkPopped ? 'animate-micro-pop' : ''
+                    } ${
                       isBookmarked
                         ? 'bg-[#0B0A10]/90 border-[var(--accent-primary)] text-[var(--accent-primary)]'
                         : 'bg-[#0B0A10]/80 border-white/15 text-white hover:bg-[#0B0A10]/95 hover:border-[var(--accent-primary)]/70'
@@ -657,7 +661,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
             </div>
           </div>
         </article>
-      </motion.div>
+      </div>
 
       {mobileOverflowSheet}
 

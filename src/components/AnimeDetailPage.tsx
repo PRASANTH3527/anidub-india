@@ -508,6 +508,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     }
   });
   const [revealedReviewIds, setRevealedReviewIds] = useState<Record<string, boolean>>({});
+  const [watchlistPopped, setWatchlistPopped] = useState(false);
+  const [plusOnePopped, setPlusOnePopped] = useState(false);
 
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const whereToWatchRef = useRef<HTMLElement>(null);
@@ -1433,7 +1435,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         type="button"
         onClick={handlePrimaryWhereToWatchClick}
         data-testid="hero-where-to-watch-cta"
-        className="w-full min-h-[46px] px-5 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors duration-180 motion-reduce:transition-none shadow-md cursor-pointer"
+        className="w-full min-h-[46px] px-5 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[14px] flex items-center justify-center gap-2 transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none shadow-md cursor-pointer"
       >
         {allTvBroadcastOnly ? (
           <Tv className="w-4 h-4 shrink-0" />
@@ -1455,13 +1457,19 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       <div className="flex items-center gap-1.5 w-full">
         <button
           type="button"
-          onClick={(e) => onToggleWatchlist(anime.id, e)}
+          onClick={(e) => {
+            setWatchlistPopped(true);
+            onToggleWatchlist(anime.id, e);
+          }}
+          onAnimationEnd={() => setWatchlistPopped(false)}
           aria-label={
             isInWatchlist
               ? t('animeDetails:inLibrary', 'Saved in library')
               : t('animeDetails:addToLibrary', 'Save to library')
           }
-          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+            watchlistPopped ? 'animate-micro-pop ' : ''
+          }${
             isInWatchlist
               ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
               : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
@@ -1572,7 +1580,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       className={
         asPage
           ? 'w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24'
-          : 'relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-5xl max-h-[92vh] overflow-x-clip bg-[var(--bg-canvas)] rounded-t-[20px] sm:rounded-[20px] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-180'
+          : 'relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-5xl max-h-[92vh] overflow-x-clip bg-[var(--bg-canvas)] rounded-t-[20px] sm:rounded-[20px] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col animate-sheet-up'
       }
     >
       {/* Structured Data SEO */}
@@ -1901,7 +1909,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         data-testid={`detail-tab-${tab.id}`}
                         aria-selected={isActive}
                         onClick={() => setActiveTab(tab.id)}
-                        className={`relative min-h-[44px] px-1.5 sm:px-4 text-[11.5px] sm:text-[14px] font-bold text-center whitespace-nowrap border-b-2 transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                        className={`relative min-h-[44px] px-1.5 sm:px-4 text-[11.5px] sm:text-[14px] font-bold text-center whitespace-nowrap border-b-2 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                           isActive
                             ? 'border-[var(--accent-primary)] text-[var(--accent-primary)]'
                             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1982,9 +1990,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         aria-live="polite"
                         className="space-y-2.5 py-1 min-h-[72px]"
                       >
-                        <div className="h-3.5 w-full rounded-md bg-[var(--bg-elevated)] animate-pulse" />
-                        <div className="h-3.5 w-[92%] rounded-md bg-[var(--bg-elevated)] animate-pulse" />
-                        <div className="h-3.5 w-[74%] rounded-md bg-[var(--bg-elevated)] animate-pulse" />
+                        <div className="h-3.5 w-full rounded-md bg-[var(--bg-elevated)] animate-shimmer motion-reduce:animate-none" />
+                        <div className="h-3.5 w-[92%] rounded-md bg-[var(--bg-elevated)] animate-shimmer motion-reduce:animate-none" />
+                        <div className="h-3.5 w-[74%] rounded-md bg-[var(--bg-elevated)] animate-shimmer motion-reduce:animate-none" />
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] pt-0.5">
                           <Languages className="w-3 h-3 text-[var(--accent-primary)] animate-pulse" />
                           <span>Translating synopsis to {targetLocalizedEnglishName}…</span>
@@ -2199,7 +2207,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   language_code: uiLocale,
                                 });
                               }}
-                              className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 transition-colors duration-180 group"
+                              className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 transition-transform duration-150 active:scale-[0.97] group"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
@@ -2798,9 +2806,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           {!episodeStats.isCompleted && (
                             <button
                               type="button"
-                              onClick={handleIncrementNextEpisode}
+                              onClick={() => {
+                                setPlusOnePopped(true);
+                                handleIncrementNextEpisode();
+                              }}
+                              onAnimationEnd={() => setPlusOnePopped(false)}
                               data-testid="plus-one-watched-btn"
-                              className="min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              className={`min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                                plusOnePopped ? 'animate-micro-pop' : ''
+                              }`}
                             >
                               <Plus className="w-3.5 h-3.5" />
                               <span>
@@ -2918,7 +2932,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   aria-pressed={isWatched}
                                   aria-label={`Episode ${epNum}${isWatched ? ' watched' : ''}`}
                                   onClick={() => handleToggleEpisode(epNum)}
-                                  className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-all duration-150 cursor-pointer ${
+                                  className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
                                     isWatched
                                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
                                       : isNext

@@ -3,53 +3,93 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 
-describe('Anime Card Scroll Reveal Animation', () => {
-  it('AnimeCard wraps component in motion.div with requested scroll reveal parameters', () => {
+describe('Lightweight Mobile-First CSS Micro-Animations', () => {
+  it('AnimeCard uses lightweight pure CSS tactile press feedback and shimmer skeleton without bloated motion wrappers', () => {
     const cardPath = path.resolve(process.cwd(), 'src/components/AnimeCard.tsx');
     const content = fs.readFileSync(cardPath, 'utf-8');
 
-    // Verify import from motion/react
     assert.ok(
-      content.includes("from 'motion/react'"),
-      'AnimeCard must import motion from motion/react'
+      !content.includes('<motion.div'),
+      'AnimeCard must not wrap each of 340+ cards in a heavy motion.div wrapper'
     );
-
-    // Verify initial state: { opacity: 0, y: 12 }
     assert.ok(
-      content.includes('opacity: 0, y: 12'),
-      'AnimeCard must configure initial state with opacity 0 and y: 12'
+      content.includes('transition-transform duration-150 active:scale-[0.97]'),
+      'AnimeCard must include crisp transition-transform duration-150 active:scale-[0.97] tap feedback'
     );
-
-    // Verify animate state: { opacity: 1, y: 0 }
     assert.ok(
-      content.includes('opacity: 1, y: 0'),
-      'AnimeCard must configure animate state with opacity 1 and y: 0'
+      content.includes('animate-shimmer'),
+      'AnimeCard poster placeholder must use animate-shimmer skeleton'
     );
-
-    // Verify transition ease: "easeOut"
     assert.ok(
-      content.includes('duration: 0.25') && content.includes('ease: "easeOut"'),
-      'AnimeCard must configure transition with duration 0.25 and ease "easeOut"'
+      content.includes('animate-micro-pop'),
+      'AnimeCard watchlist bookmark must trigger animate-micro-pop when saved'
     );
   });
 
-  it('PublicHomeView cards feature scroll reveal motion with matching parameters', () => {
+  it('PublicHomeView cards use lightweight CSS tactile press feedback without per-card motion.div wrappers', () => {
     const homePath = path.resolve(process.cwd(), 'src/components/PublicHomeView.tsx');
     const content = fs.readFileSync(homePath, 'utf-8');
 
     assert.ok(
-      content.includes("from 'motion/react'"),
-      'PublicHomeView must import motion from motion/react'
+      !content.includes('<motion.div'),
+      'PublicHomeView must not wrap cards in motion.div'
     );
+    assert.ok(
+      content.includes('transition-transform duration-150 active:scale-[0.97]'),
+      'PublicHomeView cards must include tactile press feedback'
+    );
+  });
+
+  it('Global CSS defines GPU-accelerated micro-animations and respects prefers-reduced-motion', () => {
+    const cssPath = path.resolve(process.cwd(), 'src/index.css');
+    const css = fs.readFileSync(cssPath, 'utf-8');
 
     assert.ok(
-      content.includes('opacity: 0, y: 30'),
-      'PublicHomeView cards must have opacity: 0, y: 30 initial state'
+      css.includes('@keyframes sheet-slide-up') &&
+        css.includes('220ms cubic-bezier(0.16, 1, 0.3, 1)'),
+      'index.css must define 220ms cubic-bezier(0.16, 1, 0.3, 1) sheet-slide-up animation'
+    );
+    assert.ok(
+      css.includes('@keyframes micro-pop') && css.includes('.animate-micro-pop'),
+      'index.css must define .animate-micro-pop spring pop animation'
+    );
+    assert.ok(
+      css.includes('.tab-pill-transition') && css.includes('200ms ease-out'),
+      'index.css must define 200ms ease-out tab/pill transition helper'
+    );
+    assert.ok(
+      css.includes('@media (prefers-reduced-motion: reduce)'),
+      'index.css must respect prefers-reduced-motion: reduce'
+    );
+  });
+
+  it('Interactive 1-10 ratings, Watchlist save, and Personal Tracker +1 Ep trigger animate-micro-pop and smooth sheet modals', () => {
+    const userRatings = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/details/AnimeUserRatingsSection.tsx'),
+      'utf-8'
+    );
+    const dubReviews = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/details/RegionalDubReviewsPanel.tsx'),
+      'utf-8'
+    );
+    const tracker = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/PersonalAnimeTrackerView.tsx'),
+      'utf-8'
+    );
+    const reportModal = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ReportModal.tsx'),
+      'utf-8'
     );
 
+    assert.ok(userRatings.includes('animate-micro-pop'), '1-10 anime score chips must pop on tap');
+    assert.ok(dubReviews.includes('animate-micro-pop'), '1-10 dub score chips must pop on tap');
     assert.ok(
-      content.includes('once: true, amount: 0.1'),
-      'PublicHomeView cards must have viewport once: true and amount: 0.1'
+      tracker.includes('animate-micro-pop') && tracker.includes('animate-sheet-up'),
+      'Personal tracker +1 Ep must pop and modals must slide up smoothly'
+    );
+    assert.ok(
+      reportModal.includes('animate-sheet-up') && reportModal.includes('animate-backdrop-fade'),
+      'ReportModal must slide up with backdrop fade'
     );
   });
 });

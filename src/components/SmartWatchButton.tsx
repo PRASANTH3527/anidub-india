@@ -43,7 +43,7 @@ export const SmartWatchButton: React.FC<SmartWatchButtonProps> = ({
       <button
         type="button"
         onClick={handleClick}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all duration-200 cursor-pointer active:scale-95 shadow-sm ${brandClass}`}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-transform duration-150 active:scale-[0.97] cursor-pointer shadow-sm ${brandClass}`}
       >
         <Tv className="w-3.5 h-3.5" />
         <span>{platform}</span>
@@ -55,7 +55,7 @@ export const SmartWatchButton: React.FC<SmartWatchButtonProps> = ({
   return (
     <div
       onClick={handleClick}
-      className={`w-full flex items-center justify-between p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer group active:scale-[0.98] shadow-md ${brandClass}`}
+      className={`w-full flex items-center justify-between p-3.5 rounded-2xl border transition-transform duration-150 active:scale-[0.97] cursor-pointer group shadow-md ${brandClass}`}
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="w-7 h-7 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center text-white shrink-0 shadow-sm">

@@ -218,6 +218,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   const [lastSubmittedPayload, setLastSubmittedPayload] = useState<DubReviewSubmitPayload | null>(
     null
   );
+  const [poppedDubScore, setPoppedDubScore] = useState<number | null>(null);
 
   useEffect(() => {
     if (selectableLanguages.length > 0 && !selectableLanguages.includes(selectedFormLang)) {
@@ -261,6 +262,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   const handleQuickScoreTap = (scoreValue: number) => {
     const nextScores = buildQuickDubScores(scoreValue);
     setScores(nextScores);
+    setPoppedDubScore(scoreValue);
   };
 
   const handleSliderChange = (key: DubReviewDimensionKey, value: number) => {
@@ -466,7 +468,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                   type="button"
                   data-testid={`form-lang-${lang.toLowerCase()}`}
                   onClick={() => setSelectedFormLang(lang)}
-                  className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
                     isSelected
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
@@ -508,6 +510,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
               {QUICK_SCORE_VALUES.map((val) => {
                 const isSelected = roundedQuickScore === val;
                 const isFilledUpTo = val <= roundedQuickScore;
+                const isPopped = poppedDubScore === val;
                 return (
                   <button
                     key={val}
@@ -516,7 +519,12 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                     aria-checked={isSelected}
                     data-testid={`quick-score-chip-${val}`}
                     onClick={() => handleQuickScoreTap(val)}
-                    className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center gap-0.5 transition-all cursor-pointer ${
+                    onAnimationEnd={() => {
+                      if (poppedDubScore === val) setPoppedDubScore(null);
+                    }}
+                    className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center gap-0.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
+                      isPopped ? 'animate-micro-pop ' : ''
+                    }${
                       isSelected
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs scale-[1.02]'
                         : isFilledUpTo
@@ -637,7 +645,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                 type="submit"
                 disabled={submitState === 'posting'}
                 data-testid="submit-dub-review-btn"
-                className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
+                className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] shrink-0 cursor-pointer shadow-xs"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>
@@ -837,7 +845,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
           aria-selected={activeRateMode === 'anime'}
           data-testid="rate-mode-tab-anime"
           onClick={() => setRateMode('anime')}
-          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
             activeRateMode === 'anime'
               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -858,7 +866,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
           aria-selected={activeRateMode === 'dub'}
           data-testid="rate-mode-tab-dub"
           onClick={() => setRateMode('dub')}
-          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`flex-1 sm:flex-initial min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
             activeRateMode === 'dub'
               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-xs'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -982,7 +990,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                 aria-selected={activeLangFilter === 'All'}
                 data-testid="dub-review-filter-all"
                 onClick={() => onSelectLangFilter('All')}
-                className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition shrink-0 cursor-pointer ${
                   activeLangFilter === 'All'
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
@@ -1010,7 +1018,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                     aria-selected={isActive}
                     data-testid={`dub-review-filter-${lang.toLowerCase()}`}
                     onClick={() => onSelectLangFilter(lang)}
-                    className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                    className={`min-h-[38px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition shrink-0 cursor-pointer ${
                       isActive
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
@@ -1090,7 +1098,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                 aria-selected={active}
                 data-testid={`unified-review-filter-${chip.id}`}
                 onClick={() => setReviewCategoryFilter(chip.id)}
-                className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                className={`min-h-[34px] px-3 rounded-[9px] border text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                     : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'

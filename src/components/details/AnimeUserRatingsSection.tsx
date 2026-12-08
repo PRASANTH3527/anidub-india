@@ -56,6 +56,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [lastSubmittedPayload, setLastSubmittedPayload] =
     useState<AnimeUserRatingSubmitPayload | null>(null);
+  const [poppedScore, setPoppedScore] = useState<number | null>(null);
 
   useEffect(() => {
     if (current) {
@@ -333,6 +334,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
                 {SCORE_VALUES.map((val) => {
                   const isSelected = selectedScore === val;
                   const isFilledUpTo = val <= selectedScore;
+                  const isPopped = poppedScore === val;
                   return (
                     <button
                       key={val}
@@ -340,8 +342,16 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
                       role="radio"
                       aria-checked={isSelected}
                       data-testid={`anime-score-chip-${val}`}
-                      onClick={() => setSelectedScore(val)}
-                      className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center transition-all cursor-pointer ${
+                      onClick={() => {
+                        setSelectedScore(val);
+                        setPoppedScore(val);
+                      }}
+                      onAnimationEnd={() => {
+                        if (poppedScore === val) setPoppedScore(null);
+                      }}
+                      className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
+                        isPopped ? 'animate-micro-pop ' : ''
+                      }${
                         isSelected
                           ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs scale-[1.02]'
                           : isFilledUpTo
@@ -419,7 +429,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
                     type="submit"
                     disabled={submitState === 'posting'}
                     data-testid="submit-anime-user-rating-btn"
-                    className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-xs"
+                    className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] shrink-0 cursor-pointer shadow-xs"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>

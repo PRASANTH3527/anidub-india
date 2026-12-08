@@ -152,6 +152,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<PersonalAnimeItem | null>(null);
   const [confirmResetItem, setConfirmResetItem] = useState<PersonalAnimeItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [poppedItemId, setPoppedItemId] = useState<string | number | null>(null);
 
   const notify = useCallback(
     (msg: string) => {
@@ -428,6 +429,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   };
 
   const handleQuickPlusOneOnCard = async (item: PersonalAnimeItem) => {
+    setPoppedItemId(item.id);
     const updated = incrementPersonalAnimeEpisode(item);
     await persistUpdatedItem(updated, `Advanced 1 episode on "${item.title}"`);
   };
@@ -659,7 +661,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                   key={lang}
                   type="button"
                   onClick={() => setLanguageFilter(lang)}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-transform duration-150 active:scale-[0.97] tab-pill-transition ${
                     active
                       ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
                       : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -682,7 +684,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 key={status}
                 type="button"
                 onClick={() => setStatusFilter(status)}
-                className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
+                className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-transform duration-150 active:scale-[0.97] tab-pill-transition ${
                   active
                     ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
                     : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -864,11 +866,16 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     type="button"
                     disabled={!canIncrement || isSyncing}
                     onClick={() => handleQuickPlusOneOnCard(item)}
+                    onAnimationEnd={() => {
+                      if (String(poppedItemId) === String(item.id)) setPoppedItemId(null);
+                    }}
                     data-testid={`quick-plus-one-${item.id}`}
-                    className={`inline-flex items-center justify-center gap-1 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold tabular-nums transition-all ${
+                    className={`inline-flex items-center justify-center gap-1 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold tabular-nums transition-transform duration-150 ${
+                      String(poppedItemId) === String(item.id) ? 'animate-micro-pop ' : ''
+                    }${
                       !canIncrement
                         ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 cursor-default'
-                        : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] active:scale-95 shadow-sm'
+                        : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] active:scale-[0.97] shadow-sm'
                     }`}
                   >
                     {!canIncrement ? (
@@ -913,12 +920,12 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
          ===================================================================== */}
       {activeProgressItem && activeProgressSummary && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-backdrop-fade"
           role="dialog"
           aria-modal="true"
           aria-label={`Watch Progress for ${activeProgressItem.title}`}
         >
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl space-y-5">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl space-y-5 animate-sheet-up">
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
@@ -998,10 +1005,16 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     activeProgressSummary.activeSeasonTotalEpisodes && (
                     <button
                       type="button"
-                      onClick={() =>
-                        handleToggleEpisodeInModal(activeProgressSummary.nextUnwatchedEpisode)
-                      }
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm tabular-nums"
+                      onClick={() => {
+                        setPoppedItemId(`modal-${activeProgressItem.id}`);
+                        void handleToggleEpisodeInModal(activeProgressSummary.nextUnwatchedEpisode);
+                      }}
+                      onAnimationEnd={() => {
+                        if (poppedItemId === `modal-${activeProgressItem.id}`) setPoppedItemId(null);
+                      }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold transition-transform duration-150 active:scale-[0.97] flex items-center gap-1.5 shadow-sm tabular-nums ${
+                        poppedItemId === `modal-${activeProgressItem.id}` ? 'animate-micro-pop' : ''
+                      }`}
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>+1 Watched (Ep {activeProgressSummary.nextUnwatchedEpisode})</span>
@@ -1194,12 +1207,12 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
          ===================================================================== */}
       {isEditorOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-backdrop-fade"
           role="dialog"
           aria-modal="true"
           aria-label={editingItem ? `Edit ${editingItem.title}` : 'Add Personal Anime'}
         >
-          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl space-y-5">
+          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl space-y-5 animate-sheet-up">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-primary)]">
@@ -1261,7 +1274,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                             setFormTotalEpisodes('1');
                           }
                         }}
-                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition text-center cursor-pointer ${
                           active
                             ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1288,7 +1301,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                         type="button"
                         onClick={() => setFormWatchLanguage(lang)}
                         data-testid={`personal-form-lang-${lang}`}
-                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition text-center cursor-pointer ${
                           active
                             ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1315,7 +1328,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                         type="button"
                         onClick={() => setFormStatus(st)}
                         data-testid={`personal-form-status-${st}`}
-                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition text-center cursor-pointer ${
                           active
                             ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-sm'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

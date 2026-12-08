@@ -288,11 +288,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-180"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm animate-backdrop-fade"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-t-[20px] sm:rounded-[20px] p-5 shadow-2xl text-[var(--text-primary)]"
+        className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-t-[20px] sm:rounded-[20px] p-5 shadow-2xl text-[var(--text-primary)] animate-sheet-up"
       >
         <div className="flex items-start justify-between gap-3 mb-3.5">
           <div className="flex items-center gap-3 min-w-0">
@@ -368,7 +368,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     aria-checked={active}
                     data-testid={`report-field-chip-${cat.id}`}
                     onClick={() => toggleCategory(cat.label)}
-                    className={`min-h-[42px] px-3 py-2 rounded-[11px] text-left text-[13px] font-semibold border transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
+                    className={`min-h-[42px] px-3 py-2 rounded-[11px] text-left text-[13px] font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition flex items-center justify-between gap-2.5 cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#ffffff)] border-[var(--accent-primary)] shadow-xs'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45'
@@ -498,7 +498,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             type="submit"
             data-testid="report-submit-button"
             disabled={isSubmitting || selectedCategories.length === 0}
-            className="w-full min-h-[44px] sm:min-h-[46px] px-5 bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary,#ffffff)] font-bold text-[14px] rounded-[12px] transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            className="w-full min-h-[44px] sm:min-h-[46px] px-5 bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary,#ffffff)] font-bold text-[14px] rounded-[12px] transition-transform duration-150 active:scale-[0.97] flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>

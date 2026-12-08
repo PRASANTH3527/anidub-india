@@ -530,7 +530,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div
             onClick={() => setIsToolsOpen(false)}
             aria-hidden="true"
-            className="fixed inset-0 backdrop-blur-xs transition-opacity duration-180 motion-reduce:transition-none"
+            className="fixed inset-0 backdrop-blur-xs animate-backdrop-fade motion-reduce:animate-none"
             style={{ backgroundColor: 'var(--backdrop-scrim)' }}
           />
 
@@ -540,7 +540,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             aria-modal="true"
             aria-label="Discovery Tools"
             data-testid="tools-mobile-bottom-sheet"
-            className="relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] overflow-hidden transition-transform duration-180 motion-reduce:transition-none"
+            className="relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] overflow-hidden animate-sheet-up motion-reduce:animate-none"
             style={{
               boxShadow: 'var(--shadow-elevated)',
               paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)',
@@ -725,7 +725,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={item.onClick}
               aria-current={item.active ? 'page' : undefined}
               aria-label={item.label}
-              className={`relative flex flex-col items-center justify-center gap-1 min-w-0 min-h-[44px] px-0.5 rounded-[var(--radius-control)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-0 min-h-[44px] px-0.5 rounded-[var(--radius-control)] transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                 item.active
                   ? 'text-[var(--accent-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -734,7 +734,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               {item.active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 w-7 h-0.5 rounded-full bg-[var(--accent-primary)]"
+                  className="absolute top-0 w-7 h-0.5 rounded-full bg-[var(--accent-primary)] transition-all duration-200 ease-out"
                 />
               )}
               <div className="relative flex items-center justify-center">

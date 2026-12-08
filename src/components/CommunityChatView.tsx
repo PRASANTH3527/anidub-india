@@ -1548,7 +1548,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 title="Search Community"
                 aria-label="Toggle community search"
                 aria-expanded={isHubSearchOpen}
-                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
                   isHubSearchOpen || hubSearchQuery.trim().length > 0
                     ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
                     : 'bg-transparent hover:bg-[var(--bg-elevated)] border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1563,7 +1563,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 onClick={() => setIsActivityOpen(true)}
                 title="Social Activity & Notifications"
                 aria-label="Open Social Activity Center"
-                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0"
               >
                 <Bell className="w-5 h-5 shrink-0" />
                 {activityUnreadCount > 0 && (
@@ -1582,7 +1582,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 onClick={() => setIsDmInboxOpen(true)}
                 title="Private Direct Messages"
                 aria-label="Open Private Direct Messages"
-                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                className="relative w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0"
               >
                 <Mail className="w-5 h-5 shrink-0" />
                 {dmUnreadCount > 0 && (
@@ -1649,7 +1649,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     aria-selected={active}
                     data-testid={`hub-tab-${tab.id}`}
                     onClick={() => setActiveHubTab(tab.id)}
-                    className={`h-9 min-h-[36px] px-2.5 rounded-xl text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`h-9 min-h-[36px] px-2.5 rounded-xl text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-extrabold shadow-xs'
                         : 'font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/50'
