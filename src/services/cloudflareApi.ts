@@ -272,12 +272,17 @@ export interface TelegramStatusResponse {
 
 export interface AdminCorrectionReport {
   id: number | string;
+  display_id?: number | string;
+  source_table?: 'reports' | 'feedback';
+  legacy_feedback_id?: number | null;
   anime_id?: number | string | null;
   anime_title: string;
   issue_type: string;
   details?: string | null;
   description?: string | null;
   reporter_user_id?: string | null;
+  reporter_name?: string | null;
+  reporter_email?: string | null;
   status: 'open' | 'in_progress' | 'resolved' | 'dismissed' | string;
   created_at?: string;
   resolved_at?: string | null;
@@ -2884,6 +2889,23 @@ class CloudflareApiService {
       status: data.status || status,
       resolved_at: data.resolved_at ?? null,
     };
+  }
+
+  /**
+   * ADMIN REPORTS: Permanently deletes an anime correction report (supports native reports and legacy fb-<id> rows)
+   */
+  public async deleteAdminReport(
+    id: number | string
+  ): Promise<{ success: boolean; error?: string }> {
+    const res = await this.smartFetch(`/api/admin/reports/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(true),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      return { success: false, error: data.error || `Failed to delete report #${id}` };
+    }
+    return { success: true };
   }
 
   /**

@@ -324,7 +324,7 @@ test('POST /api/report validates input, saves reports to D1 reports table, logs 
   sqlite.close();
 });
 
-test('POST /api/report falls back cleanly to feedback table if reports table is absent', async () => {
+test('POST /api/report returns 503 without polluting feedback table if reports migration is absent', async () => {
   const sqlite = createMigratedSqliteDb({ skipReportsMigration: true });
   const env = {
     DB: createD1Adapter(sqlite),
@@ -344,10 +344,9 @@ test('POST /api/report falls back cleanly to feedback table if reports table is 
     }),
     env,
   });
-  assert.equal(res.status, 201);
-  const feedbackRow = sqlite.prepare('SELECT * FROM feedback').get() as any;
-  assert.ok(feedbackRow);
-  assert.match(feedbackRow.feedback_text, /\[REPORT: Broken Stream Link\] Chainsaw Man/);
+  assert.equal(res.status, 503);
+  const feedbackRows = sqlite.prepare('SELECT * FROM feedback').all() as any[];
+  assert.equal(feedbackRows.length, 0, 'Anime reports must NEVER be dumped into feedback table');
 
   sqlite.close();
 });

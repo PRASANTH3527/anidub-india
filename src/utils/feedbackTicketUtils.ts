@@ -39,9 +39,115 @@ export function normalizeFeedbackStatus(rawStatus?: unknown): FeedbackStatus {
 }
 
 /**
- * Extracts structured tags like `[Category: Report a bug | Page: /feedback]`
- * or `[REPORT: OTT Link]` from feedback_text without ever losing or clipping
- * the full message text.
+ * Returns true if a feedback_text string represents a legacy anime/dub/OTT
+ * correction report that was previously stored in the `feedback` table with a
+ * `[REPORT: ...]` prefix.
+ */
+export function isLegacyReportFeedbackText(rawText?: unknown): boolean {
+  return /^\[REPORT\s*:/i.test(String(rawText ?? '').trim());
+}
+
+export interface LegacyParsedFeedbackReport {
+  id: string;
+  display_id: number;
+  legacy_feedback_id: number;
+  source_table: 'feedback';
+  anime_id: null;
+  anime_title: string;
+  issue_type: string;
+  details: string;
+  description: string;
+  reporter_user_id: null;
+  reporter_name: string | null;
+  reporter_email: string | null;
+  status: 'open' | 'in_progress' | 'resolved' | 'dismissed';
+  created_at: string;
+  resolved_at: null;
+}
+
+/**
+ * Parses a legacy `feedback` row whose `feedback_text` starts with `[REPORT: ...]`
+ * into a structured report object for the Admin Reports tab.
+ */
+export function parseLegacyFeedbackReportRow(
+  row: Record<string, any>
+): LegacyParsedFeedbackReport {
+  const numericId = Number(row?.id ?? 0);
+  const rawText = String(row?.feedback_text ?? row?.message ?? row?.feedback ?? '').trim();
+  const rawName = typeof row?.name_or_insta === 'string' ? row.name_or_insta.trim() : '';
+  const rawEmail = typeof row?.email === 'string' ? row.email.trim() : '';
+
+  let issueType = 'Metadata Correction';
+  let rest = rawText;
+
+  // Match `[REPORT: <issue_type>] <rest>`, supporting nested brackets inside issue_type
+  const reportPrefixMatch = rawText.match(/^\[REPORT\s*:\s*((?:\[[^\]]*\]|[^\]])+)\]\s*(.*)$/is);
+  if (reportPrefixMatch) {
+    issueType = reportPrefixMatch[1].trim() || issueType;
+    rest = reportPrefixMatch[2].trim();
+  }
+
+  let animeTitle = 'Anime';
+  let description = '';
+
+  if (rest) {
+    if (/^\[META\s+/i.test(rest)) {
+      description = rest;
+    } else {
+      const sepMatch = rest.match(/^(.+?)\s+(?:—|–|-)\s+([\s\S]+)$/);
+      if (sepMatch) {
+        animeTitle = sepMatch[1].trim() || 'Anime';
+        description = sepMatch[2].trim();
+      } else {
+        const newlineIdx = rest.indexOf('\n');
+        if (newlineIdx > 0) {
+          animeTitle = rest.slice(0, newlineIdx).trim() || 'Anime';
+          description = rest.slice(newlineIdx + 1).trim();
+        } else {
+          animeTitle = rest;
+          description = '';
+        }
+      }
+    }
+  }
+
+  const rawStatus = String(row?.status ?? 'open')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  const status: LegacyParsedFeedbackReport['status'] =
+    rawStatus === 'in_progress' || rawStatus === 'inprogress'
+      ? 'in_progress'
+      : rawStatus === 'resolved' || rawStatus === 'closed' || rawStatus === 'done'
+        ? 'resolved'
+        : rawStatus === 'dismissed'
+          ? 'dismissed'
+          : 'open';
+
+  return {
+    id: `fb-${numericId}`,
+    display_id: numericId,
+    legacy_feedback_id: numericId,
+    source_table: 'feedback',
+    anime_id: null,
+    anime_title: animeTitle,
+    issue_type: issueType,
+    details: description,
+    description,
+    reporter_user_id: null,
+    reporter_name: rawName || null,
+    reporter_email: rawEmail || null,
+    status,
+    created_at: typeof row?.created_at === 'string' ? row.created_at.trim() : '',
+    resolved_at: null,
+  };
+}
+
+/**
+ * Extracts structured tags like `[Category: Report a bug | Page: /feedback]`,
+ * `[REPORT: OTT Link]`, or `[META Field: ... | Season: ...]` from feedback_text
+ * and strips those raw bracket wrappers from `cleanBody` while preserving a safe
+ * fallback to `fullText` if stripping leaves nothing.
  */
 export function parseFeedbackSmartTags(feedbackText: string): {
   tags: ParsedFeedbackTag[];
@@ -56,7 +162,7 @@ export function parseFeedbackSmartTags(feedbackText: string): {
   const tags: ParsedFeedbackTag[] = [];
   let workingBody = fullText;
 
-  // Match bracketed metadata blocks like [Category: ... | Page: ...] or [REPORT: ...]
+  // Match bracketed metadata blocks like [Category: ... | Page: ...], [REPORT: ...], or [META ...]
   const bracketRegex = /\[([^\[\]]+)\]/g;
   let match: RegExpExecArray | null;
 
@@ -64,8 +170,33 @@ export function parseFeedbackSmartTags(feedbackText: string): {
     const rawBracket = match[0];
     const inner = match[1].trim();
 
+    if (/^META\s+/i.test(inner)) {
+      const metaInner = inner.replace(/^META\s+/i, '').trim();
+      const segments = metaInner
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        const colonIdx = seg.indexOf(':');
+        if (colonIdx > 0) {
+          const key = seg.slice(0, colonIdx).trim();
+          const val = seg.slice(colonIdx + 1).trim();
+          if (val) {
+            tags.push({
+              type: 'meta',
+              label: key,
+              value: val,
+              raw: rawBracket,
+            });
+          }
+        }
+      }
+      workingBody = workingBody.replace(rawBracket, '');
+      continue;
+    }
+
     // Check if the bracket contains structured key:value segments separated by `|`
-    if (/^(category|report|page|issue|lang|season|source)\s*:/i.test(inner)) {
+    if (/^(category|report|page|issue|lang|language|season|source|field)\s*:/i.test(inner)) {
       const segments = inner
         .split('|')
         .map((s) => s.trim())
@@ -95,9 +226,16 @@ export function parseFeedbackSmartTags(feedbackText: string): {
           }
         }
       }
-      workingBody = workingBody.replace(rawBracket, '').trim();
+      workingBody = workingBody.replace(rawBracket, '');
     }
   }
+
+  // Normalize leftover whitespace/blank lines after stripping structured bracket blocks
+  workingBody = workingBody
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
   return {
     tags,

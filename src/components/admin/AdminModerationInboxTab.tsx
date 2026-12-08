@@ -19,7 +19,10 @@ import {
   REJECTION_REASON_PRESETS,
 } from '../../utils/adminPhase35Polish';
 import { parseCorrectionReportMetadata } from '../../utils/adminOpsPro';
-import { normalizeFeedbackTicket } from '../../utils/feedbackTicketUtils';
+import {
+  isLegacyReportFeedbackText,
+  normalizeFeedbackTicket,
+} from '../../utils/feedbackTicketUtils';
 import type { AdminCorrectionReport } from '../../services/cloudflareApi';
 import {
   fetchAdminChatReports,
@@ -53,6 +56,7 @@ export interface AdminModerationInboxTabProps {
     id: number | string,
     nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed'
   ) => void;
+  onDeleteReport?: (id: number | string) => void;
   onSuccess?: (message: string, recycleBinId?: number | null) => void;
 }
 
@@ -129,10 +133,13 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   onDeleteFeedback,
   onRefreshFeedback,
   onUpdateReportStatus,
+  onDeleteReport,
 }) => {
   const isFeedbackMode = initialSubTab === 'feedback';
   const isReportsMode = initialSubTab === 'reports';
-  const [reportStatusFilter, setReportStatusFilter] = useState<'all' | 'open' | 'resolved' | 'dismissed'>('open');
+  const [reportStatusFilter, setReportStatusFilter] = useState<
+    'all' | 'open' | 'in_progress' | 'resolved' | 'dismissed'
+  >('all');
   const [selectedPendingIds, setSelectedPendingIds] = useState<Array<number | string>>([]);
   const [isBulkApproving, setIsBulkApproving] = useState<boolean>(false);
   const [rejectTarget, setRejectTarget] = useState<any | null>(null);
@@ -215,10 +222,12 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
     setModeratorNote('');
   };
 
-  const openCorrectionReportsCount = correctionReports.filter((r) => {
-    const st = String(r.status || 'open').toLowerCase();
-    return st !== 'resolved' && st !== 'dismissed';
-  }).length;
+  const openCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || 'open').toLowerCase() === 'open'
+  ).length;
+  const inProgressCorrectionReportsCount = correctionReports.filter(
+    (r) => String(r.status || '').toLowerCase() === 'in_progress'
+  ).length;
   const resolvedCorrectionReportsCount = correctionReports.filter(
     (r) => String(r.status || '').toLowerCase() === 'resolved'
   ).length;
@@ -229,15 +238,18 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   const filteredCorrectionReports = correctionReports.filter((r) => {
     const st = String(r.status || 'open').toLowerCase();
     if (reportStatusFilter === 'all') return true;
-    if (reportStatusFilter === 'open') return st !== 'resolved' && st !== 'dismissed';
     return st === reportStatusFilter;
   });
 
   const formatReportTimestamp = (rawTs?: string | null) => {
     if (!rawTs) return 'Just now';
-    const d = new Date(rawTs);
-    if (Number.isNaN(d.getTime())) return String(rawTs);
-    return d.toLocaleString(undefined, {
+    const str = String(rawTs).trim();
+    const isoCandidate = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)
+      ? `${str.replace(' ', 'T')}Z`
+      : str;
+    const d = new Date(isoCandidate);
+    if (Number.isNaN(d.getTime())) return str;
+    return d.toLocaleString('en-IN', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -251,92 +263,128 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
     return (
       <div
         data-testid="admin-correction-reports-section"
-        className="p-5 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4 shadow-sm"
+        className="space-y-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                <span>Incorrect Info Reports ({correctionReports.length})</span>
-              </h3>
-              <span
-                data-testid="admin-reports-open-badge"
-                className="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-mono font-extrabold uppercase"
-              >
-                {openCorrectionReportsCount} OPEN
-              </span>
+        <div className="p-5 sm:p-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4 shadow-md">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/35 shadow-lg shadow-amber-500/10 flex items-center justify-center text-amber-500 dark:text-amber-400 shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg sm:text-xl font-black text-[var(--text-primary)] tracking-tight">
+                  Reports ({correctionReports.length})
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  Anime dub, OTT link, and metadata correction reports submitted from anime pages
+                </p>
+              </div>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] mt-1">
-              User-submitted metadata correction reports from anime cards and detail pages.
-            </p>
+
+            {onRefreshFeedback && (
+              <button
+                type="button"
+                data-testid="admin-refresh-reports-btn"
+                onClick={onRefreshFeedback}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Reports</span>
+              </button>
+            )}
           </div>
 
-          {/* Filter Pills: Open / Resolved / Dismissed / All */}
-          <div
-            role="tablist"
-            aria-label="Filter reports by status"
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            {(
-              [
-                { id: 'open', label: 'Open', count: openCorrectionReportsCount },
-                { id: 'resolved', label: 'Resolved', count: resolvedCorrectionReportsCount },
-                { id: 'dismissed', label: 'Dismissed', count: dismissedCorrectionReportsCount },
-                { id: 'all', label: 'All', count: correctionReports.length },
-              ] as const
-            ).map((tab) => {
-              const active = reportStatusFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`admin-reports-filter-${tab.id}`}
-                  onClick={() => setReportStatusFilter(tab.id)}
-                  className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold ${
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                data-testid="admin-reports-open-badge"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-mono font-extrabold uppercase tracking-wider"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+                {openCorrectionReportsCount} OPEN
+              </span>
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/35 text-sky-700 dark:text-sky-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
+                {inProgressCorrectionReportsCount} IN PROGRESS
+              </span>
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                {resolvedCorrectionReportsCount} RESOLVED
+              </span>
+            </div>
+
+            {/* Filter Pills: All / Open / In Progress / Resolved (+ Dismissed if present) */}
+            <div
+              role="tablist"
+              aria-label="Filter reports by status"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All', count: correctionReports.length },
+                  { id: 'open', label: 'Open', count: openCorrectionReportsCount },
+                  { id: 'in_progress', label: 'In Progress', count: inProgressCorrectionReportsCount },
+                  { id: 'resolved', label: 'Resolved', count: resolvedCorrectionReportsCount },
+                  ...(dismissedCorrectionReportsCount > 0
+                    ? [{ id: 'dismissed' as const, label: 'Dismissed', count: dismissedCorrectionReportsCount }]
+                    : []),
+                ] as const
+              ).map((tab) => {
+                const active = reportStatusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`admin-reports-filter-${tab.id}`}
+                    onClick={() => setReportStatusFilter(tab.id)}
+                    className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-black/20 text-[var(--accent-on-primary,#fff)]'
-                        : 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
                     }`}
                   >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold ${
+                        active
+                          ? 'bg-black/20 text-[var(--accent-on-primary,#fff)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
         {filteredCorrectionReports.length === 0 ? (
           <div
             data-testid="admin-reports-empty-state"
-            className="p-8 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center space-y-2"
+            className="p-10 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-2.5 shadow-md"
           >
-            <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
-            <div className="text-sm font-bold text-[var(--text-primary)]">
-              No {reportStatusFilter === 'all' ? '' : reportStatusFilter} reports in this view
+            <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+            <div className="text-base font-extrabold text-[var(--text-primary)]">
+              No {reportStatusFilter === 'all' ? '' : `${reportStatusFilter.replace('_', ' ')} `}reports in this view
             </div>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
               {correctionReports.length > 0
                 ? 'Switch the status filter above to inspect other reports.'
-                : 'Reports submitted via "Report incorrect information" will appear here.'}
+                : 'Anime dub, OTT link, and metadata correction reports submitted from anime pages will appear here.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {filteredCorrectionReports.map((rep) => {
-              const parsed = parseCorrectionReportMetadata(rep);
-              const currentStatus = (String(rep.status || 'open').toLowerCase() as
+              const parsed = parseCorrectionReportMetadata({
+                ...rep,
+                description: rep.description || rep.details || '',
+              });
+              const currentStatus = (String(rep.status || 'open').toLowerCase().replace(/[\s-]+/g, '_') as
                 | 'open'
                 | 'in_progress'
                 | 'resolved'
@@ -344,141 +392,165 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               const isUpdating =
                 updatingReportId !== null && String(updatingReportId) === String(rep.id);
               const issueBadgeText = parsed.field || rep.issue_type || 'Metadata Issue';
+              const displayReportId = rep.display_id ?? rep.id;
               const detailsNote =
                 parsed.cleanDescription ||
-                (rep.details && !String(rep.details).startsWith('[META') ? rep.details : '') ||
+                (rep.details && !/^\[(?:META|REPORT|Category)/i.test(String(rep.details).trim())
+                  ? String(rep.details).trim()
+                  : '') ||
                 'No additional notes provided.';
 
               return (
                 <div
                   key={`correction-report-${rep.id}`}
                   data-testid={`admin-correction-report-${rep.id}`}
-                  className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-start justify-between gap-3.5"
+                  className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3.5 shadow-sm"
                 >
-                  <div className="min-w-0 space-y-2 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-extrabold text-[var(--text-primary)]">
+                  {/* Header Row: Report #id, Anime Title, Status Badge, Timestamp */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono font-extrabold text-[var(--text-secondary)]">
+                        #{displayReportId}
+                      </span>
+                      <span className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] break-words">
                         {rep.anime_title || 'Anime'}
                       </span>
                       {rep.anime_id !== undefined && rep.anime_id !== null && String(rep.anime_id) !== '0' && (
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)]">
-                          #{rep.anime_id}
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)]">
+                          Anime #{rep.anime_id}
                         </span>
                       )}
                       <span
-                        data-testid={`admin-report-category-${rep.id}`}
-                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
-                      >
-                        {issueBadgeText}
-                      </span>
-                      {parsed.season && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
-                          Season: {parsed.season}
-                        </span>
-                      )}
-                      {parsed.language && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
-                          Lang: {parsed.language}
-                        </span>
-                      )}
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
+                        data-testid={`admin-report-status-${rep.id}`}
+                        className={`px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border ${
                           currentStatus === 'resolved'
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                            : currentStatus === 'dismissed'
-                              ? 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                            : currentStatus === 'in_progress'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              : currentStatus === 'dismissed'
+                                ? 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                                : 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30'
                         }`}
                       >
                         {currentStatus.replace('_', ' ')}
                       </span>
                     </div>
 
-                    <p
-                      data-testid={`admin-report-details-${rep.id}`}
-                      className="text-xs sm:text-sm text-[var(--text-primary)] break-words leading-relaxed"
-                    >
-                      {detailsNote}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                      <span>Submitted: {formatReportTimestamp(rep.created_at)}</span>
-                      {rep.resolved_at && (
-                        <span>Updated: {formatReportTimestamp(rep.resolved_at)}</span>
-                      )}
-                      {parsed.sourceUrl && (
-                        <a
-                          href={parsed.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-[var(--accent-primary)] hover:underline break-all"
-                        >
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                          <span>Source Link</span>
-                        </a>
-                      )}
+                    <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-secondary)] shrink-0">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{formatReportTimestamp(rep.created_at)}</span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {onInspectExistingAnime && (
-                      <button
-                        type="button"
-                        data-testid={`admin-report-edit-anime-${rep.id}`}
-                        onClick={() =>
-                          onInspectExistingAnime(rep.anime_id ?? 0, rep.anime_title)
-                        }
-                        className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  {/* Structured Metadata Pills: Issue Type, Season, Language, Reporter Name/Email */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-testid={`admin-report-category-${rep.id}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35"
+                    >
+                      <Tag className="w-3 h-3 shrink-0" />
+                      <span>{issueBadgeText}</span>
+                    </span>
+                    {parsed.season && (
+                      <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
+                        Season: {parsed.season}
+                      </span>
+                    )}
+                    {parsed.language && (
+                      <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
+                        Lang: {parsed.language}
+                      </span>
+                    )}
+                    {rep.reporter_name && (
+                      <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]">
+                        Reporter: {rep.reporter_name}
+                      </span>
+                    )}
+                    {rep.reporter_email && (
+                      <a
+                        href={`mailto:${rep.reporter_email}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 transition-colors break-all"
                       >
-                        <Edit3 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                        <span>Edit Anime</span>
-                      </button>
+                        <Mail className="w-3 h-3 shrink-0" />
+                        <span>{rep.reporter_email}</span>
+                      </a>
                     )}
+                    {parsed.sourceUrl && (
+                      <a
+                        href={parsed.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 text-[11px] font-semibold text-purple-700 dark:text-purple-300 transition-colors break-all"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span>Source Link</span>
+                      </a>
+                    )}
+                  </div>
 
-                    {onUpdateReportStatus && (
-                      <>
-                        <button
-                          type="button"
-                          data-testid={`admin-report-resolve-${rep.id}`}
-                          disabled={isUpdating || currentStatus === 'resolved'}
-                          onClick={() => onUpdateReportStatus(rep.id, 'resolved')}
-                          className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                            currentStatus === 'resolved'
-                              ? 'bg-emerald-600 text-white border-emerald-600 opacity-75'
-                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Mark Resolved</span>
-                        </button>
+                  {/* Clean User Note Box (No Raw Bracket Prefix Clutter) */}
+                  <div
+                    data-testid={`admin-report-details-${rep.id}`}
+                    className="p-3.5 sm:p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-medium text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed"
+                  >
+                    {detailsNote}
+                  </div>
 
-                        <button
-                          type="button"
-                          data-testid={`admin-report-dismiss-${rep.id}`}
-                          disabled={isUpdating || currentStatus === 'dismissed'}
-                          onClick={() => onUpdateReportStatus(rep.id, 'dismissed')}
-                          className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-                            currentStatus === 'dismissed'
-                              ? 'bg-slate-600 text-white border-slate-600 opacity-75'
-                              : 'bg-[var(--bg-surface)] hover:bg-red-500/10 text-[var(--text-secondary)] hover:text-red-600 dark:hover:text-red-400 border-[var(--border-subtle)]'
-                          }`}
-                        >
-                          Dismiss
-                        </button>
-
-                        {(currentStatus === 'resolved' || currentStatus === 'dismissed') && (
+                  {/* Actions Row: Open / In Progress / Resolved + Edit Anime + Delete */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onUpdateReportStatus &&
+                        (['open', 'in_progress', 'resolved'] as const).map((st) => (
                           <button
+                            key={st}
                             type="button"
-                            data-testid={`admin-report-reopen-${rep.id}`}
-                            disabled={isUpdating}
-                            onClick={() => onUpdateReportStatus(rep.id, 'open')}
-                            className="min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                            data-testid={
+                              st === 'resolved'
+                                ? `admin-report-resolve-${rep.id}`
+                                : `admin-report-status-btn-${rep.id}-${st}`
+                            }
+                            disabled={isUpdating || currentStatus === st}
+                            onClick={() => onUpdateReportStatus(rep.id, st)}
+                            className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border capitalize cursor-pointer transition-colors ${
+                              currentStatus === st
+                                ? 'bg-purple-600 text-white border-purple-500 shadow-sm'
+                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-purple-500/40'
+                            }`}
                           >
-                            Reopen
+                            {st.replace('_', ' ')}
                           </button>
-                        )}
-                      </>
-                    )}
+                        ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onInspectExistingAnime && (
+                        <button
+                          type="button"
+                          data-testid={`admin-report-edit-anime-${rep.id}`}
+                          onClick={() =>
+                            onInspectExistingAnime(rep.anime_id ?? 0, rep.anime_title)
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                          <span>Edit Anime</span>
+                        </button>
+                      )}
+
+                      {onDeleteReport && (
+                        <button
+                          type="button"
+                          data-testid={`admin-report-delete-${rep.id}`}
+                          disabled={isUpdating}
+                          onClick={() => onDeleteReport(rep.id)}
+                          className="min-h-[38px] px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-600 dark:text-red-400 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          title={`Delete Report #${displayReportId}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -498,7 +570,14 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   }
 
   if (isFeedbackMode) {
-    const normalizedTickets = (feedbackList || []).map((raw) => normalizeFeedbackTicket(raw));
+    // Strictly exclude any legacy [REPORT: ...] entries so User Feedback only displays general feedback
+    const normalizedTickets = (feedbackList || [])
+      .filter((raw) => !isLegacyReportFeedbackText(raw.feedback_text || raw.message || raw.feedback))
+      .map((raw) => normalizeFeedbackTicket(raw));
+
+    const openFeedbackCount = normalizedTickets.filter((t) => t.status === 'open').length;
+    const inProgressFeedbackCount = normalizedTickets.filter((t) => t.status === 'in_progress').length;
+    const resolvedFeedbackCount = normalizedTickets.filter((t) => t.status === 'resolved').length;
 
     return (
       <div data-testid="admin-user-feedback-tab" className="space-y-4 text-[var(--text-primary)]">
@@ -510,10 +589,10 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               </div>
               <div className="space-y-1">
                 <h2 className="text-lg sm:text-xl font-black text-[var(--text-primary)] tracking-tight">
-                  User Feedback &amp; Dub Reports
+                  User Feedback
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                  Community feedback tickets, broken link reports, and regional audio requests
+                  General site feedback, bug reports, and feature requests from /feedback
                 </p>
               </div>
             </div>
@@ -534,16 +613,24 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/35 text-purple-700 dark:text-purple-300 text-xs font-mono font-extrabold uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-purple-400" />
-              {normalizedTickets.length} TOTAL TICKETS
+              {normalizedTickets.length} TOTAL
             </span>
-            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-mono font-extrabold uppercase tracking-wider">
-              <span className="w-2 h-2 rounded-full bg-amber-400" />
-              {correctionReports.length} CORRECTION REPORTS
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/35 text-sky-700 dark:text-sky-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+              <span className="w-2 h-2 rounded-full bg-sky-400" />
+              {openFeedbackCount} OPEN
+            </span>
+            {inProgressFeedbackCount > 0 && (
+              <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+                {inProgressFeedbackCount} IN PROGRESS
+              </span>
+            )}
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-extrabold uppercase tracking-wider">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              {resolvedFeedbackCount} RESOLVED
             </span>
           </div>
         </div>
-
-        {renderCorrectionReportsSection()}
 
         {feedbackError && (
           <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs font-bold text-red-600 dark:text-red-400">
@@ -551,28 +638,33 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           </div>
         )}
 
-        {normalizedTickets.length === 0 && correctionReports.length === 0 ? (
+        {normalizedTickets.length === 0 ? (
           <div className="p-10 sm:p-14 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center flex flex-col items-center justify-center space-y-4 shadow-md">
             <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 shadow-lg shadow-emerald-500/10 flex items-center justify-center text-emerald-500 dark:text-emerald-400 mx-auto">
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <div className="space-y-1.5 max-w-md mx-auto">
               <h3 className="text-lg sm:text-xl font-black text-[var(--text-primary)]">
-                No Community Feedback Tickets
+                No User Feedback Tickets
               </h3>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                User feedback submissions and dub error reports will appear here.
+                General feedback, bug reports, and suggestions submitted from /feedback will appear here.
               </p>
             </div>
           </div>
-        ) : normalizedTickets.length === 0 ? null : (
+        ) : (
           <div className="space-y-3">
             {normalizedTickets.map((ticket) => {
               const currentStatus: FeedbackStatus = ticket.status;
               const isUpdating =
                 updatingFeedbackId !== null && String(updatingFeedbackId) === String(ticket.id);
-              const fullFeedbackText =
-                ticket.feedback_text || ticket.message || ticket.feedback || '(No feedback message text)';
+              // Render clean message body stripped of duplicated [Category: ... | Page: ...] tags
+              const displayFeedbackBody =
+                ticket.cleanMessageBody ||
+                ticket.feedback_text ||
+                ticket.message ||
+                ticket.feedback ||
+                '(No feedback message text)';
 
               return (
                 <div
@@ -632,7 +724,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                     </div>
                   </div>
 
-                  {/* Smart Tag Highlights (Category / REPORT / Page) */}
+                  {/* Smart Tag Highlights (Category / Page) */}
                   {ticket.smartTags.length > 0 && (
                     <div
                       data-testid={`feedback-ticket-tags-${ticket.id}`}
@@ -658,12 +750,12 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                     </div>
                   )}
 
-                  {/* Full Feedback Message Box (Readable in Dark Mode & Light Mode) */}
+                  {/* Clean Feedback Message Box (Readable in Dark Mode & Light Mode) */}
                   <div
                     data-testid={`feedback-ticket-message-${ticket.id}`}
                     className="p-3.5 sm:p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-medium text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed"
                   >
-                    {fullFeedbackText}
+                    {displayFeedbackBody}
                   </div>
 
                   {/* Actions Row: Open / In Progress / Resolved + Delete */}
@@ -962,9 +1054,6 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           })}
         </div>
       )}
-
-      {/* Catalog Correction Reports Queue (from Report Incorrect Information modal) */}
-      {renderCorrectionReportsSection()}
 
       {/* Community Chat Message Reports Queue */}
       {chatReports.length > 0 && (

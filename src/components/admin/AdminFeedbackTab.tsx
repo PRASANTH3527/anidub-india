@@ -13,7 +13,10 @@ import {
   Tag,
 } from 'lucide-react';
 import type { AdminFeedbackItem, FeedbackStatus } from './types';
-import { normalizeFeedbackTicket } from '../../utils/feedbackTicketUtils';
+import {
+  isLegacyReportFeedbackText,
+  normalizeFeedbackTicket,
+} from '../../utils/feedbackTicketUtils';
 
 export interface AdminFeedbackTabProps {
   feedbackList: AdminFeedbackItem[];
@@ -36,7 +39,9 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const normalizedList = useMemo(() => {
-    return (feedbackList || []).map((item) => normalizeFeedbackTicket(item));
+    return (feedbackList || [])
+      .filter((item) => !isLegacyReportFeedbackText(item.feedback_text || item.message || item.feedback))
+      .map((item) => normalizeFeedbackTicket(item));
   }, [feedbackList]);
 
   const counts = useMemo(() => {
@@ -171,7 +176,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
               : 'No tickets match your current filter'}
           </p>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            Community feedback and dub issue reports submitted by users appear here.
+            General site feedback and suggestions submitted from /feedback appear here.
           </p>
         </div>
       ) : (
@@ -179,7 +184,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
           {filteredList.map((fb) => {
             const isUpdating = updatingFeedbackId !== null && String(updatingFeedbackId) === String(fb.id);
             const authorLabel = fb.senderDisplayName || 'Anonymous User';
-            const messageText = fb.feedback_text || fb.message || '(No feedback message text)';
+            const messageText = fb.cleanMessageBody || fb.feedback_text || fb.message || '(No feedback message text)';
             const timestampLabel = fb.formattedCreatedAt;
 
             return (

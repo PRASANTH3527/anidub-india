@@ -38,6 +38,7 @@ import {
   buildCatalogExportCsv, buildCatalogExportSql, computeAdminOverviewStats,
   downloadTextBlob, buildFailedCsvRowsString,
 } from '../utils/adminExportHelpers';
+import { isLegacyReportFeedbackText } from '../utils/feedbackTicketUtils';
 
 const AnalyticsDashboard = lazy(() =>
   import('./AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
@@ -416,13 +417,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ]);
       if (Array.isArray(fb)) {
         setFeedbackList(
-          fb.map((f) => ({
-            ...f,
-            status:
-              f.status === 'in_progress' || f.status === 'resolved'
-                ? f.status
-                : ('open' as FeedbackStatus),
-          }))
+          fb
+            .filter((f) => !isLegacyReportFeedbackText(f.feedback_text || f.message || f.feedback))
+            .map((f) => ({
+              ...f,
+              status:
+                f.status === 'in_progress' || f.status === 'resolved'
+                  ? f.status
+                  : ('open' as FeedbackStatus),
+            }))
         );
       }
       if (Array.isArray(reports)) {
@@ -545,61 +548,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteFeedback = (id: number | string) => {
     setConfirmDialog({
-      isOpen: true,
-      title: `Delete Feedback Ticket #${id}?`,
+      isOpen: true, title: `Delete Feedback Ticket #${id}?`, confirmLabel: 'Delete Ticket', isDanger: true,
       message: `Are you sure you want to permanently delete Feedback Ticket #${id} from Cloudflare D1?`,
-      confirmLabel: 'Delete Ticket',
-      isDanger: true,
       onConfirm: async () => {
-        setConfirmDialog(null);
-        setUpdatingFeedbackId(id);
-        setFeedbackError(null);
+        setConfirmDialog(null); setUpdatingFeedbackId(id); setFeedbackError(null);
         try {
           const res = await cloudflareApi.deleteFeedback(id);
-          if (!res.success) {
-            const errText = res.error || `Failed to delete Ticket #${id}.`;
-            setFeedbackError(errText);
-            showToast(errText, 'error');
-            return;
-          }
+          if (!res.success) { const errText = res.error || `Failed to delete Ticket #${id}.`; setFeedbackError(errText); showToast(errText, 'error'); return; }
           setFeedbackList((prev) => prev.filter((item) => String(item.id) !== String(id)));
-          showToast(`Ticket #${id} deleted from Cloudflare D1.`, 'success');
-          void fetchD1StatusSummary();
+          showToast(`Ticket #${id} deleted from Cloudflare D1.`, 'success'); void fetchD1StatusSummary();
         } catch (err: any) {
-          const errText = err?.message || `Network error while deleting Ticket #${id}.`;
-          setFeedbackError(errText);
-          showToast(errText, 'error');
-        } finally {
-          setUpdatingFeedbackId(null);
-        }
+          const errText = err?.message || `Network error while deleting Ticket #${id}.`; setFeedbackError(errText); showToast(errText, 'error');
+        } finally { setUpdatingFeedbackId(null); }
       },
     });
   };
 
-  const handleUpdateReportStatus = async (
-    id: number | string,
-    nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed'
-  ) => {
+  const handleUpdateReportStatus = async (id: number | string, nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed') => {
     setUpdatingReportId(id);
     try {
       const res = await cloudflareApi.updateAdminReportStatus(id, nextStatus);
-      if (!res.success) {
-        showToast(res.error || `Failed to update Report #${id} status.`, 'error');
-        return;
-      }
+      if (!res.success) { showToast(res.error || `Failed to update Report #${id} status.`, 'error'); return; }
       setCorrectionReports((prev) =>
-        prev.map((item) =>
-          String(item.id) === String(id)
-            ? { ...item, status: res.status || nextStatus, resolved_at: res.resolved_at ?? item.resolved_at }
-            : item
-        )
+        prev.map((item) => (String(item.id) === String(id) ? { ...item, status: res.status || nextStatus, resolved_at: res.resolved_at ?? item.resolved_at } : item))
       );
-      showToast(`Correction Report #${id} marked as ${nextStatus.replace('_', ' ')}.`, 'success');
-    } catch (err: any) {
-      showToast(err?.message || `Failed to update Report #${id}.`, 'error');
-    } finally {
-      setUpdatingReportId(null);
-    }
+      showToast(`Report #${id} marked as ${nextStatus.replace('_', ' ')}.`, 'success');
+    } catch (err: any) { showToast(err?.message || `Failed to update Report #${id}.`, 'error'); }
+    finally { setUpdatingReportId(null); }
+  };
+
+  const handleDeleteReport = (id: number | string) => {
+    const displayLabel = String(id).startsWith('fb-') ? `#${String(id).slice(3)}` : `#${id}`;
+    setConfirmDialog({
+      isOpen: true, title: `Delete Report ${displayLabel}?`, confirmLabel: 'Delete Report', isDanger: true,
+      message: `Are you sure you want to permanently delete Report ${displayLabel} from Cloudflare D1?`,
+      onConfirm: async () => {
+        setConfirmDialog(null); setUpdatingReportId(id);
+        try {
+          const res = await cloudflareApi.deleteAdminReport(id);
+          if (!res.success) { showToast(res.error || `Failed to delete Report ${displayLabel}.`, 'error'); return; }
+          setCorrectionReports((prev) => prev.filter((item) => String(item.id) !== String(id)));
+          showToast(`Report ${displayLabel} deleted from Cloudflare D1.`, 'success'); void fetchD1StatusSummary();
+        } catch (err: any) { showToast(err?.message || `Failed to delete Report ${displayLabel}.`, 'error'); }
+        finally { setUpdatingReportId(null); }
+      },
+    });
   };
 
   // 7. Safe Non-Destructive Local Cache Refresh (Never resets or drops D1 tables!)
@@ -1667,54 +1660,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {tabItem.id === 'catalog' && (
                   <>
                     <button
-                      type="button"
-                      role="tab"
+                      type="button" role="tab" data-testid="admin-quick-tab-reports"
                       aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'reports'}
-                      data-testid="admin-quick-tab-reports"
-                      onClick={() => {
-                        setModerationSubTab('reports');
-                        setActiveTab('moderation');
-                      }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
-                        effectiveTab === 'moderation' && moderationSubTab === 'reports'
-                          ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
+                      onClick={() => { setModerationSubTab('reports'); setActiveTab('moderation'); }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'reports' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
                     >
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>Reports</span>
-                      {openCorrectionReportsCount > 0 && (
-                        <span
-                          data-testid="admin-quick-tab-reports-badge"
-                          className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${
-                            effectiveTab === 'moderation' && moderationSubTab === 'reports'
-                              ? 'bg-[#090d16]/15 text-[#090d16]'
-                              : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                          }`}
-                        >
-                          {openCorrectionReportsCount}
+                      {correctionReports.length > 0 && (
+                        <span data-testid="admin-quick-tab-reports-badge" className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${effectiveTab === 'moderation' && moderationSubTab === 'reports' ? 'bg-[#090d16]/15 text-[#090d16]' : openCorrectionReportsCount > 0 ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400' : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'}`}>
+                          {correctionReports.length}
                         </span>
                       )}
                     </button>
                     <button
-                      type="button"
-                      role="tab"
+                      type="button" role="tab" data-testid="admin-quick-tab-user-feedback"
                       aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'feedback'}
-                      data-testid="admin-quick-tab-user-feedback"
-                      onClick={() => {
-                        setModerationSubTab('feedback');
-                        handleSelectNavTab('feedback');
-                      }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
-                        effectiveTab === 'moderation' && moderationSubTab === 'feedback'
-                          ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
+                      onClick={() => { setModerationSubTab('feedback'); handleSelectNavTab('feedback'); }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
                     >
                       <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                       <span>User Feedback</span>
                       {feedbackList.length > 0 && (
-                        <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#090d16]/15 text-[#090d16]' : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'}`}>
+                        <span data-testid="admin-quick-tab-user-feedback-badge" className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-black ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#090d16]/15 text-[#090d16]' : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'}`}>
                           {feedbackList.length}
                         </span>
                       )}
@@ -1928,6 +1896,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onDeleteFeedback={handleDeleteFeedback}
               onRefreshFeedback={() => void fetchFeedbackItems()}
               onUpdateReportStatus={handleUpdateReportStatus}
+              onDeleteReport={handleDeleteReport}
               onSuccess={(msg) => showToast(msg, 'success')}
             />
           )}

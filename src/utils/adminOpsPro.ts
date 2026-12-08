@@ -1379,6 +1379,12 @@ export function parseCorrectionReportMetadata(record: {
     rawDesc = rawDesc.slice(metaMatch[0].length).trim();
   }
 
+  // Strip any leftover inline [META ...] or [Category: ... | Page: ...] wrappers
+  rawDesc = rawDesc
+    .replace(/\[META\s+[^\]]+\]\s*/gi, '')
+    .replace(/\[(?:Category|Page|REPORT)\s*:[^\]]+\]\s*/gi, '')
+    .trim();
+
   const sourceMatch = rawDesc.match(/\n?Source:\s*(https?:\/\/\S+)\s*$/i);
   if (sourceMatch) {
     if (!sourceUrl) sourceUrl = sourceMatch[1].trim();

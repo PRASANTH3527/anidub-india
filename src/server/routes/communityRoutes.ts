@@ -10,6 +10,10 @@ import {
 import { buildVerifiedChatIdentity, validateChatSender } from '../../utils/chatIdentity';
 import { buildRateLimitHeaders, checkChatRateLimit } from '../../utils/rateLimiter';
 import { buildStructuredReportDescription } from '../../utils/adminOpsPro';
+import {
+  isLegacyReportFeedbackText,
+  parseLegacyFeedbackReportRow,
+} from '../../utils/feedbackTicketUtils';
 import { getErrorMessage, sendTelegramAlert, type RouteContext } from './shared';
 
 export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response | null> {
@@ -449,50 +453,52 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         let res;
         try {
           res = await env.DB.prepare(
-            'SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback ORDER BY id DESC'
+            "SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) NOT LIKE '[REPORT:%' ORDER BY id DESC"
           ).all();
         } catch {
           res = await env.DB.prepare(
-            'SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback ORDER BY id DESC'
+            "SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) NOT LIKE '[REPORT:%' ORDER BY id DESC"
           ).all();
         }
-        const rows = (res.results || []).map((row: Record<string, unknown>) => {
-          const nameOrInsta =
-            typeof row.name_or_insta === 'string'
-              ? row.name_or_insta.trim()
-              : typeof row.name === 'string'
-                ? row.name.trim()
-                : '';
-          const email = typeof row.email === 'string' ? row.email.trim() : '';
-          const feedbackText =
-            typeof row.feedback_text === 'string'
-              ? row.feedback_text
-              : typeof row.message === 'string'
-                ? row.message
-                : typeof row.feedback === 'string'
-                  ? row.feedback
+        const rows = (res.results || [])
+          .filter((row: Record<string, unknown>) => !isLegacyReportFeedbackText(row.feedback_text ?? row.message ?? row.feedback))
+          .map((row: Record<string, unknown>) => {
+            const nameOrInsta =
+              typeof row.name_or_insta === 'string'
+                ? row.name_or_insta.trim()
+                : typeof row.name === 'string'
+                  ? row.name.trim()
                   : '';
-          const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
-          const rawStatus =
-            typeof row.status === 'string'
-              ? row.status.trim().toLowerCase().replace(/[\s-]+/g, '_')
+            const email = typeof row.email === 'string' ? row.email.trim() : '';
+            const feedbackText =
+              typeof row.feedback_text === 'string'
+                ? row.feedback_text
+                : typeof row.message === 'string'
+                  ? row.message
+                  : typeof row.feedback === 'string'
+                    ? row.feedback
+                    : '';
+            const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
+            const rawStatus =
+              typeof row.status === 'string'
+                ? row.status.trim().toLowerCase().replace(/[\s-]+/g, '_')
+                : 'open';
+            const status = ['open', 'in_progress', 'resolved'].includes(rawStatus)
+              ? rawStatus
               : 'open';
-          const status = ['open', 'in_progress', 'resolved'].includes(rawStatus)
-            ? rawStatus
-            : 'open';
-          return {
-            id: Number(row.id ?? 0),
-            name_or_insta: nameOrInsta,
-            email,
-            feedback_text: feedbackText,
-            created_at: createdAt,
-            status,
-            // Safe aliases for backward compatibility while preserving original keys intact
-            name: nameOrInsta || 'Anonymous User',
-            message: feedbackText,
-            feedback: feedbackText,
-          };
-        });
+            return {
+              id: Number(row.id ?? 0),
+              name_or_insta: nameOrInsta,
+              email,
+              feedback_text: feedbackText,
+              created_at: createdAt,
+              status,
+              // Safe aliases for backward compatibility while preserving original keys intact
+              name: nameOrInsta || 'Anonymous User',
+              message: feedbackText,
+              feedback: feedbackText,
+            };
+          });
         return jsonResponse({ feedback: rows }, 200, request);
       }
       return jsonResponse({ feedback: [] }, 200, request);
@@ -642,7 +648,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           reportId = insertRes.meta?.last_row_id || null;
           savedToReports = true;
         } catch {
-          // Will attempt anime_reports and fallback to feedback table if reports migration is absent
+          // Will attempt anime_reports table next; never dump reports into feedback table
         }
 
         try {
@@ -666,12 +672,11 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         }
 
         if (!savedToReports) {
-          // Fallback to feedback table if reports migration has not yet been applied remotely
-          const fallbackText = `[REPORT: ${issueType}] ${animeTitle}${description ? ` — ${description}` : ''}`.slice(0, 2000);
-          const fbRes = await env.DB.prepare('INSERT INTO feedback (name_or_insta, email, feedback_text) VALUES (?, ?, ?)')
-            .bind(reporterUserId || 'Guest Reporter', session.email || null, fallbackText)
-            .run();
-          reportId = fbRes.meta?.last_row_id || null;
+          return jsonResponse(
+            { success: false, error: 'Reports table is unavailable. Apply migration 0005_add_reports.sql.' },
+            503,
+            request
+          );
         }
 
         // Best-effort log write for Admin Terminal diagnostics
@@ -728,7 +733,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
     }
   }
 
-  // 7. GET /api/admin/reports (Admin only)
+  // 7. GET /api/admin/reports (Admin only — merges reports + anime_reports + legacy [REPORT:] rows in feedback)
   if (path === '/api/admin/reports' && method === 'GET') {
     const session = await getAdminAuth(request, env);
     if (!session.userId || !session.isAdmin) {
@@ -743,12 +748,22 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       if (env.DB) {
         let baseRows: Array<Record<string, any>> = [];
         try {
-          const res = await env.DB.prepare('SELECT * FROM reports ORDER BY id DESC LIMIT 100').all();
+          const res = await env.DB.prepare(
+            `SELECT r.*, u.username AS reporter_username, u.email AS reporter_email
+             FROM reports r
+             LEFT JOIN users u ON CAST(u.id AS TEXT) = CAST(r.reporter_user_id AS TEXT)
+             ORDER BY r.id DESC LIMIT 100`
+          ).all();
           baseRows = (res.results || []) as Array<Record<string, any>>;
-        } catch (repErr) {
-          const msg = getErrorMessage(repErr).toLowerCase();
-          if (!msg.includes('no such table')) {
-            throw repErr;
+        } catch {
+          try {
+            const res = await env.DB.prepare('SELECT * FROM reports ORDER BY id DESC LIMIT 100').all();
+            baseRows = (res.results || []) as Array<Record<string, any>>;
+          } catch (repErr) {
+            const msg = getErrorMessage(repErr).toLowerCase();
+            if (!msg.includes('no such table')) {
+              throw repErr;
+            }
           }
         }
 
@@ -759,7 +774,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             animeReportMap.set(String(row.id), row);
           }
         } catch {
-          // anime_reports table may not exist in older unmigrated test instances
+          // anime_reports table may not exist in older unmigrated instances
         }
 
         const mergedById = new Map<string, Record<string, any>>();
@@ -768,11 +783,16 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           const ar = animeReportMap.get(key);
           mergedById.set(key, {
             ...r,
+            display_id: Number(r.id ?? 0),
+            source_table: 'reports',
+            legacy_feedback_id: null,
             anime_id: r.anime_id ?? ar?.anime_id ?? null,
             anime_title: r.anime_title || ar?.anime_title || 'Anime',
             issue_type: r.issue_type || ar?.issue_type || 'Other',
             details: ar?.details ?? r.description ?? '',
             description: r.description ?? ar?.details ?? '',
+            reporter_name: r.reporter_username || r.reporter_name || null,
+            reporter_email: r.reporter_email || null,
             status: ar?.status || r.status || 'open',
             created_at: r.created_at || ar?.created_at || new Date().toISOString(),
             resolved_at: ar?.resolved_at ?? null,
@@ -782,17 +802,51 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           if (!mergedById.has(key)) {
             mergedById.set(key, {
               ...ar,
+              display_id: Number(ar.id ?? 0),
+              source_table: 'reports',
+              legacy_feedback_id: null,
               description: ar.details ?? '',
               details: ar.details ?? '',
+              reporter_name: null,
+              reporter_email: null,
               status: ar.status || 'open',
               resolved_at: ar.resolved_at ?? null,
             });
           }
         }
 
-        let allReports = Array.from(mergedById.values()).sort(
+        // Also include legacy `[REPORT: ...]` rows previously saved in `feedback` so existing tickets aren't lost
+        let legacyFeedbackReports: Array<Record<string, any>> = [];
+        try {
+          let legacyRes;
+          try {
+            legacyRes = await env.DB.prepare(
+              "SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) LIKE '[REPORT:%' ORDER BY id DESC LIMIT 100"
+            ).all();
+          } catch {
+            legacyRes = await env.DB.prepare(
+              "SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) LIKE '[REPORT:%' ORDER BY id DESC LIMIT 100"
+            ).all();
+          }
+          legacyFeedbackReports = (legacyRes.results || [])
+            .filter((row: Record<string, unknown>) =>
+              isLegacyReportFeedbackText(row.feedback_text ?? row.message ?? row.feedback)
+            )
+            .map((row: Record<string, unknown>) => parseLegacyFeedbackReportRow(row));
+        } catch {
+          // Ignore if feedback table is absent in minimal test schemas
+        }
+
+        const nativeReports = Array.from(mergedById.values()).sort(
           (a, b) => Number(b.id || 0) - Number(a.id || 0)
         );
+        let allReports = [...nativeReports, ...legacyFeedbackReports].sort((a, b) => {
+          const timeA = Date.parse(String(a.created_at || '').replace(' ', 'T') + (String(a.created_at || '').includes('T') ? '' : 'Z')) || 0;
+          const timeB = Date.parse(String(b.created_at || '').replace(' ', 'T') + (String(b.created_at || '').includes('T') ? '' : 'Z')) || 0;
+          if (timeB !== timeA) return timeB - timeA;
+          return Number(b.display_id ?? b.id ?? 0) - Number(a.display_id ?? a.id ?? 0);
+        });
+
         if (statusFilter && statusFilter !== 'all') {
           allReports = allReports.filter(
             (r) => String(r.status || 'open').toLowerCase() === statusFilter
@@ -806,9 +860,9 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
     }
   }
 
-  // 8. PATCH /api/admin/reports/:id (Admin only — update correction report status)
-  const adminReportPatchMatch = path.match(/^\/api\/admin\/reports\/(\d+)$/);
-  if (adminReportPatchMatch && (method === 'PATCH' || method === 'PUT')) {
+  // 8. PATCH /api/admin/reports/:id (Admin only — update native or legacy feedback-backed report status)
+  const adminReportItemMatch = path.match(/^\/api\/admin\/reports\/(fb-\d+|\d+)\/?$/i);
+  if (adminReportItemMatch && (method === 'PATCH' || method === 'PUT')) {
     const session = await getAdminAuth(request, env);
     if (!session.userId || !session.isAdmin) {
       return jsonResponse(
@@ -818,9 +872,11 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       );
     }
     try {
-      const reportId = Number(adminReportPatchMatch[1]);
+      const rawParam = adminReportItemMatch[1];
+      const isLegacyFeedback = /^fb-\d+$/i.test(rawParam);
+      const numericId = isLegacyFeedback ? Number(rawParam.slice(3)) : Number(rawParam);
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-      const rawStatus = String(body?.status || '').trim().toLowerCase();
+      const rawStatus = String(body?.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
       const allowedStatuses = new Set(['open', 'in_progress', 'resolved', 'dismissed']);
       if (!allowedStatuses.has(rawStatus)) {
         return jsonResponse({ success: false, error: 'Invalid report status' }, 400, request);
@@ -828,31 +884,114 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       const resolvedAt =
         rawStatus === 'resolved' || rawStatus === 'dismissed' ? new Date().toISOString() : null;
       if (env.DB) {
-        let changes = 0;
-        try {
-          const upd = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
-            .bind(rawStatus, reportId)
-            .run();
-          changes += Number(upd?.meta?.changes || 0);
-        } catch {
-          // ignore if reports table missing
+        if (isLegacyFeedback) {
+          let changes = 0;
+          try {
+            const upd = await env.DB.prepare('UPDATE feedback SET status = ? WHERE id = ?')
+              .bind(rawStatus, numericId)
+              .run();
+            changes = Number(upd?.meta?.changes || 0);
+          } catch (colErr) {
+            const msg = getErrorMessage(colErr);
+            if (/no such column:\s*status/i.test(msg)) {
+              const existsRow = await env.DB.prepare('SELECT id FROM feedback WHERE id = ?')
+                .bind(numericId)
+                .first()
+                .catch(() => null);
+              changes = existsRow ? 1 : 0;
+            } else {
+              throw colErr;
+            }
+          }
+          if (changes === 0) {
+            return jsonResponse({ success: false, error: 'Report not found' }, 404, request);
+          }
+        } else {
+          let changes = 0;
+          try {
+            const upd = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
+              .bind(rawStatus, numericId)
+              .run();
+            changes += Number(upd?.meta?.changes || 0);
+          } catch {
+            // ignore if reports table missing
+          }
+          try {
+            const updAr = await env.DB.prepare(
+              'UPDATE anime_reports SET status = ?, resolved_at = ? WHERE id = ?'
+            )
+              .bind(rawStatus, resolvedAt, numericId)
+              .run();
+            changes += Number(updAr?.meta?.changes || 0);
+          } catch {
+            // ignore if anime_reports table missing
+          }
+          if (changes === 0) {
+            return jsonResponse({ success: false, error: 'Report not found' }, 404, request);
+          }
         }
-        try {
-          const updAr = await env.DB.prepare(
-            'UPDATE anime_reports SET status = ?, resolved_at = ? WHERE id = ?'
-          )
-            .bind(rawStatus, resolvedAt, reportId)
+      }
+      return jsonResponse(
+        {
+          success: true,
+          id: isLegacyFeedback ? rawParam.toLowerCase() : numericId,
+          status: rawStatus,
+          resolved_at: resolvedAt,
+        },
+        200,
+        request
+      );
+    } catch (err) {
+      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+    }
+  }
+
+  // 8b. DELETE /api/admin/reports/:id (Admin only — delete native or legacy feedback-backed report)
+  if (adminReportItemMatch && method === 'DELETE') {
+    const session = await getAdminAuth(request, env);
+    if (!session.userId || !session.isAdmin) {
+      return jsonResponse(
+        { error: session.error || (!session.userId ? 'Unauthorized: Valid Clerk Admin session required' : 'Forbidden: Admin access required') },
+        !session.userId ? 401 : 403,
+        request
+      );
+    }
+    try {
+      const rawParam = adminReportItemMatch[1];
+      const isLegacyFeedback = /^fb-\d+$/i.test(rawParam);
+      const numericId = isLegacyFeedback ? Number(rawParam.slice(3)) : Number(rawParam);
+
+      if (env.DB) {
+        let changes = 0;
+        if (isLegacyFeedback) {
+          const delRes = await env.DB.prepare('DELETE FROM feedback WHERE id = ?')
+            .bind(numericId)
             .run();
-          changes += Number(updAr?.meta?.changes || 0);
-        } catch {
-          // ignore if anime_reports table missing
+          changes = Number(delRes?.meta?.changes || 0);
+        } else {
+          try {
+            const delRep = await env.DB.prepare('DELETE FROM reports WHERE id = ?')
+              .bind(numericId)
+              .run();
+            changes += Number(delRep?.meta?.changes || 0);
+          } catch {
+            // ignore if reports table missing
+          }
+          try {
+            const delAr = await env.DB.prepare('DELETE FROM anime_reports WHERE id = ?')
+              .bind(numericId)
+              .run();
+            changes += Number(delAr?.meta?.changes || 0);
+          } catch {
+            // ignore if anime_reports table missing
+          }
         }
         if (changes === 0) {
           return jsonResponse({ success: false, error: 'Report not found' }, 404, request);
         }
       }
       return jsonResponse(
-        { success: true, id: reportId, status: rawStatus, resolved_at: resolvedAt },
+        { success: true, id: isLegacyFeedback ? rawParam.toLowerCase() : numericId },
         200,
         request
       );

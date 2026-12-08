@@ -1144,12 +1144,12 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           .all<Record<string, any>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          'SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback ORDER BY id DESC LIMIT 100'
+          "SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) NOT LIKE '[REPORT:%' ORDER BY id DESC LIMIT 100"
         )
           .all<Record<string, any>>()
           .catch(() =>
             env.DB!.prepare(
-              'SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback ORDER BY id DESC LIMIT 100'
+              "SELECT id, name_or_insta, email, feedback_text, created_at FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) NOT LIKE '[REPORT:%' ORDER BY id DESC LIMIT 100"
             )
               .all<Record<string, any>>()
               .catch(() => ({ results: [] }))

@@ -9,6 +9,8 @@ import {
   normalizeFeedbackTicket,
   parseFeedbackSmartTags,
   normalizeFeedbackStatus,
+  isLegacyReportFeedbackText,
+  parseLegacyFeedbackReportRow,
 } from '../src/utils/feedbackTicketUtils.ts';
 
 function createAdminKeyPairAndSigner() {
@@ -170,7 +172,46 @@ test('parseFeedbackSmartTags parses [REPORT: ...] and falls back to Anonymous Us
   assert.equal(normalizeFeedbackStatus('RESOLVED'), 'resolved');
 });
 
-test('GET /api/feedback returns exact D1 feedback columns and aliases ordered by id DESC, and supports PATCH/DELETE', async () => {
+test('parseFeedbackSmartTags strips [Category: ... | Page: ...] and [META ...] cleanly with safe fallback', () => {
+  const withPrefix = parseFeedbackSmartTags('[Category: Report a bug | Page: /feedback]\nHi');
+  assert.equal(withPrefix.cleanBody, 'Hi');
+  assert.equal(withPrefix.tags.length, 2);
+  assert.equal(withPrefix.tags[0].value, 'Report a bug');
+  assert.equal(withPrefix.tags[1].value, '/feedback');
+
+  const withMeta = parseFeedbackSmartTags(
+    '[META Field: Wrong or missing dub language | Season: Season 2 | Language: Tamil]\nTamil dub is missing on Crunchyroll'
+  );
+  assert.equal(withMeta.cleanBody, 'Tamil dub is missing on Crunchyroll');
+  assert.equal(withMeta.tags.length, 3);
+
+  const onlyTag = parseFeedbackSmartTags('[Category: General]');
+  assert.equal(onlyTag.cleanBody, '[Category: General]');
+
+  assert.equal(isLegacyReportFeedbackText('[REPORT: OTT Link] Hh - Bb'), true);
+  assert.equal(isLegacyReportFeedbackText('  [report: Dub Audio] Naruto — Missing Hindi'), true);
+  assert.equal(isLegacyReportFeedbackText('[Category: Report a bug | Page: /feedback]\nHi'), false);
+
+  const parsedLegacy = parseLegacyFeedbackReportRow({
+    id: 7,
+    name_or_insta: 'Prasanth',
+    email: 'prasanth@example.com',
+    feedback_text: '[REPORT: OTT Link] Solo Leveling — Link returns 404',
+    created_at: '2026-12-07 10:00:00',
+    status: 'in_progress',
+  });
+  assert.equal(parsedLegacy.id, 'fb-7');
+  assert.equal(parsedLegacy.display_id, 7);
+  assert.equal(parsedLegacy.source_table, 'feedback');
+  assert.equal(parsedLegacy.anime_title, 'Solo Leveling');
+  assert.equal(parsedLegacy.issue_type, 'OTT Link');
+  assert.equal(parsedLegacy.description, 'Link returns 404');
+  assert.equal(parsedLegacy.reporter_name, 'Prasanth');
+  assert.equal(parsedLegacy.reporter_email, 'prasanth@example.com');
+  assert.equal(parsedLegacy.status, 'in_progress');
+});
+
+test('GET /api/feedback excludes legacy [REPORT:] rows while GET/PATCH/DELETE /api/admin/reports handles both native and legacy reports cleanly', async () => {
   const sqlite = createInitializedSqliteDb();
   const db = createSqliteD1Adapter(sqlite);
   const { publicPem, signAdminJwt } = createAdminKeyPairAndSigner();
@@ -183,7 +224,7 @@ test('GET /api/feedback returns exact D1 feedback columns and aliases ordered by
     ADMIN_EMAIL: 'prasanth@anidub.in',
   };
 
-  // Seed two feedback tickets directly into D1 feedback table using exact D1 columns
+  // Seed 2 general feedback rows + 1 legacy [REPORT:] row into feedback table, and 1 native report into reports table
   sqlite
     .prepare(
       'INSERT INTO feedback (name_or_insta, email, feedback_text, status) VALUES (?, ?, ?, ?)'
@@ -191,7 +232,7 @@ test('GET /api/feedback returns exact D1 feedback columns and aliases ordered by
     .run(
       'Karthik (@karthik_anime)',
       'karthik@example.com',
-      'Gg [Category: Report a bug | Page: /feedback]',
+      '[Category: Report a bug | Page: /feedback]\nHi',
       'open'
     );
 
@@ -201,74 +242,140 @@ test('GET /api/feedback returns exact D1 feedback columns and aliases ordered by
     )
     .run('Ravi', 'ravi@example.com', '[REPORT: OTT Link] Hh - Bb', 'in_progress');
 
-  // 1. GET /api/feedback
+  sqlite
+    .prepare(
+      'INSERT INTO feedback (name_or_insta, email, feedback_text, status) VALUES (?, ?, ?, ?)'
+    )
+    .run('Meera', 'meera@example.com', 'Love the Tamil dub filter!', 'open');
+
+  sqlite
+    .prepare(
+      'INSERT INTO reports (anime_id, anime_title, issue_type, description, status) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(
+      10,
+      'Demon Slayer',
+      'Wrong or missing dub language',
+      '[META Field: Wrong or missing dub language | Season: Season 3 | Language: Tamil]\nTamil dub added on Crunchyroll',
+      'open'
+    );
+
+  // 1. GET /api/feedback returns ONLY general feedback (excludes legacy [REPORT:] row #2!)
   const getReq = new Request('https://anidub.in/api/feedback', {
     method: 'GET',
-    headers: {
-      Authorization: `Bearer ${adminToken}`,
-    },
+    headers: { Authorization: `Bearer ${adminToken}` },
   });
   const getRes = await onRequest({ request: getReq, env } as any);
   assert.equal(getRes.status, 200);
   const data = (await getRes.json()) as { feedback: Array<Record<string, any>> };
   assert.ok(Array.isArray(data.feedback));
   assert.equal(data.feedback.length, 2);
+  assert.equal(data.feedback[0].id, 3);
+  assert.equal(data.feedback[0].name_or_insta, 'Meera');
+  assert.equal(data.feedback[1].id, 1);
+  assert.equal(data.feedback[1].name_or_insta, 'Karthik (@karthik_anime)');
+  assert.equal(data.feedback[1].email, 'karthik@example.com');
+  assert.equal(data.feedback[1].feedback_text, '[Category: Report a bug | Page: /feedback]\nHi');
 
-  // Ordered by id DESC -> Ravi (#2) first, Karthik (#1) second
-  const first = data.feedback[0];
-  const second = data.feedback[1];
+  // 2. GET /api/admin/reports returns BOTH the native report AND the legacy [REPORT:] row from feedback
+  const reportsRes = await onRequest({
+    request: new Request('https://anidub.in/api/admin/reports', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    env,
+  } as any);
+  assert.equal(reportsRes.status, 200);
+  const reportsData = (await reportsRes.json()) as { reports: Array<Record<string, any>> };
+  assert.equal(reportsData.reports.length, 2);
 
-  assert.equal(first.id, 2);
-  assert.equal(first.name_or_insta, 'Ravi');
-  assert.equal(first.name, 'Ravi');
-  assert.equal(first.email, 'ravi@example.com');
-  assert.equal(first.feedback_text, '[REPORT: OTT Link] Hh - Bb');
-  assert.equal(first.message, '[REPORT: OTT Link] Hh - Bb');
-  assert.equal(first.status, 'in_progress');
-  assert.ok(typeof first.created_at === 'string' && first.created_at.length > 0);
+  const nativeReport = reportsData.reports.find((r) => r.source_table === 'reports');
+  const legacyReport = reportsData.reports.find((r) => r.source_table === 'feedback');
+  assert.ok(nativeReport, 'Native reports table row should be returned');
+  assert.equal(nativeReport.anime_title, 'Demon Slayer');
+  assert.ok(legacyReport, 'Legacy [REPORT:] feedback row should be routed to Reports');
+  assert.equal(legacyReport.id, 'fb-2');
+  assert.equal(legacyReport.display_id, 2);
+  assert.equal(legacyReport.anime_title, 'Hh');
+  assert.equal(legacyReport.issue_type, 'OTT Link');
+  assert.equal(legacyReport.description, 'Bb');
+  assert.equal(legacyReport.reporter_name, 'Ravi');
+  assert.equal(legacyReport.reporter_email, 'ravi@example.com');
+  assert.equal(legacyReport.status, 'in_progress');
 
-  assert.equal(second.id, 1);
-  assert.equal(second.name_or_insta, 'Karthik (@karthik_anime)');
-  assert.equal(second.name, 'Karthik (@karthik_anime)');
-  assert.equal(second.email, 'karthik@example.com');
-  assert.equal(second.feedback_text, 'Gg [Category: Report a bug | Page: /feedback]');
-  assert.equal(second.message, 'Gg [Category: Report a bug | Page: /feedback]');
-  assert.equal(second.status, 'open');
+  // 3. PATCH /api/admin/reports/fb-2 -> resolved updates legacy feedback row cleanly
+  const patchLegacyRes = await onRequest({
+    request: new Request('https://anidub.in/api/admin/reports/fb-2', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ status: 'resolved' }),
+    }),
+    env,
+  } as any);
+  assert.equal(patchLegacyRes.status, 200);
+  const patchLegacyJson = (await patchLegacyRes.json()) as { success: boolean; status: string };
+  assert.equal(patchLegacyJson.success, true);
+  assert.equal(patchLegacyJson.status, 'resolved');
 
-  // 2. PATCH /api/feedback/1 -> resolved
-  const patchReq = new Request('https://anidub.in/api/feedback/1', {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({ status: 'resolved' }),
-  });
-  const patchRes = await onRequest({ request: patchReq, env } as any);
-  assert.equal(patchRes.status, 200);
-  const patchJson = (await patchRes.json()) as { success: boolean; status: string };
-  assert.equal(patchJson.success, true);
-  assert.equal(patchJson.status, 'resolved');
+  // 4. DELETE /api/admin/reports/fb-2 deletes legacy report row cleanly, and DELETE /api/admin/reports/:id deletes native report
+  const unauthDelRes = await onRequest({
+    request: new Request('https://anidub.in/api/admin/reports/fb-2', { method: 'DELETE' }),
+    env,
+  } as any);
+  assert.equal(unauthDelRes.status, 401);
 
-  // 3. DELETE /api/feedback/2
-  const delReq = new Request('https://anidub.in/api/feedback/2', {
-    method: 'DELETE',
-    headers: {
-      Authorization: `Bearer ${adminToken}`,
-    },
-  });
-  const delRes = await onRequest({ request: delReq, env } as any);
-  assert.equal(delRes.status, 200);
-  const delJson = (await delRes.json()) as { success: boolean; id: number };
-  assert.equal(delJson.success, true);
-  assert.equal(delJson.id, 2);
+  const delLegacyRes = await onRequest({
+    request: new Request('https://anidub.in/api/admin/reports/fb-2', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    env,
+  } as any);
+  assert.equal(delLegacyRes.status, 200);
 
-  // Verify remaining row in D1
-  const remaining = sqlite.prepare('SELECT id, status FROM feedback').all() as Array<{
+  const delNativeRes = await onRequest({
+    request: new Request(`https://anidub.in/api/admin/reports/${nativeReport.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    env,
+  } as any);
+  assert.equal(delNativeRes.status, 200);
+
+  // 5. PATCH & DELETE on regular feedback tickets still work cleanly
+  const patchFbRes = await onRequest({
+    request: new Request('https://anidub.in/api/feedback/1', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ status: 'resolved' }),
+    }),
+    env,
+  } as any);
+  assert.equal(patchFbRes.status, 200);
+
+  const delFbRes = await onRequest({
+    request: new Request('https://anidub.in/api/feedback/3', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    env,
+  } as any);
+  assert.equal(delFbRes.status, 200);
+
+  const remainingFeedback = sqlite.prepare('SELECT id, status FROM feedback').all() as Array<{
     id: number;
     status: string;
   }>;
-  assert.equal(remaining.length, 1);
-  assert.equal(remaining[0].id, 1);
-  assert.equal(remaining[0].status, 'resolved');
+  assert.equal(remainingFeedback.length, 1);
+  assert.equal(remainingFeedback[0].id, 1);
+  assert.equal(remainingFeedback[0].status, 'resolved');
+
+  const remainingReports = sqlite.prepare('SELECT id FROM reports').all();
+  assert.equal(remainingReports.length, 0);
 });
