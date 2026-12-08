@@ -11,6 +11,10 @@ import {
 } from '../../utils/animeTranslations';
 import { recordTranslationVersion } from './adminPhase35Routes';
 import { getErrorMessage, type D1DatabaseLike, type RouteContext } from './shared';
+import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from '../../utils/moderationStatus';
 
 /**
  * Safely fetches published translations for one or more anime IDs for a target locale.
@@ -543,8 +547,10 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
+      const caps = await getAnimeModerationCapabilities(env.DB);
+      const liveClause = buildPublicLiveSqlClause(caps);
       const animeRow = await env.DB.prepare(
-        "SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) LIMIT 1"
+        `SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
       )
         .bind(idOrSlug, idOrSlug, idOrSlug)
         .first<{ id: string | number; title?: string; slug?: string; synopsis?: string }>();

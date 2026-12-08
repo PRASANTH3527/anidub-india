@@ -564,8 +564,7 @@ export type QaIssueCategory =
   | 'duplicate_titles'
   | 'inconsistent_episodes'
   | 'unverified_dubs'
-  | 'stale_verification'
-  | 'missing_translations';
+  | 'stale_verification';
 
 export type DataHealthIssueCategory = QaIssueCategory;
 
@@ -579,8 +578,7 @@ export interface QaIssueDetail {
     | 'artwork'
     | 'metadata'
     | 'dubs'
-    | 'seasons'
-    | 'translations';
+    | 'seasons';
 }
 
 export interface QaFlaggedIssueRow extends QaIssueDetail {
@@ -627,19 +625,15 @@ export function scanCatalogDataHealth(
   dubMatrixRows: Array<{ anime_id: string | number; availability_status?: string; verified_at?: string | null }> = [],
   nowMsParam: number = Date.now()
 ): QaHealthScanReport {
-  let translationRows: Array<{ anime_id: string | number; locale: string; translation_status?: string }> = [];
-  let translationCountsByAnime: Record<string, number> | null = null;
   let nowMs = nowMsParam;
 
-  if (Array.isArray(translationRowsOrOptions)) {
-    translationRows = translationRowsOrOptions;
-  } else if (translationRowsOrOptions && typeof translationRowsOrOptions === 'object') {
-    if (translationRowsOrOptions.translationCountsByAnime) {
-      translationCountsByAnime = translationRowsOrOptions.translationCountsByAnime;
-    }
-    if (typeof translationRowsOrOptions.nowMs === 'number') {
-      nowMs = translationRowsOrOptions.nowMs;
-    }
+  if (
+    !Array.isArray(translationRowsOrOptions) &&
+    translationRowsOrOptions &&
+    typeof translationRowsOrOptions === 'object' &&
+    typeof translationRowsOrOptions.nowMs === 'number'
+  ) {
+    nowMs = translationRowsOrOptions.nowMs;
   }
 
   const categoryCounts: Record<QaIssueCategory, number> = {
@@ -649,7 +643,6 @@ export function scanCatalogDataHealth(
     inconsistent_episodes: 0,
     unverified_dubs: 0,
     stale_verification: 0,
-    missing_translations: 0,
   };
 
   // Detect duplicate normalized titles
@@ -663,17 +656,6 @@ export function scanCatalogDataHealth(
     const list = titleFrequency.get(normTitle) || [];
     list.push(String(row.id));
     titleFrequency.set(normTitle, list);
-  }
-
-  // Index published translations per anime
-  const publishedLocalesByAnime = new Map<string, Set<string>>();
-  for (const tr of translationRows) {
-    if (!tr.translation_status || tr.translation_status === 'published') {
-      const aid = String(tr.anime_id);
-      const set = publishedLocalesByAnime.get(aid) || new Set<string>();
-      set.add(String(tr.locale).toLowerCase());
-      publishedLocalesByAnime.set(aid, set);
-    }
   }
 
   // Index dub matrix rows per anime
@@ -832,22 +814,6 @@ export function scanCatalogDataHealth(
         label: `Stale Verification (${daysOld}d old)`,
         detail: 'OTT verification timestamp is older than 90 days.',
         targetEditorTab: 'dubs',
-      });
-    }
-
-    // 7. Missing translations across 6 Indian locales
-    const trCount =
-      translationCountsByAnime && translationCountsByAnime[animeId] !== undefined
-        ? Number(translationCountsByAnime[animeId])
-        : (publishedLocalesByAnime.get(animeId) || new Set<string>()).size;
-    if (trCount < 6) {
-      const missingCount = 6 - trCount;
-      issues.push({
-        category: 'missing_translations',
-        severity: 'warning',
-        label: `Missing ${missingCount}/6 Translations`,
-        detail: `${trCount} of 6 native synopsis translations published.`,
-        targetEditorTab: 'translations',
       });
     }
 

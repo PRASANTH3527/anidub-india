@@ -382,5 +382,5 @@ export function redactSensitiveTokens(text: string): string {
   if (!text) return '';
   return text
     .replace(/bot\d+:[A-Za-z0-9_-]{10,}/gi, 'bot[REDACTED]')
-    .replace(/([?&](?:apikey|key|token)=)[^&\s]+/gi, '$1[REDACTED]');
+    .replace(/([?&](?:apikey|api_key|key|token)=)[^&\s]+/gi, '$1[REDACTED]');
 }

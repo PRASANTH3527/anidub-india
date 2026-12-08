@@ -323,6 +323,7 @@ export interface FetchCatalogOptions {
   tvBroadcast?: boolean;
   sort?: string;
   includePending?: boolean;
+  adminCatalog?: boolean;
   includeSummary?: boolean;
   fresh?: boolean;
   locale?: string;
@@ -662,10 +663,14 @@ class CloudflareApiService {
     if (options.freeLegal) queryParams.set('freeLegal', 'true');
     if (options.tvBroadcast) queryParams.set('tvBroadcast', 'true');
     if (options.sort) queryParams.set('sort', options.sort);
-    if (options.includePending) queryParams.set('includePending', 'true');
+    if (options.adminCatalog) {
+      queryParams.set('adminCatalog', 'true');
+    } else if (options.includePending) {
+      queryParams.set('includePending', 'true');
+    }
     if (options.includeSummary) queryParams.set('include_summary', '1');
     if (options.locale && options.locale !== 'en') queryParams.set('locale', options.locale);
-    if (options.fresh || options.includePending) {
+    if (options.fresh || options.includePending || options.adminCatalog) {
       queryParams.set('fresh', '1');
       queryParams.set('_t', String(Date.now()));
     }
@@ -699,7 +704,8 @@ class CloudflareApiService {
       };
     }
 
-    const canUseClientCache = !options.fresh && !options.includePending;
+    const isAdminCatalogRequest = Boolean(options.includePending || options.adminCatalog);
+    const canUseClientCache = !options.fresh && !isAdminCatalogRequest;
     const cacheKey = `catalog:${endpoint}`;
 
     const executeCatalogFetch = async () => {
@@ -707,7 +713,7 @@ class CloudflareApiService {
       try {
         res = await this.smartFetch(endpoint, {
           method: 'GET',
-          headers: this.getHeaders(Boolean(options.includePending)),
+          headers: this.getHeaders(isAdminCatalogRequest),
           // Do not bind a shared deduped fetch to a single caller's AbortSignal;
           // only forward signal on uncached fresh/admin requests.
           signal: canUseClientCache ? undefined : options.signal,
@@ -4606,6 +4612,125 @@ class CloudflareApiService {
     this.clearCatalogIndexCache();
     return {
       success: true,
+      updatedCount: Number(json?.updatedCount || 0),
+      updatedIds: Array.isArray(json?.updatedIds) ? json.updatedIds : [],
+    };
+  }
+
+  /**
+   * IMDb Telemetry & Scoring Health Engine:
+   * Real D1 schema coverage, corrupt record detection, latency, and source config flags.
+   */
+  public async fetchAdminDiagnosticsHealth(
+    signal?: AbortSignal
+  ): Promise<
+    import('../utils/imdbDiagnostics').DiagnosticsHealthReport & { success: boolean }
+  > {
+    const res = await this.smartFetch('/api/admin/diagnostics/health', {
+      method: 'GET',
+      headers: this.getHeaders(true),
+      cache: 'no-store',
+      signal,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Diagnostics health check failed (HTTP ${res.status})`);
+    }
+    return {
+      success: Boolean(json?.success ?? true),
+      d1LatencyMs: Number(json?.d1LatencyMs || 0),
+      totalLiveTitles: Number(json?.totalLiveTitles || 0),
+      validSchemaCount: Number(json?.validSchemaCount || 0),
+      titleSchemaCoveragePct: Number(json?.titleSchemaCoveragePct ?? 100),
+      corruptRecordsCount: Number(json?.corruptRecordsCount || 0),
+      corruptRecords: Array.isArray(json?.corruptRecords) ? json.corruptRecords : [],
+      scopeCounts: {
+        missing: Number(json?.scopeCounts?.missing || 0),
+        outdated: Number(json?.scopeCounts?.outdated || 0),
+        all: Number(json?.scopeCounts?.all || 0),
+      },
+      sources: {
+        hasOmdbKey: Boolean(json?.sources?.hasOmdbKey),
+        hasTmdbKey: Boolean(json?.sources?.hasTmdbKey),
+        tvMazeReady: json?.sources?.tvMazeReady !== false,
+      },
+      checkedAt: json?.checkedAt || new Date().toISOString(),
+    };
+  }
+
+  /**
+   * IMDb Telemetry & Scoring Health Engine:
+   * Sequential throttled live rating probe using IMDb (OMDb) -> TMDB -> TVMaze ONLY.
+   */
+  public async probeAdminDiagnosticsRatings(
+    params: {
+      scope: import('../utils/imdbDiagnostics').DiagnosticsScope;
+      search?: string;
+      batchSize: number;
+      offset?: number;
+    },
+    signal?: AbortSignal
+  ): Promise<{
+    success: boolean;
+    checkedAt: string;
+    d1LatencyMs: number;
+    scope: import('../utils/imdbDiagnostics').DiagnosticsScope;
+    offset: number;
+    batchSize: number;
+    totalMatching: number;
+    hasMore: boolean;
+    sources: import('../utils/imdbDiagnostics').DiagnosticsSourcesStatus;
+    results: import('../utils/imdbDiagnostics').DiagnosticsProbeItem[];
+  }> {
+    const res = await this.smartFetch('/api/admin/diagnostics/probe', {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      cache: 'no-store',
+      body: JSON.stringify(params),
+      signal,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Live rating probe failed (HTTP ${res.status})`);
+    }
+    return {
+      success: Boolean(json?.success ?? true),
+      checkedAt: json?.checkedAt || new Date().toISOString(),
+      d1LatencyMs: Number(json?.d1LatencyMs || 0),
+      scope: json?.scope || params.scope,
+      offset: Number(json?.offset || 0),
+      batchSize: Number(json?.batchSize || params.batchSize),
+      totalMatching: Number(json?.totalMatching || 0),
+      hasMore: Boolean(json?.hasMore),
+      sources: {
+        hasOmdbKey: Boolean(json?.sources?.hasOmdbKey),
+        hasTmdbKey: Boolean(json?.sources?.hasTmdbKey),
+        tvMazeReady: json?.sources?.tvMazeReady !== false,
+      },
+      results: Array.isArray(json?.results) ? json.results : [],
+    };
+  }
+
+  /**
+   * IMDb Telemetry & Scoring Health Engine:
+   * Parameterized 1-click or bulk D1 rating sync (1.0..10.0).
+   */
+  public async syncAdminDiagnosticsRatings(
+    updates: Array<{ id: number; rating: number; imdbId?: string | null }>
+  ): Promise<{ success: boolean; updatedCount: number; updatedIds: number[] }> {
+    const res = await this.smartFetch('/api/admin/diagnostics/sync-ratings', {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      cache: 'no-store',
+      body: JSON.stringify({ updates }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Rating sync failed (HTTP ${res.status})`);
+    }
+    this.clearCatalogIndexCache();
+    return {
+      success: Boolean(json?.success ?? true),
       updatedCount: Number(json?.updatedCount || 0),
       updatedIds: Array.isArray(json?.updatedIds) ? json.updatedIds : [],
     };

@@ -366,9 +366,6 @@ export interface ExtendedDataHealthInput {
     id: number;
     title: string;
     slug?: string | null;
-    mal_id?: number | string | null;
-    anilist_id?: number | string | null;
-    external_id?: string | null;
   }>;
   franchiseRows: Array<{
     id?: number;
@@ -377,14 +374,6 @@ export interface ExtendedDataHealthInput {
     anime_id: number;
     relation_type?: string | null;
     watch_order: number;
-  }>;
-  castRows: Array<{
-    id: number;
-    anime_id: number;
-    character_name: string;
-    voice_actor_name: string;
-    language: string;
-    verified: number | boolean;
   }>;
 }
 
@@ -400,19 +389,6 @@ export interface ExtendedDataHealthReport {
     franchise_key: string;
     watch_order: number;
     anime_ids: number[];
-  }>;
-  unverifiedCastEntries: Array<{
-    id: number;
-    anime_id: number;
-    anime_title: string;
-    character_name: string;
-    voice_actor_name: string;
-    language: string;
-  }>;
-  missingExternalIds: Array<{
-    anime_id: number;
-    title: string;
-    slug: string;
   }>;
 }
 
@@ -457,43 +433,9 @@ export function scanExtendedDataHealth(input: ExtendedDataHealthInput): Extended
     }
   }
 
-  const unverifiedCastEntries: ExtendedDataHealthReport['unverifiedCastEntries'] = [];
-  for (const c of input.castRows || []) {
-    const isVerified = c.verified === true || Number(c.verified) === 1;
-    if (!isVerified) {
-      const anime = animeById.get(Number(c.anime_id));
-      unverifiedCastEntries.push({
-        id: Number(c.id),
-        anime_id: Number(c.anime_id),
-        anime_title: anime?.title || `Anime #${c.anime_id}`,
-        character_name: c.character_name,
-        voice_actor_name: c.voice_actor_name,
-        language: c.language,
-      });
-    }
-  }
-
-  const missingExternalIds: ExtendedDataHealthReport['missingExternalIds'] = [];
-  for (const a of input.animeRows || []) {
-    const hasExternalId =
-      (a.mal_id !== undefined && a.mal_id !== null && String(a.mal_id).trim() !== '') ||
-      (a.anilist_id !== undefined && a.anilist_id !== null && String(a.anilist_id).trim() !== '') ||
-      (a.external_id !== undefined && a.external_id !== null && String(a.external_id).trim() !== '');
-
-    if (!hasExternalId) {
-      missingExternalIds.push({
-        anime_id: a.id,
-        title: a.title,
-        slug: a.slug || '',
-      });
-    }
-  }
-
   return {
     orphanFranchiseLinks,
     conflictingWatchOrders,
-    unverifiedCastEntries,
-    missingExternalIds,
   };
 }
 

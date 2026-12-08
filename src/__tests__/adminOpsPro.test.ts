@@ -122,7 +122,7 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
     assert.equal(bannerDiff.defaultSelected, true);
   });
 
-  it('4. Catalog Data Health & QA Scanner detects duplicates, missing artwork, unverified dubs, stale verification, and missing translations', () => {
+  it('4. Catalog Data Health & QA Scanner detects duplicates, missing artwork, unverified dubs, and stale verification without flagging missing translations', () => {
     const sampleCatalog = [
       {
         id: 1,
@@ -147,20 +147,37 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
         episodes_count: 12,
         last_verified_at: new Date().toISOString().slice(0, 10),
       },
+      {
+        id: 3,
+        title: 'Solo Leveling',
+        cover_image: 'https://s4.anilist.co/solo-leveling.jpg',
+        banner_image: 'https://s4.anilist.co/solo-leveling-banner.jpg',
+        synopsis: 'A complete verified synopsis for a completely healthy anime entry.',
+        languages: 'Hindi, Tamil, Telugu',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/solo-leveling',
+        episodes_count: 12,
+        last_verified_at: new Date().toISOString().slice(0, 10),
+      },
     ];
 
     const report = scanCatalogDataHealth(sampleCatalog, {
-      translationCountsByAnime: { '2': 6 },
       nowMs: Date.now(),
     });
 
-    assert.equal(report.totalScanned, 2);
+    assert.equal(report.totalScanned, 3);
+    assert.equal(report.healthyCount, 1);
+    assert.equal(report.flaggedCount, 2);
     assert.ok(report.countsByCategory.duplicate_titles >= 2);
     assert.ok(report.countsByCategory.missing_artwork >= 1);
     assert.ok(report.countsByCategory.missing_synopsis >= 1);
     assert.ok(report.countsByCategory.unverified_dubs >= 1);
     assert.ok(report.countsByCategory.stale_verification >= 1);
-    assert.ok(report.countsByCategory.missing_translations >= 1);
+    assert.equal('missing_translations' in report.countsByCategory, false);
+    assert.equal(
+      report.issues.some((iss) => (iss.category as string) === 'missing_translations'),
+      false
+    );
   });
 
   it('5. Safe CSV Import Dry-Run detects duplicates, missing titles, and never auto-populates false dub language defaults', () => {

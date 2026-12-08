@@ -39,6 +39,10 @@ import {
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from '../../utils/moderationStatus';
 
 export interface AdminActivityLogInput {
   actor_id?: string | null;
@@ -698,6 +702,8 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
+      const modCaps = await getAnimeModerationCapabilities(env.DB);
+      const liveClause = buildPublicLiveSqlClause(modCaps);
       let animeRows: Array<Record<string, any>> = [];
       try {
         const res = await env.DB.prepare(
@@ -705,24 +711,19 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
                   episodes_count, episodes_per_season, season_episode_count, languages,
                   platform, platforms_data, watch_url, official_source_url, last_verified_at
            FROM anime
-           WHERE (is_published = 1 OR is_published = true) AND LOWER(COALESCE(status, '')) != 'pending'
+           WHERE ${liveClause}
            ORDER BY id DESC`
         ).all();
         animeRows = res.results || [];
       } catch (colErr) {
         if (!isMissingColumnError(colErr)) throw colErr;
         const fallback = await env.DB.prepare(
-          'SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime ORDER BY id DESC'
+          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime WHERE ${liveClause} ORDER BY id DESC`
         ).all();
         animeRows = fallback.results || [];
       }
 
-      const [trRes, dmRes, frRes, castRes] = await Promise.all([
-        env.DB.prepare(
-          'SELECT anime_id, locale, translation_status FROM anime_translations'
-        )
-          .all<{ anime_id: string; locale: string; translation_status: string }>()
-          .catch(() => ({ results: [] })),
+      const [dmRes, frRes] = await Promise.all([
         env.DB.prepare(
           'SELECT anime_id, availability_status, verified_at FROM anime_dub_matrix'
         )
@@ -733,16 +734,11 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         )
           .all<Record<string, any>>()
           .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          'SELECT id, anime_id, character_name, voice_actor_name, COALESCE(dub_language, language) as language, verified FROM anime_cast_entries'
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
       ]);
 
       const baseReport = scanCatalogDataHealth(
         animeRows,
-        trRes.results || [],
+        [],
         dmRes.results || []
       );
 
@@ -751,9 +747,6 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           id: Number(a.id),
           title: String(a.title || ''),
           slug: a.slug ? String(a.slug) : null,
-          mal_id: a.mal_id ?? null,
-          anilist_id: a.anilist_id ?? null,
-          external_id: a.external_id ?? null,
         })),
         franchiseRows: (frRes.results || []).map((f) => ({
           id: Number(f.id) || undefined,
@@ -763,31 +756,34 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           relation_type: f.relation_label ? String(f.relation_label) : null,
           watch_order: Number(f.watch_order) || 1,
         })),
-        castRows: (castRes.results || []).map((c) => ({
-          id: Number(c.id),
-          anime_id: Number(c.anime_id),
-          character_name: String(c.character_name || ''),
-          voice_actor_name: String(c.voice_actor_name || ''),
-          language: String(c.language || 'Hindi'),
-          verified: Number(c.verified) === 1 || c.verified === true,
-        })),
       });
+
+      const liveAnimeIdSet = new Set(animeRows.map((a) => String(a.id)));
+      const flaggedAnimeIdSet = new Set(baseReport.items.map((item) => String(item.animeId)));
+      for (const conflict of extendedReport.conflictingWatchOrders) {
+        for (const aid of conflict.anime_ids) {
+          if (liveAnimeIdSet.has(String(aid))) {
+            flaggedAnimeIdSet.add(String(aid));
+          }
+        }
+      }
+      const computedHealthyCount = Math.max(0, animeRows.length - flaggedAnimeIdSet.size);
+      const computedFlaggedCount =
+        flaggedAnimeIdSet.size + extendedReport.orphanFranchiseLinks.length;
 
       const report = {
         ...baseReport,
+        healthyCount: computedHealthyCount,
+        flaggedCount: computedFlaggedCount,
         categoryCounts: {
           ...baseReport.categoryCounts,
           orphan_franchise_links: extendedReport.orphanFranchiseLinks.length,
           conflicting_watch_order: extendedReport.conflictingWatchOrders.length,
-          unverified_cast_entries: extendedReport.unverifiedCastEntries.length,
-          missing_external_ids: extendedReport.missingExternalIds.length,
         },
         countsByCategory: {
           ...baseReport.countsByCategory,
           orphan_franchise_links: extendedReport.orphanFranchiseLinks.length,
           conflicting_watch_order: extendedReport.conflictingWatchOrders.length,
-          unverified_cast_entries: extendedReport.unverifiedCastEntries.length,
-          missing_external_ids: extendedReport.missingExternalIds.length,
         },
         extended: extendedReport,
       };

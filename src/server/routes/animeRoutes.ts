@@ -48,8 +48,14 @@ import {
   type RouteContext,
 } from './shared';
 
-export const BASE_PUBLISHED_CLAUSE =
-  "is_published = 1 AND LOWER(COALESCE(status, '')) != 'pending' AND (submissionStatus = 'approved' OR submissionStatus IS NULL)";
+import {
+  BASE_PUBLISHED_CLAUSE,
+  buildAdminCatalogSqlClause,
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from '../../utils/moderationStatus';
+
+export { BASE_PUBLISHED_CLAUSE };
 
 const SQL_IS_CANONICAL_AIRING =
   "((LOWER(COALESCE(airing_status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(airing_status, '')) LIKE '%airing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%simulcast%') OR (TRIM(COALESCE(airing_status, '')) = '' AND (LOWER(COALESCE(status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(status, '')) LIKE '%airing%' OR LOWER(COALESCE(status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(status, '')) LIKE '%simulcast%')))";
@@ -58,7 +64,7 @@ const SQL_IS_CANONICAL_UPCOMING =
   "(LOWER(COALESCE(airing_status, '')) LIKE '%upcoming%' OR (TRIM(COALESCE(airing_status, '')) = '' AND LOWER(COALESCE(status, '')) LIKE '%upcoming%'))";
 
 const SQL_IS_CANONICAL_COMPLETED =
-  `(NOT ${SQL_IS_CANONICAL_AIRING} AND NOT ${SQL_IS_CANONICAL_UPCOMING} AND LOWER(COALESCE(status, '')) != 'pending')`;
+  `(NOT ${SQL_IS_CANONICAL_AIRING} AND NOT ${SQL_IS_CANONICAL_UPCOMING} AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected'))`;
 
 /**
  * Keeps normalized facet tables (`anime_languages` and `anime_platforms`) in sync
@@ -139,10 +145,18 @@ export async function removeAnimeFacets(
 export async function computeCatalogSummary(
   db: D1DatabaseLike,
   includePending = false,
-  fallbackTotalItems = 0
+  fallbackTotalItems = 0,
+  adminCatalog = false
 ): Promise<Record<string, unknown> | undefined> {
   try {
-    const summaryWhere = includePending ? '' : `WHERE ${BASE_PUBLISHED_CLAUSE}`;
+    const caps = await getAnimeModerationCapabilities(db);
+    const publicLiveClause = buildPublicLiveSqlClause(caps);
+    const adminCatalogClause = buildAdminCatalogSqlClause(caps);
+    const summaryWhere = adminCatalog
+      ? `WHERE ${adminCatalogClause}`
+      : includePending
+        ? ''
+        : `WHERE ${publicLiveClause}`;
     const aggRes = await db
       .prepare(
         `SELECT
@@ -150,7 +164,7 @@ export async function computeCatalogSummary(
           COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
           COALESCE(SUM(CASE
             WHEN ${SQL_IS_CANONICAL_AIRING}
-              AND LOWER(COALESCE(status, '')) != 'pending'
+              AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected')
             THEN 1 ELSE 0 END), 0) as airingCount
         FROM anime ${summaryWhere}`
       )
@@ -247,8 +261,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       if (!env.DB) {
         return jsonResponse({ success: true, count: 0, data: [] }, 200, request);
       }
+      const scheduleCaps = await getAnimeModerationCapabilities(env.DB);
+      const scheduleLiveClause = buildPublicLiveSqlClause(scheduleCaps);
       const res = await env.DB.prepare(
-        `SELECT * FROM anime WHERE ${BASE_PUBLISHED_CLAUSE} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+        `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
       ).all();
       const rawRows = res.results || [];
       const results = rawRows.map((row) => {
@@ -295,12 +311,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
   ) {
     try {
       if (env.DB) {
+        const indexCaps = await getAnimeModerationCapabilities(env.DB);
+        const indexLiveClause = buildPublicLiveSqlClause(indexCaps);
         let rows: Record<string, unknown>[] = [];
         try {
           const res = await env.DB.prepare(
             `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count, studio, mixed_entries
              FROM anime
-             WHERE ${BASE_PUBLISHED_CLAUSE}
+             WHERE ${indexLiveClause}
              ORDER BY popularity DESC, id DESC`
           ).all();
           rows = res.results || [];
@@ -310,7 +328,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             const midRes = await env.DB.prepare(
               `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
                FROM anime
-               WHERE ${BASE_PUBLISHED_CLAUSE}
+               WHERE ${indexLiveClause}
                ORDER BY popularity DESC, id DESC`
             ).all();
             rows = midRes.results || [];
@@ -319,7 +337,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             const fallbackRes = await env.DB.prepare(
               `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
                FROM anime
-               WHERE ${BASE_PUBLISHED_CLAUSE}
+               WHERE ${indexLiveClause}
                ORDER BY popularity DESC, id DESC`
             ).all();
             rows = fallbackRes.results || [];
@@ -395,8 +413,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
   // 1. GET /api/anime (Catalog with server-side LIMIT/OFFSET pagination, filtering & search)
   if (path === '/api/anime' && method === 'GET') {
     try {
-      const includePending = url.searchParams.get('includePending') === 'true';
-      if (includePending) {
+      const adminCatalog =
+        url.searchParams.get('adminCatalog') === 'true' ||
+        url.searchParams.get('adminCatalog') === '1';
+      const includePending = !adminCatalog && url.searchParams.get('includePending') === 'true';
+      if (includePending || adminCatalog) {
         const session = await getAdminAuth(request, env);
         if (!session.userId || !session.isAdmin) {
           return jsonResponse(
@@ -415,7 +436,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
       const { page, limit, offset } = parsePaginationQuery(url.searchParams, {
         defaultLimit: 12,
-        maxLimit: includePending ? 500 : 100,
+        maxLimit: includePending || adminCatalog ? 500 : 100,
       });
 
       const idsParam = url.searchParams.get('ids');
@@ -473,13 +494,17 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
       if (env.DB) {
         try {
-          const basePublishedClause = BASE_PUBLISHED_CLAUSE;
+          const catalogCaps = await getAnimeModerationCapabilities(env.DB);
+          const basePublishedClause = buildPublicLiveSqlClause(catalogCaps);
+          const adminCatalogClause = buildAdminCatalogSqlClause(catalogCaps);
 
           if (requestedIds.length > 0) {
             const placeholders = requestedIds.map(() => '?').join(', ');
-            const idsWhere = includePending
-              ? `WHERE id IN (${placeholders})`
-              : `WHERE ${basePublishedClause} AND id IN (${placeholders})`;
+            const idsWhere = adminCatalog
+              ? `WHERE ${adminCatalogClause} AND id IN (${placeholders})`
+              : includePending
+                ? `WHERE id IN (${placeholders})`
+                : `WHERE ${basePublishedClause} AND id IN (${placeholders})`;
             const dataRes = await env.DB.prepare(`SELECT * FROM anime ${idsWhere}`)
               .bind(...requestedIds)
               .all();
@@ -526,7 +551,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const whereClauses: string[] = [];
           const params: unknown[] = [];
 
-          if (!includePending) {
+          if (adminCatalog) {
+            whereClauses.push(adminCatalogClause);
+          } else if (!includePending) {
             whereClauses.push(basePublishedClause);
           }
 
@@ -823,11 +850,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
           let summary: Record<string, unknown> | undefined;
           if (wantsSummary) {
-            summary = await computeCatalogSummary(env.DB, includePending, totalItems);
+            summary = await computeCatalogSummary(env.DB, includePending, totalItems, adminCatalog);
           }
 
           const bypassCatalogCache =
-            includePending || url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
+            includePending || adminCatalog || url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
           return jsonResponse(
             {
               data: results,
@@ -1428,14 +1455,16 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         if (env.DB) {
           const session = await getAuth(request, env);
           const cleanLookup = decodeURIComponent(id).trim();
+          const detailCaps = await getAnimeModerationCapabilities(env.DB);
+          const detailLiveClause = buildPublicLiveSqlClause(detailCaps);
           const primaryQuery = session.isAdmin
             ? 'SELECT * FROM anime WHERE id = ? OR slug = ? LIMIT 1'
-            : "SELECT * FROM anime WHERE (id = ? OR slug = ?) AND is_published = 1 AND LOWER(COALESCE(status, '')) != 'pending' LIMIT 1";
+            : `SELECT * FROM anime WHERE (id = ? OR slug = ?) AND ${detailLiveClause} LIMIT 1`;
           let anime = await env.DB.prepare(primaryQuery).bind(cleanLookup, cleanLookup).first();
           if (!anime && cleanLookup) {
             const ciQuery = session.isAdmin
               ? 'SELECT * FROM anime WHERE LOWER(slug) = LOWER(?) LIMIT 1'
-              : `SELECT * FROM anime WHERE LOWER(slug) = LOWER(?) AND ${BASE_PUBLISHED_CLAUSE} LIMIT 1`;
+              : `SELECT * FROM anime WHERE LOWER(slug) = LOWER(?) AND ${detailLiveClause} LIMIT 1`;
             anime = await env.DB.prepare(ciQuery).bind(cleanLookup).first();
           }
           if (anime) {
@@ -1537,7 +1566,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 const franchiseRes = await env.DB.prepare(
                   `SELECT id, title, slug, cover_image, year, type, languages, relation_type, sequence_number, status
                    FROM anime
-                   WHERE LOWER(TRIM(franchise_id)) = LOWER(TRIM(?)) AND ${BASE_PUBLISHED_CLAUSE}
+                   WHERE LOWER(TRIM(franchise_id)) = LOWER(TRIM(?)) AND ${detailLiveClause}
                    ORDER BY COALESCE(sequence_number, 9999) ASC, COALESCE(year, 9999) ASC, id ASC`
                 )
                   .bind(rawFranchiseId)

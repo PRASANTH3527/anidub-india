@@ -18,6 +18,7 @@ import { handleAdminRoutes } from '../../src/server/routes/adminRoutes';
 import { handleAdminOpsProRoutes } from '../../src/server/routes/adminOpsProRoutes';
 import { handleAdminPhase3Routes } from '../../src/server/routes/adminPhase3Routes';
 import { handleAdminPhase35Routes } from '../../src/server/routes/adminPhase35Routes';
+import { handleAdminDiagnosticsRoutes } from '../../src/server/routes/adminDiagnosticsRoutes';
 import { handleCommunityRoutes } from '../../src/server/routes/communityRoutes';
 import { handleCommunityPhase1Routes } from '../../src/server/routes/communityPhase1Routes';
 import { handleCommunityPhase2Routes } from '../../src/server/routes/communityPhase2Routes';
@@ -33,6 +34,7 @@ import { handleAnalyticsRoutes } from '../../src/server/routes/analyticsRoutes';
 import { purgePublicCaches, withEdgeCache } from './_utils/edgeCache';
 
 const ROUTE_HANDLERS = [
+  handleAdminDiagnosticsRoutes,
   handleAdminPhase35Routes,
   handleAdminPhase3Routes,
   handleAdminOpsProRoutes,

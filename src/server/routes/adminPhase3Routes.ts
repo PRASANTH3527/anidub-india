@@ -1359,7 +1359,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
               inconsistent_episodes: 0,
               unverified_dubs: 0,
               stale_verification: 0,
-              missing_translations: 0,
             },
           },
         },

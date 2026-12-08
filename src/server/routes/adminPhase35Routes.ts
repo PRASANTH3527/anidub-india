@@ -16,6 +16,7 @@ import {
   redactSensitiveTokens,
   type ImdbRatingCandidate,
 } from '../../utils/adminLegacyRestore';
+import { runSequentialRatingProbe } from '../../utils/imdbDiagnostics';
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (!raw || typeof raw !== 'string') return fallback;
@@ -624,9 +625,9 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
   }
 
   // =========================================================================
-  // 6. RESTORED LEGACY TOOL: IMDb RATINGS CHECKER & SYNC
-  //    - POST /api/admin/imdb-ratings/check (Real OMDb + Jikan/MAL live lookup, zero fake scores)
-  //    - POST /api/admin/imdb-ratings/apply (Safe single or batch rating update with activity log)
+  // 6. IMDb RATINGS CHECKER & SYNC (Mainstream IMDb/OMDb -> TMDB -> TVMaze ONLY)
+  //    - POST /api/admin/imdb-ratings/check
+  //    - POST /api/admin/imdb-ratings/apply
   // =========================================================================
   if (path === '/api/admin/imdb-ratings/check' && method === 'POST') {
     if (!env.DB) {
@@ -642,14 +643,14 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         search?: string;
       };
 
-      const limit = Math.min(12, Math.max(1, Number(body.limit) || 8));
+      const limit = Math.min(10, Math.max(1, Number(body.limit) || 8));
       const offset = Math.max(0, Number(body.offset) || 0);
       const filter = body.filter || 'missing';
       const search = typeof body.search === 'string' ? body.search.trim() : '';
 
       let rows: Array<Record<string, unknown>> = [];
 
-      const selectCols = 'id, title, slug, year, rating, cover_image, external_id, mal_id';
+      const selectCols = 'id, title, slug, year, type, rating, cover_image, external_id';
       const fallbackSelectCols = 'id, title, slug, year, rating, cover_image';
 
       const queryCatalogRows = async (cols: string) => {
@@ -657,7 +658,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           const cleanIds = body.animeIds
             .map((id) => Number(id))
             .filter((id) => Number.isInteger(id) && id > 0)
-            .slice(0, 12);
+            .slice(0, 10);
           if (cleanIds.length === 0) return [];
           const placeholders = cleanIds.map(() => '?').join(', ');
           const res = await env.DB!.prepare(
@@ -679,7 +680,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         if (filter === 'missing') {
           whereClauses.push('(rating IS NULL OR rating = 0 OR CAST(rating AS TEXT) = "")');
         } else if (filter === 'default') {
-          whereClauses.push('(rating IS NULL OR rating = 0 OR rating = 8.5 OR rating = 8.0)');
+          whereClauses.push('(rating IS NULL OR rating = 0 OR rating = 7.8 OR rating = 8.0 OR rating = 8.5)');
         }
 
         const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -698,119 +699,39 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       }
 
       const omdbKey = String(env.OMDB_API_KEY || '').trim();
-      const results: ImdbRatingCandidate[] = [];
+      const probed = await runSequentialRatingProbe(rows, {
+        OMDB_API_KEY: env.OMDB_API_KEY,
+        TMDB_API_KEY: env.TMDB_API_KEY,
+      });
 
-      for (const row of rows) {
-        const animeId = Number(row.id);
-        const title = String(row.title || '').trim();
-        const year = row.year ? Number(row.year) : null;
-        const existingExternalId = String(row.external_id || '').trim();
-        const existingMalId = row.mal_id ? Number(row.mal_id) : null;
-
-        let fetchedScore: number | null = null;
-        let source = 'Not Found';
-        let matchedExternalId: string | null = existingExternalId || null;
-        let externalUrl: string | null = null;
-        let note = 'No verified rating found from live metadata sources.';
-
-        // 1. Live OMDb / IMDb lookup if OMDB_API_KEY is configured
-        if (omdbKey && title) {
-          try {
-            const isImdbId = /^tt\d{5,}$/i.test(existingExternalId);
-            const omdbParams = new URLSearchParams({ apikey: omdbKey });
-            if (isImdbId) {
-              omdbParams.set('i', existingExternalId);
-            } else {
-              omdbParams.set('t', title);
-              if (year && Number.isFinite(year)) omdbParams.set('y', String(year));
-            }
-            const omdbRes = await fetch(`https://www.omdbapi.com/?${omdbParams.toString()}`);
-            if (omdbRes.ok) {
-              const omdbData = (await omdbRes.json().catch(() => null)) as Record<string, any> | null;
-              const parsed = sanitizeRatingScore(omdbData?.imdbRating);
-              if (omdbData?.Response === 'True' && parsed !== null) {
-                fetchedScore = parsed;
-                source = 'IMDb (OMDb)';
-                if (typeof omdbData.imdbID === 'string' && omdbData.imdbID.startsWith('tt')) {
-                  matchedExternalId = omdbData.imdbID;
-                  externalUrl = `https://www.imdb.com/title/${omdbData.imdbID}/`;
-                }
-                note = omdbData.imdbVotes
-                  ? `Verified IMDb score (${omdbData.imdbVotes} votes)`
-                  : 'Verified IMDb score via OMDb API';
-              }
-            }
-          } catch {
-            // Fall through safely to Jikan/MAL public API
-          }
-        }
-
-        // 2. Real Live Jikan (MyAnimeList) Public API lookup fallback (zero API key required)
-        if (fetchedScore === null && title) {
-          try {
-            const jikanUrl = existingMalId
-              ? `https://api.jikan.moe/v4/anime/${existingMalId}`
-              : `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(title)}&limit=3&sfw=true`;
-            const jRes = await fetch(jikanUrl, {
-              headers: { Accept: 'application/json' },
-            });
-            if (jRes.ok) {
-              const jJson = (await jRes.json().catch(() => null)) as { data?: any } | null;
-              const candidates = Array.isArray(jJson?.data)
-                ? jJson.data
-                : jJson?.data
-                  ? [jJson.data]
-                  : [];
-
-              const normTarget = title.toLowerCase().replace(/[^a-z0-9]/g, '');
-              const best =
-                candidates.find((c: any) => {
-                  const t1 = String(c?.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                  const t2 = String(c?.title_english || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                  return t1 === normTarget || t2 === normTarget;
-                }) || candidates[0];
-
-              const parsed = sanitizeRatingScore(best?.score);
-              if (best && parsed !== null) {
-                fetchedScore = parsed;
-                source = 'MAL (Jikan Live)';
-                if (!matchedExternalId && best.mal_id) {
-                  matchedExternalId = `mal:${best.mal_id}`;
-                }
-                externalUrl = typeof best.url === 'string' ? best.url : null;
-                note = best.scored_by
-                  ? `Verified MAL score (${Number(best.scored_by).toLocaleString()} users)`
-                  : 'Verified live MyAnimeList score';
-              }
-            }
-          } catch {
-            // Leave fetchedScore null cleanly
-          }
-        }
-
-        const evalDiff = evaluateImdbRatingDiff(row.rating, fetchedScore);
-        results.push({
-          animeId,
-          title,
-          slug: row.slug ? String(row.slug) : null,
-          coverImage: row.cover_image ? String(row.cover_image) : null,
-          year: year ?? null,
+      const results: ImdbRatingCandidate[] = probed.map((item) => {
+        const evalDiff = evaluateImdbRatingDiff(item.currentRating, item.liveRating);
+        return {
+          animeId: item.id,
+          title: item.title,
+          slug: item.slug ?? null,
+          coverImage: item.coverImage ?? null,
+          year: item.year ?? null,
           currentRating: evalDiff.currentRating,
           fetchedRating: evalDiff.fetchedRating,
           delta: evalDiff.delta,
-          source,
-          externalId: matchedExternalId,
-          externalUrl,
+          source: item.source || 'Not Found',
+          externalId: item.imdbId ?? null,
+          externalUrl: item.externalUrl ?? null,
           status: evalDiff.status,
-          note,
-        });
-      }
+          note:
+            item.source && item.matchedTitle
+              ? `Matched "${item.matchedTitle}" via ${item.source}`
+              : item.errorMessage || 'No verified rating found from IMDb, TMDB, or TVMaze.',
+        };
+      });
 
       return jsonResponse(
         {
           success: true,
           checkedAt: new Date().toISOString(),
           omdbConfigured: Boolean(omdbKey),
+          tmdbConfigured: Boolean(String(env.TMDB_API_KEY || '').trim()),
           results,
         },
         200,
@@ -821,7 +742,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       return jsonResponse(
         { success: false, error: redactSensitiveTokens(getErrorMessage(e)) },
         500,
-        request
+        request,
+        { 'Cache-Control': 'no-store' }
       );
     }
   }

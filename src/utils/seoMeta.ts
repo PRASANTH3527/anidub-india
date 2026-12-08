@@ -4,6 +4,10 @@ import {
   TARGET_TRANSLATION_LOCALES,
   type AnimeTranslationRecord,
 } from './animeTranslations';
+import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from './moderationStatus';
 
 export const SITE_ORIGIN = 'https://anidub.in';
 export const SITE_NAME = 'ANIDUB INDIA';
@@ -1227,10 +1231,12 @@ export async function resolveAnimeSeoResponse(params: {
   if (db && idOrSlug) {
     try {
       const cleanLookup = decodeURIComponent(idOrSlug).trim();
+      const caps = await getAnimeModerationCapabilities(db as unknown as { prepare: (sql: string) => { all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }> } });
+      const liveClause = buildPublicLiveSqlClause(caps);
       try {
         animeRow = await db
           .prepare(
-            "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+            `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
           )
           .bind(cleanLookup, cleanLookup, cleanLookup)
           .first();
@@ -1238,14 +1244,14 @@ export async function resolveAnimeSeoResponse(params: {
         try {
           animeRow = await db
             .prepare(
-              "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
             )
             .bind(cleanLookup, cleanLookup, cleanLookup)
             .first();
         } catch {
           animeRow = await db
             .prepare(
-              "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
             )
             .bind(cleanLookup, cleanLookup, cleanLookup)
             .first();

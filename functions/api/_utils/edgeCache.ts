@@ -221,6 +221,8 @@ export function resolvePublicCachePolicy(request: Request): PublicCachePolicy {
     url.searchParams.get('fresh') === 'true' ||
     url.searchParams.get('includePending') === 'true' ||
     url.searchParams.get('includePending') === '1' ||
+    url.searchParams.get('adminCatalog') === 'true' ||
+    url.searchParams.get('adminCatalog') === '1' ||
     url.searchParams.has('_t') ||
     url.searchParams.has('ids')
   ) {

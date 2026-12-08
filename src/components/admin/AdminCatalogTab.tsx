@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 import type { CsvImportSummaryResult } from '../../utils/adminLegacyRestore';
+import { isApprovedCatalogRecord, isPublicLiveRecord } from '../../utils/moderationStatus';
 
 interface SavedCatalogFilterPreset {
   id: string;
@@ -144,6 +145,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   onDownloadFailedCsvRows,
   mode = 'catalog',
 }) => {
+  const visibleCatalogItems = items.filter(isApprovedCatalogRecord);
   const startItem = totalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const endItem = Math.min(totalItems, currentPage * pageSize);
   const [showDuplicateTitlesList, setShowDuplicateTitlesList] = useState(false);
@@ -791,7 +793,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               onClick={onSelectAllCatalog}
               className="min-h-[36px] px-2.5 py-1 text-xs font-bold text-purple-400 hover:underline cursor-pointer"
             >
-              {selectedCatalogIds.length === items.length ? 'Unselect Page' : 'Select All Page'}
+              {selectedCatalogIds.length === visibleCatalogItems.length ? 'Unselect Page' : 'Select All Page'}
             </button>
             <button
               type="button"
@@ -969,14 +971,14 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         </div>
       )}
 
-      {isLoading && items.length === 0 ? (
+      {isLoading && visibleCatalogItems.length === 0 ? (
         <div className="p-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-3">
           <Loader2 className="w-7 h-7 text-purple-400 animate-spin mx-auto" />
           <p className="text-sm font-bold text-[var(--text-primary)]">
             Loading D1 Catalog Page {currentPage}...
           </p>
         </div>
-      ) : items.length === 0 ? (
+      ) : visibleCatalogItems.length === 0 ? (
         <div className="text-center py-14 bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] px-4">
           <Film className="w-10 h-10 text-[var(--text-secondary)] opacity-50 mx-auto mb-3" />
           <p className="text-base font-bold text-[var(--text-primary)]">
@@ -989,12 +991,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
       ) : (
         /* 4. CLASSIC ANIME CATALOG CARDS (Responsive 1-column on mobile, 2-column grid on desktop) */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          {items.map((anime) => {
+          {visibleCatalogItems.map((anime) => {
             const isSelected = selectedCatalogIds.includes(Number(anime.id));
-            const isPublished =
-              anime.is_published !== 0 &&
-              anime.is_published !== false &&
-              anime.status !== 'pending';
+            const isPublished = isPublicLiveRecord(anime);
             const langsList = Array.isArray(anime.languages)
               ? anime.languages.filter(Boolean)
               : typeof anime.languages === 'string' && anime.languages.trim()
@@ -1049,12 +1048,19 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
 
                   {/* Right Details */}
                   <div className="min-w-0 flex-1 space-y-2">
-                    {/* Top Row Badges: • Live D1, #ID, ★ Rating, OTT Platform */}
+                    {/* Top Row Badges: • Live D1 (only when live published) or Hidden, #ID, ★ Rating, OTT Platform */}
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-extrabold text-emerald-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                        Live D1
-                      </span>
+                      {isPublished ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-extrabold text-emerald-400">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          Live D1
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-extrabold text-[var(--text-secondary)]">
+                          <EyeOff className="w-3 h-3" />
+                          Hidden
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono font-bold text-[var(--text-secondary)]">
                         #{anime.id}
                       </span>

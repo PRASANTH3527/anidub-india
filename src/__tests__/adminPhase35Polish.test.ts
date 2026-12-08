@@ -236,34 +236,16 @@ test('checkDailyAiUsageQuota allows below cap and blocks when cap is reached', (
   assert.equal(overCap.remaining, 0);
 });
 
-test('scanExtendedDataHealth flags orphan franchise links, conflicting watch orders, unverified cast, and missing external IDs', () => {
+test('scanExtendedDataHealth flags orphan franchise links and conflicting watch orders only', () => {
   const report = scanExtendedDataHealth({
     animeRows: [
-      { id: 1, title: 'Naruto', slug: 'naruto', mal_id: 20 },
+      { id: 1, title: 'Naruto', slug: 'naruto' },
       { id: 2, title: 'Naruto Shippuden', slug: 'naruto-shippuden' },
     ],
     franchiseRows: [
       { id: 10, franchise_key: 'naruto', anime_id: 1, watch_order: 1 },
       { id: 11, franchise_key: 'naruto', anime_id: 2, watch_order: 1 },
       { id: 12, franchise_key: 'naruto', anime_id: 999, watch_order: 3 },
-    ],
-    castRows: [
-      {
-        id: 50,
-        anime_id: 1,
-        character_name: 'Naruto Uzumaki',
-        voice_actor_name: 'Verified Actor',
-        language: 'Tamil',
-        verified: 1,
-      },
-      {
-        id: 51,
-        anime_id: 2,
-        character_name: 'Sasuke Uchiha',
-        voice_actor_name: 'Pending Actor',
-        language: 'Hindi',
-        verified: 0,
-      },
     ],
   });
 
@@ -275,12 +257,8 @@ test('scanExtendedDataHealth flags orphan franchise links, conflicting watch ord
   assert.equal(report.conflictingWatchOrders[0].watch_order, 1);
   assert.deepEqual(report.conflictingWatchOrders[0].anime_ids, [1, 2]);
 
-  assert.equal(report.unverifiedCastEntries.length, 1);
-  assert.equal(report.unverifiedCastEntries[0].id, 51);
-  assert.equal(report.unverifiedCastEntries[0].anime_title, 'Naruto Shippuden');
-
-  assert.equal(report.missingExternalIds.length, 1);
-  assert.equal(report.missingExternalIds[0].anime_id, 2);
+  assert.equal('unverifiedCastEntries' in report, false);
+  assert.equal('missingExternalIds' in report, false);
 });
 
 test('computeHighDemandMissingDubs ranks high-demand titles missing verified Tamil/Hindi/Telugu dubs', () => {

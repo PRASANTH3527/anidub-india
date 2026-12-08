@@ -54,6 +54,7 @@ export interface CloudflareEnv {
   ALLOWED_ORIGINS?: string;
   IMGBB_API_KEY?: string;
   OMDB_API_KEY?: string;
+  TMDB_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   ENVIRONMENT?: string;

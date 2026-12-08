@@ -27,9 +27,7 @@ import {
 
 type ExtendedDataHealthCategory =
   | 'orphan_franchise_links'
-  | 'conflicting_watch_order'
-  | 'unverified_cast_entries'
-  | 'missing_external_ids';
+  | 'conflicting_watch_order';
 
 interface ExtendedDataHealthIssue {
   category: ExtendedDataHealthCategory;
@@ -49,8 +47,6 @@ function normalizeExtendedHealthReport(ext: ExtendedDataHealthReport | null | un
   const safe = ext || {
     orphanFranchiseLinks: [],
     conflictingWatchOrders: [],
-    unverifiedCastEntries: [],
-    missingExternalIds: [],
   };
   const issues: ExtendedDataHealthIssue[] = [];
 
@@ -79,39 +75,11 @@ function normalizeExtendedHealthReport(ext: ExtendedDataHealthReport | null | un
     });
   }
 
-  for (const item of safe.unverifiedCastEntries || []) {
-    issues.push({
-      category: 'unverified_cast_entries',
-      entityId: String(item.id),
-      animeId: item.anime_id,
-      title: `${item.character_name} — ${item.voice_actor_name}`,
-      label: 'Unverified Cast',
-      detail: `${item.anime_title} (${item.language} dub) voice actor credit is pending verification.`,
-      severity: 'warning',
-      targetTab: 'editor',
-    });
-  }
-
-  for (const item of safe.missingExternalIds || []) {
-    issues.push({
-      category: 'missing_external_ids',
-      entityId: String(item.anime_id),
-      animeId: item.anime_id,
-      title: item.title,
-      label: 'Missing External ID',
-      detail: `No MAL, AniList, or external catalog ID linked for "${item.title}".`,
-      severity: 'warning',
-      targetTab: 'editor',
-    });
-  }
-
   return {
     issues,
     countsByCategory: {
       orphan_franchise_links: (safe.orphanFranchiseLinks || []).length,
       conflicting_watch_order: (safe.conflictingWatchOrders || []).length,
-      unverified_cast_entries: (safe.unverifiedCastEntries || []).length,
-      missing_external_ids: (safe.missingExternalIds || []).length,
     },
   };
 }
@@ -145,6 +113,7 @@ export interface AdminDataHealthTabProps {
   linkCheckReport: AdminLinkCheckResponse | null;
   isCheckingLinks: boolean;
   onRunLinkCheck: () => void;
+  onFlaggedCountChange?: (flaggedCount: number) => void;
 }
 
 const SCANNER_CATEGORIES: Array<{
@@ -158,11 +127,8 @@ const SCANNER_CATEGORIES: Array<{
   { id: 'inconsistent_episodes', label: 'Inconsistent Episodes' },
   { id: 'unverified_dubs', label: 'Unverified Dub Claims' },
   { id: 'stale_verification', label: 'Stale Verification (>90d)' },
-  { id: 'missing_translations', label: 'Missing Translations' },
   { id: 'orphan_franchise_links', label: 'Orphan Franchise Links' },
   { id: 'conflicting_watch_order', label: 'Conflicting Watch Order' },
-  { id: 'unverified_cast_entries', label: 'Unverified Cast Entries' },
-  { id: 'missing_external_ids', label: 'Missing External IDs' },
 ];
 
 export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
@@ -177,14 +143,13 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   linkCheckReport,
   isCheckingLinks,
   onRunLinkCheck,
+  onFlaggedCountChange,
 }) => {
   const [serverScanReport, setServerScanReport] = useState<DataHealthScanReport | null>(null);
   const [extendedIssues, setExtendedIssues] = useState<ExtendedDataHealthIssue[]>([]);
   const [extendedCounts, setExtendedCounts] = useState<Record<ExtendedDataHealthCategory, number>>({
     orphan_franchise_links: 0,
     conflicting_watch_order: 0,
-    unverified_cast_entries: 0,
-    missing_external_ids: 0,
   });
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -218,12 +183,8 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             id: Number(a.id),
             title: String(a.title || ''),
             slug: a.slug ?? null,
-            mal_id: a.mal_id ?? null,
-            anilist_id: a.anilist_id ?? null,
-            external_id: a.external_id ?? null,
           })),
           franchiseRows: [],
-          castRows: [],
         });
         const normalized = normalizeExtendedHealthReport(localExt);
         setExtendedIssues(normalized.issues);
@@ -236,12 +197,8 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
           id: Number(a.id),
           title: String(a.title || ''),
           slug: a.slug ?? null,
-          mal_id: a.mal_id ?? null,
-          anilist_id: a.anilist_id ?? null,
-          external_id: a.external_id ?? null,
         })),
         franchiseRows: [],
-        castRows: [],
       });
       const normalized = normalizeExtendedHealthReport(localExt);
       setExtendedIssues(normalized.issues);
@@ -343,25 +300,37 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     f: string
   ): f is ExtendedDataHealthCategory =>
     f === 'orphan_franchise_links' ||
-    f === 'conflicting_watch_order' ||
-    f === 'unverified_cast_entries' ||
-    f === 'missing_external_ids';
+    f === 'conflicting_watch_order';
+
+  const validCategoryIds = useMemo(
+    () => new Set<string>(SCANNER_CATEGORIES.map((c) => c.id)),
+    []
+  );
+  const effectiveHealthFilter = validCategoryIds.has(healthFilter) ? healthFilter : 'all';
 
   const filteredIssues = useMemo(() => {
-    if (isExtendedFilter(healthFilter)) return [];
-    if (healthFilter === 'all') return activeScanReport.issues;
-    return activeScanReport.issues.filter((iss) => iss.category === healthFilter);
-  }, [activeScanReport, healthFilter]);
+    if (isExtendedFilter(effectiveHealthFilter)) return [];
+    if (effectiveHealthFilter === 'all') return activeScanReport.issues;
+    return activeScanReport.issues.filter((iss) => iss.category === effectiveHealthFilter);
+  }, [activeScanReport, effectiveHealthFilter]);
 
   const filteredExtendedIssues = useMemo(() => {
-    if (healthFilter === 'all') return extendedIssues;
-    if (isExtendedFilter(healthFilter)) {
-      return extendedIssues.filter((iss) => iss.category === healthFilter);
+    if (effectiveHealthFilter === 'all') return extendedIssues;
+    if (isExtendedFilter(effectiveHealthFilter)) {
+      return extendedIssues.filter((iss) => iss.category === effectiveHealthFilter);
     }
     return [];
-  }, [extendedIssues, healthFilter]);
+  }, [extendedIssues, effectiveHealthFilter]);
 
   const totalCombinedIssues = activeScanReport.issues.length + extendedIssues.length;
+  const displayHealthyCount = activeScanReport.healthyCount;
+  const displayFlaggedCount = serverScanReport
+    ? serverScanReport.flaggedCount
+    : activeScanReport.flaggedCount + extendedIssues.length;
+
+  useEffect(() => {
+    onFlaggedCountChange?.(displayFlaggedCount);
+  }, [displayFlaggedCount, onFlaggedCountChange]);
 
   return (
     <div data-testid="admin-data-health-tab" className="space-y-6 text-[var(--text-primary)]">
@@ -373,7 +342,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             Catalog Data Health &amp; QA Scanner
           </h2>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            Read-only production QA scan for artwork, synopses, duplicates, episodes, dub claims, translations, orphan franchise links, conflicting watch orders, unverified cast, and missing AniList/MAL IDs.
+            Read-only production QA scan for posters &amp; banners, synopses, duplicates, episode counts, dub claims, verification freshness, orphan franchise links, and conflicting watch orders.
           </p>
         </div>
 
@@ -451,7 +420,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
 
           <div className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-center">
             <div className="text-base font-black text-emerald-600 dark:text-emerald-400">
-              {activeScanReport.healthyCount}
+              {displayHealthyCount}
             </div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
               Healthy
@@ -459,7 +428,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
           </div>
           <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-center">
             <div className="text-base font-black text-amber-600 dark:text-amber-400">
-              {activeScanReport.flaggedCount + extendedIssues.length}
+              {displayFlaggedCount}
             </div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
               Flagged
@@ -613,7 +582,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
               type="button"
               onClick={() => setHealthFilter(pill.id)}
               className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 cursor-pointer ${
-                healthFilter === pill.id
+                effectiveHealthFilter === pill.id
                   ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] border-[var(--accent-primary)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
               }`}

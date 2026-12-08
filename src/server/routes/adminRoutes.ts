@@ -44,6 +44,14 @@ import {
   resolveTelegramCredentials,
   type RouteContext,
 } from './shared';
+import {
+  buildAdminCatalogSqlClause,
+  buildPendingModerationSqlClause,
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+  resolveSafeApprovalStatus,
+} from '../../utils/moderationStatus';
+import { removeAnimeFacets, syncAnimeFacets } from './animeRoutes';
 
 interface CsvImportRow {
   [key: string]: unknown;
@@ -481,20 +489,25 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
 
     if (env.DB) {
       try {
+        const modCaps = await getAnimeModerationCapabilities(env.DB);
+        const publicLiveClause = buildPublicLiveSqlClause(modCaps);
+        const adminCatalogClause = buildAdminCatalogSqlClause(modCaps);
+        const pendingClause = buildPendingModerationSqlClause(modCaps);
+
         const countsRow = await env.DB.prepare(
           `SELECT
             COUNT(*) as totalCount,
-            SUM(CASE WHEN (is_published = 1 OR is_published = true) AND status != 'pending' AND (submissionStatus = 'approved' OR submissionStatus IS NULL) THEN 1 ELSE 0 END) as activeCount,
-            SUM(CASE WHEN LOWER(COALESCE(status, '')) = 'pending' OR LOWER(COALESCE(submissionStatus, '')) = 'pending' OR LOWER(COALESCE(approval_status, '')) = 'pending' OR is_published = 0 OR is_published = false THEN 1 ELSE 0 END) as pendingCount,
-            SUM(CASE WHEN TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%hindi%' THEN 1 ELSE 0 END) as hindiCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%tamil%' THEN 1 ELSE 0 END) as tamilCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%telugu%' THEN 1 ELSE 0 END) as teluguCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%malayalam%' THEN 1 ELSE 0 END) as malayalamCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%kannada%' THEN 1 ELSE 0 END) as kannadaCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%bengali%' THEN 1 ELSE 0 END) as bengaliCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%marathi%' THEN 1 ELSE 0 END) as marathiCount,
-            SUM(CASE WHEN LOWER(COALESCE(languages, '')) LIKE '%gujarati%' THEN 1 ELSE 0 END) as gujaratiCount
+            SUM(CASE WHEN ${publicLiveClause} THEN 1 ELSE 0 END) as activeCount,
+            SUM(CASE WHEN ${pendingClause} THEN 1 ELSE 0 END) as pendingCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%hindi%' THEN 1 ELSE 0 END) as hindiCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%tamil%' THEN 1 ELSE 0 END) as tamilCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%telugu%' THEN 1 ELSE 0 END) as teluguCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%malayalam%' THEN 1 ELSE 0 END) as malayalamCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%kannada%' THEN 1 ELSE 0 END) as kannadaCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%bengali%' THEN 1 ELSE 0 END) as bengaliCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%marathi%' THEN 1 ELSE 0 END) as marathiCount,
+            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%gujarati%' THEN 1 ELSE 0 END) as gujaratiCount
           FROM anime`
         ).first<{
           totalCount?: number;
@@ -733,8 +746,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
     }
     try {
       if (env.DB) {
+        const pendingCaps = await getAnimeModerationCapabilities(env.DB);
+        const pendingClause = buildPendingModerationSqlClause(pendingCaps);
         const res = await env.DB.prepare(
-          "SELECT * FROM anime WHERE LOWER(COALESCE(status, '')) = 'pending' OR LOWER(COALESCE(submissionStatus, '')) = 'pending' OR LOWER(COALESCE(approval_status, '')) = 'pending' OR is_published = 0 OR is_published = false ORDER BY id DESC"
+          `SELECT * FROM anime WHERE ${pendingClause} ORDER BY id DESC`
         ).all();
         const hydrated = ((res.results || []) as Array<Record<string, unknown>>).map((row) => {
           const parsedPartners = resolveAnimeStreamingPartners(row, {
@@ -1261,7 +1276,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
     try {
       const id = approveMatch[1];
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      const targetStatus = String(body.status || body.airing_status || '').trim() || 'Completed';
+      const targetStatus = resolveSafeApprovalStatus(body.status || body.airing_status, body.type);
       const isNonAiringApprove =
         targetStatus.toLowerCase().includes('complete') || targetStatus.toLowerCase().includes('upcoming');
       if (env.DB) {
@@ -1294,6 +1309,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             .catch(() => null);
           if (approvedRow) {
             await autoSyncAnimeDubMatrix(env.DB, approvedRow);
+            const numericId = Number(approvedRow.id);
+            if (Number.isInteger(numericId) && numericId > 0) {
+              await syncAnimeFacets(env.DB, numericId, approvedRow.languages, approvedRow.platform);
+            }
           }
         } catch (syncErr) {
           console.warn('[autoSyncAnimeDubMatrix approve]:', syncErr);
@@ -1368,6 +1387,10 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         const res = await env.DB.prepare('DELETE FROM anime WHERE id = ?').bind(id).run();
         if (res?.meta?.changes === 0) {
           return jsonResponse({ success: false, error: 'Anime not found' }, 404, request);
+        }
+        const numericId = Number(existingPending.id ?? id);
+        if (Number.isInteger(numericId) && numericId > 0) {
+          await removeAnimeFacets(env.DB, numericId);
         }
 
         const summary = formatModerationRejectionSummary(

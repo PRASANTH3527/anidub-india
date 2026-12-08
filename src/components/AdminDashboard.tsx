@@ -18,7 +18,12 @@ import {
   auditAnimeDataHealth, type DataHealthFilter, type AdminActiveTab,
   type AdminFeedbackItem, type AdminOverviewStats, type FeedbackStatus,
 } from './admin/types';
-import { validateCsvDryRunRows, type AnimeEditorTabId, type CsvDryRunSummary } from '../utils/adminOpsPro';
+import {
+  scanCatalogDataHealth,
+  validateCsvDryRunRows,
+  type AnimeEditorTabId,
+  type CsvDryRunSummary,
+} from '../utils/adminOpsPro';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminCatalogTab } from './admin/AdminCatalogTab';
 import { AdminDataHealthTab } from './admin/AdminDataHealthTab';
@@ -37,6 +42,11 @@ import {
   downloadTextBlob, buildFailedCsvRowsString,
 } from '../utils/adminExportHelpers';
 import { isLegacyReportFeedbackText } from '../utils/feedbackTicketUtils';
+import {
+  isApprovedCatalogRecord,
+  isPendingModerationRecord,
+  resolveSafeApprovalStatus,
+} from '../utils/moderationStatus';
 
 const AnalyticsDashboard = lazy(() =>
   import('./AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
@@ -146,6 +156,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   // Data Health & Link Checker State
+  const [serverDataHealthFlaggedCount, setServerDataHealthFlaggedCount] = useState<number | null>(null);
   const [linkCheckReport, setLinkCheckReport] = useState<AdminLinkCheckResponse | null>(null);
   const [isCheckingLinks, setIsCheckingLinks] = useState<boolean>(false);
 
@@ -309,7 +320,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           status: filterStatus !== 'All' ? filterStatus : undefined,
           language: filterLanguage !== 'All' ? filterLanguage : undefined,
           sort: sortBy,
-          includePending: true,
+          adminCatalog: true,
           fresh: true,
           signal: controller.signal,
         });
@@ -317,7 +328,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (controller.signal.aborted) return;
 
         if (res.ok) {
-          setCatalogItems(res.data || []);
+          const approvedCatalogRows = (res.data || []).filter(isApprovedCatalogRecord);
+          setCatalogItems(approvedCatalogRows);
           setCatalogTotalItems(res.meta.totalItems);
           setCatalogTotalPages(res.meta.totalPages);
         } else {
@@ -514,6 +526,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         fetchFeedbackItems(),
         fetchD1StatusSummary(),
         cloudflareApi
+          .fetchAdminDataHealth()
+          .then((dh: any) => {
+            if (!cancelled && dh?.report && typeof dh.report.flaggedCount === 'number') {
+              setServerDataHealthFlaggedCount(dh.report.flaggedCount);
+            }
+          })
+          .catch(() => {}),
+        cloudflareApi
           .fetchTelegramStatus()
           .then((tg) => {
             if (!cancelled && tg) setTgStatus(tg);
@@ -652,13 +672,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [fullAdminIndex, catalogItems]
   );
 
+  const localQaDataHealthScan = useMemo(
+    () => scanCatalogDataHealth(dataHealthPool),
+    [dataHealthPool]
+  );
+
+  const effectiveDataHealthBadgeCount =
+    serverDataHealthFlaggedCount ?? localQaDataHealthScan.flaggedCount;
+
   const dataHealthReport = useMemo(() => {
     const audited = dataHealthPool
       .map((anime) => auditAnimeDataHealth(anime))
       .filter((r) => !r.isHealthy);
 
     const counts = {
-      all: audited.length,
+      all: effectiveDataHealthBadgeCount,
       missing_stream_links: audited.filter((r) =>
         r.issues.some((i) => i.code === 'missing_stream_links')
       ).length,
@@ -674,7 +702,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       incomplete_schedule: audited.filter((r) =>
         r.issues.some((i) => i.code === 'incomplete_schedule')
       ).length,
-      healthyCount: Math.max(0, dataHealthPool.length - audited.length),
+      healthyCount: Math.max(0, dataHealthPool.length - effectiveDataHealthBadgeCount),
     };
 
     const filtered =
@@ -683,7 +711,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         : audited.filter((r) => r.issues.some((i) => i.code === healthFilter));
 
     return { items: filtered, summary: counts };
-  }, [dataHealthPool, healthFilter]);
+  }, [dataHealthPool, healthFilter, effectiveDataHealthBadgeCount]);
 
   // 10. Official OTT Link Checker
   const handleRunLinkCheck = async () => {
@@ -711,16 +739,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const itemToApprove = pendingItems.find((item) => String(item.id) === String(id));
     if (!itemToApprove) return;
     try {
-      const targetStatus =
-        explicitStatus && explicitStatus.toLowerCase() !== 'pending'
+      const candidateStatus =
+        explicitStatus && explicitStatus.toLowerCase() !== 'pending' && explicitStatus.toLowerCase() !== 'rejected'
           ? explicitStatus
-          : itemToApprove.airing_status && String(itemToApprove.airing_status).toLowerCase() !== 'pending'
+          : itemToApprove.airing_status &&
+              String(itemToApprove.airing_status).toLowerCase() !== 'pending' &&
+              String(itemToApprove.airing_status).toLowerCase() !== 'rejected'
             ? itemToApprove.airing_status
-            : itemToApprove.status && String(itemToApprove.status).toLowerCase() !== 'pending'
+            : itemToApprove.status &&
+                String(itemToApprove.status).toLowerCase() !== 'pending' &&
+                String(itemToApprove.status).toLowerCase() !== 'rejected'
               ? itemToApprove.status
               : itemToApprove.type === 'Movie'
                 ? 'Completed'
                 : 'Airing';
+      const targetStatus = resolveSafeApprovalStatus(candidateStatus, itemToApprove.type);
 
       const res: any = await cloudflareApi.approveAnime(id, targetStatus);
       if (!res || res.success === false) {
@@ -736,6 +769,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onAnimeCreated?.({
         ...itemToApprove,
         status: targetStatus,
+        airing_status: targetStatus,
         approval_status: 'approved',
         submissionStatus: 'approved',
         is_published: 1,
@@ -750,14 +784,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     let approvedCount = 0;
     for (const id of ids) {
       const item = pendingItems.find((p) => String(p.id) === String(id));
-      const targetStatus =
-        item?.airing_status && String(item.airing_status).toLowerCase() !== 'pending'
+      const candidateStatus =
+        item?.airing_status &&
+        String(item.airing_status).toLowerCase() !== 'pending' &&
+        String(item.airing_status).toLowerCase() !== 'rejected'
           ? item.airing_status
-          : item?.status && String(item.status).toLowerCase() !== 'pending'
+          : item?.status &&
+              String(item.status).toLowerCase() !== 'pending' &&
+              String(item.status).toLowerCase() !== 'rejected'
             ? item.status
             : item?.type === 'Movie'
               ? 'Completed'
               : 'Airing';
+      const targetStatus = resolveSafeApprovalStatus(candidateStatus, item?.type);
       try {
         const res: any = await cloudflareApi.approveAnime(id, targetStatus);
         if (res && res.success !== false) {
@@ -787,7 +826,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         throw new Error(res?.error || 'Server rejected deletion');
       }
       setPendingItems((prev) => prev.filter((item) => String(item.id) !== String(id)));
+      setCatalogItems((prev) => prev.filter((item) => String(item.id) !== String(id)));
       showToast('Rejected pending submission.', 'success');
+      void fetchPendingItems();
       void fetchD1StatusSummary();
     } catch (err: any) {
       showToast(`Failed to reject submission: ${err?.message || 'Unknown error'}`, 'error');
@@ -811,6 +852,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         nextPublished ? `"${anime.title}" is now Published.` : `"${anime.title}" is now Hidden.`,
         'success'
       );
+      void fetchD1StatusSummary();
       onAnimeCreated?.(updated);
     } catch (err: any) {
       showToast(`Visibility update failed: ${err?.message}`, 'error');
@@ -991,7 +1033,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const isEditing = Boolean(editingAnime && editingAnime.id);
       const isPendingItem = Boolean(
         editingAnime &&
-          (editingAnime.status === 'pending' ||
+          (isPendingModerationRecord(editingAnime) ||
             pendingItems.some((p) => String(p.id) === String(editingAnime.id)))
       );
 
@@ -1001,6 +1043,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ? await cloudflareApi.updateAnime(editingAnime.id, {
               ...newAnimeData,
               status: isPendingItem ? 'pending' : newAnimeData.status || editingAnime.status,
+              submissionStatus: isPendingItem ? 'pending' : 'approved',
+              approval_status: isPendingItem ? 'pending' : 'approved',
               is_published: isPendingItem ? 0 : 1,
             })
           : await cloudflareApi.createAnime(newAnimeData);
@@ -1937,6 +1981,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               linkCheckReport={linkCheckReport}
               isCheckingLinks={isCheckingLinks}
               onRunLinkCheck={handleRunLinkCheck}
+              onFlaggedCountChange={setServerDataHealthFlaggedCount}
             />
           )}
 
@@ -1951,6 +1996,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 void fetchFullIndexForTools();
                 void fetchD1StatusSummary();
               }}
+              onEditAnime={(anime) => handleOpenModularEditor(anime, 'identity')}
+              onAddLog={addLog}
               terminalLogs={terminalLogs}
               onExpandTerminal={() => setIsDiagnosticsOpen(true)}
               d1LatencyMs={overviewStats.d1LatencyMs}

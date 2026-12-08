@@ -1,4 +1,8 @@
 import { buildDynamicSitemapXml, type SitemapAnimeRow } from '../src/utils/seoMeta';
+import {
+  buildPublicLiveSqlClause,
+  getAnimeModerationCapabilities,
+} from '../src/utils/moderationStatus';
 import { withEdgeCache } from './api/_utils/edgeCache';
 
 export interface D1SitemapDbLike {
@@ -29,15 +33,19 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
       let animeRows: SitemapAnimeRow[] = [];
       const publishedTranslationsByAnimeId = new Map<string, string[]>();
       if (env?.DB && typeof env.DB.prepare === 'function') {
+        const caps = await getAnimeModerationCapabilities(env.DB);
+        const liveClause = buildPublicLiveSqlClause(caps);
+        const aliasedLiveClause = buildPublicLiveSqlClause(caps, 'a');
+
         try {
           let result: { results?: SitemapAnimeRow[] } | null = null;
           try {
             result = await env.DB.prepare(
-              "SELECT id, slug, updated_at, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY id DESC"
+              `SELECT id, slug, updated_at, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
             ).all<SitemapAnimeRow>();
           } catch {
             result = await env.DB.prepare(
-              "SELECT id, slug, created_at FROM anime WHERE is_published = 1 AND (status IS NULL OR status != 'pending') ORDER BY id DESC"
+              `SELECT id, slug, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
             ).all<SitemapAnimeRow>();
           }
           if (Array.isArray(result?.results)) {
@@ -49,7 +57,7 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
 
         try {
           const trResult = await env.DB.prepare(
-            "SELECT at.anime_id, at.locale FROM anime_translations at INNER JOIN anime a ON CAST(a.id AS TEXT) = at.anime_id WHERE a.is_published = 1 AND (a.status IS NULL OR a.status != 'pending') AND at.translation_status = 'published'"
+            `SELECT at.anime_id, at.locale FROM anime_translations at INNER JOIN anime a ON CAST(a.id AS TEXT) = at.anime_id WHERE ${aliasedLiveClause} AND at.translation_status = 'published'`
           ).all<{ anime_id?: string | number; locale?: string }>();
           for (const tr of trResult?.results || []) {
             const aId = tr?.anime_id !== undefined && tr?.anime_id !== null ? String(tr.anime_id) : '';
