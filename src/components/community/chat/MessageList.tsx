@@ -13,6 +13,7 @@ import { MessageBubble } from './MessageBubble';
 interface MessageListProps {
   room: ChatRoomConfig;
   messages: ChatMessageItem[];
+  isLoadingInitial?: boolean;
   pinnedMessages?: ChatMessageItem[];
   onOpenPinnedDrawer?: () => void;
   hasMoreOlder?: boolean;
@@ -49,6 +50,7 @@ interface MessageListProps {
 export const MessageList: React.FC<MessageListProps> = ({
   room,
   messages,
+  isLoadingInitial = false,
   pinnedMessages = [],
   onOpenPinnedDrawer,
   hasMoreOlder = false,
@@ -161,13 +163,20 @@ export const MessageList: React.FC<MessageListProps> = ({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)]/40">
+    <div
+      className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)]/45 overflow-hidden"
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 50% 18%, rgba(124, 58, 237, 0.065) 0%, transparent 65%), radial-gradient(rgba(148, 163, 184, 0.07) 1px, transparent 1px)',
+        backgroundSize: '100% 100%, 22px 22px',
+      }}
+    >
       {/* Compact Dismissible Pinned Message Indicator */}
       {activePinnedBannerMsg &&
         dismissedPinBannerId !== activePinnedBannerMsg.id && (
           <div
             data-testid="chat-pinned-message-banner"
-            className="shrink-0 px-3.5 py-2 bg-[var(--bg-elevated)]/90 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12px]"
+            className="shrink-0 px-3.5 py-2 bg-[var(--bg-elevated)]/90 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12px] z-10"
           >
             <button
               type="button"
@@ -198,6 +207,12 @@ export const MessageList: React.FC<MessageListProps> = ({
           </div>
         )}
 
+      {/* Subtle Top Scroll Fade so scrolling messages never clip harshly under the header */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 inset-x-0 h-3.5 bg-gradient-to-b from-[var(--bg-surface)]/80 to-transparent z-10"
+      />
+
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -220,7 +235,50 @@ export const MessageList: React.FC<MessageListProps> = ({
           </div>
         )}
 
-        {messages.length === 0 ? (
+        {isLoadingInitial && messages.length === 0 && !searchQuery ? (
+          /* Smooth Shimmer Message-Bubble Skeletons while Room Messages Load (Zero Empty-State Flash) */
+          <div
+            data-testid="chat-loading-skeletons"
+            aria-label="Loading chat messages"
+            className="space-y-3.5 py-2 animate-pulse"
+          >
+            <div className="flex items-end gap-2">
+              <div className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0" />
+              <div className="w-[62%] max-w-[260px] h-14 rounded-2xl rounded-bl-sm bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 p-3 space-y-2">
+                <div className="w-20 h-2.5 rounded bg-[var(--border-subtle)]" />
+                <div className="w-full h-3 rounded bg-[var(--border-subtle)]/70" />
+              </div>
+            </div>
+
+            <div className="flex items-end justify-end gap-2">
+              <div className="w-[54%] max-w-[230px] h-11 rounded-2xl rounded-br-sm bg-[#7C3AED]/20 border border-[#7C3AED]/30 p-3 flex items-center">
+                <div className="w-full h-3 rounded bg-[#7C3AED]/35" />
+              </div>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <div className="w-8 shrink-0" />
+              <div className="w-[70%] max-w-[300px] h-16 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 p-3 space-y-2">
+                <div className="w-24 h-2.5 rounded bg-[var(--border-subtle)]" />
+                <div className="w-full h-3 rounded bg-[var(--border-subtle)]/70" />
+                <div className="w-2/3 h-3 rounded bg-[var(--border-subtle)]/50" />
+              </div>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <div className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0" />
+              <div className="w-[48%] max-w-[210px] h-11 rounded-2xl rounded-bl-sm bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 p-3 flex items-center">
+                <div className="w-full h-3 rounded bg-[var(--border-subtle)]/70" />
+              </div>
+            </div>
+
+            <div className="flex items-end justify-end gap-2">
+              <div className="w-[42%] max-w-[190px] h-10 rounded-2xl rounded-br-sm bg-[#7C3AED]/20 border border-[#7C3AED]/30 p-3 flex items-center">
+                <div className="w-4/5 h-3 rounded bg-[#7C3AED]/35" />
+              </div>
+            </div>
+          </div>
+        ) : messages.length === 0 ? (
           <div
             data-testid="chat-empty-state"
             className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-4 py-8"
@@ -260,14 +318,18 @@ export const MessageList: React.FC<MessageListProps> = ({
           <div className="pb-2">
             {messages.map((msg, idx) => {
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
+              const nextMsg = idx < messages.length - 1 ? messages[idx + 1] : null;
               const currentDateLabel =
                 msg.dateLabel || formatMessageDateSeparator(msg.createdAtIso);
               const prevDateLabel = prevMsg
                 ? prevMsg.dateLabel || formatMessageDateSeparator(prevMsg.createdAtIso)
                 : null;
+              const nextDateLabel = nextMsg
+                ? nextMsg.dateLabel || formatMessageDateSeparator(nextMsg.createdAtIso)
+                : null;
               const showDateDivider = idx === 0 || currentDateLabel !== prevDateLabel;
 
-              const withinFiveMinutes = (() => {
+              const withinFiveMinutesPrev = (() => {
                 if (!prevMsg?.createdAtIso || !msg.createdAtIso) return true;
                 const prevMs = new Date(prevMsg.createdAtIso).getTime();
                 const currMs = new Date(msg.createdAtIso).getTime();
@@ -275,9 +337,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                 return Math.abs(currMs - prevMs) <= 5 * 60 * 1000;
               })();
 
-              const isGrouped =
+              const isGroupedWithPrev =
                 !showDateDivider &&
-                withinFiveMinutes &&
+                withinFiveMinutesPrev &&
                 Boolean(
                   prevMsg &&
                     shouldGroupChatMessages(
@@ -288,6 +350,32 @@ export const MessageList: React.FC<MessageListProps> = ({
                       {
                         user: msg.user,
                         createdAtIso: msg.createdAtIso,
+                      }
+                    )
+                );
+
+              const withinFiveMinutesNext = (() => {
+                if (!nextMsg?.createdAtIso || !msg.createdAtIso) return true;
+                const nextMs = new Date(nextMsg.createdAtIso).getTime();
+                const currMs = new Date(msg.createdAtIso).getTime();
+                if (Number.isNaN(nextMs) || Number.isNaN(currMs)) return true;
+                return Math.abs(nextMs - currMs) <= 5 * 60 * 1000;
+              })();
+
+              const isGroupedWithNext =
+                Boolean(nextMsg) &&
+                currentDateLabel === nextDateLabel &&
+                withinFiveMinutesNext &&
+                Boolean(
+                  nextMsg &&
+                    shouldGroupChatMessages(
+                      {
+                        user: msg.user,
+                        createdAtIso: msg.createdAtIso,
+                      },
+                      {
+                        user: nextMsg.user,
+                        createdAtIso: nextMsg.createdAtIso,
                       }
                     )
                 );
@@ -307,7 +395,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                     <div className="my-3 flex items-center justify-center">
                       <span
                         data-testid="chat-date-separator"
-                        className="px-3 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
+                        className="px-3 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-elevated)]/90 text-[var(--text-muted)] border border-[var(--border-subtle)] shadow-2xs"
                       >
                         {currentDateLabel}
                       </span>
@@ -316,7 +404,8 @@ export const MessageList: React.FC<MessageListProps> = ({
 
                   <MessageBubble
                     message={msg}
-                    isGroupedWithPrev={isGrouped}
+                    isGroupedWithPrev={isGroupedWithPrev}
+                    isGroupedWithNext={isGroupedWithNext}
                     isSelf={isSelf}
                     isAdmin={isAdmin}
                     spoilerShieldEnabled={spoilerShieldEnabled}

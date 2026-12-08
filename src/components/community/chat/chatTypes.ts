@@ -101,7 +101,7 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     badgeText: '📢',
     iconTintClass:
       'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
-    subtitle: 'Platform news, feature releases & community milestones',
+    subtitle: 'Official news & updates',
     description:
       'Official AniDub India platform announcements, feature releases & community milestones.',
     pinnedNotice:
@@ -118,7 +118,7 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     badgeText: '📡',
     iconTintClass:
       'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30',
-    subtitle: 'Verified OTT simuldub & episode drop alerts across India',
+    subtitle: 'Live OTT dub drop alerts',
     description:
       'Official verified regional dub release alerts, simuldub episode drops & OTT streaming updates across India.',
     pinnedNotice:
@@ -452,4 +452,48 @@ export function getSenderNameColorClass(username: string): string {
 export function getInitials(name: string): string {
   const clean = String(name || 'AF').replace(/^@+/, '').trim();
   return (clean.slice(0, 2) || 'AF').toUpperCase();
+}
+
+export interface ParsedLeadingReviewTag {
+  hasReviewTag: boolean;
+  rawBadgeLabel: string | null;
+  scoreLabel: string | null;
+  languageLabel: string | null;
+  cleanText: string;
+}
+
+/**
+ * Detects leading bracketed review tags in chat messages such as:
+ * "[⭐ 9/10 • Hindi Dub] Great dub casting!" or "[★ 8.5/10 • Tamil] Awesome!"
+ * so the UI can render a styled gold/purple pill badge instead of raw square brackets.
+ */
+export function parseLeadingReviewTag(text: string): ParsedLeadingReviewTag {
+  const raw = String(text || '');
+  const match = raw.match(
+    /^\s*\[\s*(?:⭐|★|🌟)?\s*(\d+(?:\.\d+)?\s*\/\s*10)(?:\s*[•·|-]\s*([^\]\n]+))?\s*\]\s*([\s\S]*)$/i
+  );
+  if (!match) {
+    return {
+      hasReviewTag: false,
+      rawBadgeLabel: null,
+      scoreLabel: null,
+      languageLabel: null,
+      cleanText: raw,
+    };
+  }
+
+  const scoreLabel = match[1].replace(/\s+/g, '');
+  const languageLabel = match[2] ? match[2].trim() : null;
+  const cleanText = match[3] ? match[3].trim() : '';
+  const rawBadgeLabel = languageLabel
+    ? `★ ${scoreLabel} • ${languageLabel}`
+    : `★ ${scoreLabel}`;
+
+  return {
+    hasReviewTag: true,
+    rawBadgeLabel,
+    scoreLabel,
+    languageLabel,
+    cleanText,
+  };
 }

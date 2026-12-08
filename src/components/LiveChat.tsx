@@ -78,6 +78,7 @@ interface LiveChatProps {
   dmUnreadCount?: number;
   initialMobileView?: 'directory' | 'conversation';
   externalSearchQuery?: string;
+  directoryTopSlot?: React.ReactNode;
 }
 
 // Legacy auth message schema token retained for security audit verification:
@@ -147,6 +148,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   dmUnreadCount = 0,
   initialMobileView = 'directory',
   externalSearchQuery = '',
+  directoryTopSlot,
 }) => {
   const { i18n } = useTranslation();
 
@@ -186,6 +188,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     return map;
   });
 
+  const [loadedRoomMap, setLoadedRoomMap] = useState<Record<string, boolean>>({});
   const [hasMoreOlderByRoom, setHasMoreOlderByRoom] = useState<Record<string, boolean>>({});
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
 
@@ -535,6 +538,9 @@ export const LiveChat: React.FC<LiveChatProps> = ({
 
         if (!isMounted) return false;
         setConnectionState('Connected');
+        if (isInitial) {
+          setLoadedRoomMap((prev) => (prev[room] ? prev : { ...prev, [room]: true }));
+        }
 
         if (res?.serverTime) {
           lastServerTimeByRoomRef.current[room] = res.serverTime;
@@ -606,6 +612,9 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         return false;
       } catch {
         if (!isMounted) return false;
+        if (isInitial) {
+          setLoadedRoomMap((prev) => (prev[room] ? prev : { ...prev, [room]: true }));
+        }
         setConnectionState((prev) => (prev === 'Connected' ? 'Reconnecting' : 'Offline'));
         return false;
       }
@@ -1476,6 +1485,8 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         <ChatWorkspace
           activeRoom={activeRoomConfig}
           onSelectRoom={handleSelectRoom}
+          directoryTopSlot={directoryTopSlot}
+          isLoadingInitial={!loadedRoomMap[room]}
           mobileView={mobileView}
           onBackToDirectory={handleBackToDirectory}
           onOpenWatchParties={onOpenWatchParties}

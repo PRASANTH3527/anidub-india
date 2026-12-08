@@ -20,6 +20,8 @@ import {
 interface ChatWorkspaceProps {
   activeRoom: ChatRoomConfig;
   onSelectRoom: (roomId: string) => void;
+  directoryTopSlot?: React.ReactNode;
+  isLoadingInitial?: boolean;
   mobileView: 'directory' | 'conversation';
   onBackToDirectory: () => void;
   onOpenWatchParties?: () => void;
@@ -112,6 +114,8 @@ interface ChatWorkspaceProps {
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   activeRoom,
   onSelectRoom,
+  directoryTopSlot,
+  isLoadingInitial = false,
   mobileView,
   onBackToDirectory,
   onOpenWatchParties,
@@ -209,6 +213,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       <RoomDirectory
         activeRoomId={activeRoom.id}
         onSelectRoom={onSelectRoom}
+        topSlot={directoryTopSlot}
         onOpenWatchParties={onOpenWatchParties}
         onOpenDirectMessages={onOpenDirectMessages}
         dmUnreadCount={dmUnreadCount}
@@ -259,6 +264,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         <MessageList
           room={activeRoom}
           messages={messages}
+          isLoadingInitial={isLoadingInitial}
           pinnedMessages={pinnedMessages}
           onOpenPinnedDrawer={() => {
             if (!isRoomInfoOpen) onToggleRoomInfo();

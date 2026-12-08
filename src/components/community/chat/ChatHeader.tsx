@@ -62,9 +62,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   const roomTitle = t(activeRoom.key, activeRoom.fallback);
 
   const statusDotColor =
-    connectionState === 'Connected'
+    connectionState === 'Connected' || connectionState === 'Connecting'
       ? 'bg-emerald-400'
-      : connectionState === 'Connecting' || connectionState === 'Reconnecting'
+      : connectionState === 'Reconnecting'
         ? 'bg-amber-400 animate-pulse'
         : 'bg-rose-400';
 
@@ -75,7 +75,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       : `Live • ${activeRoom.shortTag || 'Regional Lounge'}`;
 
   return (
-    <header className="shrink-0 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] z-20">
+    <header className="shrink-0 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/80 z-20">
       {/* Sticky Chat Header Row (56px height) */}
       <div className="h-14 px-2.5 sm:px-4 flex items-center justify-between gap-2">
         {/* Left: Back Arrow (Mobile) + Colorful Room Icon + Room Name & Active Subtitle */}
@@ -86,7 +86,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               data-testid="chat-mobile-back-btn"
               onClick={onBackToDirectory}
               aria-label="Back to rooms directory"
-              className="lg:hidden w-11 h-11 -ml-1 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer shrink-0"
+              className="lg:hidden w-10 h-10 -ml-1 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-95 transition-all cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -111,7 +111,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           {/* Room Title + Online/Active Status Subtitle */}
           <div className="min-w-0 flex flex-col justify-center">
             <div className="flex items-center gap-1.5 min-w-0">
-              <h3 className="text-[15.5px] font-bold text-[var(--text-primary)] truncate leading-tight">
+              <h3 className="text-[15px] font-bold text-[var(--text-primary)] truncate leading-tight">
                 {roomTitle}
               </h3>
               {activeRoom.readOnlyForNonAdmin && (
@@ -123,7 +123,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] leading-tight mt-0.5 truncate">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotColor}`} />
+              <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor}`} />
               <span className="truncate">{roomSubtitle}</span>
               {isRoomMuted && (
                 <span className="text-amber-500 font-semibold shrink-0">• Muted</span>
@@ -132,7 +132,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Compact Action Menu (Pinned, Saved, Search, Spoiler Shield, Mute, Info) */}
+        {/* Right: Uniform Compact Icon Action Bar (Pinned, Saved, Search, Mute, Spoiler Shield, Info) */}
         <div className="flex items-center gap-1 shrink-0">
           {pinnedCount > 0 && onTogglePinnedBanner && (
             <button
@@ -141,7 +141,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               onClick={onTogglePinnedBanner}
               aria-label={`${pinnedCount} pinned messages`}
               title="Toggle pinned messages"
-              className="h-9 px-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 text-amber-500 text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              className="h-9 px-2.5 rounded-xl bg-amber-500/12 text-amber-500 text-[11.5px] font-bold inline-flex items-center gap-1 hover:bg-amber-500/20 transition-colors cursor-pointer"
             >
               <Pin className="w-3.5 h-3.5" />
               <span>{pinnedCount}</span>
@@ -155,7 +155,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               onClick={onOpenSavedMessages}
               aria-label="Saved messages"
               title="Saved messages"
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer relative"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer relative"
             >
               <Bookmark className="w-4 h-4" />
               {savedCount > 0 && (
@@ -171,7 +171,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             aria-label="Search messages in room"
             aria-pressed={isSearchOpen}
             title="Search in room"
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
               isSearchOpen
                 ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -188,7 +188,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               aria-label={isRoomMuted ? 'Unmute room notifications' : 'Mute room notifications'}
               aria-pressed={isRoomMuted}
               title={isRoomMuted ? 'Room muted — click to unmute' : 'Mute room'}
-              className={`hidden sm:flex w-10 h-10 rounded-xl items-center justify-center transition-colors cursor-pointer ${
+              className={`hidden sm:flex w-9 h-9 rounded-xl items-center justify-center transition-colors cursor-pointer ${
                 isRoomMuted
                   ? 'bg-amber-500/15 text-amber-400'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -212,11 +212,15 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 : 'Spoiler Shield off (click to enable)'
             }
             aria-pressed={spoilerShieldEnabled}
-            title="Toggle Spoiler Shield"
-            className={`h-10 px-2.5 rounded-xl flex items-center gap-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${
+            title={
               spoilerShieldEnabled
-                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/30'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border border-transparent'
+                ? 'Spoiler Shield ON (tap to disable)'
+                : 'Spoiler Shield OFF (tap to enable)'
+            }
+            className={`w-9 md:w-auto md:px-2.5 h-9 rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${
+              spoilerShieldEnabled
+                ? 'text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/15 md:bg-[var(--accent-primary)]/12'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
             }`}
           >
             {spoilerShieldEnabled ? (
@@ -234,7 +238,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             aria-label="Room info, pinned & saved messages"
             aria-pressed={isRoomInfoOpen}
             title="Room Info & Pinned"
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
               isRoomInfoOpen
                 ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'

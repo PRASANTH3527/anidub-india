@@ -356,9 +356,11 @@ export default function App() {
     const resolvedTab =
       nextTab === 'home'
         ? 'explore'
-        : isPersonalTracker || nextTab === 'library'
-          ? 'watchlist'
-          : nextTab;
+        : nextTab === 'dmca'
+          ? 'copyright'
+          : isPersonalTracker || nextTab === 'library'
+            ? 'watchlist'
+            : nextTab;
 
     if (isPersonalTracker) {
       setLibrarySection('personal');
@@ -387,7 +389,7 @@ export default function App() {
           feedback: '/feedback',
           privacy: '/privacy',
           terms: '/terms',
-          copyright: '/copyright',
+          copyright: '/dmca',
           profile: '/profile',
           admin: '/admin',
         };

@@ -562,15 +562,19 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             </button>
           </div>
 
-          {/* Prominent Circular Purple Send Button (44x44px) */}
+          {/* Prominent Circular Purple Send Button (44x44px) with High-Contrast White Send Icon */}
           <button
             type="submit"
             data-testid="chat-send-btn"
             aria-label={editingMessage ? 'Save edited message' : 'Send message'}
             disabled={!inputValue.trim() && !composerAttachment}
-            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40 shadow-sm active:scale-95 transition-all cursor-pointer"
+            style={{
+              background: 'linear-gradient(135deg, #7C3AED 0%, #6D28D9 100%)',
+              color: '#FFFFFF',
+            }}
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full text-white border border-[#8B5CF6]/45 flex items-center justify-center shrink-0 disabled:opacity-40 shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer"
           >
-            <Send className="w-4 h-4 translate-x-[0.5px]" />
+            <Send className="w-4 h-4 text-white translate-x-[0.5px]" />
           </button>
         </form>
       )}

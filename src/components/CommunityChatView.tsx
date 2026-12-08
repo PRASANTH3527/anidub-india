@@ -1367,6 +1367,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
   const isMobileFullScreenChatRoom =
     activeHubTab === 'rooms' && isMobileRoomConversationOpen;
+  const [showFloatingFeedFab, setShowFloatingFeedFab] = useState(false);
 
   useEffect(() => {
     onMobileFullScreenChange?.(Boolean(isMobileFullScreenChatRoom || isDmInboxOpen));
@@ -1674,7 +1675,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         {activeHubTab === 'rooms' ? (
           /* TAB 1: ROOMS (Telegram / Discord-Style Directory -> Full-Screen Native Mobile Conversation) */
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {!isMobileFullScreenChatRoom && renderActiveMembersStrip(false)}
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <LiveChat
                 user={user}
@@ -1689,6 +1689,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 onOpenDirectMessages={() => setIsDmInboxOpen(true)}
                 dmUnreadCount={dmUnreadCount}
                 externalSearchQuery={hubSearchQuery}
+                directoryTopSlot={
+                  !isMobileFullScreenChatRoom ? renderActiveMembersStrip(true) : undefined
+                }
               />
             </div>
           </div>
@@ -1702,15 +1705,17 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   Official OTT Companion Sync Rooms
                 </span>
               </div>
-              <button
-                type="button"
-                data-testid="host-watch-party-btn"
-                onClick={() => setIsHostPartyModalOpen(true)}
-                className="h-9 px-3.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Host a Watch Party</span>
-              </button>
+              {filteredWatchParties.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="host-watch-party-btn"
+                  onClick={() => setIsHostPartyModalOpen(true)}
+                  className="h-9 px-3.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Host a Watch Party</span>
+                </button>
+              )}
             </div>
 
             <div
@@ -2012,15 +2017,23 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             </div>
           </div>
         ) : (
-          /* TAB 2: FEED (Modernized Stream with Active Members Strip, Slim Filter Chips, Starter Prompts & Floating Compose FAB) */
+          /* TAB 2: FEED (Modernized Stream with Active Members Strip, Slim Filter Chips, Starter Prompts & Scroll-Aware Compose FAB) */
           <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="flex-1 min-h-0 overflow-y-auto">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+              onScroll={(e) => {
+                const scrolledPastComposer = e.currentTarget.scrollTop > 140;
+                if (scrolledPastComposer !== showFloatingFeedFab) {
+                  setShowFloatingFeedFab(scrolledPastComposer);
+                }
+              }}
+            >
               <div data-testid="hub-feed-view" className="pb-24">
-                {/* Compact Horizontal Active Members Avatar Strip */}
+                {/* Compact Horizontal Active Members Avatar Strip (Scrolls naturally with Feed content) */}
                 {renderActiveMembersStrip(true)}
 
                 {/* Slim Horizontally Scrollable Filter Chips (For You | Dub Updates | Trending | Following) + Compact Filter Icon */}
-                <div className="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/80 sticky top-0 z-20">
+                <div className="bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/80">
                   <div className="max-w-[680px] mx-auto px-3.5 py-2 flex items-center justify-between gap-2">
                     <div
                       role="tablist"
@@ -2578,18 +2591,24 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
               </div>
             </div>
 
-            {/* Sleek Floating "+" Compose FAB in Feed Tab */}
-            <button
-              type="button"
-              data-testid="feed-floating-compose-fab"
-              onClick={() => setIsNewPostModalOpen(true)}
-              aria-label="Create new community post"
-              title="Create new post"
-              className="absolute bottom-4 right-4 z-20 h-12 min-h-[48px] px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] shadow-lg inline-flex items-center justify-center gap-1.5 font-extrabold text-[13px] transition-transform active:scale-95 cursor-pointer"
-            >
-              <Plus className="w-5 h-5 shrink-0" />
-              <span className="hidden sm:inline">Post</span>
-            </button>
+            {/* Sleek Floating "+" Compose FAB in Feed Tab (Shown ONLY after scrolling past the top inline composer bar) */}
+            {showFloatingFeedFab && (
+              <button
+                type="button"
+                data-testid="feed-floating-compose-fab"
+                onClick={() => setIsNewPostModalOpen(true)}
+                aria-label="Create new community post"
+                title="Create new post"
+                style={{
+                  background: 'linear-gradient(135deg, #7C3AED 0%, #6D28D9 100%)',
+                  color: '#FFFFFF',
+                }}
+                className="absolute bottom-4 right-4 z-20 h-12 min-h-[48px] px-4 rounded-full text-white border border-[#8B5CF6]/45 shadow-lg inline-flex items-center justify-center gap-1.5 font-extrabold text-[13px] transition-all active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-5 h-5 shrink-0 text-white" />
+                <span className="hidden sm:inline">Post</span>
+              </button>
+            )}
           </div>
         )}
 

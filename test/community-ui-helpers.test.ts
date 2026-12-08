@@ -238,3 +238,124 @@ test('Telegram / Discord-style Rooms metadata: vibrant tinted badges, relative t
   assert.doesNotMatch(dirSource, /room\.roleLabel/);
 });
 
+test('Premium Native Mobile App polish: parseLeadingReviewTag and chat/directory UI invariants', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { parseLeadingReviewTag, CHAT_DIRECTORY_ROOMS } = await import(
+    '../src/components/community/chat/chatTypes'
+  );
+
+  // Leading review tag with star + score + language
+  const parsedHindi = parseLeadingReviewTag('[⭐ 9/10 • Hindi Dub] Solo Leveling episode 6 voice acting was fire!');
+  assert.equal(parsedHindi.hasReviewTag, true);
+  assert.equal(parsedHindi.scoreLabel, '9/10');
+  assert.equal(parsedHindi.languageLabel, 'Hindi Dub');
+  assert.equal(parsedHindi.cleanText, 'Solo Leveling episode 6 voice acting was fire!');
+
+  // Leading review tag with solid star and decimal rating
+  const parsedTamil = parseLeadingReviewTag('[★ 8.5/10 • Tamil] Great dub mix');
+  assert.equal(parsedTamil.hasReviewTag, true);
+  assert.equal(parsedTamil.scoreLabel, '8.5/10');
+  assert.equal(parsedTamil.languageLabel, 'Tamil');
+  assert.equal(parsedTamil.cleanText, 'Great dub mix');
+
+  // Normal messages remain untouched
+  const normalMsg = parseLeadingReviewTag('Hi everyone!');
+  assert.equal(normalMsg.hasReviewTag, false);
+  assert.equal(normalMsg.cleanText, 'Hi everyone!');
+
+  // Concise Pinned & Official subtitles that never cut off mid-word
+  const announcements = CHAT_DIRECTORY_ROOMS.find((r) => r.id === 'Announcements')!;
+  const dubRadar = CHAT_DIRECTORY_ROOMS.find((r) => r.id === 'DubRadar')!;
+  assert.equal(announcements.subtitle, 'Official news & updates');
+  assert.equal(dubRadar.subtitle, 'Live OTT dub drop alerts');
+
+  // Verify MessageBubble high-contrast purple gradient & inline review badge
+  const bubbleSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/community/chat/MessageBubble.tsx'),
+    'utf8'
+  );
+  assert.match(bubbleSource, /linear-gradient\(135deg, #7C3AED 0%, #6D28D9 100%\)/);
+  assert.match(bubbleSource, /chat-inline-review-badge/);
+  assert.doesNotMatch(bubbleSource, /MoreHorizontal/);
+
+  // Verify MessageList loading skeletons and DiscoverPeopleView shimmer skeletons
+  const messageListSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/community/chat/MessageList.tsx'),
+    'utf8'
+  );
+  assert.match(messageListSource, /chat-loading-skeletons/);
+
+  const discoverSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/community/social/DiscoverPeopleView.tsx'),
+    'utf8'
+  );
+  assert.match(discoverSource, /discover-people-skeletons/);
+});
+
+test('Enterprise Footer & Legal Center (/privacy, /terms, /dmca): December 2026 effective date, zero JioCinema or raw backtick bugs, and full India-focused sections', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { LEGAL_EFFECTIVE_DATE, normalizeLegalTab } = await import(
+    '../src/components/LegalPage'
+  );
+
+  assert.equal(LEGAL_EFFECTIVE_DATE, 'December 2026');
+  assert.equal(normalizeLegalTab('privacy'), 'privacy');
+  assert.equal(normalizeLegalTab('terms'), 'terms');
+  assert.equal(normalizeLegalTab('dmca'), 'dmca');
+  assert.equal(normalizeLegalTab('copyright'), 'dmca');
+  assert.equal(normalizeLegalTab('takedown'), 'dmca');
+
+  const legalSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/LegalPage.tsx'),
+    'utf8'
+  );
+
+  // Specific bugs fixed: no raw backticks around localStorage, no outdated JioCinema, updated December 2026 date
+  assert.doesNotMatch(legalSource, /\(`localStorage`\)/);
+  assert.doesNotMatch(legalSource, /JioCinema/);
+  assert.match(legalSource, /December 2026/);
+  assert.match(legalSource, /JioHotstar/);
+  assert.match(legalSource, /Crunchyroll/);
+  assert.match(legalSource, /Netflix India/);
+  assert.match(legalSource, /Prime Video/);
+  assert.match(legalSource, /Muse India/);
+  assert.match(legalSource, /Anime Times/);
+  assert.match(legalSource, /Sony YAY!/);
+
+  // Unified Legal Center layout hooks & compliance card
+  assert.match(legalSource, /legal-doc-switcher/);
+  assert.match(legalSource, /legal-executive-summary/);
+  assert.match(legalSource, /legal-toc/);
+  assert.match(legalSource, /legal-compliance-card/);
+  assert.match(legalSource, /24–48 hours/);
+  assert.match(legalSource, /Contact Legal &amp; Compliance Team/);
+  assert.match(legalSource, /linear-gradient\(135deg, #7C3AED 0%, #6D28D9 100%\)/);
+
+  // Required comprehensive section coverage (Privacy 7 sections, Terms 7 sections, DMCA 5 sections)
+  assert.match(legalSource, /Private Personal Anime Tracker/);
+  assert.match(legalSource, /Digital Personal Data Protection Act/);
+  assert.match(legalSource, /Zero Video Hosting & Strict Anti-Piracy Policy/);
+  assert.match(legalSource, /Information Technology Act, 2000/);
+  assert.match(legalSource, /Indian Copyright Act, 1957/);
+  assert.match(legalSource, /Expedited 24–48 Hour Resolution SLA/);
+
+  // Footer redesign & overlap clearance
+  const footerSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/FeedbackSection.tsx'),
+    'utf8'
+  );
+  assert.match(footerSource, /footer-brand-column/);
+  assert.match(footerSource, /footer-trust-pill/);
+  assert.match(footerSource, /footer-popular-dub-hubs/);
+  assert.match(footerSource, /footer-legal-bar/);
+  assert.match(footerSource, /footer-link-privacy/);
+  assert.match(footerSource, /footer-link-terms/);
+  assert.match(footerSource, /footer-link-dmca/);
+  assert.match(footerSource, /footer-link-feedback/);
+  assert.match(footerSource, /pr-14 sm:pr-16/);
+});
+
+
+

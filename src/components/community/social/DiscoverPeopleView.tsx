@@ -9,7 +9,6 @@ import {
   Sparkles,
   Users,
   Lock,
-  Loader2,
   ArrowLeft,
 } from 'lucide-react';
 import {
@@ -251,9 +250,27 @@ export const DiscoverPeopleView: React.FC<DiscoverPeopleViewProps> = ({
       {/* Results List with subtle row dividers (zero heavy nested bordered cards) */}
       <div className="divide-y divide-[var(--border-subtle)]">
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-12 gap-2 text-[var(--text-secondary)]">
-            <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-            <span className="text-[13px] font-medium">Searching community members...</span>
+          <div
+            data-testid="discover-people-skeletons"
+            aria-label="Loading community profiles"
+            className="divide-y divide-[var(--border-subtle)]/60 animate-pulse"
+          >
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="px-4 py-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-12 h-12 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0" />
+                  <div className="flex-1 space-y-2 min-w-0">
+                    <div className="w-32 h-3.5 rounded bg-[var(--bg-elevated)]" />
+                    <div className="w-24 h-2.5 rounded bg-[var(--bg-elevated)]/80" />
+                    <div className="w-48 max-w-full h-2.5 rounded bg-[var(--bg-elevated)]/60" />
+                  </div>
+                </div>
+                <div className="w-24 h-10 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0" />
+              </div>
+            ))}
           </div>
         ) : users.length === 0 ? (
           <div className="py-12 px-4 text-center">
