@@ -46,9 +46,7 @@ export interface AdminAnimeEditorViewProps {
   existingCatalog?: Array<{ id?: number | string; title?: string; slug?: string; type?: string }>;
   onCancel: () => void;
   onSaved: (savedAnime: any, isNew: boolean) => void;
-  onOpenTranslationsForAnime?: (animeId: string | number) => void;
   onOpenFranchiseBuilder?: (franchiseKey?: string) => void;
-  onOpenCastManager?: (animeId: string | number) => void;
 }
 
 interface PartnerDraft {
@@ -119,9 +117,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
   existingCatalog = [],
   onCancel,
   onSaved,
-  onOpenTranslationsForAnime,
   onOpenFranchiseBuilder,
-  onOpenCastManager,
 }) => {
   const isEditing = Boolean(initialAnime && (initialAnime.id || initialAnime._id));
   const [activeTab, setActiveTab] = useState<AnimeEditorTabId>(initialTab);
@@ -1409,44 +1405,31 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                 </div>
               </div>
 
-              {(onOpenFranchiseBuilder || (isEditing && initialAnime?.id && onOpenCastManager)) && (
+              {onOpenFranchiseBuilder && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
                   <div className="text-xs text-[var(--text-secondary)]">
-                    Manage multi-season watch orders &amp; verified Indian voice actors in dedicated Phase 3 studios:
+                    Manage multi-season watch orders in the Franchise &amp; Watch Order Builder:
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onOpenFranchiseBuilder && (
-                      <button
-                        type="button"
-                        data-testid="editor-open-franchise-builder-btn"
-                        onClick={() =>
-                          onOpenFranchiseBuilder(
-                            franchiseId.trim() ||
-                              slug.trim() ||
-                              title
-                                .trim()
-                                .toLowerCase()
-                                .replace(/[^a-z0-9]+/g, '-')
-                                .replace(/^-|-$/g, '')
-                          )
-                        }
-                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Layers className="w-3.5 h-3.5" />
-                        <span>Open in Franchise &amp; Watch Order Builder</span>
-                      </button>
-                    )}
-                    {isEditing && initialAnime?.id && onOpenCastManager && (
-                      <button
-                        type="button"
-                        data-testid="editor-open-cast-manager-btn"
-                        onClick={() => onOpenCastManager(initialAnime.id)}
-                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-sky-500 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>Manage Characters &amp; Voice Cast</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      data-testid="editor-open-franchise-builder-btn"
+                      onClick={() =>
+                        onOpenFranchiseBuilder(
+                          franchiseId.trim() ||
+                            slug.trim() ||
+                            title
+                              .trim()
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '-')
+                              .replace(/^-|-$/g, '')
+                        )
+                      }
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--accent-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Open in Franchise &amp; Watch Order Builder</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -2223,32 +2206,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       </button>
                     </div>
                   </div>
-
-                  {/* Full Translation Studio Launcher */}
-                  <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-bold text-[var(--text-primary)]">
-                        Open in Workers AI Translation Studio
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        Batch-generate with Cloudflare Workers AI, edit localized titles/SEO descriptions, or view version history across all 6 Indian scripts.
-                      </p>
-                    </div>
-                    {onOpenTranslationsForAnime && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenTranslationsForAnime(initialAnime.id || initialAnime._id)}
-                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
-                      >
-                        <Languages className="w-4 h-4 text-[var(--accent-primary)]" />
-                        <span>Launch Translation Studio</span>
-                      </button>
-                    )}
-                  </div>
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-                  Save or publish this anime entry first to edit localized synopses or open the Workers AI Translation Studio.
+                  Save or publish this anime entry first to edit localized synopses.
                 </div>
               )}
             </div>

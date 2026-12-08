@@ -13,7 +13,7 @@ export function isAdminWorkspaceRoute(activeTab: string, pathname?: string | nul
 }
 
 export interface OverviewAttentionAlert {
-  id: 'moderation' | 'tickets' | 'unverified' | 'translations';
+  id: 'moderation' | 'tickets' | 'unverified';
   count: number;
   title: string;
   actionLabel: string;
@@ -23,7 +23,7 @@ export interface OverviewAttentionAlert {
 }
 
 export interface OverviewHealthyCheck {
-  id: 'moderation' | 'tickets' | 'unverified' | 'translations';
+  id: 'moderation' | 'tickets' | 'unverified';
   shortLabel: string;
   count: 0;
 }
@@ -43,7 +43,7 @@ export interface PartitionedAttentionResult {
 export function partitionOverviewAttentionChecks(
   stats: Pick<
     AdminOverviewStats,
-    'pendingModerationCount' | 'openFeedbackCount' | 'unverifiedDubsCount' | 'missingTranslationsCount'
+    'pendingModerationCount' | 'openFeedbackCount' | 'unverifiedDubsCount'
   >,
   openFeedbackOverride?: number
 ): PartitionedAttentionResult {
@@ -53,7 +53,6 @@ export function partitionOverviewAttentionChecks(
     openFeedbackOverride !== undefined ? Number(openFeedbackOverride) || 0 : Number(stats.openFeedbackCount) || 0
   );
   const unverifiedCount = Math.max(0, Number(stats.unverifiedDubsCount) || 0);
-  const missingTranslationsCount = Math.max(0, Number(stats.missingTranslationsCount) || 0);
 
   const actionableAlerts: OverviewAttentionAlert[] = [];
   const healthyChecks: OverviewHealthyCheck[] = [];
@@ -98,19 +97,6 @@ export function partitionOverviewAttentionChecks(
     healthyChecks.push({ id: 'unverified', shortLabel: 'Unverified: 0', count: 0 });
   }
 
-  if (missingTranslationsCount > 0) {
-    actionableAlerts.push({
-      id: 'translations',
-      count: missingTranslationsCount,
-      title: `${missingTranslationsCount.toLocaleString()} Missing Translation${missingTranslationsCount === 1 ? '' : 's'}`,
-      actionLabel: 'Fix →',
-      targetTab: 'translations',
-      tone: 'purple',
-    });
-  } else {
-    healthyChecks.push({ id: 'translations', shortLabel: 'Translations: 0', count: 0 });
-  }
-
   const healthySummaryText =
     healthyChecks.length > 0
       ? `${healthyChecks.map((c) => c.shortLabel).join(' · ')} ✓`
@@ -128,15 +114,11 @@ export type AdminMobileNavGroup = 'overview' | 'catalog' | 'pending' | 'tools' |
 export const ADMIN_TOOLS_TABS: readonly AdminActiveTab[] = [
   'imdb_checker',
   'data_health',
-  'translations',
   'franchises',
-  'cast',
 ] as const;
 
 export const ADMIN_STUDIO_TABS: readonly AdminActiveTab[] = [
-  'translations',
   'franchises',
-  'cast',
 ] as const;
 
 export const ADMIN_MORE_TABS: readonly AdminActiveTab[] = [
@@ -157,9 +139,7 @@ export const ADMIN_QUICK_PILL_TABS: ReadonlyArray<{
   { id: 'settings', label: 'Cloud Infrastructure' },
   { id: 'backup', label: 'Bulk CSV & Backup' },
   { id: 'data_health', label: 'Data Health' },
-  { id: 'translations', label: 'Translations' },
   { id: 'franchises', label: 'Franchise' },
-  { id: 'cast', label: 'Cast' },
 ];
 
 export function resolveMobileAdminActiveGroup(effectiveTab: AdminActiveTab): AdminMobileNavGroup {

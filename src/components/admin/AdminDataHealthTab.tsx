@@ -39,7 +39,7 @@ interface ExtendedDataHealthIssue {
   label: string;
   detail: string;
   severity: 'critical' | 'warning';
-  targetTab: 'franchises' | 'cast' | 'editor';
+  targetTab: 'franchises' | 'editor';
 }
 
 function normalizeExtendedHealthReport(ext: ExtendedDataHealthReport | null | undefined): {
@@ -88,7 +88,7 @@ function normalizeExtendedHealthReport(ext: ExtendedDataHealthReport | null | un
       label: 'Unverified Cast',
       detail: `${item.anime_title} (${item.language} dub) voice actor credit is pending verification.`,
       severity: 'warning',
-      targetTab: 'cast',
+      targetTab: 'editor',
     });
   }
 
@@ -139,7 +139,6 @@ export interface AdminDataHealthTabProps {
   setHealthFilter: (filter: DataHealthFilter) => void;
   onEditAnime: (anime: any, targetEditorTab?: AnimeEditorTabId) => void;
   onJumpToFranchises?: () => void;
-  onJumpToCast?: () => void;
   onOpenImdbChecker?: () => void;
   onNormalizePlatforms?: () => void;
   isNormalizingPlatforms?: boolean;
@@ -172,7 +171,6 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   setHealthFilter,
   onEditAnime,
   onJumpToFranchises,
-  onJumpToCast,
   onOpenImdbChecker,
   onNormalizePlatforms,
   isNormalizingPlatforms = false,
@@ -680,14 +678,6 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold shrink-0 cursor-pointer"
                   >
                     Open Franchise Builder
-                  </button>
-                ) : ext.targetTab === 'cast' && onJumpToCast ? (
-                  <button
-                    type="button"
-                    onClick={onJumpToCast}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold shrink-0 cursor-pointer"
-                  >
-                    Open Cast Manager
                   </button>
                 ) : matchedAnime ? (
                   <button

@@ -188,8 +188,6 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
       { method: 'GET', path: '/api/admin/dub-matrix' },
       { method: 'PUT', path: '/api/admin/dub-matrix/bulk' },
       { method: 'GET', path: '/api/admin/data-health' },
-      { method: 'POST', path: '/api/admin/translations/generate' },
-      { method: 'PATCH', path: '/api/admin/translations/1/ta/lock' },
       { method: 'GET', path: '/api/admin/moderation-inbox' },
       { method: 'PATCH', path: '/api/admin/dub-reviews/1' },
       { method: 'POST', path: '/api/admin/import-csv/dry-run' },

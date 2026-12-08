@@ -25,40 +25,37 @@ test('partitionOverviewAttentionChecks collapses zero-count checks into a 1-line
   const result = partitionOverviewAttentionChecks({
     pendingModerationCount: 0,
     openFeedbackCount: 0,
-    unverifiedDubsCount: 0,
-    missingTranslationsCount: 234,
+    unverifiedDubsCount: 5,
   });
 
   assert.equal(result.actionableAlerts.length, 1);
-  assert.equal(result.actionableAlerts[0].id, 'translations');
-  assert.equal(result.actionableAlerts[0].title, '234 Missing Translations');
+  assert.equal(result.actionableAlerts[0].id, 'unverified');
+  assert.equal(result.actionableAlerts[0].title, '5 Unverified Dub Tags');
   assert.equal(result.actionableAlerts[0].actionLabel, 'Fix →');
-  assert.equal(result.actionableAlerts[0].targetTab, 'translations');
+  assert.equal(result.actionableAlerts[0].targetTab, 'dubs');
 
-  assert.equal(result.healthyChecks.length, 3);
-  assert.equal(result.healthySummaryText, 'Moderation: 0 · Tickets: 0 · Unverified: 0 ✓');
+  assert.equal(result.healthyChecks.length, 2);
+  assert.equal(result.healthySummaryText, 'Moderation: 0 · Tickets: 0 ✓');
 
-  // All-zero state collapses all 4 cleanly
+  // All-zero state collapses all 3 cleanly
   const allClear = partitionOverviewAttentionChecks({
     pendingModerationCount: 0,
     openFeedbackCount: 0,
     unverifiedDubsCount: 0,
-    missingTranslationsCount: 0,
   });
   assert.equal(allClear.actionableAlerts.length, 0);
   assert.equal(
     allClear.healthySummaryText,
-    'Moderation: 0 · Tickets: 0 · Unverified: 0 · Translations: 0 ✓'
+    'Moderation: 0 · Tickets: 0 · Unverified: 0 ✓'
   );
 
-  // All-nonzero state renders 4 alerts and no empty healthy strip
+  // All-nonzero state renders 3 alerts and no empty healthy strip
   const allActive = partitionOverviewAttentionChecks({
     pendingModerationCount: 2,
     openFeedbackCount: 3,
     unverifiedDubsCount: 5,
-    missingTranslationsCount: 10,
   });
-  assert.equal(allActive.actionableAlerts.length, 4);
+  assert.equal(allActive.actionableAlerts.length, 3);
   assert.equal(allActive.healthySummaryText, null);
 });
 
@@ -75,7 +72,7 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
   }
   assert.deepEqual(
     [...ADMIN_TOOLS_TABS],
-    ['imdb_checker', 'data_health', 'translations', 'franchises', 'cast']
+    ['imdb_checker', 'data_health', 'franchises']
   );
 
   for (const moreTab of ADMIN_MORE_TABS) {
@@ -95,18 +92,21 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
     'backup',
     'imdb_checker',
     'data_health',
-    'translations',
     'franchises',
-    'cast',
     'analytics',
     'settings',
   ] as const) {
     assert.ok(pillIds.has(required), `Missing quick-tab pill for ${required}`);
   }
 
-  // Removed clutter tabs must NOT appear in quick-tab bar or More drawer
-  for (const removed of ['dubs', 'activity_log', 'recycle_bin'] as const) {
+  // Removed clutter tabs must NOT appear in quick-tab bar, Tools, or More drawer
+  for (const removed of ['translations', 'cast', 'dubs', 'activity_log', 'recycle_bin'] as const) {
     assert.equal(pillIds.has(removed as any), false, `Removed tab ${removed} should not be in quick-tab bar`);
+    assert.equal(
+      (ADMIN_TOOLS_TABS as readonly string[]).includes(removed),
+      false,
+      `Removed tab ${removed} should not be in Tools drawer`
+    );
     assert.equal(
       (ADMIN_MORE_TABS as readonly string[]).includes(removed),
       false,

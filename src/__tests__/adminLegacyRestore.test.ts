@@ -142,19 +142,21 @@ describe('Restored Legacy Admin Features — Pure Logic & Security', () => {
       'backup',
       'imdb_checker',
       'data_health',
-      'translations',
       'franchises',
-      'cast',
       'analytics',
       'settings',
     ] as const) {
       assert.ok(quickIds.has(required), `Missing ${required} in ADMIN_QUICK_PILL_TABS`);
     }
+    assert.equal(quickIds.has('translations' as any), false);
+    assert.equal(quickIds.has('cast' as any), false);
+    assert.equal((ADMIN_TOOLS_TABS as readonly string[]).includes('translations'), false);
+    assert.equal((ADMIN_TOOLS_TABS as readonly string[]).includes('cast'), false);
 
     assert.equal(resolveMobileAdminActiveGroup('moderation'), 'pending');
     assert.equal(resolveMobileAdminActiveGroup('imdb_checker'), 'tools');
     assert.equal(resolveMobileAdminActiveGroup('data_health'), 'tools');
-    assert.equal(resolveMobileAdminActiveGroup('translations'), 'tools');
+    assert.equal(resolveMobileAdminActiveGroup('franchises'), 'tools');
     assert.equal(resolveMobileAdminActiveGroup('backup'), 'more');
     assert.equal(resolveMobileAdminActiveGroup('settings'), 'more');
     assert.ok(ADMIN_TOOLS_TABS.includes('imdb_checker'));

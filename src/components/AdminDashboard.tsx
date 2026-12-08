@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   CheckCircle2, XCircle, Plus, Search, ShieldAlert, Clock, Film, Download, Upload, LogOut,
-  Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, Languages, LayoutDashboard,
-  PanelLeftClose, PanelLeftOpen, Layers, Mic2, Palette, ExternalLink, Star, Zap, RefreshCw,
+  Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, LayoutDashboard,
+  PanelLeftClose, PanelLeftOpen, Layers, Palette, ExternalLink, Star, Zap, RefreshCw,
   Command, MessageSquare, AlertTriangle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,6 @@ import {
   type AdminFeedbackItem, type AdminOverviewStats, type FeedbackStatus,
 } from './admin/types';
 import { validateCsvDryRunRows, type AnimeEditorTabId, type CsvDryRunSummary } from '../utils/adminOpsPro';
-import { AdminTranslationsTab } from './admin/AdminTranslationsTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminCatalogTab } from './admin/AdminCatalogTab';
 import { AdminDataHealthTab } from './admin/AdminDataHealthTab';
@@ -29,7 +28,6 @@ import { AdminCommandPalette } from './admin/AdminCommandPalette';
 import { AdminCsvHelpModal } from './admin/AdminCsvHelpModal';
 import { AdminModerationInboxTab } from './admin/AdminModerationInboxTab';
 import { AdminFranchiseBuilderTab } from './admin/AdminFranchiseBuilderTab';
-import { AdminCastManagerTab } from './admin/AdminCastManagerTab';
 import { AdminBackupCenterTab } from './admin/AdminBackupCenterTab';
 import { AdminImdbCheckerTab } from './admin/AdminImdbCheckerTab';
 import { AdminMobileNav } from './admin/AdminMobileNav';
@@ -123,7 +121,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   );
   const catalogAbortRef = useRef<AbortController | null>(null);
 
-  // Full Catalog Index for Data Health & Translations
+  // Full Catalog Index for Data Health & Tools
   const [fullAdminIndex, setFullAdminIndex] = useState<any[]>(catalogList);
 
   // Bulk Actions & Modals State
@@ -132,9 +130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isBulkProcessing, setIsBulkProcessing] = useState<boolean>(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [editingAnime, setEditingAnime] = useState<any | null>(null);
-  const [translationTargetAnimeId, setTranslationTargetAnimeId] = useState<string | number | null>(null);
   const [franchiseTargetKey, setFranchiseTargetKey] = useState<string | undefined>(undefined);
-  const [castTargetAnimeId, setCastTargetAnimeId] = useState<string | number | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [cmdQuery, setCmdQuery] = useState<string>('');
   const [healthFilter, setHealthFilter] = useState<DataHealthFilter>('all');
@@ -342,7 +338,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [isClerkAdminAuthorized, catalogPage, fetchPaginatedAdminCatalog]);
 
-  // Load lightweight full index only when Data Health, Translations, or Backup tabs need it
+  // Load lightweight full index only when Data Health or Tool tabs need it
   const fetchFullIndexForTools = useCallback(async () => {
     try {
       const idx = await cloudflareApi.fetchCatalogIndex(true);
@@ -360,10 +356,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (activeTab === 'overview' ||
         activeTab === 'data_health' ||
         activeTab === 'imdb_checker' ||
-        activeTab === 'translations' ||
         activeTab === 'backup' ||
-        activeTab === 'franchises' ||
-        activeTab === 'cast')
+        activeTab === 'franchises')
     ) {
       void fetchFullIndexForTools();
     }
@@ -1386,9 +1380,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
         { id: 'catalog', label: 'Anime Catalog', icon: Film, badge: overviewStats.publishedAnimeCount },
         { id: 'moderation', label: 'Pending & Feedback', icon: Clock, badge: totalModerationBadge > 0 ? totalModerationBadge : undefined },
-        { id: 'translations', label: 'Translation Studio', icon: Languages },
         { id: 'franchises', label: 'Franchise Builder', icon: Layers },
-        { id: 'cast', label: 'Cast & Voice Actors', icon: Mic2 },
       ],
     },
     {
@@ -1629,7 +1621,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             const displayLabel =
               tabItem.id === 'moderation' ? 'Pending Reviews' : tabItem.id === 'catalog' ? 'Anime Catalog' : tabItem.id === 'imdb_checker' ? 'IMDb & Diagnostics' : tabItem.id === 'analytics' ? 'Edge Analytics' : tabItem.id === 'settings' ? 'Cloud Infrastructure' : tabItem.label;
             const TabIcon =
-              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : tabItem.id === 'translations' ? Languages : tabItem.id === 'franchises' ? Layers : Mic2;
+              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
             const badgeCount =
               tabItem.id === 'moderation' ? pendingItems.length : tabItem.id === 'catalog' ? overviewStats.totalAnimeCount : tabItem.id === 'data_health' ? dataHealthReport.summary.all : 0;
             return (
@@ -1835,30 +1827,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
-          {/* SECTION 3: WORKERS AI TRANSLATION STUDIO */}
-          {effectiveTab === 'translations' && (
-            <AdminTranslationsTab
-              catalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
-              initialAnimeId={translationTargetAnimeId}
-              onSuccess={(msg) => showToast(msg, 'success')}
-            />
-          )}
-
           {/* SECTION 4: ANIME UNIVERSE & SMART WATCH ORDER VISUAL BUILDER */}
           {effectiveTab === 'franchises' && (
             <AdminFranchiseBuilderTab
               catalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
               initialFranchiseKey={franchiseTargetKey}
               onEditAnimeInEditor={(anime) => handleOpenModularEditor(anime, 'metadata')}
-              onSuccess={(msg) => showToast(msg, 'success')}
-            />
-          )}
-
-          {/* SECTION 5: CHARACTERS & VERIFIED INDIAN VOICE ACTOR MANAGER */}
-          {effectiveTab === 'cast' && (
-            <AdminCastManagerTab
-              catalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
-              initialAnimeId={castTargetAnimeId}
               onSuccess={(msg) => showToast(msg, 'success')}
             />
           )}
@@ -1912,7 +1886,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 handleOpenModularEditor(anime, targetTab || 'identity')
               }
               onJumpToFranchises={() => handleSelectNavTab('franchises')}
-              onJumpToCast={() => handleSelectNavTab('cast')}
               onOpenImdbChecker={() => handleSelectNavTab('imdb_checker')}
               onNormalizePlatforms={() => void handleNormalizePlatforms()}
               isNormalizingPlatforms={isNormalizingPlatforms}

@@ -9,10 +9,8 @@ import {
   Settings,
   Download,
   Terminal,
-  Languages,
   LayoutDashboard,
   Layers,
-  Mic2,
   Star,
   RefreshCw,
   FileSpreadsheet,
@@ -240,29 +238,11 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
       },
     },
     {
-      label: 'Open Translation Studio',
-      icon: Languages,
-      color: 'text-purple-400',
-      action: () => {
-        onSetActiveTab('translations');
-        onClose();
-      },
-    },
-    {
       label: 'Open Franchise Builder',
       icon: Layers,
       color: 'text-cyan-400',
       action: () => {
         onSetActiveTab('franchises');
-        onClose();
-      },
-    },
-    {
-      label: 'Open Cast Manager',
-      icon: Mic2,
-      color: 'text-sky-400',
-      action: () => {
-        onSetActiveTab('cast');
         onClose();
       },
     },

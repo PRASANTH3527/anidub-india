@@ -3,7 +3,6 @@ import {
   Film,
   Clock,
   Globe,
-  Languages,
   Plus,
   CheckCircle2,
   AlertTriangle,
@@ -512,10 +511,8 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
                   <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                 ) : alert.id === 'tickets' ? (
                   <MessageSquare className="w-4 h-4 text-sky-400 shrink-0" />
-                ) : alert.id === 'unverified' ? (
-                  <Globe className="w-4 h-4 text-rose-400 shrink-0" />
                 ) : (
-                  <Languages className="w-4 h-4 text-purple-400 shrink-0" />
+                  <Globe className="w-4 h-4 text-rose-400 shrink-0" />
                 );
 
               return (

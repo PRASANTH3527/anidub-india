@@ -4,11 +4,9 @@ import {
   Clock,
   Download,
   Film,
-  Languages,
   Layers,
   LayoutDashboard,
   LogOut,
-  Mic2,
   MoreHorizontal,
   Settings,
   ShieldCheck,
@@ -184,22 +182,10 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
                     icon: ShieldCheck,
                   },
                   {
-                    id: 'translations',
-                    label: 'Translation Studio',
-                    sub: '6 Indian scripts · AI Cost Guard · Rollback',
-                    icon: Languages,
-                  },
-                  {
                     id: 'franchises',
                     label: 'Franchise Builder',
                     sub: 'Anime Universe & Smart Watch Order',
                     icon: Layers,
-                  },
-                  {
-                    id: 'cast',
-                    label: 'Cast & Voice Actors',
-                    sub: 'Verified Indian & Japanese voice credits',
-                    icon: Mic2,
                   },
                 ] as const
               ).map((item) => {
