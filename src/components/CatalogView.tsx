@@ -64,6 +64,7 @@ import { VoiceVisualizer } from './VoiceVisualizer';
 import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
+import { ContinueWatchingStrip } from './ContinueWatchingStrip';
 
 export interface Anime {
   id: number;
@@ -90,6 +91,9 @@ export interface Anime {
 export interface CatalogViewProps {
   catalogList?: any[];
   fullCatalogIndex?: any[];
+  savedWatchlistItems?: any[];
+  isAuthenticated?: boolean;
+  onOpenLibrary?: (section?: 'watchlist' | 'personal') => void;
   isFullCatalogIndexLoading?: boolean;
   fullCatalogIndexError?: boolean;
   onSelectAnime: (anime: Anime) => void;
@@ -231,6 +235,9 @@ export const NATIVE_LANGUAGE_SCRIPT: Record<string, string> = {
 const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   catalogList,
   fullCatalogIndex = [],
+  savedWatchlistItems = [],
+  isAuthenticated = false,
+  onOpenLibrary,
   isFullCatalogIndexLoading = false,
   fullCatalogIndexError = false,
   onSelectAnime,
@@ -2308,6 +2315,26 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             </button>
           </div>
         )}
+
+        {/* 5. NETFLIX / CRUNCHYROLL-STYLE "CONTINUE WATCHING" QUICK-RESUME STRIP */}
+        <ContinueWatchingStrip
+          catalogAnimePool={[
+            ...(Array.isArray(savedWatchlistItems) ? savedWatchlistItems : []),
+            ...(Array.isArray(displayedAnime) ? displayedAnime : []),
+            ...(Array.isArray(catalogList) ? catalogList : []),
+            ...(Array.isArray(fullCatalogIndex) ? fullCatalogIndex : []),
+          ]}
+          watchlistIds={watchlist}
+          isAuthenticated={isAuthenticated}
+          userId={userId}
+          onSelectCatalogAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
+          onOpenLibrary={(section) => onOpenLibrary?.(section)}
+          onShowToast={(msg, type) => {
+            if (type === 'error') toast.error('Watch Progress', msg);
+            else if (type === 'info') toast.info('Watch Progress', msg);
+            else toast.success('Continue Watching', msg);
+          }}
+        />
       </div>
 
       {/* FOR YOU METADATA BANNER */}

@@ -1511,6 +1511,13 @@ export default function App() {
                 mode="explore"
                 catalogList={catalogList}
                 fullCatalogIndex={fullCatalogIndex}
+                savedWatchlistItems={[...realSavedWatchlist, ...hydratedByIdList]}
+                isAuthenticated={Boolean(isSignedIn)}
+                onOpenLibrary={(section) => {
+                  const targetSection = section === 'personal' ? 'personal' : 'watchlist';
+                  setLibrarySection(targetSection);
+                  handleNavigateTab(targetSection === 'personal' ? 'personal-tracker' : 'watchlist');
+                }}
                 isFullCatalogIndexLoading={isFullCatalogIndexLoading}
                 fullCatalogIndexError={fullCatalogIndexError}
                 onSelectAnime={(anime) => {

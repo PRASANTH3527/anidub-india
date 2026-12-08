@@ -70,6 +70,7 @@ import { OfficialTrailerCard } from './details/OfficialTrailerCard';
 import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
 import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
+import { AnimeShareSheetModal } from './details/AnimeShareSheetModal';
 import type { AnimeUserRatingSubmitPayload } from './details/AnimeUserRatingsSection';
 import { hasExplicitPlatformVerification } from '../utils/ottHub';
 import {
@@ -510,6 +511,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const [revealedReviewIds, setRevealedReviewIds] = useState<Record<string, boolean>>({});
   const [watchlistPopped, setWatchlistPopped] = useState(false);
   const [plusOnePopped, setPlusOnePopped] = useState(false);
+  const [isShareSheetOpen, setIsShareSheetOpen] = useState(false);
 
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const whereToWatchRef = useRef<HTMLElement>(null);
@@ -1217,20 +1219,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handleShare = () => {
-    const slugOrId = anime.slug || anime.id;
-    const shareUrl = `${window.location.origin}/anime/${slugOrId}`;
-    if (navigator.share) {
-      navigator
-        .share({
-          title: `${anime.title} — Regional Dub Guide`,
-          text: `Check out verified regional dub and OTT details for ${anime.title} on AniDub India`,
-          url: shareUrl,
-        })
-        .catch(() => {});
-    } else {
-      navigator.clipboard.writeText(shareUrl);
-      if (onShowToast) onShowToast('Link copied to clipboard', 'info');
-    }
+    setIsShareSheetOpen(true);
   };
 
   const handlePrimaryWhereToWatchClick = () => {
@@ -1513,9 +1502,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         <button
           type="button"
           onClick={handleShare}
+          data-testid={isDesktopSidebar ? 'detail-share-btn' : 'detail-share-btn-mobile'}
           aria-label={t('animeDetails:share', 'Share')}
           title={t('animeDetails:share', 'Share')}
-          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-colors duration-180 cursor-pointer"
+          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer"
         >
           <Share2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
           <span className="truncate">Share</span>
@@ -3121,6 +3111,36 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           }}
         />
       )}
+
+      <AnimeShareSheetModal
+        isOpen={isShareSheetOpen}
+        onClose={() => setIsShareSheetOpen(false)}
+        title={anime.title}
+        slugOrId={anime.slug || anime.id}
+        posterUrl={anime.poster}
+        releaseYear={anime.releaseYear}
+        dubLanguages={
+          indianDubCards.length > 0
+            ? indianDubCards.map((c) => c.language)
+            : Array.isArray(anime.languages)
+              ? anime.languages
+              : []
+        }
+        platforms={
+          resolvedWatchPlatforms.length > 0
+            ? Array.from(new Set(resolvedWatchPlatforms.map((p) => p.name)))
+            : verifiedPlatforms
+        }
+        score={
+          animeUserRatings.totalRatings > 0 && animeUserRatings.averageRating !== null
+            ? animeUserRatings.averageRating
+            : heroRating?.value ?? null
+        }
+        scoreCount={
+          animeUserRatings.totalRatings > 0 ? animeUserRatings.totalRatings : null
+        }
+        onShowToast={onShowToast}
+      />
     </div>
   );
 

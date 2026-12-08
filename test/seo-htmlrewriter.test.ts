@@ -5,7 +5,9 @@ import path from 'node:path';
 import {
   applySeoMetaWithHtmlRewriter,
   buildAnimeSeoMeta,
+  buildAnimeSharePayload,
   buildLanguageSeoMeta,
+  escapeHtmlMeta,
   filterAnimeByLanguage,
   parseLanguageFromPath,
   type HTMLRewriterHandlerLike,
@@ -13,6 +15,7 @@ import {
 } from '../src/utils/seoMeta';
 import { onRequest as onAnimePageRequest } from '../functions/anime/[id]';
 import { onRequest as onLanguagePageRequest } from '../functions/dubbed-anime/[language]';
+import { onRequest as onPagesMiddlewareRequest } from '../functions/_middleware';
 import edgeWorker from '../src/edge-entry';
 
 const SAMPLE_INDEX_HTML = `<!doctype html>
@@ -26,6 +29,7 @@ const SAMPLE_INDEX_HTML = `<!doctype html>
     <meta property="og:description" content="Default OG description" />
     <meta property="og:image" content="https://anidub.in/logo.png" />
     <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="ANIDUB INDIA | Anime Streaming & Dubbing" />
     <meta name="twitter:description" content="Default Twitter description" />
     <meta name="twitter:image" content="https://anidub.in/logo.png" />
@@ -537,4 +541,191 @@ test('Dynamic sitemap.xml Pages Function and Footer regional links include all p
   assert.ok(footer.includes('Regional Dubbed Anime Languages'));
   assert.ok(footer.includes('/dubbed-anime/'));
 });
+
+test('functions/_middleware.ts injects rich Open Graph, Twitter Card, and live community rating meta tags for /anime/:slug without touching /api/* or static assets', async () => {
+  // 1. API route pass-through
+  const apiRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub.in/api/anime'),
+    env: {},
+    next: async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    RewriterCtor: MockHTMLRewriter,
+  });
+  assert.equal(apiRes.status, 200);
+  assert.equal(apiRes.headers.get('Content-Type'), 'application/json');
+  assert.deepEqual(await apiRes.json(), { ok: true });
+
+  // 2. Static asset pass-through
+  const staticRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub.in/assets/index.js'),
+    env: {},
+    next: async () =>
+      new Response('console.log("asset");', {
+        status: 200,
+        headers: { 'Content-Type': 'application/javascript' },
+      }),
+    RewriterCtor: MockHTMLRewriter,
+  });
+  assert.equal(staticRes.status, 200);
+  assert.equal(await staticRes.text(), 'console.log("asset");');
+
+  // 3. Anime Detail route (`/anime/:slug`) queries D1 anime + anime_user_ratings + anime_dub_matrix
+  const executedSql: string[] = [];
+  const mockDb = {
+    prepare(sql: string) {
+      executedSql.push(sql);
+      return {
+        bind() {
+          return this;
+        },
+        async first<T = Record<string, unknown>>() {
+          if (sql.includes('FROM anime_user_ratings')) {
+            return { average_rating: 9.4, rating_count: 18 } as unknown as T;
+          }
+          if (sql.includes('FROM anime_dub_matrix')) {
+            return {
+              matrix_langs: 'Hindi,Tamil,Telugu',
+              matrix_platforms: 'Crunchyroll,JioHotstar',
+            } as unknown as T;
+          }
+          if (sql.includes('FROM anime')) {
+            return {
+              id: 101,
+              slug: 'dandadan',
+              title: 'Dan Da Dan',
+              release_year: 2024,
+              synopsis: 'Momo and Okarun face ghosts & aliens in high-octane action.',
+              cover_image: '/posters/dandadan.webp',
+              languages: 'Hindi, Tamil',
+              platform: 'Crunchyroll | Netflix India',
+              rating: 8.7,
+              type: 'TV Series',
+              is_published: 1,
+              status: 'approved',
+            } as unknown as T;
+          }
+          return null;
+        },
+      };
+    },
+  };
+
+  const animeRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub.in/anime/dandadan'),
+    env: { DB: mockDb },
+    next: async () =>
+      new Response(SAMPLE_INDEX_HTML, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+      }),
+    RewriterCtor: MockHTMLRewriter,
+  });
+
+  assert.equal(animeRes.status, 200);
+  assert.equal(
+    animeRes.headers.get('Cache-Control'),
+    'public, max-age=300, stale-while-revalidate=600'
+  );
+  assert.equal(animeRes.headers.get('X-AniDub-Seo'), '1');
+
+  const html = await animeRes.text();
+  assert.ok(
+    html.includes(
+      '<title>Dan Da Dan (Hindi, Tamil, Telugu Dub) — Where to Watch in India | AniDub India</title>'
+    )
+  );
+  assert.ok(
+    html.includes('property="og:type" content="video.tv_show"'),
+    'Must set og:type to video.tv_show on Anime Detail pages'
+  );
+  assert.ok(
+    html.includes('name="twitter:card" content="summary_large_image"'),
+    'Must set twitter:card to summary_large_image'
+  );
+  assert.ok(
+    html.includes('property="og:image" content="https://anidub.in/posters/dandadan.webp"'),
+    'Must convert relative poster path to absolute URL'
+  );
+  assert.ok(
+    html.includes('property="og:url" content="https://anidub.in/anime/dandadan"')
+  );
+  assert.ok(
+    html.includes('★ 9.4/10 (18 ratings)'),
+    'Must include live community rating from anime_user_ratings in description'
+  );
+  assert.ok(
+    executedSql.some((s) => s.includes('ROUND(AVG(rating), 1)') && s.includes('anime_user_ratings')),
+    'Must query ROUND(AVG(rating), 1) and COUNT(*) from anime_user_ratings'
+  );
+
+  // 4. Safe fallback on D1 failure -> status 200 with default index.html meta tags
+  const failingDb = {
+    prepare() {
+      throw new Error('Simulated D1 failure');
+    },
+  };
+  const fallbackRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub.in/anime/dandadan'),
+    env: { DB: failingDb },
+    next: async () =>
+      new Response(SAMPLE_INDEX_HTML, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+      }),
+    RewriterCtor: MockHTMLRewriter,
+  });
+  assert.equal(fallbackRes.status, 200);
+  const fallbackHtml = await fallbackRes.text();
+  assert.ok(fallbackHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
+});
+
+test('escapeHtmlMeta and buildAnimeSharePayload generate clean WhatsApp, Telegram, and Formatted Post share links', () => {
+  assert.equal(
+    escapeHtmlMeta('Rurouni Kenshin: "Kyoto Disturbance" & <Arc>'),
+    'Rurouni Kenshin: &quot;Kyoto Disturbance&quot; &amp; &lt;Arc&gt;'
+  );
+
+  const share = buildAnimeSharePayload({
+    title: 'Solo Leveling',
+    slug: 'solo-leveling',
+    id: 42,
+    releaseYear: 2024,
+    dubLanguages: ['Hindi', 'Tamil', 'Telugu'],
+    platforms: ['Crunchyroll', 'JioHotstar'],
+    rating: 9.3,
+    ratingCount: 24,
+    origin: 'https://anidub.in',
+  });
+
+  assert.equal(share.shareUrl, 'https://anidub.in/anime/solo-leveling');
+  assert.ok(share.whatsappUrl.startsWith('https://wa.me/?text='));
+  assert.ok(share.telegramUrl.startsWith('https://t.me/share/url?url='));
+  assert.ok(share.formattedPostText.includes('🎬 *Solo Leveling (2024)*'));
+  assert.ok(share.formattedPostText.includes('🎙️ *Indian Dubs:* Hindi, Tamil, Telugu'));
+  assert.ok(share.formattedPostText.includes('📺 *Watch in India:* Crunchyroll, JioHotstar'));
+  assert.ok(share.formattedPostText.includes('⭐ *AniDub Score:* 9.3/10 (24 ratings)'));
+  assert.ok(share.formattedPostText.includes('🔗 https://anidub.in/anime/solo-leveling'));
+
+  const modalSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/details/AnimeShareSheetModal.tsx'),
+    'utf-8'
+  );
+  assert.ok(modalSrc.includes('data-testid="anime-share-sheet-modal"'));
+  assert.ok(modalSrc.includes('data-testid="share-sheet-live-preview-card"'));
+  assert.ok(modalSrc.includes('data-testid="share-whatsapp-btn"'));
+  assert.ok(modalSrc.includes('data-testid="share-telegram-btn"'));
+  assert.ok(modalSrc.includes('data-testid="share-copy-formatted-post-btn"'));
+  assert.ok(modalSrc.includes('data-testid="share-copy-link-btn"'));
+
+  const detailSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/AnimeDetailPage.tsx'),
+    'utf-8'
+  );
+  assert.ok(detailSrc.includes('AnimeShareSheetModal'));
+  assert.ok(detailSrc.includes('setIsShareSheetOpen(true)'));
+});
+
 

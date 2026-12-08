@@ -364,10 +364,108 @@ export function extractPrimaryPlatformLabel(anime: Record<string, unknown>): str
   return 'Crunchyroll';
 }
 
+const DUB_MATRIX_CODE_TO_LANGUAGE: Record<string, string> = {
+  hi: 'Hindi',
+  ta: 'Tamil',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  bn: 'Bengali',
+  mr: 'Marathi',
+  gu: 'Gujarati',
+  pa: 'Punjabi',
+};
+
+export function extractPlatformListForSeo(anime: Record<string, unknown>): string[] {
+  const names: string[] = [];
+  const pushClean = (val: unknown) => {
+    if (typeof val !== 'string') return;
+    for (const token of val.split(/[|,/•]+/)) {
+      const cleaned = token.split('::')[0]?.trim();
+      if (cleaned && !names.some((existing) => existing.toLowerCase() === cleaned.toLowerCase())) {
+        names.push(cleaned);
+      }
+    }
+  };
+
+  const rawPlatform = anime.platform ?? anime.platforms;
+  if (typeof rawPlatform === 'string') {
+    pushClean(rawPlatform);
+  } else if (Array.isArray(rawPlatform)) {
+    for (const item of rawPlatform) {
+      if (typeof item === 'string') pushClean(item);
+      else if (item && typeof item === 'object') {
+        pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+      }
+    }
+  }
+
+  const rawPartners = anime.platforms_data ?? anime.streaming_partners ?? anime.streaming_links;
+  if (typeof rawPartners === 'string' && rawPartners.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawPartners);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === 'object') {
+            pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+  } else if (Array.isArray(rawPartners)) {
+    for (const item of rawPartners) {
+      if (item && typeof item === 'object') {
+        pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+      }
+    }
+  }
+
+  if (typeof anime.matrix_platforms === 'string') {
+    pushClean(anime.matrix_platforms);
+  }
+
+  return names.length > 0 ? names : ['Crunchyroll'];
+}
+
+export function resolveAnimeEffectiveRating(
+  anime: Record<string, unknown>,
+  options?: BuildAnimeSeoOptions
+): { rating: number | null; count: number; isCommunityScore: boolean } {
+  const userAvg = Number(
+    anime.user_average_rating ?? anime.average_rating ?? options?.userAverageRating
+  );
+  const userCount = Number(
+    anime.user_rating_count ?? anime.rating_count ?? options?.userRatingCount ?? 0
+  );
+  if (Number.isFinite(userAvg) && userAvg > 0 && userAvg <= 10 && userCount > 0) {
+    return {
+      rating: Number(userAvg.toFixed(1)),
+      count: Math.round(userCount),
+      isCommunityScore: true,
+    };
+  }
+
+  const catalogRating = Number(anime.rating);
+  if (Number.isFinite(catalogRating) && catalogRating > 0 && catalogRating <= 10) {
+    const votes = Number(anime.community_votes ?? anime.popularity ?? 1);
+    return {
+      rating: Number(catalogRating.toFixed(1)),
+      count: Number.isFinite(votes) && votes > 0 ? Math.round(votes) : 1,
+      isCommunityScore: false,
+    };
+  }
+
+  return { rating: null, count: 0, isCommunityScore: false };
+}
+
 export interface BuildAnimeSeoOptions {
   locale?: string | null;
   translation?: Partial<AnimeTranslationRecord> | null;
   availableLocales?: readonly string[];
+  userAverageRating?: number | null;
+  userRatingCount?: number | null;
 }
 
 /**
@@ -541,15 +639,14 @@ export function buildAnimeJsonLd(
     jsonLdObj.numberOfEpisodes = Math.round(parsedEpisodes);
   }
 
-  const parsedRating = Number(anime.rating);
-  if (Number.isFinite(parsedRating) && parsedRating > 0 && parsedRating <= 10) {
-    const votes = Number(anime.community_votes ?? anime.popularity ?? 1);
+  const ratingInfo = resolveAnimeEffectiveRating(anime, options);
+  if (ratingInfo.rating !== null) {
     jsonLdObj.aggregateRating = {
       '@type': 'AggregateRating',
-      ratingValue: Number(parsedRating.toFixed(1)),
+      ratingValue: ratingInfo.rating,
       bestRating: 10,
       worstRating: 1,
-      ratingCount: Number.isFinite(votes) && votes > 0 ? Math.round(votes) : 1,
+      ratingCount: ratingInfo.count > 0 ? ratingInfo.count : 1,
     };
   }
 
@@ -730,6 +827,14 @@ export function buildAnimeSeoMeta(
   const topLangsFormatted = dubLanguages.slice(0, 4).join(', ');
   const langsFormatted = dubLanguages.join(', ');
   const primaryPlatform = extractPrimaryPlatformLabel(anime);
+  const allPlatforms = extractPlatformListForSeo(anime);
+  const platformsFormatted = allPlatforms.slice(0, 3).join(', ');
+  const ratingInfo = resolveAnimeEffectiveRating(anime, options);
+  const parsedYear = Number(anime.releaseYear ?? anime.release_year ?? anime.year);
+  const validYear =
+    Number.isFinite(parsedYear) && parsedYear >= 1950 && parsedYear <= 2100
+      ? Math.round(parsedYear)
+      : null;
 
   const requestedLocale = normalizeTranslationLocale(options?.locale);
   const publishedTranslation =
@@ -753,7 +858,17 @@ export function buildAnimeSeoMeta(
         145
       )
     : '';
-  const standardDescription = `Watch ${title} officially dubbed in ${langsFormatted} on ${primaryPlatform} in India. Check verified season dub counts, watch order, and episode guide.`;
+  const yearBadge = validYear ? ` (${validYear})` : '';
+  const ratingBadge =
+    ratingInfo.rating !== null
+      ? ratingInfo.isCommunityScore && ratingInfo.count > 0
+        ? `★ ${ratingInfo.rating.toFixed(1)}/10 (${ratingInfo.count} ratings)`
+        : `★ ${ratingInfo.rating.toFixed(1)}/10`
+      : '';
+  const standardDescription =
+    ratingInfo.rating !== null
+      ? `Watch ${title}${yearBadge} officially dubbed in ${langsFormatted} on ${platformsFormatted} in India — ${ratingBadge}. Verified OTT links & episode guide.`
+      : `Watch ${title} officially dubbed in ${langsFormatted} on ${primaryPlatform} in India. Check verified season dub counts, watch order, and episode guide.`;
   const description = localizedSummary
     ? truncateDescription(`${localizedSummary} (${langsFormatted} Dub)`, 160)
     : truncateDescription(standardDescription, 160);
@@ -763,10 +878,7 @@ export function buildAnimeSeoMeta(
     origin
   );
 
-  const animeType = String(anime.type || '').toLowerCase();
-  const ogType: SeoMetaPayload['ogType'] = animeType.includes('movie')
-    ? 'video.movie'
-    : 'video.tv_show';
+  const ogType: SeoMetaPayload['ogType'] = 'video.tv_show';
 
   const fullTitle = `${title} (${topLangsFormatted} Dub) — Where to Watch in India | AniDub India`;
 
@@ -1003,6 +1115,11 @@ export function applySeoMetaWithHtmlRewriter(
         el.setAttribute('content', meta.ogType);
       },
     })
+    .on('meta[name="twitter:card"]', {
+      element(el) {
+        el.setAttribute('content', 'summary_large_image');
+      },
+    })
     .on('meta[name="twitter:title"]', {
       element(el) {
         el.setAttribute('content', meta.ogTitle);
@@ -1061,6 +1178,7 @@ export function applySeoMetaWithHtmlRewriter(
     headers.set('Content-Type', 'text/html; charset=UTF-8');
   }
   headers.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  headers.set('X-AniDub-Seo', '1');
   return new Response(transformed.body, {
     status: transformed.status,
     statusText: transformed.statusText,
@@ -1077,7 +1195,9 @@ export interface D1SeoDbLike {
 }
 
 /**
- * Fetches published anime metadata from D1 and rewrites the SPA `index.html` response with dynamic meta tags.
+ * Fetches published anime metadata, live community ratings (`anime_user_ratings`),
+ * and regional dub matrix rows (`anime_dub_matrix`) from Cloudflare D1 and rewrites
+ * the SPA `index.html` response with dynamic Open Graph, Twitter Card, and SEO meta tags.
  */
 export async function resolveAnimeSeoResponse(params: {
   request: Request;
@@ -1110,20 +1230,83 @@ export async function resolveAnimeSeoResponse(params: {
       try {
         animeRow = await db
           .prepare(
-            "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+            "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
           )
           .bind(cleanLookup, cleanLookup, cleanLookup)
           .first();
       } catch {
-        animeRow = await db
-          .prepare(
-            "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
-          )
-          .bind(cleanLookup, cleanLookup, cleanLookup)
-          .first();
+        try {
+          animeRow = await db
+            .prepare(
+              "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+            )
+            .bind(cleanLookup, cleanLookup, cleanLookup)
+            .first();
+        } catch {
+          animeRow = await db
+            .prepare(
+              "SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND is_published = 1 AND (status IS NULL OR status != 'pending') LIMIT 1"
+            )
+            .bind(cleanLookup, cleanLookup, cleanLookup)
+            .first();
+        }
       }
     } catch {
       animeRow = null;
+    }
+  }
+
+  if (animeRow && db && animeRow.id !== undefined && animeRow.id !== null) {
+    const animeIdStr = String(animeRow.id);
+
+    // 1. Live community rating from anime_user_ratings (safe fallback to catalog rating)
+    try {
+      const ratingRow = await db
+        .prepare(
+          'SELECT ROUND(AVG(rating), 1) AS average_rating, COUNT(*) AS rating_count FROM anime_user_ratings WHERE CAST(anime_id AS TEXT) = ?'
+        )
+        .bind(animeIdStr)
+        .first<{ average_rating?: number | null; rating_count?: number | null }>();
+      const avg = Number(ratingRow?.average_rating);
+      const cnt = Number(ratingRow?.rating_count);
+      if (Number.isFinite(avg) && avg > 0 && avg <= 10 && Number.isFinite(cnt) && cnt > 0) {
+        animeRow = {
+          ...animeRow,
+          user_average_rating: avg,
+          user_rating_count: cnt,
+        };
+      }
+    } catch {
+      // anime_user_ratings table may not exist in older schemas; safely ignore
+    }
+
+    // 2. Verified regional dubs & OTT platforms from anime_dub_matrix
+    try {
+      const matrixRow = await db
+        .prepare(
+          'SELECT GROUP_CONCAT(DISTINCT language_code) AS matrix_langs, GROUP_CONCAT(DISTINCT platform_name) AS matrix_platforms FROM anime_dub_matrix WHERE anime_id = ?'
+        )
+        .bind(animeRow.id)
+        .first<{ matrix_langs?: string | null; matrix_platforms?: string | null }>();
+      if (matrixRow) {
+        const mergedRow: Record<string, unknown> = { ...animeRow };
+        if (typeof matrixRow.matrix_langs === 'string' && matrixRow.matrix_langs.trim()) {
+          const mappedLangs = matrixRow.matrix_langs
+            .split(',')
+            .map((code) => DUB_MATRIX_CODE_TO_LANGUAGE[code.trim().toLowerCase()] || code.trim())
+            .filter(Boolean);
+          const existingLangs = String(animeRow.languages || '').trim();
+          mergedRow.languages = existingLangs
+            ? `${existingLangs}, ${mappedLangs.join(', ')}`
+            : mappedLangs.join(', ');
+        }
+        if (typeof matrixRow.matrix_platforms === 'string' && matrixRow.matrix_platforms.trim()) {
+          mergedRow.matrix_platforms = matrixRow.matrix_platforms;
+        }
+        animeRow = mergedRow;
+      }
+    } catch {
+      // anime_dub_matrix table may not exist in older schemas; safely ignore
     }
   }
 
@@ -1142,15 +1325,19 @@ export async function resolveAnimeSeoResponse(params: {
     }
   }
 
-  const origin = reqUrl.origin;
-  const meta = animeRow
-    ? buildAnimeSeoMeta(animeRow, origin, idOrSlug, {
-        locale: requestedLocale,
-        translation: publishedTranslation,
-      })
-    : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname);
+  try {
+    const origin = reqUrl.origin;
+    const meta = animeRow
+      ? buildAnimeSeoMeta(animeRow, origin, idOrSlug, {
+          locale: requestedLocale,
+          translation: publishedTranslation,
+        })
+      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname);
 
-  return applySeoMetaWithHtmlRewriter(baseHtmlResponse, meta, RewriterCtor);
+    return applySeoMetaWithHtmlRewriter(baseHtmlResponse, meta, RewriterCtor);
+  } catch {
+    return baseHtmlResponse;
+  }
 }
 
 /**
@@ -1253,6 +1440,91 @@ export interface SitemapAnimeRow {
   slug?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+}
+
+export function escapeHtmlMeta(value: string): string {
+  return escapeXml(String(value ?? ''));
+}
+
+export interface AnimeShareSheetPayloadInput {
+  title: string;
+  slugOrId?: string | number | null;
+  slug?: string | null;
+  id?: string | number | null;
+  releaseYear?: number | null;
+  dubLanguages?: string[];
+  platforms?: string[];
+  score?: number | null;
+  scoreCount?: number | null;
+  rating?: number | null;
+  ratingCount?: number | null;
+  origin?: string;
+}
+
+export interface AnimeShareSheetPayload {
+  shareUrl: string;
+  captionText: string;
+  formattedPostText: string;
+  whatsappUrl: string;
+  telegramUrl: string;
+}
+
+export function buildAnimeSharePayload(
+  input: AnimeShareSheetPayloadInput
+): AnimeShareSheetPayload {
+  const cleanOrigin = (input.origin || SITE_ORIGIN).replace(/\/+$/, '');
+  const cleanSlugOrId = String(input.slugOrId ?? input.slug ?? input.id ?? '').trim();
+  const shareUrl = cleanSlugOrId
+    ? `${cleanOrigin}/anime/${encodeURIComponent(cleanSlugOrId)}`
+    : `${cleanOrigin}/`;
+
+  const title = String(input.title || 'Anime').trim();
+  const yearSuffix =
+    input.releaseYear && Number.isFinite(input.releaseYear) && input.releaseYear > 1950
+      ? ` (${input.releaseYear})`
+      : '';
+  const dubs =
+    Array.isArray(input.dubLanguages) && input.dubLanguages.length > 0
+      ? input.dubLanguages.filter(Boolean).join(', ')
+      : 'Regional Indian Dubs';
+  const platforms =
+    Array.isArray(input.platforms) && input.platforms.length > 0
+      ? input.platforms.filter(Boolean).join(', ')
+      : 'Official Indian Platforms';
+  const numericScore = Number(input.score ?? input.rating);
+  const numericCount = Number(input.scoreCount ?? input.ratingCount ?? 0);
+  const scorePart =
+    Number.isFinite(numericScore) && numericScore > 0
+      ? `${numericScore.toFixed(1)}/10${
+          Number.isFinite(numericCount) && numericCount > 0 ? ` (${numericCount} ratings)` : ''
+        }`
+      : null;
+
+  const captionLines = [
+    `${title}${yearSuffix} — Indian Dub & OTT Streaming Guide`,
+    `🎙️ Dubs: ${dubs}`,
+    `📺 Watch on: ${platforms}`,
+    ...(scorePart ? [`⭐ Rating: ★ ${scorePart}`] : []),
+  ];
+  const telegramCaption = captionLines.join('\n');
+  const captionText = `${captionLines.join('\n')}\n🔗 ${shareUrl}`;
+
+  const formattedPostLines = [
+    `🎬 *${title}${yearSuffix}* — Where to Watch in India`,
+    `🎙️ *Indian Dubs:* ${dubs}`,
+    `📺 *Watch in India:* ${platforms}`,
+    ...(scorePart ? [`⭐ *AniDub Score:* ${scorePart}`] : []),
+    `🔗 ${shareUrl}`,
+  ];
+  const formattedPostText = formattedPostLines.join('\n');
+
+  return {
+    shareUrl,
+    captionText,
+    formattedPostText,
+    whatsappUrl: `https://wa.me/?text=${encodeURIComponent(captionText)}`,
+    telegramUrl: `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(telegramCaption)}`,
+  };
 }
 
 function escapeXml(value: string): string {
