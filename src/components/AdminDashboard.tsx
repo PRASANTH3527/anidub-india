@@ -392,11 +392,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             date: item.created_at
               ? new Date(item.created_at).toLocaleDateString()
               : item.date || 'Just now',
-            poster:
-              item.cover_image ||
-              item.poster ||
-              item.posterUrl ||
-              'https://picsum.photos/seed/pending/100/150',
+            poster: (() => {
+              const raw = String(item.cover_image || item.poster || item.posterUrl || '').trim();
+              return raw && raw !== '/logo.png' ? raw : '';
+            })(),
             status: 'pending',
           };
         });
@@ -2128,6 +2127,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <DubInfoModal
         key={editingAnime?.id ? `edit-${editingAnime.id}` : isAddModalOpen ? 'add-new' : 'closed'}
         mode={editingAnime?.id ? 'edit' : 'submit'}
+        allowAdminDirectPublish
         isOpen={isAddModalOpen}
         existingCatalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
         onClose={() => {

@@ -908,15 +908,21 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       if (!body.title || !String(body.title).trim()) {
         return jsonResponse({ error: 'Anime title is required' }, 400, request);
       }
-      const coverCheck = validateExternalImageUrl(body.cover_image, { required: false, fieldName: 'Cover Image URL' });
+      const coverCheck = validateExternalImageUrl(body.cover_image ?? body.poster_url ?? body.posterUrl, {
+        required: false,
+        fieldName: 'Cover Image URL',
+      });
       if (!coverCheck.ok) {
         return jsonResponse({ error: coverCheck.error }, 400, request);
       }
-      const bannerCheck = validateExternalImageUrl(body.banner_image, { required: false, fieldName: 'Banner Image URL' });
+      const bannerCheck = validateExternalImageUrl(body.banner_image ?? body.bannerUrl, {
+        required: false,
+        fieldName: 'Banner Image URL',
+      });
       if (!bannerCheck.ok) {
         return jsonResponse({ error: bannerCheck.error }, 400, request);
       }
-      const safeCoverUrl = coverCheck.url || String(body.cover_image || '') || '/logo.png';
+      const safeCoverUrl = coverCheck.url || '';
       const safeBannerUrl = bannerCheck.url || safeCoverUrl;
 
       let createdId: number | null = null;
@@ -1300,28 +1306,37 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
       let createdId: number | null = null;
       if (env.DB) {
+        // Ensure NOT NULL D1 columns (cover_image, banner_image, genres) always receive safe strings ('' when omitted)
+        const safeCover = submission.cover_image ?? '';
+        const safeBanner = submission.banner_image ?? safeCover;
+        const safeGenres = submission.genres ?? '';
         try {
           const insertRes = await env.DB.prepare(`
-            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, approval_status, is_published, season, year, genres, popularity, languages, platform, type, studio, broadcast_day, broadcast_time)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', 0, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, approval_status, is_published, season, year, genres, popularity, languages, platform, type, studio, broadcast_day, broadcast_time, watch_url, streaming_partners, platforms_data, mixed_entries, episodes_per_season)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', 0, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
             .bind(
               submission.title,
               submission.slug,
               submission.synopsis,
-              submission.cover_image,
-              submission.banner_image,
+              safeCover,
+              safeBanner,
               submission.rating,
               submission.episodes_count,
               submission.season,
               submission.year,
-              submission.genres,
+              safeGenres,
               submission.languages,
               submission.platform,
               submission.type,
               submission.studio,
               submission.broadcast_day,
-              submission.broadcast_time
+              submission.broadcast_time,
+              submission.watch_url,
+              submission.streaming_partners,
+              submission.streaming_partners,
+              submission.mixed_entries,
+              submission.episodes_per_season
             )
             .run();
           createdId = insertRes.meta?.last_row_id || null;
@@ -1329,28 +1344,58 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (!isMissingColumnError(submitErr)) {
             throw submitErr;
           }
-          const insertRes = await env.DB.prepare(`
-            INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, approval_status, is_published, season, year, genres, popularity, languages, platform, type, studio)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', 0, ?, ?, ?, 0, ?, ?, ?, ?)
-          `)
-            .bind(
-              submission.title,
-              submission.slug,
-              submission.synopsis,
-              submission.cover_image,
-              submission.banner_image,
-              submission.rating,
-              submission.episodes_count,
-              submission.season,
-              submission.year,
-              submission.genres,
-              submission.languages,
-              submission.platform,
-              submission.type,
-              submission.studio
-            )
-            .run();
-          createdId = insertRes.meta?.last_row_id || null;
+          try {
+            const insertRes = await env.DB.prepare(`
+              INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, approval_status, is_published, season, year, genres, popularity, languages, platform, type, studio, broadcast_day, broadcast_time)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', 0, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            `)
+              .bind(
+                submission.title,
+                submission.slug,
+                submission.synopsis,
+                safeCover,
+                safeBanner,
+                submission.rating,
+                submission.episodes_count,
+                submission.season,
+                submission.year,
+                safeGenres,
+                submission.languages,
+                submission.platform,
+                submission.type,
+                submission.studio,
+                submission.broadcast_day,
+                submission.broadcast_time
+              )
+              .run();
+            createdId = insertRes.meta?.last_row_id || null;
+          } catch (fallbackErr) {
+            if (!isMissingColumnError(fallbackErr)) {
+              throw fallbackErr;
+            }
+            const insertRes = await env.DB.prepare(`
+              INSERT INTO anime (title, slug, synopsis, cover_image, banner_image, rating, episodes_count, status, submissionStatus, approval_status, is_published, season, year, genres, popularity, languages, platform, type, studio)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', 0, ?, ?, ?, 0, ?, ?, ?, ?)
+            `)
+              .bind(
+                submission.title,
+                submission.slug,
+                submission.synopsis,
+                safeCover,
+                safeBanner,
+                submission.rating,
+                submission.episodes_count,
+                submission.season,
+                submission.year,
+                safeGenres,
+                submission.languages,
+                submission.platform,
+                submission.type,
+                submission.studio
+              )
+              .run();
+            createdId = insertRes.meta?.last_row_id || null;
+          }
         }
         if (createdId) {
           await syncAnimeFacets(env.DB, createdId, submission.languages, submission.platform);

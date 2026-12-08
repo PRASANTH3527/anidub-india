@@ -493,3 +493,182 @@ test('validateAndSanitizeCommunitySubmission blocks honeypots and script injecti
   });
   assert.equal(xss.ok, false);
 });
+
+test('validateAndSanitizeCommunitySubmission allows title-only submissions, ignores empty partner rows, and validates URLs only when non-empty', () => {
+  // 1. Minimal title-only submission (including single-character anime title like "X")
+  const titleOnly = validateAndSanitizeCommunitySubmission({
+    title: 'K',
+  });
+  assert.equal(titleOnly.ok, true);
+  assert.equal(titleOnly.data?.title, 'K');
+  assert.equal(titleOnly.data?.cover_image, '');
+  assert.equal(titleOnly.data?.banner_image, '');
+  assert.equal(titleOnly.data?.synopsis, '');
+  assert.equal(titleOnly.data?.platform, '');
+  assert.equal(titleOnly.data?.languages, '');
+  assert.equal(titleOnly.data?.genres, '');
+  assert.equal(titleOnly.data?.studio, '');
+  assert.equal(titleOnly.data?.year, null);
+  assert.equal(titleOnly.data?.rating, null);
+  assert.equal(titleOnly.data?.episodes_count, null);
+  assert.equal(titleOnly.data?.streaming_partners, '');
+
+  // 2. Blank poster / legacy /logo.png + untouched default Crunchyroll row with empty URL are accepted cleanly
+  const withEmptyDefaults = validateAndSanitizeCommunitySubmission({
+    title: 'Chainsaw Man Reze Arc',
+    synopsis: '',
+    cover_image: '/logo.png',
+    banner_image: '',
+    watch_url: '',
+    platform: '',
+    streaming_partners: [{ name: 'Crunchyroll', url: '', languages: [], label: '' }],
+    languages: [],
+    genres: [],
+    year: '',
+    rating: '',
+    episodes_count: null,
+  });
+  assert.equal(withEmptyDefaults.ok, true);
+  assert.equal(withEmptyDefaults.data?.cover_image, '');
+  assert.equal(withEmptyDefaults.data?.platform, '');
+  assert.equal(withEmptyDefaults.data?.streaming_partners, '');
+
+  // 3. Non-empty invalid Cover Image URL is still rejected
+  const invalidPoster = validateAndSanitizeCommunitySubmission({
+    title: 'Chainsaw Man',
+    cover_image: 'not-a-valid-url',
+  });
+  assert.equal(invalidPoster.ok, false);
+  assert.match(invalidPoster.error || '', /Cover Image URL/i);
+
+  // 4. Non-empty invalid Streaming Partner URL is rejected, while valid HTTPS partner URL succeeds
+  const invalidPartner = validateAndSanitizeCommunitySubmission({
+    title: 'Chainsaw Man',
+    streaming_partners: [{ name: 'Crunchyroll', url: 'http://insecure.example.com/watch', languages: ['Tamil'] }],
+  });
+  assert.equal(invalidPartner.ok, false);
+  assert.match(invalidPartner.error || '', /HTTPS/i);
+
+  const validPartner = validateAndSanitizeCommunitySubmission({
+    title: 'Chainsaw Man',
+    streaming_partners: [
+      { name: 'Crunchyroll', url: '', languages: [], label: '' },
+      { name: 'Netflix', url: 'https://www.netflix.com/title/81234567', languages: ['Tamil', 'Hindi'] },
+    ],
+  });
+  assert.equal(validPartner.ok, true);
+  assert.equal(validPartner.data?.platform, 'Netflix');
+  assert.equal(validPartner.data?.watch_url, 'https://www.netflix.com/title/81234567');
+});
+
+test('POST /api/anime/submit stores title-only submission in real SQLite D1 schema without NOT NULL errors and UI uses Submit Dub Info / Pending placeholder', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+
+  const sqlite = new DatabaseSync(':memory:');
+  const initialSql = fs.readFileSync(
+    path.join(process.cwd(), 'migrations/0001_initial_schema.sql'),
+    'utf-8'
+  );
+  sqlite.exec(initialSql);
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS community_submission_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      client_ip TEXT NOT NULL,
+      title_slug TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL
+    );
+  `);
+
+  const d1Adapter = {
+    prepare(sql: string) {
+      let args: any[] = [];
+      return {
+        bind(...params: any[]) {
+          args = params;
+          return this;
+        },
+        async run() {
+          const stmt = sqlite.prepare(sql);
+          const info = stmt.run(...args);
+          return { meta: { last_row_id: Number(info.lastInsertRowid || 0), changes: info.changes } };
+        },
+        async first() {
+          const stmt = sqlite.prepare(sql);
+          return stmt.get(...args) ?? null;
+        },
+        async all() {
+          const stmt = sqlite.prepare(sql);
+          return { results: stmt.all(...args) };
+        },
+      };
+    },
+  };
+
+  const { token, publicPem } = createSignedClerkJwt('user_title_only_test', {
+    email: 'fan@example.com',
+    email_verified: true,
+    user_created_at: Date.now() - 2 * 60 * 60 * 1000,
+  });
+
+  const res = await onRequest({
+    request: new Request('http://localhost:3000/api/anime/submit', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': '198.51.100.88',
+      },
+      body: JSON.stringify({
+        title: 'Solo Leveling Arise From The Shadow',
+        synopsis: '',
+        cover_image: '',
+        banner_image: '',
+        streaming_partners: [{ name: 'Crunchyroll', url: '', languages: [], label: '' }],
+      }),
+    }),
+    env: {
+      CLERK_JWT_KEY: publicPem,
+      ADMIN_EMAIL: 'admin@example.com',
+      DB: d1Adapter,
+    },
+  });
+
+  const json = (await res.json()) as any;
+  assert.equal(res.status, 201, `Expected 201, got ${res.status}: ${JSON.stringify(json)}`);
+  assert.equal(json.success, true);
+  assert.equal(json.submissionStatus, 'pending');
+
+  const stored = sqlite
+    .prepare('SELECT title, cover_image, banner_image, synopsis, platform, languages, genres, submissionStatus, is_published FROM anime WHERE id = ?')
+    .get(json.id) as any;
+  assert.ok(stored, 'Expected title-only submission row in anime table');
+  assert.equal(stored.title, 'Solo Leveling Arise From The Shadow');
+  assert.equal(stored.cover_image, '');
+  assert.equal(stored.banner_image, '');
+  assert.equal(stored.synopsis, '');
+  assert.equal(stored.platform, '');
+  assert.equal(stored.languages, '');
+  assert.equal(stored.genres, '');
+  assert.equal(stored.submissionStatus, 'pending');
+  assert.equal(stored.is_published, 0);
+
+  sqlite.close();
+
+  // Verify modal copy & Admin Pending Queue placeholder invariants
+  const modalSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DubInfoModal.tsx'), 'utf-8');
+  assert.ok(modalSrc.includes('isPublicSubmitMode'), 'DubInfoModal must separate public Submit Dub Info mode from Admin edit/direct publish');
+  assert.ok(modalSrc.includes("t('forms:submitDub.title', 'Submit Dub Info')"));
+  assert.ok(modalSrc.includes("t('forms:submitDub.submitCta', 'Submit for Review')"));
+  assert.equal(modalSrc.includes("rawPoster || '/logo.png'"), false, 'DubInfoModal must not substitute /logo.png for empty poster');
+
+  const pendingTabSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/admin/AdminModerationInboxTab.tsx'),
+    'utf-8'
+  );
+  assert.ok(pendingTabSrc.includes('pending-anime-placeholder-'), 'Admin Pending Queue must render an initials placeholder when no poster was submitted');
+  assert.equal(pendingTabSrc.includes("'https://picsum.photos/seed/pending/100/150'"), false);
+});
+

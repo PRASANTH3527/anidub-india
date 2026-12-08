@@ -332,6 +332,10 @@ export function validateExternalImageUrl(
   }
 
   const trimmed = rawUrl.trim();
+  // Treat legacy internal placeholder '/logo.png' as empty when image is optional
+  if (!options?.required && trimmed === '/logo.png') {
+    return { ok: true, url: '' };
+  }
   if (trimmed.length > maxLength) {
     return { ok: false, error: `${fieldName} exceeds maximum length of ${maxLength} characters.` };
   }
@@ -669,10 +673,13 @@ export interface SanitizedCommunitySubmission {
   cover_image: string;
   banner_image: string;
   watch_url: string;
-  rating: number;
+  streaming_partners: string;
+  mixed_entries: string;
+  episodes_per_season: string;
+  rating: number | null;
   episodes_count: number | null;
   season: string | null;
-  year: number;
+  year: number | null;
   genres: string;
   languages: string;
   platform: string;
@@ -682,11 +689,93 @@ export interface SanitizedCommunitySubmission {
   broadcast_time: string | null;
 }
 
-const DEFAULT_SUBMISSION_COVER_URL = '/logo.png';
+/**
+ * Filters out blank/untouched streaming partner rows (e.g., default pre-selected
+ * Crunchyroll with an empty URL and no languages/label) and validates any
+ * non-empty streaming partner URLs as HTTPS.
+ */
+function sanitizeOptionalStreamingPartners(rawPartners: unknown): {
+  ok: boolean;
+  error?: string;
+  partners: Array<{
+    name: string;
+    platform: string;
+    url: string;
+    languages: string[];
+    label?: string;
+  }>;
+} {
+  let list: unknown[] = [];
+  if (Array.isArray(rawPartners)) {
+    list = rawPartners;
+  } else if (typeof rawPartners === 'string' && rawPartners.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawPartners);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+
+  const sanitized: Array<{
+    name: string;
+    platform: string;
+    url: string;
+    languages: string[];
+    label?: string;
+  }> = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawName = String(rec.name ?? rec.platform ?? '').replace(/<[^>]*>/g, '').trim();
+    const rawUrl = String(rec.url ?? rec.link ?? '').trim();
+    const rawLabel = String(rec.label ?? '').replace(/<[^>]*>/g, '').trim().slice(0, 80);
+    const rawLangs = Array.isArray(rec.languages)
+      ? rec.languages.map((l) => String(l || '').trim()).filter(Boolean)
+      : typeof rec.languages === 'string' && rec.languages.trim()
+        ? rec.languages.split(/[,|]/).map((l) => l.trim()).filter(Boolean)
+        : [];
+
+    // Ignore completely empty/placeholder partner rows (e.g. default Crunchyroll with empty URL)
+    if (!rawUrl && !rawLabel && rawLangs.length === 0) {
+      continue;
+    }
+
+    if (rawUrl) {
+      const urlCheck = validateOptionalExternalWebUrl(
+        rawUrl,
+        rawName ? `${rawName} link` : 'Streaming Partner URL'
+      );
+      if (!urlCheck.ok) {
+        return { ok: false, error: urlCheck.error, partners: [] };
+      }
+      sanitized.push({
+        name: rawName || 'Streaming Platform',
+        platform: rawName || 'Streaming Platform',
+        url: urlCheck.url || '',
+        languages: rawLangs,
+        ...(rawLabel ? { label: rawLabel } : {}),
+      });
+    } else if (rawName) {
+      sanitized.push({
+        name: rawName,
+        platform: rawName,
+        url: '',
+        languages: rawLangs,
+        ...(rawLabel ? { label: rawLabel } : {}),
+      });
+    }
+  }
+
+  return { ok: true, partners: sanitized };
+}
 
 /**
  * Validates and sanitizes community anime submission payloads (`POST /api/anime/submit`).
- * Checks honeypots, XSS/SQLi patterns, spam heuristics, numeric bounds, and external image URLs.
+ * Only `title` is required. All other fields (poster/cover URL, synopsis, streaming links,
+ * dub languages, year, episodes, rating, genres, studio, type) are strictly optional.
+ * External URLs are validated ONLY when a non-empty URL string is provided.
  */
 export function validateAndSanitizeCommunitySubmission(
   body: any
@@ -713,8 +802,8 @@ export function validateAndSanitizeCommunitySubmission(
   const cleanTitle = rawTitle.replace(/<[^>]*>/g, '').trim();
   const cleanSynopsis = rawSynopsis.replace(/<[^>]*>/g, '').trim();
 
-  if (cleanTitle.length < 2) {
-    return { ok: false, status: 400, error: 'Anime title must be at least 2 characters.' };
+  if (cleanTitle.length < 1) {
+    return { ok: false, status: 400, error: 'Anime title is required.' };
   }
   if (cleanTitle.length > 150) {
     return { ok: false, status: 400, error: 'Anime title exceeds maximum length of 150 characters.' };
@@ -736,13 +825,13 @@ export function validateAndSanitizeCommunitySubmission(
     return { ok: false, status: 400, error: 'Spam detected: Repetitive character pattern.' };
   }
 
-  // 4. External image URL & watch URL format validation
+  // 4. Optional external image URL, watch URL, and streaming partner URL format validation
   const rawCover = body.cover_image ?? body.poster_url ?? body.posterUrl ?? body.image ?? body.poster ?? '';
   const coverCheck = validateExternalImageUrl(rawCover, { required: false, fieldName: 'Cover Image URL' });
   if (!coverCheck.ok) {
     return { ok: false, status: 400, error: coverCheck.error };
   }
-  const finalCover = coverCheck.url || DEFAULT_SUBMISSION_COVER_URL;
+  const finalCover = coverCheck.url || '';
 
   const rawBanner = body.banner_image ?? body.bannerUrl ?? '';
   const bannerCheck = validateExternalImageUrl(rawBanner, { required: false, fieldName: 'Banner Image URL' });
@@ -751,21 +840,38 @@ export function validateAndSanitizeCommunitySubmission(
   }
   const finalBanner = bannerCheck.url || finalCover;
 
-  const rawWatchUrl = body.watch_url ?? body.watchUrl ?? '';
+  const rawPartnersInput =
+    body.streaming_partners ??
+    body.platforms_data ??
+    body.watch_providers ??
+    body.streaming_links ??
+    (Array.isArray(body.platforms) && body.platforms.some((p: unknown) => p && typeof p === 'object')
+      ? body.platforms
+      : undefined);
+  const partnersCheck = sanitizeOptionalStreamingPartners(rawPartnersInput);
+  if (!partnersCheck.ok) {
+    return { ok: false, status: 400, error: partnersCheck.error };
+  }
+
+  const rawWatchUrl = body.watch_url ?? body.watchUrl ?? partnersCheck.partners.find((p) => p.url)?.url ?? '';
   const watchCheck = validateOptionalExternalWebUrl(rawWatchUrl, 'Watch URL');
   if (!watchCheck.ok) {
     return { ok: false, status: 400, error: watchCheck.error };
   }
 
-  // 5. Numeric bounds & metadata sanitization
-  const parsedRating = body.rating !== undefined && body.rating !== '' ? Number(body.rating) : 8.0;
-  if (!Number.isFinite(parsedRating) || parsedRating < 0 || parsedRating > 10) {
-    return { ok: false, status: 400, error: 'Rating must be between 0 and 10.' };
+  // 5. Optional numeric bounds & metadata sanitization
+  let parsedRating: number | null = null;
+  if (body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '') {
+    const candidate = Number(body.rating);
+    if (!Number.isFinite(candidate) || candidate < 0 || candidate > 10) {
+      return { ok: false, status: 400, error: 'Rating must be between 0 and 10.' };
+    }
+    parsedRating = Number(candidate.toFixed(1));
   }
 
   const rawEp = body.episodes_count ?? body.episodes;
   let parsedEpisodes: number | null = null;
-  if (rawEp !== undefined && rawEp !== null && String(rawEp).trim() !== '') {
+  if (rawEp !== undefined && rawEp !== null && String(rawEp).trim() !== '' && Number(rawEp) !== 0) {
     const candidate = parseInt(String(rawEp).trim(), 10);
     if (!Number.isFinite(candidate) || candidate < 1 || candidate > 5000) {
       return { ok: false, status: 400, error: 'Episode count must be between 1 and 5000.' };
@@ -773,9 +879,14 @@ export function validateAndSanitizeCommunitySubmission(
     parsedEpisodes = candidate;
   }
 
-  const parsedYear = body.year !== undefined && body.year !== '' ? parseInt(String(body.year), 10) : 2026;
-  if (!Number.isFinite(parsedYear) || parsedYear < 1950 || parsedYear > 2100) {
-    return { ok: false, status: 400, error: 'Release year must be between 1950 and 2100.' };
+  const rawYear = body.year ?? body.release_year ?? body.releaseYear;
+  let parsedYear: number | null = null;
+  if (rawYear !== undefined && rawYear !== null && String(rawYear).trim() !== '' && Number(rawYear) !== 0) {
+    const candidate = parseInt(String(rawYear).trim(), 10);
+    if (!Number.isFinite(candidate) || candidate < 1950 || candidate > 2100) {
+      return { ok: false, status: 400, error: 'Release year must be between 1950 and 2100.' };
+    }
+    parsedYear = candidate;
   }
 
   const slug = cleanTitle
@@ -789,9 +900,26 @@ export function validateAndSanitizeCommunitySubmission(
     return (stripped || fallback).slice(0, maxLen);
   };
 
-  const normalizedPlatform = normalizePlatformString(
-    body.platform ?? body.platforms ?? body['Streaming Partners']
-  ).slice(0, 150);
+  const partnerNames = partnersCheck.partners.map((p) => p.name).filter(Boolean);
+  const rawPlatformSource =
+    body.platform !== undefined && String(body.platform ?? '').trim() !== ''
+      ? body.platform
+      : Array.isArray(body.platforms) && body.platforms.every((p: unknown) => typeof p === 'string')
+        ? body.platforms
+        : partnerNames.length > 0
+          ? partnerNames
+          : body['Streaming Partners'] ?? '';
+  const normalizedPlatform = normalizePlatformString(rawPlatformSource).slice(0, 150);
+
+  const rawMixed = body.mixed_entries ?? body.mixedEntries;
+  let serializedMixedEntries = '';
+  if (Array.isArray(rawMixed) && rawMixed.length > 0) {
+    serializedMixedEntries = JSON.stringify(rawMixed);
+  } else if (typeof rawMixed === 'string' && rawMixed.trim() && rawMixed.trim() !== '[]') {
+    serializedMixedEntries = rawMixed.trim();
+  }
+  const episodesPerSeason =
+    typeof body.episodes_per_season === 'string' ? body.episodes_per_season.trim().slice(0, 200) : '';
 
   return {
     ok: true,
@@ -803,15 +931,27 @@ export function validateAndSanitizeCommunitySubmission(
       cover_image: finalCover,
       banner_image: finalBanner,
       watch_url: watchCheck.url || '',
-      rating: Number(parsedRating.toFixed(1)),
+      streaming_partners:
+        partnersCheck.partners.length > 0 ? JSON.stringify(partnersCheck.partners) : '',
+      mixed_entries: serializedMixedEntries,
+      episodes_per_season: episodesPerSeason,
+      rating: parsedRating,
       episodes_count: parsedEpisodes,
       season: parseOptionalSeason(body.season, 30),
       year: parsedYear,
-      genres: cleanField(Array.isArray(body.genres) ? body.genres.join(',') : body.genres, 'Action', 250),
-      languages: cleanField(Array.isArray(body.languages) ? body.languages.join(',') : body.languages, 'Tamil, Hindi', 200),
+      genres: cleanField(
+        Array.isArray(body.genres) ? body.genres.filter(Boolean).join(',') : body.genres,
+        '',
+        250
+      ),
+      languages: cleanField(
+        Array.isArray(body.languages) ? body.languages.filter(Boolean).join(', ') : body.languages,
+        '',
+        200
+      ),
       platform: normalizedPlatform,
-      type: cleanField(body.type, 'TV Series', 40),
-      studio: cleanField(body.studio, 'Unknown Studio', 100),
+      type: cleanField(body.type, '', 40),
+      studio: cleanField(body.studio, '', 100),
       broadcast_day: normalizeBroadcastDay(body),
       broadcast_time: normalizeBroadcastTime(body),
     },

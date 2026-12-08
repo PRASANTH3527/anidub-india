@@ -951,12 +951,20 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                     .filter(Boolean)
                 : [];
 
-            const posterSrc =
-              anime.posterUrl ||
-              anime.cover_image ||
-              anime.poster ||
-              anime.image ||
-              'https://picsum.photos/seed/pending/100/150';
+            const rawPosterSrc = String(
+              anime.posterUrl || anime.cover_image || anime.poster || anime.image || ''
+            ).trim();
+            const hasValidPoster =
+              Boolean(rawPosterSrc) &&
+              rawPosterSrc !== '/logo.png' &&
+              !rawPosterSrc.includes('picsum.photos/seed/pending');
+            const titleInitials = String(anime.title || 'AN')
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((word) => word[0]?.toUpperCase() || '')
+              .join('') || 'AN';
 
             return (
               <div
@@ -977,12 +985,27 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                       aria-label={`Select ${anime.title}`}
                       className="mt-2 w-4 h-4 rounded accent-emerald-500 cursor-pointer shrink-0"
                     />
-                    <img
-                      src={posterSrc}
-                      alt={anime.title}
-                      loading="lazy"
-                      className="w-16 h-24 rounded-xl object-cover border border-white/10 shrink-0"
-                    />
+                    {hasValidPoster ? (
+                      <img
+                        src={rawPosterSrc}
+                        alt={anime.title}
+                        loading="lazy"
+                        className="w-16 h-24 rounded-xl object-cover border border-white/10 shrink-0"
+                      />
+                    ) : (
+                      <div
+                        data-testid={`pending-anime-placeholder-${anime.id}`}
+                        aria-label={`No poster submitted for ${anime.title}`}
+                        className="w-16 h-24 rounded-xl bg-gradient-to-br from-indigo-500/20 via-purple-500/15 to-slate-800 border border-white/10 flex flex-col items-center justify-center gap-1 shrink-0 select-none"
+                      >
+                        <span className="text-base font-black tracking-tight text-indigo-200">
+                          {titleInitials}
+                        </span>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                          No Poster
+                        </span>
+                      </div>
+                    )}
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm sm:text-base font-extrabold text-white truncate">
@@ -1000,12 +1023,18 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                       </div>
 
                       <div className="text-xs text-slate-400">
-                        {anime.type || 'TV Series'} · {anime.year || '2024'} · Status:{' '}
+                        {anime.type || 'Type TBA'} · {anime.year || 'Year TBA'} · Status:{' '}
                         <span className="text-slate-200 font-bold">{resolvedAiringStatus}</span> · OTT:{' '}
                         <span className="text-cyan-400 font-bold">
                           {anime.platform || 'Unverified'}
                         </span>
                       </div>
+
+                      <p className="text-[11px] text-slate-400 line-clamp-1">
+                        {anime.synopsis && String(anime.synopsis).trim()
+                          ? String(anime.synopsis).trim()
+                          : 'No synopsis provided yet — click Edit to fill in poster, synopsis & OTT details.'}
+                      </p>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {langsList.length > 0 ? (

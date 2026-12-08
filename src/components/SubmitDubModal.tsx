@@ -36,7 +36,7 @@ export const SubmitDubModal: React.FC<SubmitDubModalProps> = ({
   const [rating, setRating] = useState('');
   const [episodesCount, setEpisodesCount] = useState('');
   const [status, setStatus] = useState<'Airing' | 'Completed'>('Airing');
-  const [platform, setPlatform] = useState('Crunchyroll');
+  const [platform, setPlatform] = useState('');
   const [selectedLangs, setSelectedLangs] = useState<string[]>([]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -83,17 +83,18 @@ export const SubmitDubModal: React.FC<SubmitDubModalProps> = ({
     setIsSubmitting(true);
 
     const parsedEp = episodesCount.trim() !== '' ? parseInt(episodesCount, 10) : NaN;
+    const parsedRating = rating.trim() !== '' ? parseFloat(rating) : NaN;
     const payload = {
       title: title.trim(),
       synopsis: synopsis.trim(),
       cover_image: coverCheck.url || '',
       banner_image: bannerCheck.url || '',
-      rating: parseFloat(rating) || 8.5,
+      rating: Number.isFinite(parsedRating) ? parsedRating : null,
       episodes_count: Number.isFinite(parsedEp) && parsedEp > 0 ? parsedEp : null,
       status: 'pending',
       submissionStatus: 'pending',
       airing_status: status,
-      platform: normalizePlatformString(platform),
+      platform: platform ? normalizePlatformString(platform) : '',
       languages: selectedLangs.join(','),
       genres: selectedGenres.join(',')
     };
@@ -186,9 +187,11 @@ export const SubmitDubModal: React.FC<SubmitDubModalProps> = ({
                 Cover Image URL
               </label>
               <input
-                type="url"
+                type="text"
+                inputMode="url"
                 value={coverImage}
                 onChange={(e) => setCoverImage(e.target.value)}
+                placeholder="Optional (https://...)"
                 className="w-full bg-[#0a0e17] border border-neutral-800 focus:border-accent-theme rounded-xl px-3.5 py-2.5 text-xs text-white outline-none"
               />
             </div>
@@ -198,9 +201,11 @@ export const SubmitDubModal: React.FC<SubmitDubModalProps> = ({
                 Banner Image URL
               </label>
               <input
-                type="url"
+                type="text"
+                inputMode="url"
                 value={bannerImage}
                 onChange={(e) => setBannerImage(e.target.value)}
+                placeholder="Optional (https://...)"
                 className="w-full bg-[#0a0e17] border border-neutral-800 focus:border-accent-theme rounded-xl px-3.5 py-2.5 text-xs text-white outline-none"
               />
             </div>
@@ -250,6 +255,7 @@ export const SubmitDubModal: React.FC<SubmitDubModalProps> = ({
               onChange={(e) => setPlatform(e.target.value)}
               className="w-full bg-[#0a0e17] border border-neutral-800 focus:border-accent-theme rounded-xl px-3.5 py-2.5 text-xs text-white outline-none cursor-pointer"
             >
+              <option value="">Optional / Not sure yet</option>
               <option value="Crunchyroll">Crunchyroll</option>
               <option value="Netflix">Netflix</option>
               <option value="JioCinema">JioCinema</option>

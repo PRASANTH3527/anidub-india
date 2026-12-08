@@ -21,7 +21,11 @@ import { useToast } from './Toast';
 import { useUser } from '../lib/clerk';
 import { isAuthorizedClerkAdmin } from '../utils/auth';
 import { validateImageUpload } from '../utils/imgbb';
-import { validateExternalImageUrl, validateOfficialSourceUrl } from '../utils/submissionValidation';
+import {
+  validateExternalImageUrl,
+  validateOfficialSourceUrl,
+  validateOptionalExternalWebUrl,
+} from '../utils/submissionValidation';
 import {
   CANONICAL_STREAMING_PLATFORMS,
   matchCanonicalPlatformName,
@@ -43,6 +47,7 @@ import { useTranslation } from 'react-i18next';
 interface DubInfoModalProps {
   isOpen: boolean;
   mode?: 'submit' | 'edit';
+  allowAdminDirectPublish?: boolean;
   initialData?: any;
   existingCatalog?: Array<{ id?: number | string; title?: string; slug?: string; type?: string }>;
   onClose: () => void;
@@ -75,6 +80,7 @@ const normalizeAnimeType = (val: any): string => {
 export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   isOpen,
   mode = 'submit',
+  allowAdminDirectPublish = false,
   initialData,
   existingCatalog = [],
   onClose,
@@ -84,6 +90,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const isAdminSessionVerified = Boolean(
     isSignedIn && clerkUser && isAuthorizedClerkAdmin(clerkUser)
   );
+  const isEditMode = mode === 'edit';
+  const isAdminDirectMode = Boolean(allowAdminDirectPublish && isAdminSessionVerified);
+  const isPublicSubmitMode = !isEditMode && !isAdminDirectMode;
   const { t } = useTranslation(['forms', 'common']);
 
   const initDataAny = initialData as any;
@@ -101,18 +110,22 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     initialData?.synopsis || initDataAny?.synopsis || initDataAny?.description || ''
   );
   const [romajiTitle, setRomajiTitle] = useState(initialData?.japanese_title || '');
-  const [poster, setPoster] = useState(initialData?.poster_url || initDataAny?.cover_image || '');
+  const rawInitialPoster = initialData?.poster_url || initDataAny?.cover_image || '';
+  const [poster, setPoster] = useState(rawInitialPoster === '/logo.png' ? '' : rawInitialPoster);
   const [releaseYear, setReleaseYear] = useState<number | ''>(
-    initialData?.release_year || initDataAny?.year || new Date().getFullYear()
+    initialData?.release_year || initDataAny?.year || ''
   );
-  const [rating, setRating] = useState<number | ''>(initialData?.rating !== undefined ? initialData.rating : '');
+  const [rating, setRating] = useState<number | ''>(
+    initialData?.rating !== undefined && initialData?.rating !== null ? initialData.rating : ''
+  );
   const [type, setType] = useState<string>(initialResolvedType);
   const [studio, setStudio] = useState(initialData?.studio || '');
   const [genres, setGenres] = useState<string[]>(
     initialData?.genres 
-      ? (typeof initialData.genres === 'string' ? initialData.genres.split(',').map((g: string) => g.trim()) : initialData.genres)
-      : ['Action', 'Fantasy']
+      ? (typeof initialData.genres === 'string' ? initialData.genres.split(',').map((g: string) => g.trim()).filter(Boolean) : initialData.genres)
+      : []
   );
+  const [hasTouchedStreamingPartners, setHasTouchedStreamingPartners] = useState<boolean>(Boolean(initialData));
   
   // Helper to safely parse and reconstruct mixed entries / seasons from initialData
   const parseMixedEntries = (data: any) => {
@@ -123,7 +136,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         seasonNumber: '1',
         displayTitle: '',
         releaseYear: '',
-        episodes: '12',
+        episodes: '',
         languages: [] as DubLanguage[]
       }
     ];
@@ -270,9 +283,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       setTitle(initialData.title || '');
       setSynopsis(initialData.synopsis || initDataAny?.synopsis || initDataAny?.description || '');
       setRomajiTitle(initialData.japanese_title || '');
-      setPoster(initialData.poster_url || initDataAny?.cover_image || '');
-      setReleaseYear(initialData.release_year || initDataAny?.year || new Date().getFullYear());
-      setRating(initialData.rating !== undefined ? initialData.rating : '');
+      const nextPoster = initialData.poster_url || initDataAny?.cover_image || '';
+      setPoster(nextPoster === '/logo.png' ? '' : nextPoster);
+      setReleaseYear(initialData.release_year || initDataAny?.year || '');
+      setRating(initialData.rating !== undefined && initialData.rating !== null ? initialData.rating : '');
+      setHasTouchedStreamingPartners(true);
       
       const rawType = initDataAny?.type || initDataAny?.Type || (initialData as any)?.type || (initialData as any)?.Type || 'TV Series';
       let cleanType = 'TV Series';
@@ -327,14 +342,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       setSynopsis('');
       setRomajiTitle('');
       setPoster('');
-      setReleaseYear(new Date().getFullYear());
+      setReleaseYear('');
       setRating('');
       setType('TV Series');
       setStatusState('Airing');
       setReleaseDay('');
       setBroadcastTime('');
       setStudio('');
-      setGenres(['Action', 'Fantasy']);
+      setGenres([]);
+      setHasTouchedStreamingPartners(false);
       setMixedEntries([
         {
           id: Date.now() + 1,
@@ -342,11 +358,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           seasonNumber: '1',
           displayTitle: '',
           releaseYear: '',
-          episodes: '12',
+          episodes: '',
           languages: [] as DubLanguage[]
         }
       ]);
-      setStreamingPartners([{ name: 'Crunchyroll', url: '', languages: [] }]);
+      setStreamingPartners([{ name: 'Crunchyroll', url: '', languages: [], label: '' }]);
       setFormData({ type: 'TV Series', status: 'Airing' });
     }
   }, [initialData]);
@@ -502,6 +518,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   const addStreamingPartner = () => {
+    setHasTouchedStreamingPartners(true);
     const globalSelectedLangs = Array.from(
       new Set(seasonDetails.flatMap((s) => s.languages || []))
     );
@@ -519,6 +536,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   const removeStreamingPartner = (index: number) => {
+    setHasTouchedStreamingPartners(true);
     if (streamingPartners.length > 1) {
       setStreamingPartners(prev => prev.filter((_, i) => i !== index));
     }
@@ -529,6 +547,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     field: 'name' | 'url' | 'languages' | 'label',
     value: any
   ) => {
+    setHasTouchedStreamingPartners(true);
     setStreamingPartners(prev => {
       const updated = [...prev];
       if (updated[index]) {
@@ -539,6 +558,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   const toggleLangForPartner = (partnerIndex: number, lang: string) => {
+    setHasTouchedStreamingPartners(true);
     setStreamingPartners(prev =>
       prev.map((partner, idx) => {
         if (idx !== partnerIndex) return partner;
@@ -653,21 +673,66 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     const seasonLanguages = Array.from(
       new Set(seasonDetails.flatMap((s) => s.languages || []))
     );
+
+    // Ignore blank/untouched streaming partner rows (e.g. default pre-selected Crunchyroll with empty URL)
+    const activeStreamingPartners = streamingPartners.filter((p) => {
+      const hasUrl = Boolean(p.url && p.url.trim());
+      const hasLabel = Boolean(p.label && p.label.trim());
+      const hasLangs = Array.isArray(p.languages) && p.languages.length > 0;
+      if (hasUrl || hasLabel || hasLangs) return true;
+      // Preserve an explicitly selected platform only when user intentionally edited partners (e.g. TV channel or edit mode)
+      if (!isPublicSubmitMode && hasTouchedStreamingPartners && p.name?.trim()) return true;
+      return false;
+    });
+
+    // Conditional HTTPS URL validation: validate streaming partner links ONLY when non-empty
+    for (const partner of activeStreamingPartners) {
+      const trimmedPartnerUrl = (partner.url || '').trim();
+      if (trimmedPartnerUrl) {
+        const partnerUrlCheck = validateOptionalExternalWebUrl(
+          trimmedPartnerUrl,
+          partner.name ? `${partner.name} URL` : 'Streaming Partner URL'
+        );
+        if (!partnerUrlCheck.ok) {
+          const urlErr = partnerUrlCheck.error || 'Streaming Partner URL must be a valid HTTPS URL.';
+          setFormError(urlErr);
+          toast.error('Invalid Streaming Partner URL', urlErr);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+    }
+
     const { serializedPartners, derivedGlobalDubs } = buildStreamingPartnersPayload(
-      streamingPartners,
-      seasonLanguages
+      activeStreamingPartners,
+      seasonLanguages,
+      'Crunchyroll',
+      isPublicSubmitMode ? [] : ['Tamil', 'Hindi']
     );
 
-    const rawPoster = (poster || formData.posterUrl || formData.poster || formData.image || formData.cover_image || '').trim();
+    const rawPosterCandidate = (
+      poster ||
+      formData.posterUrl ||
+      formData.poster ||
+      formData.image ||
+      formData.cover_image ||
+      ''
+    ).trim();
+    const rawPoster = rawPosterCandidate === '/logo.png' ? '' : rawPosterCandidate;
+    let validatedPosterUrl = '';
     if (rawPoster) {
-      const posterCheck = validateExternalImageUrl(rawPoster, { required: false, fieldName: 'Poster Image URL' });
+      const posterCheck = validateExternalImageUrl(rawPoster, {
+        required: false,
+        fieldName: 'Cover Image URL',
+      });
       if (!posterCheck.ok) {
-        const posterErr = posterCheck.error || 'Poster must be a valid HTTPS image URL.';
+        const posterErr = posterCheck.error || 'Cover Image URL must be a valid HTTPS URL.';
         setFormError(posterErr);
-        toast.error('Invalid Poster URL', posterErr);
+        toast.error('Invalid Cover Image URL', posterErr);
         setIsSubmitting(false);
         return;
       }
+      validatedPosterUrl = posterCheck.url || '';
     }
 
     const derivedOfficialSourceUrl = deriveOfficialSourceUrlFromPartners(serializedPartners);
@@ -679,7 +744,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         ''
     ).trim();
     const effectiveOfficialSourceUrl = derivedOfficialSourceUrl || fallbackExistingSourceUrl;
-    const sourceUrlCheck = validateOfficialSourceUrl(effectiveOfficialSourceUrl, 'Streaming Partner URL');
+    const sourceUrlCheck = effectiveOfficialSourceUrl
+      ? validateOfficialSourceUrl(effectiveOfficialSourceUrl, 'Streaming Partner URL')
+      : { ok: true, url: '' };
     if (!sourceUrlCheck.ok) {
       const urlErr = sourceUrlCheck.error || 'Primary streaming link must be a valid HTTP or HTTPS URL.';
       setFormError(urlErr);
@@ -701,47 +768,64 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
     const normalizedSeasonEpCount = deriveSeasonEpisodeCountSummary(mixedEntries);
 
-    const defaultCover = rawPoster || '/logo.png';
+    const safeCoverUrl = validatedPosterUrl;
 
     try {
-
       const totalEpisodes = seasonDetails.reduce((acc, s) => acc + (Number(s.episodeCount) || 0), 0);
-      
-      const parsedRating = (rating !== '' && rating !== undefined) ? Number(rating) : 7.8;
-      const parsedYear = releaseYear ? Number(releaseYear) : 2025;
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const parsedRating =
+        rating !== '' && rating !== undefined && rating !== null && Number.isFinite(Number(rating))
+          ? Number(rating)
+          : isPublicSubmitMode
+            ? null
+            : 7.8;
+      const parsedYear =
+        releaseYear !== '' && releaseYear !== undefined && releaseYear !== null && Number.isFinite(Number(releaseYear))
+          ? Number(releaseYear)
+          : isPublicSubmitMode
+            ? null
+            : new Date().getFullYear();
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
-      const isAdminSessionVerified = Boolean(
-        isSignedIn && clerkUser && isAuthorizedClerkAdmin(clerkUser)
-      );
-      const resolvedSubmissionStatus = mode === 'edit'
+      const resolvedSubmissionStatus = isEditMode
         ? (initialData?.submissionStatus || initialData?.approval_status || 'approved')
-        : (isAdminSessionVerified ? 'approved' : 'pending');
+        : (isAdminDirectMode ? 'approved' : 'pending');
 
-      const formattedMixedEntries = mixedEntries.map(entry => {
-        const normalizedType = normalizeSeasonEntryType(entry.entryType);
-        const parsedEntryYear = entry.releaseYear && Number.isFinite(Number(entry.releaseYear))
-          ? Number(entry.releaseYear)
-          : undefined;
-        return {
-          id: entry.id,
-          type: normalizedType,
-          entryType: normalizedType,
-          displayTitle: entry.displayTitle?.trim() || undefined,
-          releaseYear: parsedEntryYear,
-          name: entry.displayTitle?.trim()
-            ? entry.displayTitle.trim()
-            : entry.seasonNumber
-              ? (/^(season|tv season|side story|ova|movie|ona|special)/i.test(entry.seasonNumber.trim()) ? entry.seasonNumber.trim() : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} ${entry.seasonNumber.trim()}`)
-              : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} 1`,
-          seasonNumber: entry.seasonNumber || '1',
-          label: entry.seasonNumber || '1',
-          episodes: Number(entry.episodes) || 0,
-          episodeCount: Number(entry.episodes) || 0,
-          languages: entry.languages || derivedGlobalDubs
-        };
-      });
-      const episodesPerSeasonStr = mixedEntries.map(e => e.episodes || 0).join('|');
+      const hasAnyFilledMixedEntry = mixedEntries.some(
+        (entry) =>
+          Boolean(entry.episodes && String(entry.episodes).trim()) ||
+          Boolean(entry.displayTitle && entry.displayTitle.trim()) ||
+          Boolean(entry.releaseYear && String(entry.releaseYear).trim()) ||
+          (Array.isArray(entry.languages) && entry.languages.length > 0)
+      );
+
+      const formattedMixedEntries =
+        isPublicSubmitMode && !hasAnyFilledMixedEntry
+          ? []
+          : mixedEntries.map(entry => {
+              const normalizedType = normalizeSeasonEntryType(entry.entryType);
+              const parsedEntryYear = entry.releaseYear && Number.isFinite(Number(entry.releaseYear))
+                ? Number(entry.releaseYear)
+                : undefined;
+              return {
+                id: entry.id,
+                type: normalizedType,
+                entryType: normalizedType,
+                displayTitle: entry.displayTitle?.trim() || undefined,
+                releaseYear: parsedEntryYear,
+                name: entry.displayTitle?.trim()
+                  ? entry.displayTitle.trim()
+                  : entry.seasonNumber
+                    ? (/^(season|tv season|side story|ova|movie|ona|special)/i.test(entry.seasonNumber.trim()) ? entry.seasonNumber.trim() : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} ${entry.seasonNumber.trim()}`)
+                    : `${normalizedType === 'TV Season' ? 'Season' : normalizedType} 1`,
+                seasonNumber: entry.seasonNumber || '1',
+                label: entry.seasonNumber || '1',
+                episodes: Number(entry.episodes) || 0,
+                episodeCount: Number(entry.episodes) || 0,
+                languages: entry.languages || derivedGlobalDubs
+              };
+            });
+      const episodesPerSeasonStr =
+        formattedMixedEntries.length > 0 ? mixedEntries.map(e => e.episodes || 0).join('|') : '';
 
       const isAiringStatus = statusState === 'Airing' || statusState === 'Ongoing';
       const resolvedBroadcastDay = isAiringStatus ? releaseDay.trim() || null : null;
@@ -756,8 +840,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         title: title.trim(),
         slug,
         synopsis: synopsis.trim(),
-        cover_image: defaultCover,
-        banner_image: defaultCover,
+        cover_image: safeCoverUrl,
+        banner_image: safeCoverUrl,
         rating: parsedRating,
         episodes_count: totalEpisodes > 0 ? totalEpisodes : null,
         status: statusState,
@@ -772,27 +856,27 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         mixed_entries: formattedMixedEntries,
         mixedEntries: formattedMixedEntries,
         episodes_per_season: episodesPerSeasonStr,
-        type: formData.type || type || 'TV Series',
+        type: formData.type || type || (isPublicSubmitMode ? '' : 'TV Series'),
         season: resolvedCurrentSeason,
         current_season: resolvedCurrentSeason,
         live_episode: resolvedLiveEpisode,
         year: parsedYear,
-        genres: Array.isArray(genres) ? genres.join(',') : genres,
+        genres: Array.isArray(genres) ? genres.filter(Boolean).join(',') : genres,
         popularity: 0,
         upvotes: 0,
-        studio: studio || 'Unknown Studio',
+        studio: studio.trim() || (isPublicSubmitMode ? '' : 'Unknown Studio'),
         broadcast_day: resolvedBroadcastDay,
         broadcast_time: resolvedBroadcastTime,
         releaseDay: resolvedBroadcastDay || '',
         airTime: resolvedBroadcastTime || '',
-        season_episode_count: normalizedSeasonEpCount,
+        season_episode_count: formattedMixedEntries.length > 0 ? normalizedSeasonEpCount : '',
         official_source_url: sourceUrlCheck.url || resolvedPrimaryWatchUrl || '',
       };
 
       let savedResult: any = null;
-      if (mode === 'edit' && initialData?.id) {
+      if (isEditMode && initialData?.id) {
         savedResult = await cloudflareApi.updateAnime(initialData.id, payload);
-      } else if (isAdminSessionVerified) {
+      } else if (isAdminDirectMode) {
         savedResult = await cloudflareApi.createAnime(payload);
       } else {
         savedResult = await cloudflareApi.submitCommunityAnime(payload);
@@ -821,13 +905,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         season: resolvedCurrentSeason,
         current_season: resolvedCurrentSeason,
         live_episode: resolvedLiveEpisode,
-        season_episode_count: normalizedSeasonEpCount,
+        season_episode_count: payload.season_episode_count,
         official_source_url: sourceUrlCheck.url || '',
-        cover_image: defaultCover,
-        image: defaultCover,
-        poster: defaultCover,
-        posterUrl: defaultCover,
-        poster_url: defaultCover,
+        cover_image: safeCoverUrl,
+        image: safeCoverUrl,
+        poster: safeCoverUrl,
+        posterUrl: safeCoverUrl,
+        poster_url: safeCoverUrl,
         _savedToServer: true,
       };
 
@@ -901,14 +985,16 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
             </div>
             <div>
               <h3 className="font-heading font-black text-base sm:text-lg text-[var(--text-primary)] leading-tight">
-                {mode === 'edit' || isAdminSessionVerified
+                {isEditMode
                   ? 'Edit Anime Info'
-                  : t('forms:submitDub.title', 'Submit Dub Info')}
+                  : isAdminDirectMode
+                    ? 'Add New Anime'
+                    : t('forms:submitDub.title', 'Submit Dub Info')}
               </h3>
-              {mode !== 'edit' && !isAdminSessionVerified && (
+              {isPublicSubmitMode && (
                 <p className="text-[11px] text-[#F9C876] font-semibold flex items-center gap-1 mt-0.5">
                   <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Strict Moderation: Requires Admin Approval</span>
+                  <span>Only Anime Title is required · All other details are optional</span>
                 </p>
               )}
             </div>
@@ -925,7 +1011,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         </div>
 
         {/* 3-Step Guided Flow Progress Header (Public Community Submit Only) */}
-        {!isSuccess && mode !== 'edit' && !isAdminSessionVerified && (
+        {!isSuccess && isPublicSubmitMode && (
           <div
             data-testid="dub-submit-guided-steps"
             className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid grid-cols-3 gap-1.5 shrink-0"
@@ -995,12 +1081,18 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                   <CheckCircle2 className="w-7 h-7" />
                 </div>
                 <h4 className="font-heading font-black text-xl text-[var(--text-primary)]">
-                  {mode === 'edit' ? 'Changes Saved Successfully!' : 'Saved with Status: "Pending"!'}
+                  {isEditMode
+                    ? 'Changes Saved Successfully!'
+                    : isAdminDirectMode
+                      ? 'Anime Published to Catalog!'
+                      : 'Submitted for Review!'}
                 </h4>
                 <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                  {mode === 'edit'
+                  {isEditMode
                     ? 'Your edits have been successfully saved and updated directly in the live catalog.'
-                    : 'Your submission is currently locked under Strict Moderation. It has been sent to the Admin Dashboard and will remain hidden from the website until approved.'}
+                    : isAdminDirectMode
+                      ? 'The new anime entry has been saved and published to the live catalog.'
+                      : 'Your submission is queued under moderation. An admin will review and enrich any missing details before publishing it to the catalog.'}
                 </p>
               </div>
             ) : (
@@ -1050,13 +1142,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                 <div>
                   <label className="block font-bold text-[var(--text-primary)] mb-1.5 flex items-center justify-between">
                     <span>Synopsis</span>
-                    <span className="text-[10px] text-[var(--text-secondary)] font-normal">Plot summary &amp; overview</span>
+                    <span className="text-[10px] text-[var(--text-secondary)] font-normal">Optional · Plot summary &amp; overview</span>
                   </label>
                   <textarea
                     rows={4}
                     value={synopsis}
                     onChange={(e) => setSynopsis(e.target.value)}
-                    placeholder="Type or paste a descriptive summary of the anime..."
+                    placeholder="Optional: Type or paste a summary of the anime..."
                     className="w-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] rounded-[12px] py-2.5 px-3.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 resize-y leading-relaxed font-sans"
                   />
                 </div>
@@ -1065,6 +1157,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                 <div>
                   <label className="block font-bold text-[var(--text-primary)] mb-1 flex items-center justify-between">
                     <span>Anime Poster (Upload File or Enter URL)</span>
+                    <span className="text-[10px] text-[var(--text-secondary)] font-normal">Optional</span>
                   </label>
                   <div className="space-y-2">
                     <div className="flex gap-3 items-center">
@@ -1179,13 +1272,14 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                             </div>
                             <div className="flex-1 relative">
                               <input
-                                type="url"
+                                type="text"
+                                inputMode="url"
                                 value={partner.url}
                                 onChange={(e) => updateStreamingPartner(idx, 'url', e.target.value)}
                                 placeholder={
                                   isTvBroadcastPlatformName(partner.name)
                                     ? 'Optional — not required for TV broadcast channels'
-                                    : 'Link (e.g. https://www.crunchyroll.com/...)'
+                                    : 'Optional link (e.g. https://www.crunchyroll.com/...)'
                                 }
                                 className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-3 py-2 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                               />
@@ -1581,12 +1675,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
                 {/* Inline Cross-Field Auto-Check Warnings (Platform/URL, Title/Slug, Duplicates) */}
                 {(() => {
+                  const partnersForCheck = streamingPartners
+                    .filter((p) => Boolean(p.url?.trim()) || (!isPublicSubmitMode && hasTouchedStreamingPartners))
+                    .map((p) => ({ name: p.name, url: p.url }));
                   const modalWarnings = runAdminEditorCrossFieldChecks({
                     animeId: initialData?.id ?? null,
                     title,
                     slug: formData?.slug || initialData?.slug || '',
                     type: formData?.type || type || 'TV Series',
-                    partners: streamingPartners.map((p) => ({ name: p.name, url: p.url })),
+                    partners: partnersForCheck,
                     seasonEntries: mixedEntries.map((m) => ({
                       type: m.entryType,
                       entryType: m.entryType,
@@ -1616,7 +1713,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                 })()}
 
                 {/* Strict Moderation Gate Card (Public Community Submit Only) */}
-                {mode !== 'edit' && !isAdminSessionVerified && (
+                {isPublicSubmitMode && (
                   <div className="rounded-xl p-4 bg-[var(--bg-elevated)] border border-[#F9C876]/35 space-y-1.5">
                     <div className="flex items-center gap-2 text-[#F9C876] text-xs font-bold">
                       <ShieldAlert className="w-4 h-4 shrink-0" />
@@ -1645,12 +1742,24 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
               {isSubmitting ? (
                 <div className="flex items-center gap-2 text-white">
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>{mode === 'edit' || isAdminSessionVerified ? 'Saving changes...' : t('forms:submitDub.submitting', 'Submitting...')}</span>
+                  <span>
+                    {isEditMode
+                      ? 'Saving changes...'
+                      : isAdminDirectMode
+                        ? 'Publishing anime...'
+                        : t('forms:submitDub.submitting', 'Submitting...')}
+                  </span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2.5">
                   <Send className="w-4 h-4" />
-                  <span>{mode === 'edit' || isAdminSessionVerified ? 'Save Anime Changes' : t('forms:submitDub.submitCta', 'Submit Dub for Admin Approval')}</span>
+                  <span>
+                    {isEditMode
+                      ? 'Save Anime Changes'
+                      : isAdminDirectMode
+                        ? 'Publish Anime to Catalog'
+                        : t('forms:submitDub.submitCta', 'Submit for Review')}
+                  </span>
                 </div>
               )}
             </button>
