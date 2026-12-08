@@ -300,3 +300,135 @@ export function extractCompactLanguageCodes(rawLangs: unknown): string[] {
   return codes;
 }
 
+export const PREFERRED_DUB_LANGUAGE_STORAGE_KEY = 'anidub_preferred_lang';
+
+export const PREFERRED_DUB_LANGUAGE_OPTIONS = [
+  { value: 'English', label: 'English (Default)', code: 'en' },
+  { value: 'Tamil', label: 'Tamil', code: 'ta' },
+  { value: 'Hindi', label: 'Hindi', code: 'hi' },
+  { value: 'Telugu', label: 'Telugu', code: 'te' },
+  { value: 'Malayalam', label: 'Malayalam', code: 'ml' },
+  { value: 'Kannada', label: 'Kannada', code: 'kn' },
+  { value: 'Bengali', label: 'Bengali', code: 'bn' },
+] as const;
+
+export type PreferredDubLanguage = (typeof PREFERRED_DUB_LANGUAGE_OPTIONS)[number]['value'];
+export type PreferredDubLocaleCode = (typeof PREFERRED_DUB_LANGUAGE_OPTIONS)[number]['code'];
+
+const PREFERRED_DUB_LOOKUP: Record<string, PreferredDubLanguage> = {
+  en: 'English',
+  eng: 'English',
+  english: 'English',
+  'english (default)': 'English',
+  ta: 'Tamil',
+  tam: 'Tamil',
+  tamil: 'Tamil',
+  hi: 'Hindi',
+  hin: 'Hindi',
+  hindi: 'Hindi',
+  te: 'Telugu',
+  tel: 'Telugu',
+  telugu: 'Telugu',
+  ml: 'Malayalam',
+  mal: 'Malayalam',
+  malayalam: 'Malayalam',
+  kn: 'Kannada',
+  kan: 'Kannada',
+  kannada: 'Kannada',
+  bn: 'Bengali',
+  ben: 'Bengali',
+  bengali: 'Bengali',
+};
+
+const PREFERRED_DUB_TO_CODE: Record<PreferredDubLanguage, PreferredDubLocaleCode> = {
+  English: 'en',
+  Tamil: 'ta',
+  Hindi: 'hi',
+  Telugu: 'te',
+  Malayalam: 'ml',
+  Kannada: 'kn',
+  Bengali: 'bn',
+};
+
+/**
+ * Normalizes any preferred dub language string or code to one of the 7 supported values,
+ * defaulting to 'English' for new users, guests, or unrecognized inputs.
+ */
+export function normalizePreferredDubLanguage(rawValue: unknown): PreferredDubLanguage {
+  if (typeof rawValue !== 'string') return 'English';
+  const cleaned = rawValue.trim().toLowerCase();
+  if (!cleaned || cleaned === 'all' || cleaned === 'default') return 'English';
+  return PREFERRED_DUB_LOOKUP[cleaned] || 'English';
+}
+
+export function preferredDubLanguageToLocaleCode(rawValue: unknown): PreferredDubLocaleCode {
+  const normalized = normalizePreferredDubLanguage(rawValue);
+  return PREFERRED_DUB_TO_CODE[normalized] || 'en';
+}
+
+/**
+ * Reads the user's saved "Preferred dub language" setting.
+ * Defaults strictly to 'English' for all new users and guests who have not saved a preference yet,
+ * while preserving existing users' previously saved regional selection.
+ */
+export function readPreferredDubLanguage(
+  storage?: Pick<Storage, 'getItem'> | null
+): PreferredDubLanguage {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined' && window.localStorage
+        ? window.localStorage
+        : null;
+  if (!targetStorage) return 'English';
+  try {
+    const primary = targetStorage.getItem(PREFERRED_DUB_LANGUAGE_STORAGE_KEY);
+    if (primary && primary.trim()) {
+      return normalizePreferredDubLanguage(primary);
+    }
+    const legacy = targetStorage.getItem('anidub_preferred_language');
+    if (legacy && legacy.trim()) {
+      return normalizePreferredDubLanguage(legacy);
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return 'English';
+}
+
+export function writePreferredDubLanguage(
+  language: unknown,
+  storage?: Pick<Storage, 'setItem'> | null
+): PreferredDubLanguage {
+  const normalized = normalizePreferredDubLanguage(language);
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined' && window.localStorage
+        ? window.localStorage
+        : null;
+  if (targetStorage) {
+    try {
+      targetStorage.setItem(PREFERRED_DUB_LANGUAGE_STORAGE_KEY, normalized);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('anidub:preferred-dub-language-changed', {
+          detail: {
+            language: normalized,
+            code: preferredDubLanguageToLocaleCode(normalized),
+          },
+        })
+      );
+    } catch {
+      // ignore event dispatch errors
+    }
+  }
+  return normalized;
+}
+
+

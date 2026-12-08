@@ -30,7 +30,7 @@ describe('Mobile Lighthouse Performance Optimizations', () => {
     });
     assert.strictEqual(priorityAttrs.loading, 'eager');
     assert.strictEqual(priorityAttrs.fetchPriority, 'high');
-    assert.strictEqual(priorityAttrs.decoding, 'sync');
+    assert.strictEqual(priorityAttrs.decoding, 'async');
     assert.strictEqual(priorityAttrs.sizes, '(max-width: 768px) 100vw, 1200px');
 
     const lazyAttrs = resolveImagePerformanceAttrs({
@@ -38,15 +38,20 @@ describe('Mobile Lighthouse Performance Optimizations', () => {
       loading: 'lazy',
     });
     assert.strictEqual(lazyAttrs.loading, 'lazy');
-    assert.strictEqual(lazyAttrs.fetchPriority, 'low');
+    assert.strictEqual(lazyAttrs.fetchPriority, 'auto');
     assert.strictEqual(lazyAttrs.decoding, 'async');
     assert.ok(lazyAttrs.sizes.includes('48vw'));
   });
 
-  it('uses OptimizedImage with priority, loading="lazy", and sizes across AnimeCard and PublicHomeView', () => {
+  it('uses OptimizedImage with priority, loading="lazy", decoding="async", and static background without opacity-0 or per-card shimmers across AnimeCard and PublicHomeView', () => {
     const cardContent = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AnimeCard.tsx'), 'utf-8');
     assert.ok(cardContent.includes("from './OptimizedImage'"), 'AnimeCard must import OptimizedImage');
     assert.ok(cardContent.includes('priority={isPriorityCard}'), 'AnimeCard must set priority for above-the-fold cards');
+    assert.ok(cardContent.includes('ABOVE_THE_FOLD_PRIORITY_COUNT = 8'), 'AnimeCard must prioritize the first 8 above-the-fold cards');
+    assert.ok(cardContent.includes('bg-zinc-200/70 dark:bg-white/5'), 'AnimeCard poster container must use static zero-cost background color');
+    assert.ok(!cardContent.includes('animate-shimmer'), 'AnimeCard must not run continuous shimmer animations on individual cards');
+    assert.ok(!cardContent.includes('opacity-0'), 'AnimeCard must not hide poster images with opacity-0 waiting for onLoad');
+    assert.ok(cardContent.includes('catalog-card-contain'), 'AnimeCard must apply content-visibility containment on off-screen cards');
     assert.ok(cardContent.includes('sizes='), 'AnimeCard must provide responsive sizes attribute');
 
     const homeContent = fs.readFileSync(path.resolve(process.cwd(), 'src/components/PublicHomeView.tsx'), 'utf-8');

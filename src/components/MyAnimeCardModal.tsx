@@ -282,7 +282,7 @@ export const MyAnimeCardModal: React.FC<MyAnimeCardModalProps> = ({
   }, [presetId]);
 
   const cardStats = useMemo(() => {
-    let preferredLang = liveLibraryStats?.primaryLanguage || 'Tamil';
+    let preferredLang = liveLibraryStats?.primaryLanguage || 'English';
     let episodesTracked =
       liveLibraryStats?.episodesTracked ?? (Number((profile as any).episodesTracked) || 0);
     try {

@@ -1250,6 +1250,90 @@ class CloudflareApiService {
   }
 
   /**
+   * 1-TAP AI REGIONAL SYNOPSIS TRANSLATION:
+   * Calls POST /api/anime/:id/translate-synopsis (`lang: 'ta' | 'hi' | 'te' | 'ml' | 'kn' | 'bn'`)
+   * with D1 cache-first lookup and Gemini 2.5 Flash server-side fallback.
+   */
+  public async translateAnimeSynopsis(
+    animeId: number | string,
+    lang: 'ta' | 'hi' | 'te' | 'ml' | 'kn' | 'bn' | string
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    translatedText: string;
+    lang: string;
+    cached: boolean;
+    error?: string;
+  }> {
+    const cleanId = String(animeId || '').trim();
+    const cleanLang = String(lang || '').trim().toLowerCase();
+
+    if (!cleanId || !['ta', 'hi', 'te', 'ml', 'kn', 'bn'].includes(cleanLang)) {
+      return {
+        ok: false,
+        status: 400,
+        translatedText: '',
+        lang: cleanLang,
+        cached: false,
+        error: 'Unsupported regional language selected.',
+      };
+    }
+
+    try {
+      const safeId = encodeURIComponent(cleanId);
+      const res = await this.smartFetch(`/api/anime/${safeId}/translate-synopsis`, {
+        method: 'POST',
+        headers: this.getHeaders(true),
+        body: JSON.stringify({ lang: cleanLang }),
+      });
+
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        translatedText?: string;
+        synopsis?: string;
+        lang?: string;
+        cached?: boolean;
+        error?: string;
+        message?: string;
+      } | null;
+
+      const translatedText = String(json?.translatedText || json?.synopsis || '').trim();
+      if (res.ok && translatedText) {
+        return {
+          ok: true,
+          status: res.status,
+          translatedText,
+          lang: String(json?.lang || cleanLang),
+          cached: Boolean(json?.cached),
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        translatedText: '',
+        lang: cleanLang,
+        cached: false,
+        error:
+          json?.error ||
+          json?.message ||
+          (res.status === 429
+            ? 'Daily translation limit reached. Please try again tomorrow.'
+            : 'Unable to translate synopsis right now. Please tap Retry.'),
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        translatedText: '',
+        lang: cleanLang,
+        cached: false,
+        error: 'Network error while translating synopsis. Please tap Retry.',
+      };
+    }
+  }
+
+  /**
    * ADMIN: Fetches all localized synopses (manual & auto) for a given anime
    */
   public async fetchAdminAnimeSynopses(

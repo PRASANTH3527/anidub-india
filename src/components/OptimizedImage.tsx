@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 
 export interface OptimizedImageProps
   extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'width' | 'height' | 'loading'> {
@@ -39,12 +39,8 @@ export function resolveImagePerformanceAttrs(
 ) {
   const isPriority = Boolean(props.priority);
   const resolvedLoading: 'eager' | 'lazy' = isPriority ? 'eager' : props.loading || 'lazy';
-  const resolvedDecoding: 'sync' | 'async' = isPriority ? 'sync' : 'async';
-  const resolvedFetchPriority: 'high' | 'low' | 'auto' = isPriority
-    ? 'high'
-    : resolvedLoading === 'lazy'
-      ? 'low'
-      : 'auto';
+  const resolvedDecoding: 'sync' | 'async' = 'async';
+  const resolvedFetchPriority: 'high' | 'low' | 'auto' = isPriority ? 'high' : 'auto';
   const resolvedSizes =
     props.sizes ||
     (props.fill
@@ -81,32 +77,12 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
 }) => {
   const numericWidth = typeof width === 'number' ? width : width ? parseInt(String(width), 10) : 480;
   const optimizedSrc = unoptimized ? src : buildOptimizedImageUrl(src, numericWidth || 480, quality);
-  const [currentSrc, setCurrentSrc] = useState(optimizedSrc || fallbackSrc);
-
-  useEffect(() => {
-    setCurrentSrc(
-      unoptimized ? src : buildOptimizedImageUrl(src, numericWidth || 480, quality) || fallbackSrc
-    );
-  }, [src, numericWidth, quality, unoptimized, fallbackSrc]);
+  const baseSrc = optimizedSrc || fallbackSrc;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const currentSrc = failedSrc === baseSrc && fallbackSrc ? fallbackSrc : baseSrc;
 
   const perfAttrs = resolveImagePerformanceAttrs({ priority, loading, sizes, fill });
   const srcSet = !unoptimized && currentSrc === optimizedSrc ? buildResponsiveSrcSet(src, quality) : undefined;
-
-  // Inject preload link for priority LCP images
-  useEffect(() => {
-    if (!priority || typeof document === 'undefined' || !currentSrc) return;
-    const selector = `link[rel="preload"][as="image"][href="${CSS.escape(currentSrc)}"]`;
-    if (document.head.querySelector(selector)) return;
-
-    const link = document.createElement('link');
-    link.rel = 'preload';
-    link.as = 'image';
-    link.href = currentSrc;
-    if (srcSet) link.setAttribute('imagesrcset', srcSet);
-    if (perfAttrs.sizes) link.setAttribute('imagesizes', perfAttrs.sizes);
-    link.setAttribute('fetchpriority', 'high');
-    document.head.appendChild(link);
-  }, [priority, currentSrc, srcSet, perfAttrs.sizes]);
 
   const fillStyles: React.CSSProperties | undefined = fill
     ? {
@@ -133,7 +109,7 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
       className={className}
       onError={(e) => {
         if (fallbackSrc && currentSrc !== fallbackSrc) {
-          setCurrentSrc(fallbackSrc);
+          setFailedSrc(baseSrc);
         }
         if (onError) onError(e);
       }}

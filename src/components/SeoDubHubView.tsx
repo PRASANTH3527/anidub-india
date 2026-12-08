@@ -475,10 +475,12 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           data-testid="dub-hub-grid"
           className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
         >
-          {matchingAnime.map((anime: any) => (
+          {matchingAnime.map((anime: any, idx: number) => (
             <AnimeCard
               key={anime.id}
               anime={anime}
+              index={idx}
+              priority={idx < 8}
               onSelect={onSelectAnime}
               isBookmarked={watchlist.includes(Number(anime.id))}
               onToggleBookmark={onToggleWatchlist}

@@ -28,6 +28,12 @@ import { EditHandleModal, PublicProfileModal } from './community/PublicProfileMo
 import { MyAnimeCardModal } from './MyAnimeCardModal';
 import { usePwaInstall } from '../hooks/usePWAInstall';
 import { PwaInstallGuideModal } from './PwaInstallBanner';
+import {
+  PREFERRED_DUB_LANGUAGE_OPTIONS,
+  readPreferredDubLanguage,
+  writePreferredDubLanguage,
+  type PreferredDubLanguage,
+} from '../utils/languages';
 
 export interface ProfileViewProps {
   user?: {
@@ -56,7 +62,7 @@ export interface ProfileViewProps {
   isLoading?: boolean;
 }
 
-const REGIONAL_LANGUAGES = ['Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Kannada', 'Bengali'] as const;
+const REGIONAL_LANGUAGES = PREFERRED_DUB_LANGUAGE_OPTIONS;
 
 export interface AnimeAvatarOption {
   name: string;
@@ -176,13 +182,9 @@ export function ProfileView({
     [watchlistProp, savedAnimeItems, combinedCatalog]
   );
 
-  const [preferredLang, setPreferredLang] = useState<string>(() => {
-    try {
-      return localStorage.getItem('anidub_preferred_lang') || 'Tamil';
-    } catch {
-      return 'Tamil';
-    }
-  });
+  const [preferredLang, setPreferredLang] = useState<PreferredDubLanguage>(() =>
+    readPreferredDubLanguage()
+  );
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('anidub_notifications') !== 'false';
@@ -313,16 +315,17 @@ export function ProfileView({
     }));
   }, [user, watchlist, animeList]);
 
-  const handleSelectLanguage = (lang: string) => {
-    setPreferredLang(lang);
+  const handleSelectLanguage = (lang: PreferredDubLanguage) => {
+    const normalized = writePreferredDubLanguage(lang);
+    setPreferredLang(normalized);
     setShowLangPicker(false);
-    try {
-      localStorage.setItem('anidub_preferred_lang', lang);
-    } catch {
-      // ignore
-    }
     if (onShowToast) {
-      onShowToast(`Preferred dub language set to ${lang}`, 'success');
+      onShowToast(
+        normalized === 'English'
+          ? 'Preferred dub language set to English (Default)'
+          : `Preferred dub language set to ${normalized}`,
+        'success'
+      );
     }
   };
 
@@ -721,6 +724,7 @@ export function ProfileView({
         <div className="p-3 sm:p-4">
           <button
             type="button"
+            data-testid="preferred-dub-language-toggle"
             onClick={() => setShowLangPicker((prev) => !prev)}
             aria-expanded={showLangPicker}
             className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
@@ -733,38 +737,50 @@ export function ProfileView({
                 <div className="text-[14px] font-semibold text-[var(--text-primary)]">
                   {t('profile:preferredDubTitle', 'Preferred dub language')}
                 </div>
-                <div className="text-[12px] text-[var(--text-secondary)] truncate">
-                  {t('profile:preferredDubSubtitle', {
-                    language: preferredLang,
-                    defaultValue: `Prioritize ${preferredLang} dubs in discovery and notifications`,
-                  })}
+                <div className="text-[12px] text-[var(--text-secondary)] leading-snug">
+                  {preferredLang === 'English'
+                    ? t(
+                        'profile:preferredDubSubtitleDefault',
+                        'English keeps original synopses · Select a regional language to prioritize dubs and auto-translate anime synopses'
+                      )
+                    : t('profile:preferredDubSubtitle', {
+                        language: preferredLang,
+                        defaultValue: `Prioritizes ${preferredLang} dubs and auto-translates anime synopses into ${preferredLang} (English keeps original synopses)`,
+                      })}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--accent-hover)]">
-                {preferredLang}
+              <span
+                data-testid="preferred-dub-language-badge"
+                className="px-2.5 py-1 rounded-[8px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--accent-hover)]"
+              >
+                {preferredLang === 'English' ? 'English (Default)' : preferredLang}
               </span>
               <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
             </div>
           </button>
 
           {showLangPicker && (
-            <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {REGIONAL_LANGUAGES.map((lang) => {
-                const isSelected = preferredLang === lang;
+            <div
+              data-testid="preferred-dub-language-options"
+              className="mt-3 pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 sm:grid-cols-3 gap-2"
+            >
+              {REGIONAL_LANGUAGES.map((opt) => {
+                const isSelected = preferredLang === opt.value;
                 return (
                   <button
-                    key={lang}
+                    key={opt.value}
                     type="button"
-                    onClick={() => handleSelectLanguage(lang)}
-                    className={`min-h-[44px] px-3 rounded-[10px] text-[13px] font-semibold border flex items-center justify-between transition-colors cursor-pointer ${
+                    data-testid={`preferred-dub-option-${opt.code}`}
+                    onClick={() => handleSelectLanguage(opt.value)}
+                    className={`min-h-[44px] px-3 rounded-[10px] text-[13px] font-semibold border flex items-center justify-between transition-transform duration-150 active:scale-[0.97] transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
                     }`}
                   >
-                    <span>{lang}</span>
+                    <span>{opt.label}</span>
                     {isSelected && <Check className="w-4 h-4" />}
                   </button>
                 );

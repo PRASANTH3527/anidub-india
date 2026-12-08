@@ -22,12 +22,40 @@ export interface FeedbackSectionProps {
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
   onOpenLegal?: (page: 'privacy' | 'terms' | 'dmca') => void;
   mode?: 'full' | 'footer';
+  showDirectory?: boolean;
   onSubmitDub?: () => void;
   onNavigateLanguage?: (language: string) => void;
   onNavigateDubHub?: (path: string) => void;
   onOpenFeedbackPage?: () => void;
   onOpenPrivacy?: () => void;
   onOpenCopyright?: () => void;
+}
+
+export function shouldShowFullFooterDirectory(options: {
+  showDirectory?: boolean;
+  activeTab?: string;
+  isDetailRouteActive?: boolean;
+  pathname?: string;
+}): boolean {
+  if (options.isDetailRouteActive) return false;
+  if (typeof options.showDirectory === 'boolean') return options.showDirectory;
+  if (typeof options.activeTab === 'string') {
+    const tab = options.activeTab.trim().toLowerCase();
+    return tab === 'explore' || tab === 'catalog';
+  }
+  const rawPath =
+    typeof options.pathname === 'string'
+      ? options.pathname
+      : typeof window !== 'undefined'
+        ? window.location.pathname
+        : '/';
+  const normalizedPath = (rawPath.split('?')[0].replace(/\/+$/, '') || '/').toLowerCase();
+  return (
+    normalizedPath === '/' ||
+    normalizedPath === '/explore' ||
+    normalizedPath === '/catalog' ||
+    normalizedPath === '/home'
+  );
 }
 
 const FEEDBACK_CATEGORIES = [
@@ -56,6 +84,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   onOpenPrivacy,
   onOpenCopyright,
   mode = 'footer',
+  showDirectory,
 }) => {
   const { t } = useTranslation(['common', 'forms']);
   const [name, setName] = useState('');
@@ -110,6 +139,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   };
 
   if (mode === 'footer') {
+    const showFullDirectory = shouldShowFullFooterDirectory({ showDirectory });
     const handleScrollToTop = () => {
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -119,16 +149,27 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
     return (
       <footer
         data-testid="anidub-site-footer"
-        className="relative mt-16 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] pb-[calc(7.75rem+env(safe-area-inset-bottom,0px))] md:pb-12 overflow-hidden"
+        data-footer-variant={showFullDirectory ? 'full' : 'compact'}
+        className={`relative border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] pb-[calc(7.75rem+env(safe-area-inset-bottom,0px))] overflow-hidden ${
+          showFullDirectory ? 'mt-16 md:pb-12' : 'mt-10 md:pb-8'
+        }`}
       >
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-7">
-          {/* Top Multi-Section Directory Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 pb-7 border-b border-[var(--border-subtle)]/70">
-            {/* 1. Brand Column */}
+        <div
+          className={`relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 ${
+            showFullDirectory ? 'pt-8 sm:pt-10 space-y-7' : 'pt-5 sm:pt-6'
+          }`}
+        >
+          {/* Top Multi-Section Directory Grid — Shown ONLY on Explore / Home page */}
+          {showFullDirectory && (
             <div
-              data-testid="footer-brand-column"
-              className="lg:col-span-4 flex flex-col justify-between gap-4"
+              data-testid="footer-directory-section"
+              className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 pb-7 border-b border-[var(--border-subtle)]/70"
             >
+              {/* 1. Brand Column */}
+              <div
+                data-testid="footer-brand-column"
+                className="lg:col-span-4 flex flex-col justify-between gap-4"
+              >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
@@ -289,11 +330,12 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               </div>
             </nav>
           </div>
+          )}
 
           {/* Bottom Legal & Meta Bar (with pr-14/pr-16 right clearance so floating ↑ button never overlaps text) */}
           <div
             data-testid="footer-legal-bar"
-            className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pr-14 sm:pr-16 text-[12px] text-[var(--text-secondary)]"
+            className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 md:gap-4 pr-14 sm:pr-16 text-[12px] text-[var(--text-secondary)]"
           >
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
               <button
@@ -340,16 +382,20 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               <span className="font-medium text-[var(--text-primary)]/90">
                 © 2026 AniDub India. All rights reserved.
               </span>
-              <span className="hidden sm:inline text-[var(--border-subtle)]">•</span>
-              <span className="inline-flex items-center gap-1.5">
-                <Heart className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current shrink-0" />
-                <span>
-                  {t(
-                    'common:footer.madeForFans',
-                    'Rights-holder metadata directory built for Indian anime fans'
-                  )}
-                </span>
-              </span>
+              {showFullDirectory && (
+                <>
+                  <span className="hidden sm:inline text-[var(--border-subtle)]">•</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Heart className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current shrink-0" />
+                    <span>
+                      {t(
+                        'common:footer.madeForFans',
+                        'Rights-holder metadata directory built for Indian anime fans'
+                      )}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>

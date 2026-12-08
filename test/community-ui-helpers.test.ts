@@ -355,7 +355,47 @@ test('Enterprise Footer & Legal Center (/privacy, /terms, /dmca): December 2026 
   assert.match(footerSource, /footer-link-dmca/);
   assert.match(footerSource, /footer-link-feedback/);
   assert.match(footerSource, /pr-14 sm:pr-16/);
+  assert.match(footerSource, /footer-directory-section/);
+  assert.match(footerSource, /data-footer-variant/);
+
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(
+    appSource,
+    /showDirectory=\{!isDetailRouteActive && \(activeTab === 'explore' \|\| activeTab === 'catalog'\)\}/
+  );
 });
+
+test('shouldShowFullFooterDirectory enables full directory ONLY on Explore / Home and hides it on Anime Detail & inner pages', async () => {
+  const { shouldShowFullFooterDirectory } = await import('../src/components/FeedbackSection');
+
+  // Explore / Home routes show full directory
+  assert.equal(shouldShowFullFooterDirectory({ activeTab: 'explore', isDetailRouteActive: false }), true);
+  assert.equal(shouldShowFullFooterDirectory({ activeTab: 'catalog', isDetailRouteActive: false }), true);
+  assert.equal(shouldShowFullFooterDirectory({ pathname: '/' }), true);
+  assert.equal(shouldShowFullFooterDirectory({ pathname: '/explore' }), true);
+
+  // Anime Detail routes NEVER show full directory (even if activeTab is explore behind it)
+  assert.equal(shouldShowFullFooterDirectory({ activeTab: 'explore', isDetailRouteActive: true }), false);
+  assert.equal(shouldShowFullFooterDirectory({ pathname: '/anime/demon-slayer' }), false);
+  assert.equal(shouldShowFullFooterDirectory({ pathname: '/anime/101' }), false);
+
+  // Inner pages NEVER show full directory
+  for (const tab of ['schedule', 'watchlist', 'library', 'profile', 'privacy', 'terms', 'copyright', 'dubhub', 'language', 'chat']) {
+    assert.equal(
+      shouldShowFullFooterDirectory({ activeTab: tab, isDetailRouteActive: false }),
+      false,
+      `Expected compact footer for tab=${tab}`
+    );
+  }
+  for (const route of ['/schedule', '/watchlist', '/profile', '/privacy', '/terms', '/dmca', '/hub']) {
+    assert.equal(
+      shouldShowFullFooterDirectory({ pathname: route }),
+      false,
+      `Expected compact footer for pathname=${route}`
+    );
+  }
+});
+
 
 
 

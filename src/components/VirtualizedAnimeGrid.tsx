@@ -24,7 +24,7 @@ export const VirtualizedAnimeGrid: React.FC<VirtualizedAnimeGridProps> = ({
   const rowVirtualizer = useWindowVirtualizer({
     count: rowCount,
     estimateSize: () => 380,
-    overscan: 3,
+    overscan: 6,
   });
 
   return (
@@ -43,7 +43,6 @@ export const VirtualizedAnimeGrid: React.FC<VirtualizedAnimeGridProps> = ({
           width: '100%',
           position: 'relative',
         }}
-        className="will-change-transform"
       >
         {rowVirtualizer.getVirtualItems().map((virtualRow) => {
           const rowIndex = virtualRow.index;
@@ -67,12 +66,15 @@ export const VirtualizedAnimeGrid: React.FC<VirtualizedAnimeGridProps> = ({
                 className="grid gap-4 sm:gap-6"
                 style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
               >
-                {rowItems.map((anime) => {
+                {rowItems.map((anime, colIdx) => {
+                  const cardIndex = startIndex + colIdx;
                   const isBookmarked = watchlist.map(Number).includes(Number(anime.id));
                   return (
                     <AnimeCard
                       key={anime.id}
                       anime={anime}
+                      index={cardIndex}
+                      priority={cardIndex < 8}
                       onSelect={(a) => onSelectAnime(a as any)}
                       isBookmarked={isBookmarked}
                       onToggleBookmark={onToggleWatchlist}

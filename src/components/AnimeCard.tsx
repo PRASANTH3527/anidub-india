@@ -129,6 +129,8 @@ export function extractCompactLanguageCodes(rawLangs: unknown): string[] {
   return ordered.map((norm) => LANG_ABBR[norm] || norm.slice(0, 3).toUpperCase());
 }
 
+export const ABOVE_THE_FOLD_PRIORITY_COUNT = 8;
+
 const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   anime,
   onSelect,
@@ -137,21 +139,24 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   isBookmarked = false,
   onToggleBookmark,
   onCompare,
+  isCached = false,
 }) => {
-  const isPriorityCard = Boolean(priority || (typeof index === 'number' && index < 4));
+  const isPriorityCard = Boolean(
+    priority || (typeof index === 'number' && index < ABOVE_THE_FOLD_PRIORITY_COUNT)
+  );
   const toast = useToast();
   const { t } = useTranslation(['explore', 'common']);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
-  const [offlineSaved, setOfflineSaved] = useState<boolean>(false);
-  const [imageLoaded, setImageLoaded] = useState<boolean>(false);
-  const [imageFailed, setImageFailed] = useState<boolean>(false);
+  const [offlineSaved, setOfflineSaved] = useState<boolean>(Boolean(isCached));
+  const [failedPosterSrc, setFailedPosterSrc] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState<number>(0);
   const [bookmarkPopped, setBookmarkPopped] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!menuOpen) return;
     let active = true;
     const syncOffline = () => {
       Promise.resolve(isAnimeOffline(anime.id))
@@ -166,7 +171,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
       active = false;
       unsub();
     };
-  }, [anime.id]);
+  }, [anime.id, menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -207,16 +212,11 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
     hasValidPosterUrl && retryCount > 0
       ? `${rawPosterSrc}${rawPosterSrc.includes('?') ? '&' : '?'}retry=${retryCount}`
       : rawPosterSrc;
-
-  useEffect(() => {
-    setImageFailed(!hasValidPosterUrl);
-    setImageLoaded(false);
-  }, [rawPosterSrc, hasValidPosterUrl]);
+  const imageFailed = !hasValidPosterUrl || failedPosterSrc === posterSrcWithRetry;
 
   const handleRetryImage = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setImageFailed(false);
-    setImageLoaded(false);
+    setFailedPosterSrc(null);
     setRetryCount((c) => c + 1);
   };
 
@@ -397,24 +397,16 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
 
   return (
     <>
-      <div className="h-full">
+      <div className={`h-full ${!isPriorityCard ? 'catalog-card-contain' : ''}`}>
         <article
           data-testid="anime-card"
           className="group relative h-full flex flex-col rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/60 sm:hover:scale-[1.02] transition-transform duration-150 active:scale-[0.97] overflow-hidden motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
         >
-          {/* Cinematic Poster-First 2:3 Artwork Container */}
+          {/* Cinematic Poster-First 2:3 Artwork Container — Static zero-cost background */}
           <div
             data-testid="anime-card-poster"
-            className="relative aspect-[2/3] w-full bg-[var(--bg-elevated)] overflow-hidden shrink-0"
+            className="relative aspect-[2/3] w-full bg-zinc-200/70 dark:bg-white/5 overflow-hidden shrink-0"
           >
-            {/* Subtle skeleton placeholder until artwork resolves */}
-            {!imageLoaded && !imageFailed && (
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-[var(--bg-elevated)] animate-shimmer motion-reduce:animate-none pointer-events-none"
-              />
-            )}
-
             {imageFailed ? (
               <div
                 data-testid="anime-card-poster-fallback"
@@ -451,8 +443,9 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                   height={450}
                   priority={isPriorityCard}
                   loading={isPriorityCard ? "eager" : "lazy"}
-                  onLoad={() => setImageLoaded(true)}
-                  onError={() => setImageFailed(true)}
+                  decoding="async"
+                  fetchPriority={isPriorityCard ? "high" : "auto"}
+                  onError={() => setFailedPosterSrc(posterSrcWithRetry)}
                   sizes="(max-width: 640px) 48vw, (max-width: 1024px) 24vw, 220px"
                   className="w-full h-full object-cover transition-transform duration-180 motion-reduce:transition-none"
                 />

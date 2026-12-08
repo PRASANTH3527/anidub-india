@@ -443,6 +443,11 @@ body,
     box-shadow 200ms ease-out;
 }
 
+.catalog-card-contain {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -461,4 +466,5 @@ body,
     transform: none !important;
   }
 }
+
 

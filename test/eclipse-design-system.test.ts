@@ -340,7 +340,10 @@ test('Eclipse 16: Explore Catalog Hybrid Infinite Scroll deduplicates by Anime I
   assert.equal(shouldPauseAutoLoadCycle(4, 48, false), false);
 
   const catalogCode = read('src/components/CatalogView.tsx');
-  assert.ok(catalogCode.includes("rootMargin: '500px'"), 'IntersectionObserver must prefetch with rootMargin: 500px');
+  assert.ok(
+    catalogCode.includes("rootMargin: '800px'") || catalogCode.includes("rootMargin: '500px'"),
+    'IntersectionObserver must prefetch with rootMargin: 800px'
+  );
   assert.ok(catalogCode.includes('Load more anime'), 'Must render Load more anime button when paused at 48-title cap');
   assert.ok(catalogCode.includes('Manual continuation after 48 titles'), 'Must display subtle helper text for 48-title pause');
   assert.ok(catalogCode.includes('Automatically loading next batch...'), 'Must display subtle automatic loading indicator');

@@ -1008,7 +1008,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       },
       {
         root: null,
-        rootMargin: '500px',
+        rootMargin: '800px',
         threshold: 0,
       }
     );
@@ -2446,7 +2446,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     key={`catalog_anime_${anime.id}`}
                     anime={anime}
                     index={idx}
-                    priority={false}
+                    priority={idx < 8}
                     onSelect={(a) => handleSelectAnimeWithScrollSave(a as any)}
                     isBookmarked={isWatchlisted}
                     onToggleBookmark={onToggleWatchlist}

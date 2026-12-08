@@ -1758,11 +1758,12 @@ export default function App() {
       </main>
       )}
 
-      {/* COMPACT FOOTER WITH LEGAL LINKS (Hidden on full feedback page, live chat app view, and admin routes) */}
+      {/* ROUTE-AWARE FOOTER (Full directory strictly on Explore / Home page; slim compact legal bar on Anime Detail & inner pages) */}
       {activeTab !== 'feedback' && activeTab !== 'chat' && !isAdminRouteActive && (
         <Suspense fallback={null}>
           <FeedbackSection
             mode="footer"
+            showDirectory={!isDetailRouteActive && (activeTab === 'explore' || activeTab === 'catalog')}
             onSubmitDub={() => setIsDubModalOpen(true)}
             onNavigateLanguage={handleNavigateLanguage}
             onNavigateDubHub={handleNavigateDubHub}

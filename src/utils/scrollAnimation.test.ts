@@ -4,9 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('Lightweight Mobile-First CSS Micro-Animations', () => {
-  it('AnimeCard uses lightweight pure CSS tactile press feedback and shimmer skeleton without bloated motion wrappers', () => {
+  it('AnimeCard uses lightweight pure CSS tactile press feedback and static poster background while SkeletonGrid uses animate-shimmer', () => {
     const cardPath = path.resolve(process.cwd(), 'src/components/AnimeCard.tsx');
     const content = fs.readFileSync(cardPath, 'utf-8');
+    const skeletonContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/SkeletonGrid.tsx'),
+      'utf-8'
+    );
 
     assert.ok(
       !content.includes('<motion.div'),
@@ -17,8 +21,12 @@ describe('Lightweight Mobile-First CSS Micro-Animations', () => {
       'AnimeCard must include crisp transition-transform duration-150 active:scale-[0.97] tap feedback'
     );
     assert.ok(
-      content.includes('animate-shimmer'),
-      'AnimeCard poster placeholder must use animate-shimmer skeleton'
+      content.includes('bg-zinc-200/70 dark:bg-white/5') && !content.includes('animate-shimmer'),
+      'AnimeCard poster container must use static zero-cost background without per-card continuous shimmer'
+    );
+    assert.ok(
+      skeletonContent.includes('animate-shimmer'),
+      'Initial API catalog SkeletonGrid must use animate-shimmer'
     );
     assert.ok(
       content.includes('animate-micro-pop'),

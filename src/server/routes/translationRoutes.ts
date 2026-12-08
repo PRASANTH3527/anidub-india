@@ -310,8 +310,435 @@ export async function translateEnglishSynopsisServerSide(
   return null;
 }
 
+export const ALLOWED_SYNOPSIS_TRANSLATION_LANGS = ['ta', 'hi', 'te', 'ml', 'kn', 'bn'] as const;
+export type SynopsisTranslationLang = (typeof ALLOWED_SYNOPSIS_TRANSLATION_LANGS)[number];
+export const DAILY_SYNOPSIS_TRANSLATION_CAP = 250;
+
+export function isAllowedSynopsisTranslationLang(value: unknown): value is SynopsisTranslationLang {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return (ALLOWED_SYNOPSIS_TRANSLATION_LANGS as readonly string[]).includes(normalized);
+}
+
+export function sanitizeGeminiSynopsisOutput(raw: string): string {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  // Strip accidental markdown code fences
+  text = text.replace(/^```(?:[a-zA-Z0-9_-]+)?\s*/i, '').replace(/\s*```$/, '').trim();
+  // Strip accidental leading labels such as "Translation:" or "Translated Synopsis:"
+  text = text.replace(/^(?:translated\s+synopsis|translation|synopsis)\s*:\s*/i, '').trim();
+  // Strip accidental markdown bold markers (**text**)
+  text = text.replace(/\*\*([^*]+)\*\*/g, '$1');
+  // Strip accidental surrounding double or single quotes
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith('“') && text.endsWith('”')) ||
+    (text.startsWith("'") && text.endsWith("'"))
+  ) {
+    text = text.slice(1, -1).trim();
+  }
+  // Collapse excessive consecutive newlines into clean paragraph spacing
+  text = text.replace(/\n{3,}/g, '\n\n').trim();
+  return text;
+}
+
+async function readCachedSynopsisFromD1(
+  db: D1DatabaseLike,
+  canonicalId: string,
+  lang: SynopsisTranslationLang
+): Promise<{ text: string; source: 'manual' | 'auto' } | null> {
+  // 1. Check live schema: (anime_id, lang, synopsis, source, updated_at)
+  try {
+    const row = await db
+      .prepare(
+        `SELECT synopsis, source
+         FROM anime_synopsis_translations
+         WHERE anime_id = ? AND lang = ?
+         LIMIT 1`
+      )
+      .bind(canonicalId, lang)
+      .first<{ synopsis?: string; source?: string }>();
+    const text = String(row?.synopsis || '').trim();
+    if (text) {
+      return {
+        text,
+        source: String(row?.source || '').toLowerCase() === 'manual' ? 'manual' : 'auto',
+      };
+    }
+  } catch {
+    // 2. Fallback for alternative column naming: (anime_id, language_code, translated_synopsis, updated_at)
+    try {
+      const altRow = await db
+        .prepare(
+          `SELECT translated_synopsis
+           FROM anime_synopsis_translations
+           WHERE anime_id = ? AND language_code = ?
+           LIMIT 1`
+        )
+        .bind(canonicalId, lang)
+        .first<{ translated_synopsis?: string }>();
+      const altText = String(altRow?.translated_synopsis || '').trim();
+      if (altText) {
+        return { text: altText, source: 'auto' };
+      }
+    } catch {
+      // Table not yet created or schema differs
+    }
+  }
+
+  // 3. Check published manual translation in `anime_translations`
+  try {
+    const pubRow = await db
+      .prepare(
+        `SELECT synopsis
+         FROM anime_translations
+         WHERE anime_id = ? AND locale = ? AND translation_status = 'published'
+         LIMIT 1`
+      )
+      .bind(canonicalId, lang)
+      .first<{ synopsis?: string | null }>();
+    const pubText = String(pubRow?.synopsis || '').trim();
+    if (pubText) {
+      await upsertSynopsisTranslationRow(db, canonicalId, lang, pubText, 'manual');
+      return { text: pubText, source: 'manual' };
+    }
+  } catch {
+    // Ignore if anime_translations table is absent
+  }
+
+  return null;
+}
+
+async function saveTranslatedSynopsisToD1(
+  db: D1DatabaseLike,
+  canonicalId: string,
+  lang: SynopsisTranslationLang,
+  translatedText: string
+): Promise<void> {
+  const cleanText = translatedText.trim();
+  if (!cleanText) return;
+  try {
+    await db
+      .prepare(
+        `INSERT INTO anime_synopsis_translations (anime_id, lang, synopsis, source, updated_at)
+         VALUES (?, ?, ?, 'auto', datetime('now'))
+         ON CONFLICT(anime_id, lang) DO UPDATE SET
+           synopsis = excluded.synopsis,
+           source = 'auto',
+           updated_at = datetime('now')
+         WHERE anime_synopsis_translations.source != 'manual'`
+      )
+      .bind(canonicalId, lang, cleanText)
+      .run();
+  } catch {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO anime_synopsis_translations (anime_id, language_code, translated_synopsis, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT(anime_id, language_code) DO UPDATE SET
+             translated_synopsis = excluded.translated_synopsis,
+             updated_at = datetime('now')`
+        )
+        .bind(canonicalId, lang, cleanText)
+        .run();
+    } catch {
+      // Ignore if neither schema variant is available
+    }
+  }
+}
+
+async function checkDailyTranslationQuota(
+  db: D1DatabaseLike,
+  defaultCap: number = DAILY_SYNOPSIS_TRANSLATION_CAP
+): Promise<{ usageDate: string; usedToday: number; dailyCap: number; allowed: boolean }> {
+  const usageDate = new Date().toISOString().slice(0, 10);
+  try {
+    const row = await db
+      .prepare(`SELECT * FROM ai_usage_daily WHERE usage_date = ? LIMIT 1`)
+      .bind(usageDate)
+      .first<Record<string, unknown>>();
+    const usedToday = Math.max(0, Number(row?.request_count ?? row?.translation_calls ?? 0) || 0);
+    const configuredCap = Number(row?.daily_cap);
+    const dailyCap = Number.isFinite(configuredCap) && configuredCap > 0 ? configuredCap : defaultCap;
+    return {
+      usageDate,
+      usedToday,
+      dailyCap,
+      allowed: usedToday < dailyCap,
+    };
+  } catch {
+    return {
+      usageDate,
+      usedToday: 0,
+      dailyCap: defaultCap,
+      allowed: true,
+    };
+  }
+}
+
+async function incrementDailyTranslationUsage(db: D1DatabaseLike): Promise<void> {
+  const usageDate = new Date().toISOString().slice(0, 10);
+  try {
+    await db
+      .prepare(
+        `INSERT INTO ai_usage_daily (usage_date, request_count, updated_at)
+         VALUES (?, 1, datetime('now'))
+         ON CONFLICT(usage_date) DO UPDATE SET
+           request_count = COALESCE(ai_usage_daily.request_count, 0) + 1,
+           updated_at = datetime('now')`
+      )
+      .bind(usageDate)
+      .run();
+  } catch {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO ai_usage_daily (usage_date, translation_calls, daily_cap, updated_at)
+           VALUES (?, 1, ?, datetime('now'))
+           ON CONFLICT(usage_date) DO UPDATE SET
+             translation_calls = COALESCE(ai_usage_daily.translation_calls, 0) + 1,
+             updated_at = datetime('now')`
+        )
+        .bind(usageDate, DAILY_SYNOPSIS_TRANSLATION_CAP)
+        .run();
+    } catch {
+      // Ignore if ai_usage_daily is not migrated
+    }
+  }
+}
+
 export async function handleTranslationRoutes(ctx: RouteContext): Promise<Response | null> {
   const { request, env, url, path, method, jsonResponse } = ctx;
+
+  // 0A. 1-TAP AI REGIONAL SYNOPSIS TRANSLATION (CACHE-FIRST D1 + GEMINI 2.5 FLASH):
+  // POST /api/anime/:id/translate-synopsis
+  const translateSynopsisMatch = path.match(/^\/api\/anime\/([0-9a-zA-Z_-]+)\/translate-synopsis\/?$/);
+  if (translateSynopsisMatch && method === 'POST') {
+    const idOrSlug = decodeURIComponent(translateSynopsisMatch[1]).trim();
+    const body = (await request.json().catch(() => ({}))) as { lang?: unknown };
+    const rawLang = typeof body?.lang === 'string' ? body.lang.trim().toLowerCase() : '';
+
+    if (!isAllowedSynopsisTranslationLang(rawLang)) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "Invalid language code. Allowed values: 'ta', 'hi', 'te', 'ml', 'kn', 'bn'.",
+        },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const normLang: SynopsisTranslationLang = rawLang;
+
+    if (!env.DB) {
+      return jsonResponse(
+        { success: false, error: 'Cloudflare D1 database not configured.' },
+        503,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    try {
+      const animeRow = await env.DB.prepare(
+        "SELECT id, title, slug, synopsis FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) LIMIT 1"
+      )
+        .bind(idOrSlug, idOrSlug, idOrSlug)
+        .first<{ id: string | number; title?: string; slug?: string; synopsis?: string }>();
+
+      if (!animeRow) {
+        return jsonResponse(
+          { success: false, error: 'Anime not found.' },
+          404,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const canonicalId = String(animeRow.id);
+      const englishSynopsis = String(animeRow.synopsis || '').trim();
+
+      if (!englishSynopsis) {
+        return jsonResponse(
+          { success: false, error: 'No English synopsis available to translate for this anime.' },
+          400,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      // Step A (Cache Hit — 0 API Cost): Query anime_synopsis_translations in D1 for (anime_id, lang)
+      const cached = await readCachedSynopsisFromD1(env.DB, canonicalId, normLang);
+      if (cached && cached.text) {
+        return jsonResponse(
+          {
+            success: true,
+            anime_id: canonicalId,
+            translatedText: cached.text,
+            synopsis: cached.text,
+            lang: normLang,
+            cached: true,
+            source: cached.source,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' }
+        );
+      }
+
+      // Step B (Daily Quota Guard): Check ai_usage_daily for today's date before calling Gemini
+      const quota = await checkDailyTranslationQuota(env.DB, DAILY_SYNOPSIS_TRANSLATION_CAP);
+      if (!quota.allowed) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Daily translation limit reached. Showing original synopsis.',
+            message: 'Daily translation limit reached. Showing original synopsis.',
+            lang: normLang,
+            cached: false,
+          },
+          429,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      // Step C (Gemini API Call — Server-Side Only): Read env.GEMINI_API_KEY
+      const envRecord = (env as unknown as Record<string, unknown>) || {};
+      const geminiApiKey =
+        typeof envRecord.GEMINI_API_KEY === 'string' && envRecord.GEMINI_API_KEY.trim()
+          ? String(envRecord.GEMINI_API_KEY).trim()
+          : '';
+
+      if (!geminiApiKey) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'AI translation service is temporarily unavailable. Please try again later.',
+          },
+          503,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const langName = TARGET_LANGUAGE_NAMES[normLang] || normLang;
+      const animeTitleContext = animeRow.title ? ` for the anime "${String(animeRow.title).trim()}"` : '';
+      const prompt = `Translate the following anime synopsis${animeTitleContext} into natural, fluent, fan-friendly ${langName} (${normLang}). Preserve anime titles and character names accurately. Return ONLY the translated ${langName} synopsis paragraph with NO markdown formatting, NO quotes, and NO extra commentary:\n\n${englishSynopsis.slice(
+        0,
+        3000
+      )}`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10_000);
+      let candidateText = '';
+      let upstreamStatus = 0;
+
+      try {
+        const geminiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+            geminiApiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [{ text: prompt }],
+                },
+              ],
+            }),
+          }
+        );
+
+        upstreamStatus = geminiRes.status;
+        if (!geminiRes.ok) {
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                upstreamStatus === 429
+                  ? 'Daily translation limit reached. Showing original synopsis.'
+                  : 'Translation service could not complete the request. Please try again.',
+            },
+            upstreamStatus === 429 ? 429 : 502,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const geminiData = (await geminiRes.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        candidateText = sanitizeGeminiSynopsisOutput(
+          String(geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+        );
+      } catch (fetchErr) {
+        const isAbort =
+          fetchErr instanceof Error &&
+          (fetchErr.name === 'AbortError' || fetchErr.message.toLowerCase().includes('abort'));
+        return jsonResponse(
+          {
+            success: false,
+            error: isAbort
+              ? 'Translation request timed out. Please tap Retry.'
+              : 'Network error while translating synopsis. Please tap Retry.',
+          },
+          isAbort ? 504 : 502,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (!candidateText) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Translation service returned an empty response. Please tap Retry.',
+          },
+          502,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      // Step D (Save & Return): Upsert into anime_synopsis_translations and increment ai_usage_daily
+      await saveTranslatedSynopsisToD1(env.DB, canonicalId, normLang, candidateText);
+      await incrementDailyTranslationUsage(env.DB);
+
+      return jsonResponse(
+        {
+          success: true,
+          anime_id: canonicalId,
+          translatedText: candidateText,
+          synopsis: candidateText,
+          lang: normLang,
+          cached: false,
+          source: 'auto',
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse(
+        { success: false, error: getErrorMessage(err) },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
 
   // 0C. ADMIN PURGE AUTO-TRANSLATIONS: DELETE /api/admin/synopses/auto
   if (path === '/api/admin/synopses/auto' && method === 'DELETE') {
