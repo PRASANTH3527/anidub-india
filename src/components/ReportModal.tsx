@@ -229,54 +229,52 @@ export const ReportModal: React.FC<ReportModalProps> = ({
     });
 
     try {
-      await cloudflareApi.reportIssue({
+      const result = await cloudflareApi.reportIssue({
         anime_id: anime.id,
         anime_title: anime.title,
         field: issueType,
         issue_type: issueType,
+        issue_types: selectedCategories,
+        affected_season: cleanSeason || undefined,
+        affected_language: cleanLanguage || undefined,
         season: cleanSeason || undefined,
         language: cleanLanguage || undefined,
+        official_source_url: cleanSource || undefined,
         sourceUrl: cleanSource || undefined,
         details: cleanDetails,
         description: structuredDescription,
       });
+
+      const confirmedId = result?.reportId ?? result?.id;
+      if (
+        !result?.success ||
+        confirmedId === undefined ||
+        confirmedId === null ||
+        Number(confirmedId) <= 0
+      ) {
+        throw new Error(
+          result?.error || 'Report could not be saved to Cloudflare D1. Please try again.'
+        );
+      }
+
+      recordCooldownTimestamp(anime.id);
+      toast?.success(
+        'Report submitted — thanks for helping keep AniDub accurate!',
+        `Logged correction report #${confirmedId} for ${anime.title}.`
+      );
+      onSubmitSuccess?.();
+      onClose();
     } catch (error) {
-      console.error('Failed to report issue to Cloudflare:', error);
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to submit report. Please check your connection and try again.';
+      console.error('Failed to report issue to Cloudflare D1:', error);
+      setErrorMsg(message);
+      toast?.error('Report Submission Failed', message);
+    } finally {
+      setIsSubmitting(false);
     }
-
-    try {
-      const reports = JSON.parse(localStorage.getItem('anime_reports') || '[]');
-      reports.push({
-        id: Date.now().toString(),
-        animeId: anime.id,
-        anime_id: anime.id,
-        animeTitle: anime.title,
-        anime_title: anime.title,
-        field: issueType,
-        issueType,
-        issue_type: issueType,
-        season: cleanSeason || null,
-        language: cleanLanguage || null,
-        sourceUrl: cleanSource || null,
-        details: cleanDetails,
-        description: structuredDescription,
-        status: 'open',
-        createdAt: new Date().toISOString(),
-        created_at: new Date().toISOString(),
-      });
-      localStorage.setItem('anime_reports', JSON.stringify(reports));
-    } catch {
-      // Ignore storage errors
-    }
-
-    recordCooldownTimestamp(anime.id);
-    setIsSubmitting(false);
-    toast?.success(
-      'Report submitted — thanks for helping keep AniDub accurate!',
-      `Logged correction report for ${anime.title}.`
-    );
-    onSubmitSuccess?.();
-    onClose();
   };
 
   const modalContent = (

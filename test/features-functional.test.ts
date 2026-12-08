@@ -47,7 +47,13 @@ function createMigratedSqliteDb(options: { skipReportsMigration?: boolean } = {}
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort()
-    .filter((f) => !(options.skipReportsMigration && f === '0005_add_reports.sql'));
+    .filter(
+      (f) =>
+        !(
+          options.skipReportsMigration &&
+          (f === '0005_add_reports.sql' || f === '0023_enhance_anime_reports.sql')
+        )
+    );
 
   for (const fileName of migrationFiles) {
     db.exec(fs.readFileSync(path.join(migrationsDir, fileName), 'utf8'));
@@ -324,7 +330,7 @@ test('POST /api/report validates input, saves reports to D1 reports table, logs 
   sqlite.close();
 });
 
-test('POST /api/report returns 503 without polluting feedback table if reports migration is absent', async () => {
+test('POST /api/report self-heals missing anime_reports table without polluting feedback table', async () => {
   const sqlite = createMigratedSqliteDb({ skipReportsMigration: true });
   const env = {
     DB: createD1Adapter(sqlite),
@@ -344,7 +350,18 @@ test('POST /api/report returns 503 without polluting feedback table if reports m
     }),
     env,
   });
-  assert.equal(res.status, 503);
+  assert.equal(res.status, 201);
+  const json: any = await res.json();
+  assert.equal(json.success, true);
+  assert.ok(Number(json.reportId) >= 1);
+
+  const stored = sqlite
+    .prepare('SELECT * FROM anime_reports WHERE id = ?')
+    .get(json.reportId) as any;
+  assert.ok(stored, 'Expected self-healed anime_reports row');
+  assert.equal(stored.anime_title, 'Chainsaw Man');
+  assert.equal(stored.status, 'open');
+
   const feedbackRows = sqlite.prepare('SELECT * FROM feedback').all() as any[];
   assert.equal(feedbackRows.length, 0, 'Anime reports must NEVER be dumped into feedback table');
 

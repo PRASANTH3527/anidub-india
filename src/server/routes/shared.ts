@@ -245,6 +245,73 @@ export async function ensureAppSettingsTable(
   ensuredAppSettingsDbs.add(db);
 }
 
+const ensuredAnimeReportsDbs = new WeakSet<D1DatabaseLike>();
+
+const ANIME_REPORTS_EXTRA_COLUMNS: ReadonlyArray<{ name: string; definition: string }> = [
+  { name: 'issue_types', definition: 'TEXT' },
+  { name: 'affected_season', definition: 'TEXT' },
+  { name: 'affected_language', definition: 'TEXT' },
+  { name: 'description', definition: 'TEXT' },
+  { name: 'official_source_url', definition: 'TEXT' },
+  { name: 'reporter_user_id', definition: 'TEXT' },
+  { name: 'resolved_at', definition: 'TEXT' },
+];
+
+/**
+ * Self-healing D1 initializer for `anime_reports`.
+ * Guarantees `no such table: anime_reports` (and missing structured columns on older
+ * 0005-migrated instances) can never occur in production or preview environments.
+ */
+export async function ensureAnimeReportsTable(
+  db: D1DatabaseLike | null | undefined
+): Promise<void> {
+  if (!db) return;
+  if (ensuredAnimeReportsDbs.has(db)) return;
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS anime_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        anime_id TEXT NOT NULL,
+        anime_title TEXT NOT NULL,
+        issue_type TEXT NOT NULL,
+        issue_types TEXT,
+        affected_season TEXT,
+        affected_language TEXT,
+        description TEXT,
+        details TEXT,
+        official_source_url TEXT,
+        reporter_user_id TEXT,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT DEFAULT (datetime('now')),
+        resolved_at TEXT
+      )`
+    )
+    .run();
+
+  try {
+    const info = await db.prepare('PRAGMA table_info(anime_reports)').all<{ name?: string }>();
+    const existingCols = new Set(
+      (info?.results || []).map((col) => String(col.name || '').toLowerCase())
+    );
+    for (const col of ANIME_REPORTS_EXTRA_COLUMNS) {
+      if (!existingCols.has(col.name)) {
+        try {
+          await db
+            .prepare(`ALTER TABLE anime_reports ADD COLUMN ${col.name} ${col.definition}`)
+            .run();
+        } catch {
+          // Ignore duplicate column races across concurrent workers
+        }
+      }
+    }
+  } catch {
+    // PRAGMA inspection is best-effort for minimal mock DBs
+  }
+
+  ensuredAnimeReportsDbs.add(db);
+}
+
 /**
  * Masks a Telegram Bot Token so the raw secret is never exposed in API responses or UI.
  */

@@ -139,6 +139,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pendingItems, setPendingItems] = useState<any[]>([]);
   const [feedbackList, setFeedbackList] = useState<AdminFeedbackItem[]>([]);
   const [correctionReports, setCorrectionReports] = useState<any[]>([]);
+  const [reportsError, setReportsError] = useState<string | null>(null);
+  const [isRefreshingReports, setIsRefreshingReports] = useState<boolean>(false);
   const [updatingReportId, setUpdatingReportId] = useState<number | string | null>(null);
   const [updatingFeedbackId, setUpdatingFeedbackId] = useState<number | string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -405,33 +407,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, []);
 
-  // 3. Fetch User Feedback Tickets & Catalog Correction Reports
-  const fetchFeedbackItems = useCallback(async () => {
+  // 3a. Fetch Catalog Correction Reports (/api/admin/reports) with explicit Clerk admin token + error state
+  const fetchReportsItems = useCallback(async () => {
+    setIsRefreshingReports(true);
     try {
-      const [fb, reports] = await Promise.all([
-        cloudflareApi.fetchFeedback(),
-        cloudflareApi.fetchAdminReports(),
-      ]);
-      if (Array.isArray(fb)) {
-        setFeedbackList(
-          fb
-            .filter((f) => !isLegacyReportFeedbackText(f.feedback_text || f.message || f.feedback))
-            .map((f) => ({
-              ...f,
-              status:
-                f.status === 'in_progress' || f.status === 'resolved'
-                  ? f.status
-                  : ('open' as FeedbackStatus),
-            }))
-        );
-      }
-      if (Array.isArray(reports)) {
-        setCorrectionReports(reports);
-      }
-    } catch (err) {
-      console.warn('Error fetching feedback or reports:', err);
+      const token = (await getToken().catch(() => null)) || (await getClerkSessionToken());
+      const reports = await cloudflareApi.fetchAdminReports(token);
+      setCorrectionReports(reports);
+      setReportsError(null);
+    } catch (err: any) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to load reports from Cloudflare D1.';
+      console.warn('Error fetching admin correction reports:', err);
+      setReportsError(msg);
+    } finally {
+      setIsRefreshingReports(false);
     }
-  }, []);
+  }, [getToken]);
+
+  // 3b. Fetch User Feedback Tickets & Catalog Correction Reports
+  const fetchFeedbackItems = useCallback(async () => {
+    await Promise.all([
+      (async () => {
+        try {
+          const fb = await cloudflareApi.fetchFeedback();
+          if (Array.isArray(fb)) {
+            setFeedbackList(
+              fb
+                .filter((f) => !isLegacyReportFeedbackText(f.feedback_text || f.message || f.feedback))
+                .map((f) => ({
+                  ...f,
+                  status:
+                    f.status === 'in_progress' || f.status === 'resolved'
+                      ? f.status
+                      : ('open' as FeedbackStatus),
+                }))
+            );
+          }
+        } catch (err) {
+          console.warn('Error fetching feedback:', err);
+        }
+      })(),
+      fetchReportsItems(),
+    ]);
+  }, [fetchReportsItems]);
 
   // 4. Fetch D1 Diagnostics & Status Summary (/api/cloudflare/status)
   const fetchD1StatusSummary = useCallback(async () => {
@@ -1672,7 +1693,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button" role="tab" data-testid="admin-quick-tab-reports"
                       aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'reports'}
-                      onClick={() => { setModerationSubTab('reports'); setActiveTab('moderation'); }}
+                      onClick={() => {
+                        setModerationSubTab('reports');
+                        setActiveTab('moderation');
+                        void fetchReportsItems();
+                      }}
                       className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'reports' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
                     >
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -1862,6 +1887,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               existingCatalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
               feedbackList={feedbackList}
               correctionReports={correctionReports}
+              reportsError={reportsError}
+              isRefreshingReports={isRefreshingReports}
               updatingReportId={updatingReportId}
               updatingFeedbackId={updatingFeedbackId}
               feedbackError={feedbackError}
@@ -1887,6 +1914,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onUpdateFeedbackStatus={handleUpdateFeedbackStatus}
               onDeleteFeedback={handleDeleteFeedback}
               onRefreshFeedback={() => void fetchFeedbackItems()}
+              onRefreshReports={() => void fetchReportsItems()}
               onUpdateReportStatus={handleUpdateReportStatus}
               onDeleteReport={handleDeleteReport}
               onSuccess={(msg) => showToast(msg, 'success')}

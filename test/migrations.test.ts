@@ -34,15 +34,20 @@ test('No inline CREATE TABLE or ALTER TABLE DDL statements exist in runtime API 
   assert.ok(runtimeFiles.length > 0, 'Expected runtime files to inspect');
 
   const ddlPattern = /\b(CREATE\s+TABLE|ALTER\s+TABLE)\b/i;
-  const approvedSelfHealingAppSettings =
-    /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+app_settings\s*\([\s\S]*?\)/gi;
+  const approvedSelfHealingDdl = [
+    /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+app_settings\s*\([\s\S]*?\)/gi,
+    /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+anime_reports\s*\([\s\S]*?\)/gi,
+    /ALTER\s+TABLE\s+anime_reports\s+ADD\s+COLUMN\s+\$\{col\.name\}\s+\$\{col\.definition\}/gi,
+  ];
   const offending: string[] = [];
 
   for (const filePath of runtimeFiles) {
     const relPath = path.relative(ROOT_DIR, filePath);
     let content = fs.readFileSync(filePath, 'utf8');
     if (relPath === 'src/server/routes/shared.ts') {
-      content = content.replace(approvedSelfHealingAppSettings, '');
+      for (const pattern of approvedSelfHealingDdl) {
+        content = content.replace(pattern, '');
+      }
     }
     if (ddlPattern.test(content)) {
       offending.push(relPath);
@@ -97,6 +102,7 @@ test('All versioned SQL migrations in migrations/ execute cleanly in SQLite and 
     '0020_add_user_personal_anime.sql',
     '0021_add_anime_user_ratings.sql',
     '0022_add_app_settings.sql',
+    '0023_enhance_anime_reports.sql',
     '002_anime_translations.sql',
     '003_anime_details_v2.sql',
     '004_admin_ops_pro.sql',

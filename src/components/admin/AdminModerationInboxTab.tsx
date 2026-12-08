@@ -36,6 +36,8 @@ export interface AdminModerationInboxTabProps {
   existingCatalog?: Array<{ id: number; title: string; slug?: string | null; status?: string | null }>;
   feedbackList: AdminFeedbackItem[];
   correctionReports?: AdminCorrectionReport[];
+  reportsError?: string | null;
+  isRefreshingReports?: boolean;
   updatingReportId?: number | string | null;
   updatingFeedbackId: number | string | null;
   feedbackError: string | null;
@@ -52,6 +54,7 @@ export interface AdminModerationInboxTabProps {
   onUpdateFeedbackStatus: (id: number | string, nextStatus: FeedbackStatus) => void;
   onDeleteFeedback?: (id: number | string) => void;
   onRefreshFeedback?: () => void;
+  onRefreshReports?: () => void;
   onUpdateReportStatus?: (
     id: number | string,
     nextStatus: 'open' | 'in_progress' | 'resolved' | 'dismissed'
@@ -120,6 +123,8 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   existingCatalog = [],
   feedbackList,
   correctionReports = [],
+  reportsError = null,
+  isRefreshingReports = false,
   updatingReportId = null,
   updatingFeedbackId,
   feedbackError,
@@ -132,6 +137,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
   onUpdateFeedbackStatus,
   onDeleteFeedback,
   onRefreshFeedback,
+  onRefreshReports,
   onUpdateReportStatus,
   onDeleteReport,
 }) => {
@@ -281,15 +287,16 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
               </div>
             </div>
 
-            {onRefreshFeedback && (
+            {(onRefreshReports || onRefreshFeedback) && (
               <button
                 type="button"
                 data-testid="admin-refresh-reports-btn"
-                onClick={onRefreshFeedback}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer transition-colors"
+                disabled={isRefreshingReports}
+                onClick={() => (onRefreshReports ? onRefreshReports() : onRefreshFeedback?.())}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer transition-colors disabled:opacity-60"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Refresh Reports</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingReports ? 'animate-spin' : ''}`} />
+                <span>{isRefreshingReports ? 'Refreshing...' : 'Refresh Reports'}</span>
               </button>
             )}
           </div>
@@ -362,7 +369,34 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
           </div>
         </div>
 
+        {reportsError && (
+          <div
+            role="alert"
+            data-testid="admin-reports-error-banner"
+            className="p-4 rounded-2xl bg-red-500/10 border border-red-500/35 text-red-700 dark:text-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm font-semibold">
+              <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold">Could not load reports from Cloudflare D1</p>
+                <p className="text-xs opacity-90 mt-0.5">{reportsError}</p>
+              </div>
+            </div>
+            {(onRefreshReports || onRefreshFeedback) && (
+              <button
+                type="button"
+                onClick={() => (onRefreshReports ? onRefreshReports() : onRefreshFeedback?.())}
+                disabled={isRefreshingReports}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-xs font-extrabold shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
         {filteredCorrectionReports.length === 0 ? (
+          reportsError ? null : (
           <div
             data-testid="admin-reports-empty-state"
             className="p-10 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-2.5 shadow-md"
@@ -377,6 +411,7 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                 : 'Anime dub, OTT link, and metadata correction reports submitted from anime pages will appear here.'}
             </p>
           </div>
+          )
         ) : (
           <div className="space-y-3">
             {filteredCorrectionReports.map((rep) => {
@@ -391,7 +426,10 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                 | 'dismissed');
               const isUpdating =
                 updatingReportId !== null && String(updatingReportId) === String(rep.id);
-              const issueBadgeText = parsed.field || rep.issue_type || 'Metadata Issue';
+              const issueBadges =
+                Array.isArray(rep.issue_types) && rep.issue_types.length > 0
+                  ? rep.issue_types
+                  : [parsed.field || rep.issue_type || 'Metadata Issue'];
               const displayReportId = rep.display_id ?? rep.id;
               const detailsNote =
                 parsed.cleanDescription ||
@@ -442,15 +480,18 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                     </div>
                   </div>
 
-                  {/* Structured Metadata Pills: Issue Type, Season, Language, Reporter Name/Email */}
+                  {/* Structured Metadata Pills: Issue Type(s), Season, Language, Reporter Name/Email */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      data-testid={`admin-report-category-${rep.id}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35"
-                    >
-                      <Tag className="w-3 h-3 shrink-0" />
-                      <span>{issueBadgeText}</span>
-                    </span>
+                    {issueBadges.map((badgeLabel, badgeIdx) => (
+                      <span
+                        key={`issue-badge-${rep.id}-${badgeIdx}`}
+                        data-testid={badgeIdx === 0 ? `admin-report-category-${rep.id}` : undefined}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35"
+                      >
+                        <Tag className="w-3 h-3 shrink-0" />
+                        <span>{badgeLabel}</span>
+                      </span>
+                    ))}
                     {parsed.season && (
                       <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
                         Season: {parsed.season}

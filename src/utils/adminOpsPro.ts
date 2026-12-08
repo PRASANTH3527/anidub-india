@@ -1349,6 +1349,7 @@ export function buildStructuredReportDescription(params: {
  */
 export function parseCorrectionReportMetadata(record: {
   issue_type?: string | null;
+  issue_types?: string[] | string | null;
   description?: string | null;
   field?: string | null;
   affected_field?: string | null;
@@ -1356,12 +1357,20 @@ export function parseCorrectionReportMetadata(record: {
   season?: string | null;
   affected_language?: string | null;
   language?: string | null;
+  official_source_url?: string | null;
   source_url?: string | null;
 }): CorrectionReportMetadata {
-  let field = String(record.affected_field ?? record.field ?? '').trim() || null;
+  const joinedIssueTypes = Array.isArray(record.issue_types)
+    ? record.issue_types.map((s) => String(s || '').trim()).filter(Boolean).join('; ')
+    : typeof record.issue_types === 'string'
+      ? record.issue_types.trim()
+      : '';
+  let field =
+    String(record.affected_field ?? record.field ?? joinedIssueTypes ?? '').trim() || null;
   let season = String(record.affected_season ?? record.season ?? '').trim() || null;
   let language = String(record.affected_language ?? record.language ?? '').trim() || null;
-  let sourceUrl = String(record.source_url ?? '').trim() || null;
+  let sourceUrl =
+    String(record.official_source_url ?? record.source_url ?? '').trim() || null;
 
   let rawDesc = String(record.description || '').trim();
   const metaMatch = rawDesc.match(/^\[META\s+([^\]]+)\]\s*/i);

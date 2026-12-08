@@ -277,11 +277,16 @@ export interface TelegramStatusResponse {
 export interface AdminCorrectionReport {
   id: number | string;
   display_id?: number | string;
-  source_table?: 'reports' | 'feedback';
+  source_table?: 'anime_reports' | 'reports' | 'feedback';
   legacy_feedback_id?: number | null;
   anime_id?: number | string | null;
   anime_title: string;
   issue_type: string;
+  issue_types?: string[];
+  affected_season?: string | null;
+  affected_language?: string | null;
+  official_source_url?: string | null;
+  source_url?: string | null;
   details?: string | null;
   description?: string | null;
   reporter_user_id?: string | null;
@@ -2852,26 +2857,46 @@ class CloudflareApiService {
     anime_title?: string;
     field?: string;
     season?: string;
+    affected_season?: string;
     language?: string;
+    affected_language?: string;
     sourceUrl?: string;
+    official_source_url?: string;
     issueType?: string;
     issue_type?: string;
+    issue_types?: string[];
     reason?: string;
     details?: string;
     description?: string;
     notes?: string;
-  }): Promise<{ success: boolean; reportId?: number | null; deliveredToTelegram?: boolean; error?: string }> {
+  }): Promise<{
+    success: boolean;
+    id?: number | null;
+    reportId?: number | null;
+    deliveredToTelegram?: boolean;
+    error?: string;
+  }> {
     const resolvedField = payload.field ? String(payload.field).trim() : '';
-    const resolvedSeason = payload.season ? String(payload.season).trim() : '';
-    const resolvedLanguage = payload.language ? String(payload.language).trim() : '';
-    const resolvedSourceUrl = payload.sourceUrl ? String(payload.sourceUrl).trim() : '';
-    const resolvedIssueType = payload.issueType || payload.issue_type || payload.reason || resolvedField || '';
+    const resolvedSeason = String(payload.affected_season ?? payload.season ?? '').trim();
+    const resolvedLanguage = String(payload.affected_language ?? payload.language ?? '').trim();
+    const resolvedSourceUrl = String(payload.official_source_url ?? payload.sourceUrl ?? '').trim();
+    const resolvedIssueTypes = Array.isArray(payload.issue_types)
+      ? payload.issue_types.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+    const resolvedIssueType =
+      payload.issueType ||
+      payload.issue_type ||
+      payload.reason ||
+      resolvedField ||
+      resolvedIssueTypes.join('; ') ||
+      '';
     const resolvedDetails = payload.details ?? payload.description ?? payload.notes ?? '';
     const resolvedDescription = payload.description ?? payload.details ?? payload.notes ?? '';
     const resolvedAnimeId = payload.animeId ?? payload.anime_id;
     const resolvedAnimeTitle = payload.animeTitle || payload.anime_title || 'Anime';
     const res = await this.smartFetch('/api/reports', {
       method: 'POST',
+      cache: 'no-store',
       headers: this.getHeaders(false),
       body: JSON.stringify({
         animeId: resolvedAnimeId,
@@ -2879,6 +2904,10 @@ class CloudflareApiService {
         animeTitle: resolvedAnimeTitle,
         anime_title: resolvedAnimeTitle,
         field: resolvedField || undefined,
+        issue_types: resolvedIssueTypes.length > 0 ? resolvedIssueTypes : undefined,
+        affected_season: resolvedSeason || undefined,
+        affected_language: resolvedLanguage || undefined,
+        official_source_url: resolvedSourceUrl || undefined,
         season: resolvedSeason || undefined,
         language: resolvedLanguage || undefined,
         sourceUrl: resolvedSourceUrl || undefined,
@@ -2888,30 +2917,59 @@ class CloudflareApiService {
         details: resolvedDetails,
         description: resolvedDescription,
         notes: resolvedDescription,
-      })
+      }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.success === false) {
-      throw new Error(data.error || `Failed to submit report (HTTP ${res.status})`);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.success === false) {
+      throw new Error(data?.error || `Failed to submit report (HTTP ${res.status})`);
+    }
+    const confirmedId = data.reportId ?? data.id;
+    if (confirmedId === undefined || confirmedId === null || Number(confirmedId) <= 0) {
+      throw new Error(
+        data?.error || 'Report could not be confirmed in Cloudflare D1. Please try again.'
+      );
     }
     return data;
   }
 
   /**
-   * ADMIN REPORTS: Fetches anime correction reports submitted via Report Incorrect Info modal
+   * ADMIN REPORTS: Fetches anime correction reports submitted via Report Incorrect Info modal.
+   * Throws on auth/server/D1 failures so the Admin Reports tab displays a real error banner
+   * instead of silently showing Reports (0).
    */
-  public async fetchAdminReports(): Promise<AdminCorrectionReport[]> {
-    try {
-      const res = await this.smartFetch('/api/admin/reports', {
-        method: 'GET',
-        headers: this.getHeaders(true),
-      });
-      if (!res.ok) return [];
-      const data = await res.json().catch(() => ({}));
-      return Array.isArray(data.reports) ? data.reports : [];
-    } catch {
-      return [];
+  public async fetchAdminReports(explicitToken?: string | null): Promise<AdminCorrectionReport[]> {
+    const headers: Record<string, string> = {
+      ...this.getHeaders(true),
+      ...(explicitToken ? { Authorization: `Bearer ${explicitToken}` } : {}),
+    };
+    const res = await this.smartFetch('/api/admin/reports', {
+      method: 'GET',
+      cache: 'no-store',
+      headers,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.success === false) {
+      const serverErr =
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : res.status === 401
+            ? 'Unauthorized (401): Admin session expired or missing. Please sign in again.'
+            : res.status === 403
+              ? 'Forbidden (403): Your account does not have Admin permission to view reports.'
+              : `Failed to load reports from Cloudflare D1 (HTTP ${res.status}).`;
+      const err: HttpStatusError = new Error(serverErr);
+      err.status = res.status;
+      throw err;
     }
+    const rows = Array.isArray(data.reports)
+      ? data.reports
+      : Array.isArray(data.data)
+        ? data.data
+        : null;
+    if (!rows) {
+      throw new Error('Unexpected response format from /api/admin/reports.');
+    }
+    return rows as AdminCorrectionReport[];
   }
 
   /**
