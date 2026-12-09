@@ -49,6 +49,10 @@ import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
   getLightweightCatalogLookup,
+  getCappedDemandEvents,
+  resolveAnalyticsCutoffTimestamp,
+  tryReadCloudflareEdgeCache,
+  tryWriteCloudflareEdgeCache,
   invalidateAnalyticsEdgeCache,
   getCachedDemandPayload,
   setCachedDemandPayload,
@@ -1433,10 +1437,10 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
     const auth = await requireStrictAdmin(ctx);
     if (!auth.ok) return auth.response;
 
-    const rawTimeframe = (url.searchParams.get('timeframe') || '30d').trim().toLowerCase();
+    const rawTimeframe = (url.searchParams.get('timeframe') || '7d').trim().toLowerCase();
     const timeframe = ['today', '7d', '30d', '90d'].includes(rawTimeframe)
       ? (rawTimeframe as 'today' | '7d' | '30d' | '90d')
-      : '30d';
+      : '7d';
     const rawExcludeBots =
       url.searchParams.get('excludeBots') ??
       url.searchParams.get('exclude_bots') ??
@@ -1448,6 +1452,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
       url.searchParams.get('force') === 'true';
 
     const demandCacheKey = `demand:${timeframe}:${excludeBots ? '1' : '0'}`;
+    const cfDemandCacheUrl = `https://edge-analytics-cache.anidub.internal/demand?timeframe=${encodeURIComponent(timeframe)}&excludeBots=${excludeBots ? '1' : '0'}`;
 
     if (!forceRefresh && env.DB) {
       const cachedPayload = getCachedDemandPayload(demandCacheKey);
@@ -1458,19 +1463,23 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           request,
           {
             'X-Analytics-Cache': 'HIT-MEM',
-            'Cache-Control': 'private, max-age=45',
+            'Cache-Control': 'private, max-age=300',
           }
         );
       }
-    }
-
-    let sqlDateClause = "created_at >= datetime('now', '-30 days')";
-    if (timeframe === 'today') {
-      sqlDateClause = "created_at >= datetime('now', 'start of day')";
-    } else if (timeframe === '7d') {
-      sqlDateClause = "created_at >= datetime('now', '-7 days')";
-    } else if (timeframe === '90d') {
-      sqlDateClause = "created_at >= datetime('now', '-90 days')";
+      const edgeHit = await tryReadCloudflareEdgeCache(cfDemandCacheUrl);
+      if (edgeHit) {
+        setCachedDemandPayload(demandCacheKey, edgeHit);
+        return jsonResponse(
+          edgeHit,
+          200,
+          request,
+          {
+            'X-Analytics-Cache': 'HIT-EDGE',
+            'Cache-Control': 'private, max-age=300',
+          }
+        );
+      }
     }
 
     if (!env.DB) {
@@ -1510,95 +1519,151 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
     }
 
     try {
-      let tableReady = true;
-      let rawMissingRows: Array<Record<string, any>> = [];
-      let rawLangDemandRows: Array<{ language_code: string; count: number }> = [];
-      let rawOttRows: Array<{
-        platform_name: string;
-        event_type: string;
-        count: number;
-      }> = [];
+      const cutoffTimestamp = resolveAnalyticsCutoffTimestamp(timeframe);
       const dismissedSet = new Set<string>();
 
-      try {
-        const [missingRes, langRes, ottRes, dismissedRes] = await Promise.all([
-          env.DB.prepare(
-            `SELECT LOWER(TRIM(query_text)) as norm_query,
-                    MAX(TRIM(query_text)) as display_query,
-                    COUNT(*) as search_count,
-                    MAX(created_at) as last_searched_at
-             FROM content_demand_events
-             WHERE event_type = 'search_query'
-               AND (result_count = 0 OR result_count IS NULL)
-               AND query_text IS NOT NULL
-               AND LENGTH(TRIM(query_text)) >= 4
-               AND ${sqlDateClause}
-             GROUP BY LOWER(TRIM(query_text))
-             ORDER BY search_count DESC, last_searched_at DESC
-             LIMIT 25`
-          ).all<Record<string, any>>(),
-          env.DB.prepare(
-            `SELECT LOWER(TRIM(language_code)) as language_code, COUNT(*) as count
-             FROM content_demand_events
-             WHERE language_code IS NOT NULL
-               AND TRIM(language_code) != ''
-               AND ${sqlDateClause}
-             GROUP BY LOWER(TRIM(language_code))
-             ORDER BY count DESC
-             LIMIT 15`
-          ).all<{ language_code: string; count: number }>(),
-          env.DB.prepare(
-            `SELECT TRIM(platform_name) as platform_name, event_type, COUNT(*) as count
-             FROM content_demand_events
-             WHERE event_type IN ('ott_impression', 'ott_click')
-               AND platform_name IS NOT NULL
-               AND TRIM(platform_name) != ''
-               AND ${sqlDateClause}
-             GROUP BY TRIM(platform_name), event_type
-             LIMIT 25`
-          ).all<{ platform_name: string; event_type: string; count: number }>(),
-          env.DB.prepare(
-            `SELECT normalized_query FROM analytics_dismissed_searches LIMIT 250`
-          )
-            .all<{ normalized_query: string }>()
-            .catch(() => ({ results: [] })),
-        ]);
+      const [demandEventsRes, dismissedRes, catalogLookup, dmRes] = await Promise.all([
+        getCappedDemandEvents(env.DB, cutoffTimestamp, forceRefresh),
+        env.DB.prepare(
+          `SELECT normalized_query FROM analytics_dismissed_searches LIMIT 250`
+        )
+          .all<{ normalized_query: string }>()
+          .catch(() => ({ results: [] })),
+        getLightweightCatalogLookup(env.DB, forceRefresh),
+        env.DB.prepare(
+          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix LIMIT 1000'
+        )
+          .all<Record<string, any>>()
+          .catch(async () => {
+            return env.DB!.prepare(
+              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix LIMIT 1000'
+            )
+              .all<Record<string, any>>()
+              .catch(() => ({ results: [] }));
+          }),
+      ]);
 
-        rawMissingRows = missingRes.results || [];
-        rawLangDemandRows = langRes.results || [];
-        rawOttRows = ottRes.results || [];
-        for (const d of dismissedRes.results || []) {
-          const q = String(d.normalized_query || '')
-            .trim()
-            .replace(/\s+/g, ' ')
-            .toLowerCase();
-          if (q) dismissedSet.add(q);
-        }
-      } catch (err) {
-        if (isMissingPhase3TableError(err)) {
-          tableReady = false;
-        } else {
-          throw err;
-        }
+      const tableReady = demandEventsRes.tableReady;
+      const demandRows = demandEventsRes.rows;
+      const animeRows = catalogLookup.rows;
+
+      for (const d of dismissedRes.results || []) {
+        const q = String(d.normalized_query || '')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
+        if (q) dismissedSet.add(q);
       }
 
-      // Compute Regional Dub Language Demand across the 6 primary Indian languages
+      // Single in-memory JS pass over capped demandRows (< 1,000 rows)
       const primaryLanguages = DUB_MATRIX_LANGUAGES.filter((l) => l.primary);
       const countByCode = new Map<string, number>();
-      for (const r of rawLangDemandRows) {
-        const name = languageCodeToName(r.language_code);
-        const matched = primaryLanguages.find(
-          (l) =>
-            l.code.toLowerCase() === r.language_code.toLowerCase() ||
-            l.name.toLowerCase() === name.toLowerCase()
-        );
-        if (matched) {
-          countByCode.set(
-            matched.code,
-            (countByCode.get(matched.code) || 0) + (Number(r.count) || 0)
+      const ottMap = new Map<
+        string,
+        { platform: string; impressions: number; clicks: number }
+      >();
+      const mergedMissingSearchesMap = new Map<
+        string,
+        { queryText: string; searchCount: number; lastSearchedAt: string }
+      >();
+      const animeDemandStatsById = new Map<
+        number,
+        {
+          anime_id: number;
+          detail_views: number;
+          watchlist_adds: number;
+          ott_clicks: number;
+          translation_requests: number;
+        }
+      >();
+
+      for (const ev of demandRows) {
+        const evType = String(ev.event_type || '').trim();
+
+        // 1. Missing zero-result search queries (>= 4 chars, not dismissed, not in catalog)
+        if (evType === 'search_query' && (ev.result_count === 0 || ev.result_count === null)) {
+          const normQuery = normalizeMissingSearchQuery(ev.query_text);
+          if (
+            normQuery &&
+            !dismissedSet.has(normQuery) &&
+            !doesMissingSearchMatchCatalog(normQuery, animeRows)
+          ) {
+            const lastAt = String(ev.created_at || '');
+            const existing = mergedMissingSearchesMap.get(normQuery);
+            if (existing) {
+              existing.searchCount += 1;
+              if (lastAt > existing.lastSearchedAt) {
+                existing.lastSearchedAt = lastAt;
+              }
+            } else {
+              mergedMissingSearchesMap.set(normQuery, {
+                queryText: normQuery,
+                searchCount: 1,
+                lastSearchedAt: lastAt,
+              });
+            }
+          }
+        }
+
+        // 2. Regional Dub Language Demand
+        if (ev.language_code && String(ev.language_code).trim()) {
+          const rawLang = String(ev.language_code).trim().toLowerCase();
+          const name = languageCodeToName(rawLang);
+          const matched = primaryLanguages.find(
+            (l) =>
+              l.code.toLowerCase() === rawLang ||
+              l.name.toLowerCase() === name.toLowerCase()
           );
+          if (matched) {
+            countByCode.set(matched.code, (countByCode.get(matched.code) || 0) + 1);
+          }
+        }
+
+        // 3. OTT Platform Impressions & Clicks
+        if (
+          (evType === 'ott_impression' || evType === 'ott_click') &&
+          ev.platform_name &&
+          String(ev.platform_name).trim()
+        ) {
+          const rawPName = String(ev.platform_name).trim();
+          const canonicalPlatform = normalizeCanonicalOttPlatform(rawPName);
+          const key = canonicalPlatform.toLowerCase();
+          const curr = ottMap.get(key) || {
+            platform: canonicalPlatform,
+            impressions: 0,
+            clicks: 0,
+          };
+          if (evType === 'ott_impression') {
+            curr.impressions += 1;
+          } else if (evType === 'ott_click') {
+            curr.clicks += 1;
+          }
+          ottMap.set(key, curr);
+        }
+
+        // 4. Per-Anime Demand Events for High-Demand Missing Dubs
+        if (ev.anime_id !== null && ev.anime_id !== undefined && String(ev.anime_id).trim() !== '') {
+          const idNum = Number(ev.anime_id);
+          if (Number.isFinite(idNum) && idNum > 0) {
+            let st = animeDemandStatsById.get(idNum);
+            if (!st) {
+              st = {
+                anime_id: idNum,
+                detail_views: 0,
+                watchlist_adds: 0,
+                ott_clicks: 0,
+                translation_requests: 0,
+              };
+              animeDemandStatsById.set(idNum, st);
+            }
+            if (evType === 'anime_detail_view') st.detail_views += 1;
+            else if (evType === 'watchlist_add') st.watchlist_adds += 1;
+            else if (evType === 'ott_click') st.ott_clicks += 1;
+            else if (evType === 'translation_request') st.translation_requests += 1;
+          }
         }
       }
+
       const totalLangEvents = Array.from(countByCode.values()).reduce((a, b) => a + b, 0);
       const languageDemand = primaryLanguages.map((l) => {
         const count = countByCode.get(l.code) || 0;
@@ -1612,29 +1677,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           sharePercent,
         };
       });
-
-      // Compute OTT Performance & CTR using canonical platform names
-      const ottMap = new Map<
-        string,
-        { platform: string; impressions: number; clicks: number }
-      >();
-      for (const r of rawOttRows) {
-        const rawPName = String(r.platform_name || '').trim();
-        if (!rawPName) continue;
-        const canonicalPlatform = normalizeCanonicalOttPlatform(rawPName);
-        const key = canonicalPlatform.toLowerCase();
-        const curr = ottMap.get(key) || {
-          platform: canonicalPlatform,
-          impressions: 0,
-          clicks: 0,
-        };
-        if (r.event_type === 'ott_impression') {
-          curr.impressions += Number(r.count) || 0;
-        } else if (r.event_type === 'ott_click') {
-          curr.clicks += Number(r.count) || 0;
-        }
-        ottMap.set(key, curr);
-      }
 
       const ottPerformance = Array.from(ottMap.values())
         .map((item) => {
@@ -1653,68 +1695,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         })
         .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
 
-      // Load ultra-lightweight catalog (shared 45s cache, no synopsis/mixed_entries/large blobs)
-      const [catalogLookup, dmRes, animeDemandRes] = await Promise.all([
-        getLightweightCatalogLookup(env.DB, forceRefresh),
-        env.DB.prepare(
-          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix LIMIT 2000'
-        )
-          .all<Record<string, any>>()
-          .catch(async () => {
-            return env.DB!.prepare(
-              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix LIMIT 2000'
-            )
-              .all<Record<string, any>>()
-              .catch(() => ({ results: [] }));
-          }),
-        env.DB.prepare(
-          `SELECT anime_id,
-                  SUM(CASE WHEN event_type = 'anime_detail_view' THEN 1 ELSE 0 END) as detail_views,
-                  SUM(CASE WHEN event_type = 'watchlist_add' THEN 1 ELSE 0 END) as watchlist_adds,
-                  SUM(CASE WHEN event_type = 'ott_click' THEN 1 ELSE 0 END) as ott_clicks,
-                  SUM(CASE WHEN event_type = 'translation_request' THEN 1 ELSE 0 END) as translation_requests
-           FROM content_demand_events
-           WHERE anime_id IS NOT NULL
-             AND TRIM(CAST(anime_id AS TEXT)) != ''
-             AND ${sqlDateClause}
-           GROUP BY anime_id
-           LIMIT 25`
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-      ]);
-
-      const animeRows = catalogLookup.rows;
-
-      // Normalize, deduplicate, filter >= 4 chars, exclude dismissed, and auto-hide added titles
-      const mergedMissingSearchesMap = new Map<
-        string,
-        { queryText: string; searchCount: number; lastSearchedAt: string }
-      >();
-
-      for (const r of rawMissingRows) {
-        const normQuery = normalizeMissingSearchQuery(r.norm_query || r.display_query);
-        if (!normQuery) continue;
-        if (dismissedSet.has(normQuery)) continue;
-        if (doesMissingSearchMatchCatalog(normQuery, animeRows)) continue;
-
-        const existing = mergedMissingSearchesMap.get(normQuery);
-        const count = Number(r.search_count) || 0;
-        const lastAt = String(r.last_searched_at || '');
-        if (existing) {
-          existing.searchCount += count;
-          if (lastAt > existing.lastSearchedAt) {
-            existing.lastSearchedAt = lastAt;
-          }
-        } else {
-          mergedMissingSearchesMap.set(normQuery, {
-            queryText: normQuery,
-            searchCount: count,
-            lastSearchedAt: lastAt,
-          });
-        }
-      }
-
       const missingSearches = Array.from(mergedMissingSearchesMap.values())
         .sort(
           (a, b) =>
@@ -1731,13 +1711,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           poster_url: a.cover_image ? String(a.cover_image) : null,
           languages: a.languages,
         })),
-        (animeDemandRes.results || []).map((d) => ({
-          anime_id: Number(d.anime_id),
-          detail_views: Number(d.detail_views) || 0,
-          watchlist_adds: Number(d.watchlist_adds) || 0,
-          ott_clicks: Number(d.ott_clicks) || 0,
-          translation_requests: Number(d.translation_requests) || 0,
-        })),
+        Array.from(animeDemandStatsById.values()),
         (dmRes.results || []).map((m) => ({
           anime_id: Number(m.anime_id),
           language: String(m.language || m.language_code || ''),
@@ -1772,6 +1746,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
       };
 
       setCachedDemandPayload(demandCacheKey, responsePayload);
+      await tryWriteCloudflareEdgeCache(cfDemandCacheUrl, responsePayload);
 
       return jsonResponse(
         responsePayload,
@@ -1779,7 +1754,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         request,
         {
           'X-Analytics-Cache': forceRefresh ? 'BYPASS' : 'MISS',
-          'Cache-Control': 'private, max-age=45',
+          'Cache-Control': 'private, max-age=300',
         }
       );
     } catch (err) {

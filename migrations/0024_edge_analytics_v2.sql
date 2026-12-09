@@ -4,8 +4,20 @@ CREATE TABLE IF NOT EXISTS analytics_dismissed_searches (
   dismissed_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS content_demand_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_type TEXT NOT NULL,
+  anime_id TEXT,
+  query_text TEXT,
+  language_code TEXT,
+  platform_name TEXT,
+  result_count INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 ALTER TABLE analytics_sessions ADD COLUMN is_bot INTEGER DEFAULT 0;
 ALTER TABLE analytics_sessions ADD COLUMN is_admin INTEGER DEFAULT 0;
+ALTER TABLE analytics_sessions ADD COLUMN referrer_source TEXT;
 ALTER TABLE analytics_sessions ADD COLUMN utm_source TEXT;
 
 ALTER TABLE analytics_events ADD COLUMN anime_id TEXT;

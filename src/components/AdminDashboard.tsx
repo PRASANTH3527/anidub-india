@@ -367,10 +367,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [isClerkAdminAuthorized, catalogPage, fetchPaginatedAdminCatalog]);
 
-  // Load lightweight full index only when Data Health or Tool tabs need it
-  const fetchFullIndexForTools = useCallback(async () => {
+  // Load lightweight full index only when Data Health or Tool tabs need it (use cached index by default)
+  const fetchFullIndexForTools = useCallback(async (forceFresh = false) => {
     try {
-      const idx = await cloudflareApi.fetchCatalogIndex(true);
+      const idx = await cloudflareApi.fetchCatalogIndex(forceFresh);
       if (Array.isArray(idx) && idx.length > 0) {
         setFullAdminIndex(idx.filter(isLiveCatalogEntry));
       }
@@ -382,13 +382,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (
       isClerkAdminAuthorized &&
-      (activeTab === 'overview' ||
-        activeTab === 'data_health' ||
+      (activeTab === 'data_health' ||
         activeTab === 'imdb_checker' ||
         activeTab === 'backup' ||
         activeTab === 'franchises')
     ) {
-      void fetchFullIndexForTools();
+      void fetchFullIndexForTools(false);
+    }
+    if (isClerkAdminAuthorized && activeTab === 'data_health') {
+      cloudflareApi
+        .fetchAdminDataHealth()
+        .then((dh: any) => {
+          if (dh?.report && typeof dh.report.flaggedCount === 'number') {
+            setServerDataHealthFlaggedCount(dh.report.flaggedCount);
+          }
+        })
+        .catch(() => {});
     }
   }, [isClerkAdminAuthorized, activeTab, fetchFullIndexForTools]);
 
@@ -537,14 +546,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         fetchPendingItems(),
         fetchFeedbackItems(),
         fetchD1StatusSummary(),
-        cloudflareApi
-          .fetchAdminDataHealth()
-          .then((dh: any) => {
-            if (!cancelled && dh?.report && typeof dh.report.flaggedCount === 'number') {
-              setServerDataHealthFlaggedCount(dh.report.flaggedCount);
-            }
-          })
-          .catch(() => {}),
         cloudflareApi
           .fetchTelegramStatus()
           .then((tg) => {

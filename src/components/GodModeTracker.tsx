@@ -8,7 +8,6 @@ import {
   flushAnalyticsEventQueue,
   isAdminAnalyticsPath,
   setAnalyticsAdminSessionActive,
-  SESSION_HEARTBEAT_INTERVAL_MS,
 } from '../utils/analytics';
 
 export interface GodModeTrackerProps {
@@ -44,7 +43,7 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
   }, [currentPath, activeAnimeSlug, activeTab]);
 
   const activePathRef = useRef<string>(effectivePath);
-  const startTimeRef = useRef<number>(Date.now());
+  const lastTrackedPathRef = useRef<string | null>(null);
   const maxScrollRef = useRef<number>(0);
   const clerkUserIdRef = useRef<string | null>(clerkUserId);
 
@@ -52,50 +51,33 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     clerkUserIdRef.current = clerkUserId;
   }, [clerkUserId]);
 
-  // Flush current pageview metrics & queued UI interaction events to edge backend
-  const flushPageviewMetrics = (isBeacon: boolean = false) => {
+  // Flush only queued UI interaction events (never send duplicate pageview_update D1 row inserts)
+  const flushQueuedEventsOnly = (isBeacon: boolean = false) => {
     if (isAdminSession || isAdminAnalyticsPath(activePathRef.current)) return;
-
     flushAnalyticsEventQueue(isBeacon);
-
-    const timeSpent = Math.max(0, Math.round((Date.now() - startTimeRef.current) / 1000));
-    const maxScroll = maxScrollRef.current;
-    // Skip redundant engagement beacons when user barely lingered (< 2s) and didn't scroll
-    if (timeSpent < 2 && maxScroll === 0) return;
-
-    const path = activePathRef.current;
-    const sessionId = getOrCreateSessionId();
-
-    sendAnalyticsPayload(
-      {
-        sessionId,
-        clerkUserId: clerkUserIdRef.current,
-        type: 'pageview_update',
-        path,
-        timeSpentSeconds: Math.max(1, timeSpent),
-        maxScrollDepth: maxScroll,
-      },
-      { preferBeacon: isBeacon }
-    );
   };
 
-  // 1. Initial pageview & route transitions (deferred until lazyOnload trackerReady)
+  // 1. Fire analytics pageview beacon STRICTLY ONCE per page navigation (deferred until idle)
   useEffect(() => {
     if (!trackerReady) return;
 
-    // If path changed, flush stats for the previous path first (if it wasn't /admin*)
     if (activePathRef.current !== effectivePath && !isAdminAnalyticsPath(activePathRef.current)) {
-      flushPageviewMetrics(false);
+      flushQueuedEventsOnly(false);
     }
 
     activePathRef.current = effectivePath;
-    startTimeRef.current = Date.now();
     maxScrollRef.current = calculateScrollDepth();
 
     // Never register pageviews on /admin* or when admin session is active
     if (isAdminSession || isAdminAnalyticsPath(effectivePath)) {
       return;
     }
+
+    // Deduplicate against re-renders on the exact same route
+    if (lastTrackedPathRef.current === effectivePath) {
+      return;
+    }
+    lastTrackedPathRef.current = effectivePath;
 
     const sessionId = getOrCreateSessionId();
     sendAnalyticsPayload({
@@ -132,24 +114,22 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     };
   }, []);
 
-  // 3. Tab Visibility & Page Unload Listeners (with Beacon)
+  // 3. Tab Visibility & Page Unload Listeners (flushes queued click events only — zero extra pageview writes)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flushPageviewMetrics(true);
-      } else {
-        startTimeRef.current = Date.now();
+        flushQueuedEventsOnly(true);
       }
     };
 
     const handleBeforeUnload = () => {
-      flushPageviewMetrics(true);
+      flushQueuedEventsOnly(true);
     };
 
     const handlePageHide = () => {
-      flushPageviewMetrics(true);
+      flushQueuedEventsOnly(true);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -163,7 +143,7 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     };
   }, [isAdminSession]);
 
-  // 4. Automatic Outbound Link & Click Tracker
+  // 4. Automatic Outbound Link & Click Tracker (batched into event queue)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -243,29 +223,7 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     };
   }, [isAdminSession]);
 
-  // 5. Periodic Heartbeat Ping (Every 3 minutes) for Live Users tracking
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (
-        !isAdminSession &&
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'visible' &&
-        typeof window !== 'undefined' &&
-        !isAdminAnalyticsPath(window.location.pathname)
-      ) {
-        const sessionId = getOrCreateSessionId();
-        sendAnalyticsPayload({
-          sessionId,
-          clerkUserId: clerkUserIdRef.current,
-          type: 'ping',
-        });
-      }
-    }, SESSION_HEARTBEAT_INTERVAL_MS);
-
-    return () => clearInterval(interval);
-  }, [isAdminSession]);
-
-  // 6. Defer tracker activation until browser is idle after load (non-blocking)
+  // 5. Defer tracker activation until browser is idle after load (non-blocking)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let timerId: ReturnType<typeof setTimeout> | null = null;

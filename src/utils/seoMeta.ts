@@ -1198,6 +1198,18 @@ export interface D1SeoDbLike {
   };
 }
 
+const SEO_META_MEMORY_CACHE_TTL_MS = 300_000; // 5 minutes
+const seoMetaCacheByDb = new WeakMap<
+  object,
+  Map<string, { expiresAt: number; meta: SeoMetaPayload }>
+>();
+
+export function invalidateSeoMetaMemoryCache(db?: object | null): void {
+  if (db && typeof db === 'object') {
+    seoMetaCacheByDb.delete(db);
+  }
+}
+
 /**
  * Fetches published anime metadata, live community ratings (`anime_user_ratings`),
  * and regional dub matrix rows (`anime_dub_matrix`) from Cloudflare D1 and rewrites
@@ -1227,10 +1239,24 @@ export async function resolveAnimeSeoResponse(params: {
     reqUrl.searchParams.get('lang') || reqUrl.searchParams.get('locale')
   );
 
+  const cleanLookup = idOrSlug ? decodeURIComponent(idOrSlug).trim() : '';
+  const seoCacheKey = `${reqUrl.origin}::${cleanLookup.toLowerCase()}::${requestedLocale || 'en'}`;
+
+  if (db && typeof db === 'object' && cleanLookup) {
+    const dbMap = seoMetaCacheByDb.get(db);
+    const cached = dbMap?.get(seoCacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      try {
+        return applySeoMetaWithHtmlRewriter(baseHtmlResponse, cached.meta, RewriterCtor);
+      } catch {
+        return baseHtmlResponse;
+      }
+    }
+  }
+
   let animeRow: Record<string, unknown> | null = null;
-  if (db && idOrSlug) {
+  if (db && cleanLookup) {
     try {
-      const cleanLookup = decodeURIComponent(idOrSlug).trim();
       const caps = await getAnimeModerationCapabilities(db as unknown as { prepare: (sql: string) => { all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }> } });
       const liveClause = buildPublicLiveSqlClause(caps);
       try {
@@ -1339,6 +1365,18 @@ export async function resolveAnimeSeoResponse(params: {
           translation: publishedTranslation,
         })
       : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname);
+
+    if (animeRow && db && typeof db === 'object' && cleanLookup) {
+      let dbMap = seoMetaCacheByDb.get(db);
+      if (!dbMap) {
+        dbMap = new Map();
+        seoMetaCacheByDb.set(db, dbMap);
+      }
+      dbMap.set(seoCacheKey, {
+        expiresAt: Date.now() + SEO_META_MEMORY_CACHE_TTL_MS,
+        meta,
+      });
+    }
 
     return applySeoMetaWithHtmlRewriter(baseHtmlResponse, meta, RewriterCtor);
   } catch {

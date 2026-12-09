@@ -142,6 +142,55 @@ export async function removeAnimeFacets(
   }
 }
 
+const PUBLIC_CATALOG_MEMORY_TTL_MS = 300_000; // 5 minutes (300s)
+const catalogSummaryCacheByDb = new WeakMap<
+  object,
+  Map<string, { expiresAt: number; summary: Record<string, unknown> }>
+>();
+const franchiseLinksCacheByDb = new WeakMap<
+  object,
+  { expiresAt: number; map: Map<string, string> }
+>();
+
+export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
+  if (db && typeof db === 'object') {
+    catalogSummaryCacheByDb.delete(db);
+    franchiseLinksCacheByDb.delete(db);
+  }
+}
+
+export async function getCachedFranchiseLinksMap(
+  db: D1DatabaseLike
+): Promise<Map<string, string>> {
+  const dbKey = db as unknown as object;
+  if (dbKey && typeof dbKey === 'object') {
+    const cached = franchiseLinksCacheByDb.get(dbKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.map;
+    }
+  }
+  const franchiseKeyByAnimeId = new Map<string, string>();
+  try {
+    const franchiseRes = await db
+      .prepare(`SELECT anime_id, franchise_key FROM anime_franchise_links LIMIT 1000`)
+      .all();
+    for (const fRow of franchiseRes.results || []) {
+      if (fRow.anime_id !== undefined && fRow.franchise_key) {
+        franchiseKeyByAnimeId.set(String(fRow.anime_id), String(fRow.franchise_key));
+      }
+    }
+    if (dbKey && typeof dbKey === 'object') {
+      franchiseLinksCacheByDb.set(dbKey, {
+        expiresAt: Date.now() + PUBLIC_CATALOG_MEMORY_TTL_MS,
+        map: franchiseKeyByAnimeId,
+      });
+    }
+  } catch {
+    // Optional table in minimal test setups
+  }
+  return franchiseKeyByAnimeId;
+}
+
 export async function computeCatalogSummary(
   db: D1DatabaseLike,
   includePending = false,
@@ -149,6 +198,16 @@ export async function computeCatalogSummary(
   adminCatalog = false
 ): Promise<Record<string, unknown> | undefined> {
   try {
+    const dbKey = db as unknown as object;
+    const cacheVariant = `${adminCatalog ? 'admin' : includePending ? 'all' : 'public'}`;
+    if (!adminCatalog && !includePending && dbKey && typeof dbKey === 'object') {
+      const scopedMap = catalogSummaryCacheByDb.get(dbKey);
+      const hit = scopedMap?.get(cacheVariant);
+      if (hit && Date.now() < hit.expiresAt) {
+        return hit.summary;
+      }
+    }
+
     const caps = await getAnimeModerationCapabilities(db);
     const publicLiveClause = buildPublicLiveSqlClause(caps);
     const adminCatalogClause = buildAdminCatalogSqlClause(caps);
@@ -170,14 +229,16 @@ export async function computeCatalogSummary(
       )
       .first();
 
-    const langRows = await db.prepare(`SELECT languages FROM anime ${summaryWhere}`).all();
+    const langRows = await db
+      .prepare(`SELECT languages FROM anime ${summaryWhere} LIMIT 500`)
+      .all();
     const langEntries = (langRows?.results || []).map((r) => ({
       languages: r.languages as string | string[] | null | undefined,
     }));
     const languagesList = extractUniqueLanguagesFromAnimeList(langEntries);
     const languageFilters = computeDynamicLanguageFilters(langEntries);
 
-    return {
+    const summaryPayload: Record<string, unknown> = {
       totalAnime: Number(aggRes?.totalAnime) || fallbackTotalItems,
       totalVotes: Number(aggRes?.totalVotes) || 0,
       airingCount: Number(aggRes?.airingCount) || 0,
@@ -186,6 +247,20 @@ export async function computeCatalogSummary(
       languagesString: formatLanguagesBulletList(languagesList),
       languageFilters,
     };
+
+    if (!adminCatalog && !includePending && dbKey && typeof dbKey === 'object') {
+      let scopedMap = catalogSummaryCacheByDb.get(dbKey);
+      if (!scopedMap) {
+        scopedMap = new Map();
+        catalogSummaryCacheByDb.set(dbKey, scopedMap);
+      }
+      scopedMap.set(cacheVariant, {
+        expiresAt: Date.now() + PUBLIC_CATALOG_MEMORY_TTL_MS,
+        summary: summaryPayload,
+      });
+    }
+
+    return summaryPayload;
   } catch {
     return undefined;
   }
@@ -734,24 +809,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (search) {
             // 100% Automatic Full-Catalog Search: evaluate all rows matching the non-search filters
             // using scoreAnimeMatch / rankAnimeSearchResults across the entire published catalog.
-            const allCandidatesRes = await env.DB.prepare(`SELECT * FROM anime ${whereSql} ${orderSql}`)
+            const allCandidatesRes = await env.DB.prepare(
+              `SELECT * FROM anime ${whereSql} ${orderSql} LIMIT 500`
+            )
               .bind(...params)
               .all();
             const candidateRows = allCandidatesRes.results || [];
 
-            const franchiseKeyByAnimeId = new Map<string, string>();
-            try {
-              const franchiseRes = await env.DB.prepare(
-                `SELECT anime_id, franchise_key FROM anime_franchise_links`
-              ).all();
-              for (const fRow of franchiseRes.results || []) {
-                if (fRow.anime_id !== undefined && fRow.franchise_key) {
-                  franchiseKeyByAnimeId.set(String(fRow.anime_id), String(fRow.franchise_key));
-                }
-              }
-            } catch {
-              // Optional table in minimal test setups
-            }
+            const franchiseKeyByAnimeId = await getCachedFranchiseLinksMap(env.DB);
 
             const translationsByAnimeId =
               localeParam && localeParam !== 'en' && candidateRows.length > 0

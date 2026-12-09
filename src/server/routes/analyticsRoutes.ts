@@ -82,17 +82,32 @@ export interface LightweightCatalogLookup {
   byCanonicalWatchUrl: Map<string, { animeId: string; title: string }>;
 }
 
+export interface CappedDemandEventRow {
+  id: number;
+  event_type: string;
+  anime_id: string | number | null;
+  query_text: string | null;
+  result_count: number | null;
+  language_code: string | null;
+  platform_name: string | null;
+  created_at: string;
+}
+
 export const SERVER_PAGEVIEW_DEDUPE_MS = 10_000;
 export const SERVER_SESSION_UPSERT_THROTTLE_MS = 180_000; // 3 minutes
-export const ANALYTICS_EDGE_CACHE_TTL_MS = 45_000; // 45 seconds
+export const ANALYTICS_EDGE_CACHE_TTL_MS = 300_000; // 5 minutes (300s)
 const MAX_DEDUPE_MAP_ENTRIES = 5_000;
 
 const serverRecentPageviews = new Map<string, number>();
 const serverSessionLastUpsert = new Map<string, { ts: number; hasClerkUser: boolean }>();
 
-// In-memory 45-second TTL caches to prevent D1 overload
+// In-memory 5-minute (300s) TTL caches to prevent D1 row-read spikes
 const dashboardMemoryCache = new Map<string, { expiresAt: number; payload: Record<string, any> }>();
 const demandMemoryCache = new Map<string, { expiresAt: number; payload: Record<string, any> }>();
+const cappedDemandEventsCache = new Map<
+  string,
+  { dbRef: any; expiresAt: number; tableReady: boolean; rows: CappedDemandEventRow[] }
+>();
 let cachedCatalogLookup: { dbRef: any; expiresAt: number; lookup: LightweightCatalogLookup } | null = null;
 
 export function clearAnalyticsDedupeStateForTests(): void {
@@ -100,12 +115,14 @@ export function clearAnalyticsDedupeStateForTests(): void {
   serverSessionLastUpsert.clear();
   dashboardMemoryCache.clear();
   demandMemoryCache.clear();
+  cappedDemandEventsCache.clear();
   cachedCatalogLookup = null;
 }
 
 export function invalidateAnalyticsEdgeCache(): void {
   dashboardMemoryCache.clear();
   demandMemoryCache.clear();
+  cappedDemandEventsCache.clear();
   cachedCatalogLookup = null;
 }
 
@@ -123,6 +140,37 @@ export function setCachedDemandPayload(cacheKey: string, payload: Record<string,
     expiresAt: Date.now() + ANALYTICS_EDGE_CACHE_TTL_MS,
     payload,
   });
+}
+
+export function formatSqliteUtcTimestamp(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export function resolveAnalyticsCutoffTimestamp(range: string, nowMs = Date.now()): string {
+  const norm = String(range || '7d').trim().toLowerCase();
+  if (norm === 'today') {
+    const now = new Date(nowMs);
+    const startOfDayUtc = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate(),
+      0,
+      0,
+      0
+    );
+    return formatSqliteUtcTimestamp(startOfDayUtc);
+  }
+  if (norm === '24h') {
+    return formatSqliteUtcTimestamp(nowMs - 24 * 3600_000);
+  }
+  if (norm === '30d') {
+    return formatSqliteUtcTimestamp(nowMs - 30 * 86400_000);
+  }
+  if (norm === '90d' || norm === 'all') {
+    return formatSqliteUtcTimestamp(nowMs - 90 * 86400_000);
+  }
+  // Default to 7d
+  return formatSqliteUtcTimestamp(nowMs - 7 * 86400_000);
 }
 
 function pruneTimestampMap<T>(
@@ -143,9 +191,9 @@ function pruneTimestampMap<T>(
 
 /**
  * Fetches the catalog ONCE with an ultra-lightweight query selecting ONLY minimal columns:
- * `SELECT id, slug, title, cover_image, languages, platform, watch_url FROM anime`
+ * `SELECT id, slug, title, cover_image, languages, platform, watch_url FROM anime LIMIT 500`
  * (never selecting synopsis, mixed_entries, or large blobs) and builds in-memory Map lookups.
- * Cached in Worker memory for 45 seconds per DB instance.
+ * Cached in Worker memory for 5 minutes (300s) per DB instance.
  */
 export async function getLightweightCatalogLookup(
   db: any,
@@ -168,14 +216,19 @@ export async function getLightweightCatalogLookup(
         .prepare(
           `SELECT id, slug, title, cover_image, languages, platform, watch_url
            FROM anime
-           WHERE COALESCE(LOWER(TRIM(status)), '') NOT IN ('pending', 'rejected')`
+           WHERE COALESCE(LOWER(TRIM(status)), '') NOT IN ('pending', 'rejected')
+           LIMIT 500`
         )
         .all();
       rawRows = res?.results || [];
     } catch {
       try {
         const fallback = await db
-          .prepare(`SELECT id, slug, title, cover_image, languages, platform, watch_url FROM anime`)
+          .prepare(
+            `SELECT id, slug, title, cover_image, languages, platform, watch_url
+             FROM anime
+             LIMIT 500`
+          )
           .all();
         rawRows = fallback?.results || [];
       } catch {
@@ -238,21 +291,123 @@ export async function getLightweightCatalogLookup(
   return lookup;
 }
 
+/**
+ * Fetches capped rows from `content_demand_events` ONCE per cutoff window:
+ * `SELECT event_type, anime_id, query_text, result_count, language_code, platform_name, created_at
+ *  FROM content_demand_events WHERE created_at >= ? ORDER BY created_at DESC LIMIT 1000`
+ * Shared across `GET /api/analytics/dashboard` and `GET /api/admin/analytics/demand` for 5 minutes.
+ */
+export async function getCappedDemandEvents(
+  db: any,
+  cutoffTimestamp: string,
+  forceRefresh = false
+): Promise<{ tableReady: boolean; rows: CappedDemandEventRow[] }> {
+  const now = Date.now();
+  const cacheKey = `demand_rows:${cutoffTimestamp}`;
+  const existing = cappedDemandEventsCache.get(cacheKey);
+  if (!forceRefresh && existing && existing.dbRef === db && now < existing.expiresAt) {
+    return { tableReady: existing.tableReady, rows: existing.rows };
+  }
+
+  if (!db) {
+    return { tableReady: false, rows: [] };
+  }
+
+  let tableReady = true;
+  let rows: CappedDemandEventRow[] = [];
+  try {
+    const stmt = db.prepare(
+      `SELECT id, event_type, anime_id, query_text, language_code, platform_name, result_count, created_at
+       FROM content_demand_events
+       WHERE created_at >= ?
+       ORDER BY created_at DESC
+       LIMIT 1000`
+    );
+    const bound = typeof stmt.bind === 'function' ? stmt.bind(cutoffTimestamp) : stmt;
+    const res = await bound.all();
+    rows = (res?.results || []).map((r: Record<string, any>) => ({
+      id: Number(r.id) || 0,
+      event_type: String(r.event_type || ''),
+      anime_id: r.anime_id ?? null,
+      query_text: r.query_text !== undefined && r.query_text !== null ? String(r.query_text) : null,
+      result_count:
+        r.result_count !== undefined && r.result_count !== null ? Number(r.result_count) : null,
+      language_code:
+        r.language_code !== undefined && r.language_code !== null ? String(r.language_code) : null,
+      platform_name:
+        r.platform_name !== undefined && r.platform_name !== null ? String(r.platform_name) : null,
+      created_at: String(r.created_at || ''),
+    }));
+  } catch (err) {
+    const msg = getErrorMessage(err).toLowerCase();
+    if (msg.includes('no such table')) {
+      tableReady = false;
+    } else {
+      throw err;
+    }
+  }
+
+  cappedDemandEventsCache.set(cacheKey, {
+    dbRef: db,
+    expiresAt: now + ANALYTICS_EDGE_CACHE_TTL_MS,
+    tableReady,
+    rows,
+  });
+
+  return { tableReady, rows };
+}
+
+function derivePageTitleFromPath(
+  rawPath: string,
+  catalogLookup: LightweightCatalogLookup
+): string {
+  const cleanPath = String(rawPath || '/').split('?')[0].split('#')[0].trim() || '/';
+  const lower = cleanPath.toLowerCase();
+  if (lower === '/' || lower === '/explore') return 'Explore Catalog';
+  if (lower === '/schedule') return 'Simulcast Schedule';
+  if (lower === '/community' || lower.startsWith('/community/')) return 'Community Hub';
+  if (lower === '/requests' || lower === '/dub-radar') return 'Dub Requests & Radar';
+  if (lower === '/watchlist' || lower === '/library') return 'My Library';
+  if (lower === '/profile' || lower.startsWith('/profile/')) return 'User Profile';
+  if (lower.startsWith('/anime/')) {
+    const slugPart = cleanPath
+      .replace(/^\/anime\//i, '')
+      .split('/')[0]
+      .trim()
+      .toLowerCase();
+    if (slugPart) {
+      const matched = catalogLookup.bySlug.get(slugPart) || catalogLookup.byId.get(slugPart);
+      if (matched?.title) return matched.title;
+      return slugPart
+        .split('-')
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+    }
+  }
+  return cleanPath;
+}
+
+function extractBucketFromTimestamp(rawTimestamp: unknown, isHourly: boolean): string {
+  const str = String(rawTimestamp || '').trim();
+  if (!str) return '';
+  const normalized = str.replace('T', ' ');
+  if (isHourly) {
+    return normalized.length >= 13 ? `${normalized.slice(0, 13)}:00` : '';
+  }
+  return normalized.length >= 10 ? normalized.slice(0, 10) : '';
+}
+
 function buildTrendBuckets(
   range: string,
   visitorMap: Map<string, number>,
-  pvRows: Array<{ bucket: string; pageviews: number }>
+  pvMap: Map<string, number>
 ): Array<{
   bucket: string;
   label: string;
   uniqueVisitors: number;
   pageviews: number;
 }> {
-  const pvMap = new Map<string, number>();
-  for (const r of pvRows) {
-    if (r.bucket) pvMap.set(String(r.bucket), Number(r.pageviews) || 0);
-  }
-
   const now = new Date();
   const series: Array<{
     bucket: string;
@@ -290,7 +445,7 @@ function buildTrendBuckets(
   }
 
   const daysCount =
-    range === '7d' ? 7 : range === '90d' ? 90 : range === '30d' ? 30 : 14;
+    range === '7d' ? 7 : range === '90d' ? 90 : range === '30d' ? 30 : 7;
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   for (let i = daysCount - 1; i >= 0; i--) {
@@ -311,7 +466,9 @@ function buildTrendBuckets(
   return series;
 }
 
-async function tryReadCloudflareEdgeCache(cacheUrlKey: string): Promise<Record<string, any> | null> {
+export async function tryReadCloudflareEdgeCache(
+  cacheUrlKey: string
+): Promise<Record<string, any> | null> {
   try {
     const cacheStorage = (globalThis as any).caches?.default;
     if (!cacheStorage || typeof cacheStorage.match !== 'function') return null;
@@ -324,7 +481,7 @@ async function tryReadCloudflareEdgeCache(cacheUrlKey: string): Promise<Record<s
   }
 }
 
-async function tryWriteCloudflareEdgeCache(
+export async function tryWriteCloudflareEdgeCache(
   cacheUrlKey: string,
   payload: Record<string, any>
 ): Promise<void> {
@@ -335,7 +492,7 @@ async function tryWriteCloudflareEdgeCache(
       status: 200,
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=45',
+        'Cache-Control': 'public, max-age=300',
       },
     });
     await cacheStorage.put(new Request(cacheUrlKey, { method: 'GET' }), responseToCache);
@@ -348,7 +505,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
   const { request, env, path, method, jsonResponse } = ctx;
 
   // ===========================================================================
-  // 1. POST /api/track (First-Party Edge Analytics Ingest)
+  // 1. POST /api/track (First-Party Edge Analytics Ingest — Zero Duplicate Rows)
   // ===========================================================================
   if (path === '/api/track' && method === 'POST') {
     try {
@@ -529,12 +686,13 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           try {
             await db
               .prepare(
-                `INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, is_bot, is_admin, started_at, last_active_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, datetime('now'), datetime('now'))
+                `INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, is_bot, is_admin, utm_source, started_at, last_active_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, datetime('now'), datetime('now'))
                  ON CONFLICT(session_id) DO UPDATE SET
                    last_active_at = datetime('now'),
                    is_bot = 0,
                    is_admin = 0,
+                   utm_source = COALESCE(excluded.utm_source, analytics_sessions.utm_source),
                    clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
                    country = CASE WHEN excluded.country != 'Unknown' THEN excluded.country ELSE analytics_sessions.country END,
                    region = CASE
@@ -560,7 +718,8 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
                 os,
                 browser,
                 deviceType,
-                referrerToStore
+                referrerToStore,
+                rawUtmSource || null
               )
               .run();
           } catch {
@@ -605,14 +764,13 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           sessionWriteSkipped = true;
         }
 
-        // 2. Pageview Insert (skipping /admin* paths)
+        // 2. Pageview Insert: ONLY insert once on initial 'pageview' (never insert duplicate rows on 'pageview_update' or 'ping')
         const payloadType = payload.type;
-        const isPageviewPayload =
+        const isInitialPageviewPayload =
           payloadType === 'pageview' ||
-          payloadType === 'pageview_update' ||
           (!payloadType && Boolean(payload.path || payload.pageview));
 
-        if (isPageviewPayload && (payload.path || payload.pageview)) {
+        if (isInitialPageviewPayload && (payload.path || payload.pageview)) {
           const p = String(payload.path || payload.pageview?.path || '/').slice(0, 500);
           if (!isAdminAnalyticsPath(p)) {
             const t = Math.max(
@@ -629,22 +787,18 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
             const pvKey = `${sessionId}:${p}`;
             const prevPvTs = serverRecentPageviews.get(pvKey);
             const isDuplicatePageview =
-              payloadType !== 'pageview_update' &&
-              prevPvTs !== undefined &&
-              nowMs - prevPvTs < SERVER_PAGEVIEW_DEDUPE_MS;
+              prevPvTs !== undefined && nowMs - prevPvTs < SERVER_PAGEVIEW_DEDUPE_MS;
 
             if (isDuplicatePageview) {
               deduplicatedPageview = true;
             } else {
-              if (payloadType !== 'pageview_update') {
-                if (serverRecentPageviews.size >= MAX_DEDUPE_MAP_ENTRIES) {
-                  pruneTimestampMap(
-                    serverRecentPageviews,
-                    (ts) => nowMs - ts >= SERVER_PAGEVIEW_DEDUPE_MS
-                  );
-                }
-                serverRecentPageviews.set(pvKey, nowMs);
+              if (serverRecentPageviews.size >= MAX_DEDUPE_MAP_ENTRIES) {
+                pruneTimestampMap(
+                  serverRecentPageviews,
+                  (ts) => nowMs - ts >= SERVER_PAGEVIEW_DEDUPE_MS
+                );
               }
+              serverRecentPageviews.set(pvKey, nowMs);
               await db
                 .prepare(
                   `INSERT INTO analytics_pageviews (session_id, path, time_spent_seconds, max_scroll_depth, created_at)
@@ -657,7 +811,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         }
 
         // 3. Batched or Single Event Inserts (storing integer is_bot = 0, is_admin = 0, anime_id, anime_title)
-        const insertSingleEvent = async (evt: AnalyticsEventPayload) => {
+        const normalizeEventFields = (evt: AnalyticsEventPayload) => {
           const rawEvtType = String(evt.eventType || evt.type || '').slice(0, 120);
           const rawTarget = evt.targetId || evt.target ? String(evt.targetId || evt.target) : '';
           const normTarget =
@@ -670,18 +824,34 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
             evt.animeTitle ?? evt.anime_title
               ? String(evt.animeTitle ?? evt.anime_title).slice(0, 200)
               : null;
+          return {
+            rawEvtType,
+            normTarget: normTarget || null,
+            animeIdVal,
+            animeTitleVal,
+          };
+        };
 
+        const insertSingleEvent = async (evt: AnalyticsEventPayload) => {
+          const { rawEvtType, normTarget, animeIdVal, animeTitleVal } = normalizeEventFields(evt);
           try {
             await db
               .prepare(
-                `INSERT INTO analytics_events (session_id, event_type, target_id, anime_id, anime_title, is_bot, is_admin, created_at)
-                 VALUES (?, ?, ?, ?, ?, 0, 0, datetime('now'))`
+                `INSERT INTO analytics_events (session_id, event_type, target_id, anime_id, anime_title, is_bot, is_admin, utm_source, created_at)
+                 VALUES (?, ?, ?, ?, ?, 0, 0, ?, datetime('now'))`
               )
-              .bind(sessionId, rawEvtType, normTarget || null, animeIdVal, animeTitleVal)
+              .bind(
+                sessionId,
+                rawEvtType,
+                normTarget,
+                animeIdVal,
+                animeTitleVal,
+                rawUtmSource || null
+              )
               .run();
             return;
           } catch {
-            // Fall back to baseline 3-column insert if additive columns not yet migrated
+            // Fall back to baseline 4-column insert if additive columns not yet migrated
           }
 
           await db
@@ -689,7 +859,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
               `INSERT INTO analytics_events (session_id, event_type, target_id, created_at)
                VALUES (?, ?, ?, datetime('now'))`
             )
-            .bind(sessionId, rawEvtType, normTarget || null)
+            .bind(sessionId, rawEvtType, normTarget)
             .run();
         };
 
@@ -697,8 +867,35 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           const validEvents = payload.events
             .slice(0, 25)
             .filter((evt) => Boolean(evt && (evt.eventType || evt.type)));
-          for (const evt of validEvents) {
-            await insertSingleEvent(evt);
+          if (validEvents.length > 0 && typeof db.batch === 'function') {
+            try {
+              const stmts = validEvents.map((evt) => {
+                const { rawEvtType, normTarget, animeIdVal, animeTitleVal } =
+                  normalizeEventFields(evt);
+                return db
+                  .prepare(
+                    `INSERT INTO analytics_events (session_id, event_type, target_id, anime_id, anime_title, is_bot, is_admin, utm_source, created_at)
+                     VALUES (?, ?, ?, ?, ?, 0, 0, ?, datetime('now'))`
+                  )
+                  .bind(
+                    sessionId,
+                    rawEvtType,
+                    normTarget,
+                    animeIdVal,
+                    animeTitleVal,
+                    rawUtmSource || null
+                  );
+              });
+              await db.batch(stmts);
+            } catch {
+              for (const evt of validEvents) {
+                await insertSingleEvent(evt);
+              }
+            }
+          } else {
+            for (const evt of validEvents) {
+              await insertSingleEvent(evt);
+            }
           }
         } else if (payload.eventType || payload.event_type) {
           await insertSingleEvent({
@@ -727,7 +924,8 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
   }
 
   // ===========================================================================
-  // 2. GET /api/analytics/dashboard (Admin only, 45s Cached & D1-Consolidated)
+  // 2. GET /api/analytics/dashboard
+  //    (Admin only, 5-minute Cached, Zero SQL Joins / Subqueries, < 5,000 D1 rows)
   // ===========================================================================
   if (path === '/api/analytics/dashboard' && method === 'GET') {
     const session = await getAdminAuth(request, env);
@@ -747,7 +945,12 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
     try {
       const reqUrl = new URL(request.url);
-      const range = (reqUrl.searchParams.get('range') || 'all').trim().toLowerCase();
+      const rawRange = (reqUrl.searchParams.get('range') || '7d').trim().toLowerCase();
+      const range = ['today', '24h', '7d', '30d', '90d'].includes(rawRange)
+        ? rawRange
+        : rawRange === 'all'
+          ? '90d'
+          : '7d';
       const rawExcludeBots =
         reqUrl.searchParams.get('excludeBots') ??
         reqUrl.searchParams.get('exclude_bots') ??
@@ -766,7 +969,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         if (memHit && Date.now() < memHit.expiresAt) {
           return jsonResponse(memHit.payload, 200, request, {
             'X-Analytics-Cache': 'HIT-MEM',
-            'Cache-Control': 'private, max-age=45',
+            'Cache-Control': 'private, max-age=300',
           });
         }
         const edgeHit = await tryReadCloudflareEdgeCache(cfCacheUrl);
@@ -777,7 +980,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           });
           return jsonResponse(edgeHit, 200, request, {
             'X-Analytics-Cache': 'HIT-EDGE',
-            'Cache-Control': 'private, max-age=45',
+            'Cache-Control': 'private, max-age=300',
           });
         }
       }
@@ -794,7 +997,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
             avgDurationSeconds: 0,
             avgScrollDepth: 0,
             bounceRatePercent: 0,
-            trendSeries: buildTrendBuckets(range, new Map(), []),
+            trendSeries: buildTrendBuckets(range, new Map(), new Map()),
             trendingAnime: [],
             trafficSources: [],
             topPages: [],
@@ -810,285 +1013,132 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         });
       }
 
-      let pvTimeFilter = '1=1';
-      let sessionTimeFilter = '1=1';
-      let eventTimeFilter = '1=1';
+      const cutoffTimestamp = resolveAnalyticsCutoffTimestamp(range);
+      const isHourlyBucket = range === 'today' || range === '24h';
 
-      if (range === 'today') {
-        pvTimeFilter = "ap.created_at >= datetime('now', 'start of day')";
-        sessionTimeFilter = "s.started_at >= datetime('now', 'start of day')";
-        eventTimeFilter = "e.created_at >= datetime('now', 'start of day')";
-      } else if (range === '24h') {
-        pvTimeFilter = "ap.created_at >= datetime('now', '-24 hours')";
-        sessionTimeFilter = "s.started_at >= datetime('now', '-24 hours')";
-        eventTimeFilter = "e.created_at >= datetime('now', '-24 hours')";
-      } else if (range === '7d') {
-        pvTimeFilter = "ap.created_at >= datetime('now', '-7 days')";
-        sessionTimeFilter = "s.started_at >= datetime('now', '-7 days')";
-        eventTimeFilter = "e.created_at >= datetime('now', '-7 days')";
-      } else if (range === '30d') {
-        pvTimeFilter = "ap.created_at >= datetime('now', '-30 days')";
-        sessionTimeFilter = "s.started_at >= datetime('now', '-30 days')";
-        eventTimeFilter = "e.created_at >= datetime('now', '-30 days')";
-      } else if (range === '90d') {
-        pvTimeFilter = "ap.created_at >= datetime('now', '-90 days')";
-        sessionTimeFilter = "s.started_at >= datetime('now', '-90 days')";
-        eventTimeFilter = "e.created_at >= datetime('now', '-90 days')";
+      // -----------------------------------------------------------------------
+      // STRICT CAPPED SEPARATE TABLE QUERIES (Zero SQL JOINs, Zero Subqueries)
+      // 1. analytics_sessions:  WHERE started_at >= ? ORDER BY started_at DESC LIMIT 1000
+      // 2. analytics_pageviews: WHERE created_at >= ? ORDER BY created_at DESC LIMIT 2000
+      // 3. analytics_events:    WHERE created_at >= ? ORDER BY created_at DESC LIMIT 1000
+      // 4. anime (5m cached):   SELECT minimal columns LIMIT 500
+      // 5. content_demand_events (5m cached): WHERE created_at >= ? ORDER BY created_at DESC LIMIT 1000
+      // -----------------------------------------------------------------------
+      const fetchCappedSessions = async () => {
+        const sqlWithFlags = excludeBots
+          ? `SELECT session_id, clerk_user_id, clerk_user_id AS user_id, ip_hash, country, city, os, browser, device_type, referrer, started_at, last_active_at, region, is_bot, is_admin, referrer_source, utm_source
+             FROM analytics_sessions
+             WHERE started_at >= ?
+               AND COALESCE(is_bot, 0) = 0
+               AND COALESCE(is_admin, 0) = 0
+             ORDER BY started_at DESC
+             LIMIT 1000`
+          : `SELECT session_id, clerk_user_id, clerk_user_id AS user_id, ip_hash, country, city, os, browser, device_type, referrer, started_at, last_active_at, region, is_bot, is_admin, referrer_source, utm_source
+             FROM analytics_sessions
+             WHERE started_at >= ?
+             ORDER BY started_at DESC
+             LIMIT 1000`;
+        try {
+          return await env.DB!.prepare(sqlWithFlags)
+            .bind(cutoffTimestamp)
+            .all<Record<string, any>>();
+        } catch (err) {
+          if (!isMissingColumnError(err)) throw err;
+          return await env.DB!.prepare(
+            `SELECT session_id, clerk_user_id, clerk_user_id AS user_id, ip_hash, country, region, city, device_type, browser, os, referrer, started_at, last_active_at
+             FROM analytics_sessions
+             WHERE started_at >= ?
+             ORDER BY started_at DESC
+             LIMIT 1000`
+          )
+            .bind(cutoffTimestamp)
+            .all<Record<string, any>>();
+        }
+      };
+
+      const fetchCappedPageviews = async () => {
+        return await env.DB!.prepare(
+          `SELECT id, session_id, path, time_spent_seconds, max_scroll_depth, created_at
+           FROM analytics_pageviews
+           WHERE created_at >= ?
+           ORDER BY created_at DESC
+           LIMIT 2000`
+        )
+          .bind(cutoffTimestamp)
+          .all<Record<string, any>>();
+      };
+
+      const fetchCappedEvents = async () => {
+        const sqlWithFlags = excludeBots
+          ? `SELECT id, session_id, event_type, target_id, created_at, anime_id, anime_title, is_bot, is_admin, utm_source
+             FROM analytics_events
+             WHERE created_at >= ?
+               AND COALESCE(is_bot, 0) = 0
+               AND COALESCE(is_admin, 0) = 0
+             ORDER BY created_at DESC
+             LIMIT 1000`
+          : `SELECT id, session_id, event_type, target_id, created_at, anime_id, anime_title, is_bot, is_admin, utm_source
+             FROM analytics_events
+             WHERE created_at >= ?
+             ORDER BY created_at DESC
+             LIMIT 1000`;
+        try {
+          return await env.DB!.prepare(sqlWithFlags)
+            .bind(cutoffTimestamp)
+            .all<Record<string, any>>();
+        } catch (err) {
+          if (!isMissingColumnError(err)) throw err;
+          return await env.DB!.prepare(
+            `SELECT id, session_id, event_type, target_id, created_at
+             FROM analytics_events
+             WHERE created_at >= ?
+             ORDER BY created_at DESC
+             LIMIT 1000`
+          )
+            .bind(cutoffTimestamp)
+            .all<Record<string, any>>();
+        }
+      };
+
+      const [sessionsRawRes, pageviewsRawRes, eventsRawRes, catalogLookup, demandEventsRes] =
+        await Promise.all([
+          fetchCappedSessions().catch(() => ({ results: [] })),
+          fetchCappedPageviews().catch(() => ({ results: [] })),
+          fetchCappedEvents().catch(() => ({ results: [] })),
+          getLightweightCatalogLookup(env.DB, forceRefresh),
+          getCappedDemandEvents(env.DB, cutoffTimestamp, forceRefresh).catch(() => ({
+            tableReady: false,
+            rows: [] as CappedDemandEventRow[],
+          })),
+        ]);
+
+      // -----------------------------------------------------------------------
+      // WORKER IN-MEMORY AGGREGATION (Zero extra SQL queries)
+      // -----------------------------------------------------------------------
+      const rawSessionRows = sessionsRawRes?.results || [];
+      const botOrAdminSessionIds = new Set<string>();
+      const sessionById = new Map<string, Record<string, any>>();
+      const sessionRows: Array<Record<string, any>> = [];
+
+      for (const s of rawSessionRows) {
+        const sid = String(s.session_id || '').trim();
+        const isBotOrAdmin =
+          Number(s.is_bot) === 1 ||
+          Number(s.is_admin) === 1 ||
+          isAnalyticsBotUserAgent(s.browser) ||
+          isAnalyticsBotUserAgent(s.os);
+        if (sid) {
+          sessionById.set(sid, s);
+          if (isBotOrAdmin) botOrAdminSessionIds.add(sid);
+        }
+        if (excludeBots && isBotOrAdmin) continue;
+        sessionRows.push(s);
       }
 
-      // Fast indexed integer filters (no correlated EXISTS/NOT EXISTS or 15x LIKE chains)
-      const botSessionFlagFilter = excludeBots
-        ? 'AND COALESCE(s.is_bot, 0) = 0 AND COALESCE(s.is_admin, 0) = 0'
-        : '';
-      const adminPathFilter = excludeBots ? "AND ap.path NOT LIKE '/admin%'" : '';
-      const botEventFlagFilter = excludeBots
-        ? 'AND COALESCE(e.is_bot, 0) = 0 AND COALESCE(e.is_admin, 0) = 0'
-        : '';
-
-      const trendBucketExprSession =
-        range === 'today' || range === '24h'
-          ? "strftime('%Y-%m-%d %H:00', s.started_at)"
-          : "strftime('%Y-%m-%d', s.started_at)";
-      const trendBucketExprPv =
-        range === 'today' || range === '24h'
-          ? "strftime('%Y-%m-%d %H:00', ap.created_at)"
-          : "strftime('%Y-%m-%d', ap.created_at)";
-
-      // -----------------------------------------------------------------------
-      // BATCH 1: Core KPIs + Sessions (with Trend Bucket) + Top Pages + PV Trend
-      // (Max 4 fast indexed queries)
-      // -----------------------------------------------------------------------
-      const runCoreKpiQuery = async () => {
-        const sqlWithFlags = `
-          SELECT
-            COUNT(*) AS totalPageviews,
-            ROUND(AVG(ap.time_spent_seconds)) AS avgDuration,
-            ROUND(AVG(ap.max_scroll_depth)) AS avgScroll,
-            (SELECT COUNT(*) FROM (
-               SELECT ap2.session_id FROM analytics_pageviews ap2
-               WHERE ${pvTimeFilter.replace(/ap\./g, 'ap2.')} ${adminPathFilter.replace(/ap\./g, 'ap2.')}
-               GROUP BY ap2.session_id HAVING COUNT(*) = 1
-             )) AS singlePageSessions,
-            (SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id))
-             FROM analytics_sessions s
-             WHERE s.last_active_at >= datetime('now', '-3 minutes') ${botSessionFlagFilter}) AS liveUsersCount
-          FROM analytics_pageviews ap
-          WHERE ${pvTimeFilter} ${adminPathFilter}`;
-        try {
-          return await env.DB!.prepare(sqlWithFlags).first<Record<string, any>>();
-        } catch (err) {
-          if (!isMissingColumnError(err)) throw err;
-          const sqlFallback = `
-            SELECT
-              COUNT(*) AS totalPageviews,
-              ROUND(AVG(ap.time_spent_seconds)) AS avgDuration,
-              ROUND(AVG(ap.max_scroll_depth)) AS avgScroll,
-              (SELECT COUNT(*) FROM (
-                 SELECT ap2.session_id FROM analytics_pageviews ap2
-                 WHERE ${pvTimeFilter.replace(/ap\./g, 'ap2.')} ${adminPathFilter.replace(/ap\./g, 'ap2.')}
-                 GROUP BY ap2.session_id HAVING COUNT(*) = 1
-               )) AS singlePageSessions,
-              (SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id))
-               FROM analytics_sessions s
-               WHERE s.last_active_at >= datetime('now', '-3 minutes')) AS liveUsersCount
-            FROM analytics_pageviews ap
-            WHERE ${pvTimeFilter} ${adminPathFilter}`;
-          return await env.DB!.prepare(sqlFallback).first<Record<string, any>>();
-        }
-      };
-
-      const runSessionsQuery = async () => {
-        const sqlWithFlags = `
-          SELECT
-            s.session_id,
-            ${trendBucketExprSession} as bucket,
-            COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id) as visitor_key,
-            COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country,
-            COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-            COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-            COALESCE(NULLIF(LOWER(TRIM(s.device_type)), ''), 'desktop') as device_type,
-            COALESCE(NULLIF(TRIM(s.browser), ''), 'Unknown') as browser,
-            COALESCE(NULLIF(TRIM(s.os), ''), 'Unknown') as os,
-            COALESCE(NULLIF(TRIM(s.referrer), ''), 'direct') as referrer
-          FROM analytics_sessions s
-          WHERE ${sessionTimeFilter}
-            ${botSessionFlagFilter}
-          ORDER BY s.last_active_at DESC
-          LIMIT 2500`;
-        try {
-          return await env.DB!.prepare(sqlWithFlags).all<Record<string, any>>();
-        } catch (err) {
-          if (!isMissingColumnError(err)) throw err;
-          const sqlFallback = `
-            SELECT
-              s.session_id,
-              ${trendBucketExprSession} as bucket,
-              COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id) as visitor_key,
-              COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country,
-              COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-              COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-              COALESCE(NULLIF(LOWER(TRIM(s.device_type)), ''), 'desktop') as device_type,
-              COALESCE(NULLIF(TRIM(s.browser), ''), 'Unknown') as browser,
-              COALESCE(NULLIF(TRIM(s.os), ''), 'Unknown') as os,
-              COALESCE(NULLIF(TRIM(s.referrer), ''), 'direct') as referrer
-            FROM analytics_sessions s
-            WHERE ${sessionTimeFilter}
-            ORDER BY s.last_active_at DESC
-            LIMIT 2500`;
-          return await env.DB!.prepare(sqlFallback).all<Record<string, any>>();
-        }
-      };
-
-      const [coreKpiRes, sessionsRawRes, topPagesRes, trendPvRes] = await Promise.all([
-        runCoreKpiQuery().catch(() => null),
-        runSessionsQuery().catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT ap.path,
-                  COUNT(*) as views,
-                  ROUND(AVG(ap.time_spent_seconds)) as avgTime,
-                  ROUND(AVG(ap.max_scroll_depth)) as avgScroll
-           FROM analytics_pageviews ap
-           WHERE ${pvTimeFilter}
-             ${adminPathFilter}
-           GROUP BY ap.path
-           ORDER BY views DESC
-           LIMIT 10`
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT ${trendBucketExprPv} as bucket,
-                  COUNT(*) as pageviews
-           FROM analytics_pageviews ap
-           WHERE ${pvTimeFilter}
-             ${adminPathFilter}
-           GROUP BY bucket
-           ORDER BY bucket ASC
-           LIMIT 95`
-        )
-          .all<{ bucket: string; pageviews: number }>()
-          .catch(() => ({ results: [] })),
-      ]);
-
-      // -----------------------------------------------------------------------
-      // BATCH 2: Secondary Card Queries (strictly bounded LIMITs + graceful fallbacks)
-      // + Single Ultra-Lightweight Cached Catalog Lookup
-      // -----------------------------------------------------------------------
-      const runOutboundQuery = async () => {
-        try {
-          return await env.DB!.prepare(
-            `SELECT e.target_id as url,
-                    e.event_type as provider,
-                    MAX(e.anime_title) as anime_title,
-                    COUNT(*) as clicks
-             FROM analytics_events e
-             WHERE ${eventTimeFilter}
-               AND (e.event_type LIKE 'clicked_%' OR e.event_type = 'outbound_click')
-               ${botEventFlagFilter}
-             GROUP BY e.target_id, e.event_type
-             ORDER BY clicks DESC
-             LIMIT 25`
-          ).all<Record<string, any>>();
-        } catch {
-          return await env.DB!.prepare(
-            `SELECT e.target_id as url,
-                    e.event_type as provider,
-                    COUNT(*) as clicks
-             FROM analytics_events e
-             WHERE ${eventTimeFilter}
-               AND (e.event_type LIKE 'clicked_%' OR e.event_type = 'outbound_click')
-             GROUP BY e.target_id, e.event_type
-             ORDER BY clicks DESC
-             LIMIT 25`
-          )
-            .all<Record<string, any>>()
-            .catch(() => ({ results: [] }));
-        }
-      };
-
-      const runRecentEventsQuery = async () => {
-        try {
-          return await env.DB!.prepare(
-            `SELECT e.id,
-                    e.session_id,
-                    e.event_type,
-                    e.target_id,
-                    e.anime_id,
-                    e.anime_title,
-                    e.created_at,
-                    COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-                    COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-                    COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country
-             FROM analytics_events e
-             LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
-             WHERE ${eventTimeFilter}
-               ${botEventFlagFilter}
-             ORDER BY e.id DESC
-             LIMIT 25`
-          ).all<Record<string, any>>();
-        } catch {
-          return await env.DB!.prepare(
-            `SELECT e.id,
-                    e.session_id,
-                    e.event_type,
-                    e.target_id,
-                    e.created_at,
-                    COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-                    COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-                    COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country
-             FROM analytics_events e
-             LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
-             WHERE ${eventTimeFilter}
-             ORDER BY e.id DESC
-             LIMIT 25`
-          )
-            .all<Record<string, any>>()
-            .catch(() => ({ results: [] }));
-        }
-      };
-
-      const [animePvRes, demandTrendingRes, outRes, eventsRes, catalogLookup] = await Promise.all([
-        env.DB.prepare(
-          `SELECT ap.path, COUNT(*) as views
-           FROM analytics_pageviews ap
-           WHERE ${pvTimeFilter}
-             AND ap.path LIKE '/anime/%'
-           GROUP BY ap.path
-           ORDER BY views DESC
-           LIMIT 10`
-        )
-          .all<{ path: string; views: number }>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT anime_id,
-                  SUM(CASE WHEN event_type = 'anime_detail_view' THEN 1 ELSE 0 END) as detail_views,
-                  SUM(CASE WHEN event_type = 'watchlist_add' THEN 1 ELSE 0 END) as watchlist_adds,
-                  SUM(CASE WHEN event_type = 'ott_click' THEN 1 ELSE 0 END) as ott_clicks
-           FROM content_demand_events
-           WHERE anime_id IS NOT NULL
-             AND TRIM(CAST(anime_id AS TEXT)) != ''
-             AND ${eventTimeFilter.replace(/e\.created_at/g, 'created_at')}
-           GROUP BY anime_id
-           LIMIT 25`
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-        runOutboundQuery(),
-        runRecentEventsQuery(),
-        getLightweightCatalogLookup(env.DB, forceRefresh),
-      ]);
-
-      // Filter any legacy bot sessions in Worker JS (zero SQL cost)
-      const rawSessionRows = sessionsRawRes?.results || [];
-      const sessionRows = excludeBots
-        ? rawSessionRows.filter(
-            (s) => !isAnalyticsBotUserAgent(s.browser) && !isAnalyticsBotUserAgent(s.os)
-          )
-        : rawSessionRows;
       const totalSessions = sessionRows.length;
+      const liveCutoffTimestamp = formatSqliteUtcTimestamp(Date.now() - 3 * 60_000);
+      const liveVisitorKeys = new Set<string>();
 
-      // Compute Unique Visitors, Device Split, Browsers, OS, Referrers, Geography,
-      // and Trend Visitor Buckets in a single JS pass over the exact same visitor set
       const uniqueVisitorsMap = new Map<
         string,
         {
@@ -1106,26 +1156,38 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
       const trafficSourceSessionMap = new Map<TrafficSourceChannel, number>();
 
       for (const s of sessionRows) {
-        const visitorKey = String(s.visitor_key || s.session_id || '');
-        const rawRef = String(s.referrer || 'direct');
-        const utmFromRef = rawRef.startsWith('utm:') ? rawRef.slice(4) : null;
+        const clerkId = String(s.clerk_user_id || '').trim();
+        const ipHash = String(s.ip_hash || '').trim();
+        const sid = String(s.session_id || '').trim();
+        const visitorKey = clerkId || ipHash || sid;
+
+        const lastActiveStr = String(s.last_active_at || s.started_at || '')
+          .trim()
+          .replace('T', ' ');
+        if (visitorKey && lastActiveStr >= liveCutoffTimestamp) {
+          liveVisitorKeys.add(visitorKey);
+        }
+
+        const rawRef = String(s.referrer || 'direct').trim() || 'direct';
+        const utmFromRow = s.utm_source ? String(s.utm_source).trim() : null;
+        const utmFromRef = utmFromRow || (rawRef.startsWith('utm:') ? rawRef.slice(4) : null);
         const channel = categorizeTrafficSource(rawRef, utmFromRef);
 
-        if (s.bucket && visitorKey) {
-          const bKey = String(s.bucket);
-          let bSet = visitorBucketsMap.get(bKey);
+        const bucketKey = extractBucketFromTimestamp(s.started_at || s.last_active_at, isHourlyBucket);
+        if (bucketKey && visitorKey) {
+          let bSet = visitorBucketsMap.get(bucketKey);
           if (!bSet) {
             bSet = new Set<string>();
-            visitorBucketsMap.set(bKey, bSet);
+            visitorBucketsMap.set(bucketKey, bSet);
           }
           bSet.add(visitorKey);
         }
 
-        if (!uniqueVisitorsMap.has(visitorKey)) {
+        if (visitorKey && !uniqueVisitorsMap.has(visitorKey)) {
           uniqueVisitorsMap.set(visitorKey, {
-            device: String(s.device_type || 'desktop').toLowerCase(),
-            browser: String(s.browser || 'Unknown'),
-            os: String(s.os || 'Unknown'),
+            device: String(s.device_type || 'desktop').trim().toLowerCase() || 'desktop',
+            browser: String(s.browser || 'Unknown').trim() || 'Unknown',
+            os: String(s.os || 'Unknown').trim() || 'Unknown',
             trafficSource: channel,
           });
           trafficSourceSessionMap.set(channel, (trafficSourceSessionMap.get(channel) || 0) + 1);
@@ -1160,6 +1222,92 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
       }
 
       const uniqueVisitors = uniqueVisitorsMap.size;
+      const liveUsersCount = liveVisitorKeys.size;
+
+      // Aggregate Pageviews in JS memory: KPIs, Bounce Rate, Trend Pageviews, Top 10 Pages, Anime Views
+      const rawPageviewRows = pageviewsRawRes?.results || [];
+      const pageviewRows: Array<Record<string, any>> = [];
+      const pvCountBySession = new Map<string, number>();
+      const pvCountByBucket = new Map<string, number>();
+      const topPagesStatsMap = new Map<
+        string,
+        { path: string; views: number; totalTime: number; totalScroll: number }
+      >();
+      const animeSlugViewsMap = new Map<string, number>();
+
+      let totalDurationSum = 0;
+      let totalScrollSum = 0;
+
+      for (const pv of rawPageviewRows) {
+        const pvPath = String(pv.path || '/').trim() || '/';
+        const sid = String(pv.session_id || '').trim();
+        if (excludeBots && (isAdminAnalyticsPath(pvPath) || (sid && botOrAdminSessionIds.has(sid)))) {
+          continue;
+        }
+        pageviewRows.push(pv);
+
+        const timeSpent = Math.max(0, Number(pv.time_spent_seconds) || 0);
+        const scrollDepth = Math.min(100, Math.max(0, Number(pv.max_scroll_depth) || 0));
+        totalDurationSum += timeSpent;
+        totalScrollSum += scrollDepth;
+
+        if (sid) {
+          pvCountBySession.set(sid, (pvCountBySession.get(sid) || 0) + 1);
+        }
+
+        const bKey = extractBucketFromTimestamp(pv.created_at, isHourlyBucket);
+        if (bKey) {
+          pvCountByBucket.set(bKey, (pvCountByBucket.get(bKey) || 0) + 1);
+        }
+
+        let pageStat = topPagesStatsMap.get(pvPath);
+        if (!pageStat) {
+          pageStat = { path: pvPath, views: 0, totalTime: 0, totalScroll: 0 };
+          topPagesStatsMap.set(pvPath, pageStat);
+        }
+        pageStat.views += 1;
+        pageStat.totalTime += timeSpent;
+        pageStat.totalScroll += scrollDepth;
+
+        if (pvPath.toLowerCase().startsWith('/anime/')) {
+          const slugPart = pvPath
+            .replace(/^\/anime\//i, '')
+            .split('?')[0]
+            .split('#')[0]
+            .split('/')[0]
+            .trim()
+            .toLowerCase();
+          if (slugPart) {
+            animeSlugViewsMap.set(slugPart, (animeSlugViewsMap.get(slugPart) || 0) + 1);
+          }
+        }
+      }
+
+      const totalPageviews = pageviewRows.length;
+      const avgDurationSeconds =
+        totalPageviews > 0 ? Math.round(totalDurationSum / totalPageviews) : 0;
+      const avgScrollDepth =
+        totalPageviews > 0 ? Math.round(totalScrollSum / totalPageviews) : 0;
+
+      let singlePageSessions = 0;
+      for (const count of pvCountBySession.values()) {
+        if (count === 1) singlePageSessions += 1;
+      }
+      const bounceRatePercent =
+        totalSessions > 0
+          ? Math.min(100, Math.round((singlePageSessions / totalSessions) * 100))
+          : 0;
+
+      const topPages = Array.from(topPagesStatsMap.values())
+        .sort((a, b) => b.views - a.views)
+        .slice(0, 10)
+        .map((p) => ({
+          path: p.path,
+          title: derivePageTitleFromPath(p.path, catalogLookup),
+          views: p.views,
+          avgTime: p.views > 0 ? Math.round(p.totalTime / p.views) : 0,
+          avgScroll: p.views > 0 ? Math.round(p.totalScroll / p.views) : 0,
+        }));
 
       const visitorCountByBucket = new Map<string, number>();
       for (const [bKey, bSet] of visitorBucketsMap.entries()) {
@@ -1221,7 +1369,12 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         .sort((a, b) => b.count - a.count);
 
       // In-memory Map lookups from getLightweightCatalogLookup
-      const { byId: animeById, bySlug: animeBySlug, byLowerTitle: animeByLowerTitle, byCanonicalWatchUrl: urlToAnimeTitle } = catalogLookup;
+      const {
+        byId: animeById,
+        bySlug: animeBySlug,
+        byLowerTitle: animeByLowerTitle,
+        byCanonicalWatchUrl: urlToAnimeTitle,
+      } = catalogLookup;
 
       const resolveAnimeForUrl = (
         canonicalUrl: string
@@ -1247,37 +1400,50 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         return { animeId: null, animeTitle: null };
       };
 
-      // Merge and canonicalize Outbound OTT URLs (LIMIT 25)
+      // Filter events in JS memory and aggregate Outbound OTT URLs + Recent Events (zero SQL JOINs)
+      const rawEventRows = eventsRawRes?.results || [];
+      const filteredEvents: Array<Record<string, any>> = [];
       const mergedOutboundMap = new Map<
         string,
         { url: string; provider: string; clicks: number; animeTitle: string | null }
       >();
 
-      for (const item of outRes?.results || []) {
-        const rawUrl = String(item.url || '').trim();
-        if (!rawUrl) continue;
-        const canonicalUrl = canonicalizeOutboundUrl(rawUrl);
-        if (!canonicalUrl) continue;
-        const canonicalProvider = normalizeCanonicalOttPlatform(item.provider, canonicalUrl);
-        const resolved = resolveAnimeForUrl(canonicalUrl);
-        const animeTitle =
-          (item.anime_title ? String(item.anime_title).trim() : null) ||
-          resolved.animeTitle ||
-          null;
+      for (const evt of rawEventRows) {
+        const sid = String(evt.session_id || '').trim();
+        const isBotOrAdminEvt =
+          Number(evt.is_bot) === 1 ||
+          Number(evt.is_admin) === 1 ||
+          (sid && botOrAdminSessionIds.has(sid));
+        if (excludeBots && isBotOrAdminEvt) continue;
+        filteredEvents.push(evt);
 
-        const existing = mergedOutboundMap.get(canonicalUrl);
-        if (existing) {
-          existing.clicks += Number(item.clicks) || 0;
-          if (!existing.animeTitle && animeTitle) {
-            existing.animeTitle = animeTitle;
+        const evtType = String(evt.event_type || '').trim();
+        if (evtType.startsWith('clicked_') || evtType === 'outbound_click') {
+          const rawUrl = String(evt.target_id || '').trim();
+          if (!rawUrl) continue;
+          const canonicalUrl = canonicalizeOutboundUrl(rawUrl);
+          if (!canonicalUrl) continue;
+          const canonicalProvider = normalizeCanonicalOttPlatform(evtType, canonicalUrl);
+          const resolved = resolveAnimeForUrl(canonicalUrl);
+          const animeTitle =
+            (evt.anime_title ? String(evt.anime_title).trim() : null) ||
+            resolved.animeTitle ||
+            null;
+
+          const existing = mergedOutboundMap.get(canonicalUrl);
+          if (existing) {
+            existing.clicks += 1;
+            if (!existing.animeTitle && animeTitle) {
+              existing.animeTitle = animeTitle;
+            }
+          } else {
+            mergedOutboundMap.set(canonicalUrl, {
+              url: canonicalUrl,
+              provider: canonicalProvider,
+              clicks: 1,
+              animeTitle,
+            });
           }
-        } else {
-          mergedOutboundMap.set(canonicalUrl, {
-            url: canonicalUrl,
-            provider: canonicalProvider,
-            clicks: Number(item.clicks) || 0,
-            animeTitle,
-          });
         }
       }
 
@@ -1285,7 +1451,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         .sort((a, b) => b.clicks - a.clicks)
         .slice(0, 25);
 
-      // Compute Top 10 Trending Anime via in-memory Map lookup (never SQL LIKE joins)
+      // Compute Top 10 Trending Anime in JS memory from pageview slugs + capped demand events
       const trendingStatsByAnimeId = new Map<
         string,
         {
@@ -1317,34 +1483,36 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         return entry;
       };
 
-      for (const pv of animePvRes?.results || []) {
-        const rawPath = String(pv.path || '').trim();
-        const slugPart = rawPath
-          .replace(/^\/anime\//i, '')
-          .split('?')[0]
-          .split('#')[0]
-          .split('/')[0]
-          .trim()
-          .toLowerCase();
-        if (!slugPart) continue;
+      for (const [slugPart, viewCount] of animeSlugViewsMap.entries()) {
         const matchedAnime = animeBySlug.get(slugPart) || animeById.get(slugPart);
         if (matchedAnime) {
           const entry = getOrInitTrendingEntry(matchedAnime);
-          entry.views += Number(pv.views) || 0;
+          entry.views += viewCount;
         }
       }
 
-      for (const d of demandTrendingRes?.results || []) {
-        const idStr = String(d.anime_id || '').trim();
-        const matchedAnime = animeById.get(idStr) || animeBySlug.get(idStr.toLowerCase());
+      const demandDetailViewsByAnime = new Map<string, number>();
+      for (const d of demandEventsRes.rows) {
+        const rawAnimeId = String(d.anime_id ?? '').trim();
+        if (!rawAnimeId) continue;
+        const matchedAnime = animeById.get(rawAnimeId) || animeBySlug.get(rawAnimeId.toLowerCase());
         if (!matchedAnime) continue;
         const entry = getOrInitTrendingEntry(matchedAnime);
-        const detailViews = Number(d.detail_views) || 0;
-        if (detailViews > entry.views) {
+        const keyStr = String(matchedAnime.id);
+        if (d.event_type === 'anime_detail_view') {
+          demandDetailViewsByAnime.set(keyStr, (demandDetailViewsByAnime.get(keyStr) || 0) + 1);
+        } else if (d.event_type === 'ott_click') {
+          entry.ottClicks += 1;
+        } else if (d.event_type === 'watchlist_add') {
+          entry.watchlistAdds += 1;
+        }
+      }
+
+      for (const [idStr, detailViews] of demandDetailViewsByAnime.entries()) {
+        const entry = trendingStatsByAnimeId.get(idStr);
+        if (entry && detailViews > entry.views) {
           entry.views = detailViews;
         }
-        entry.ottClicks += Number(d.ott_clicks) || 0;
-        entry.watchlistAdds += Number(d.watchlist_adds) || 0;
       }
 
       const trendingAnime = Array.from(trendingStatsByAnimeId.values())
@@ -1356,9 +1524,15 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         )
         .slice(0, 10);
 
-      // Enrich Recent Events for Live Action Feed (LIMIT 25)
-      const recentEvents = (eventsRes?.results || []).slice(0, 25).map((evt) => {
-        const sanitizedGeo = sanitizeGeoRegion(evt.region, evt.country, evt.city);
+      // Enrich Recent Events for Live Action Feed in JS memory using sessionById Map (LIMIT 25)
+      const recentEvents = filteredEvents.slice(0, 25).map((evt) => {
+        const sid = String(evt.session_id || '').trim();
+        const sess = sid ? sessionById.get(sid) : undefined;
+        const sanitizedGeo = sanitizeGeoRegion(
+          sess?.region ?? evt.region,
+          sess?.country ?? evt.country,
+          sess?.city ?? evt.city
+        );
         const badge = formatAnalyticsEventBadge(evt.event_type, evt.target_id);
         const canonicalTarget =
           String(evt.event_type || '').startsWith('clicked_') || evt.event_type === 'outbound_click'
@@ -1385,18 +1559,10 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         };
       });
 
-      const liveUsersCount = Number(coreKpiRes?.liveUsersCount) || 0;
-      const totalPageviews = Number(coreKpiRes?.totalPageviews) || 0;
-      const avgDurationSeconds = Number(coreKpiRes?.avgDuration) || 0;
-      const avgScrollDepth = Number(coreKpiRes?.avgScroll) || 0;
-      const singlePv = Number(coreKpiRes?.singlePageSessions) || 0;
-      const bounceRatePercent =
-        totalSessions > 0 ? Math.min(100, Math.round((singlePv / totalSessions) * 100)) : 0;
-
       const trendSeries = buildTrendBuckets(
         range,
         visitorCountByBucket,
-        trendPvRes?.results || []
+        pvCountByBucket
       );
 
       const responsePayload = {
@@ -1413,7 +1579,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           trendSeries,
           trendingAnime,
           trafficSources,
-          topPages: (topPagesRes?.results || []).slice(0, 10),
+          topPages,
           regions,
           cities,
           countries,
@@ -1433,7 +1599,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
       return jsonResponse(responsePayload, 200, request, {
         'X-Analytics-Cache': forceRefresh ? 'BYPASS' : 'MISS',
-        'Cache-Control': 'private, max-age=45',
+        'Cache-Control': 'private, max-age=300',
       });
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);

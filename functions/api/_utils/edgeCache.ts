@@ -10,6 +10,10 @@
  * - Adds `X-AniDub-Cache: HIT | MISS | BYPASS` observability header and `ETag` (`304 Not Modified`) support.
  */
 
+import { invalidatePublicCatalogMemoryCaches } from '../../../src/server/routes/animeRoutes';
+import { invalidateAnalyticsEdgeCache } from '../../../src/server/routes/analyticsRoutes';
+import { invalidateSeoMetaMemoryCache } from '../../../src/utils/seoMeta';
+
 export type EdgeCacheStatus = 'HIT' | 'MISS' | 'BYPASS';
 
 export interface PublicCachePolicy {
@@ -92,6 +96,9 @@ export function clearFallbackEdgeCache(scopeKey?: object | null): void {
     fallbackCacheByScope.get(scopeKey)?.clear();
   }
   globalFallbackCache.clear();
+  invalidatePublicCatalogMemoryCaches(scopeKey);
+  invalidateSeoMetaMemoryCache(scopeKey);
+  invalidateAnalyticsEdgeCache();
 }
 
 function getScopedFallbackMap(scopeKey?: object | null): Map<string, StoredCacheEntry> {
@@ -607,6 +614,9 @@ export async function purgePublicCaches(
       // Clear in-memory fallback entries for this DB scope so subsequent reads see fresh D1 data immediately
       scopedFallback.clear();
       globalFallbackCache.clear();
+      invalidatePublicCatalogMemoryCaches(options?.scopeKey);
+      invalidateSeoMetaMemoryCache(options?.scopeKey);
+      invalidateAnalyticsEdgeCache();
 
       if (nativeCache) {
         await Promise.all(

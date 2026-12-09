@@ -351,31 +351,21 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     };
 
     refreshNotificationBadge();
-    const timer = setInterval(refreshNotificationBadge, 75_000);
 
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (Date.now() - lastNotifSyncAt > 30_000) {
+      if (Date.now() - lastNotifSyncAt > 60_000) {
         refreshNotificationBadge();
       }
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleResume);
     }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', handleResume);
-      window.addEventListener('online', handleResume);
-    }
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleResume);
-      }
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('focus', handleResume);
-        window.removeEventListener('online', handleResume);
       }
     };
   }, [user?.id]);
@@ -622,10 +612,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     };
 
     void syncPartiesAndChat();
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      void syncPartiesAndChat();
-    }, 5000);
 
     const onVisibility = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
@@ -638,7 +624,6 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
 
     return () => {
       active = false;
-      clearInterval(interval);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
       }

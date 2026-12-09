@@ -102,9 +102,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [timeRange, setTimeRange] = useState<AnalyticsTimeframe>('30d');
+  const [timeRange, setTimeRange] = useState<AnalyticsTimeframe>('7d');
   const [excludeBots, setExcludeBots] = useState<boolean>(true);
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string>('');
   const [dismissingQueries, setDismissingQueries] = useState<Record<string, boolean>>({});
@@ -185,14 +184,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       }
     };
   }, [fetchMetrics]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const interval = setInterval(() => {
-      void fetchMetrics(true, false);
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [autoRefresh, fetchMetrics]);
 
   const handleDismissMissingSearch = useCallback(
     async (queryText: string) => {
@@ -490,37 +481,17 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             <span>Exclude Bots &amp; Admin: {excludeBots ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Auto-refresh toggle (default OFF, 60s interval) */}
-          <button
-            type="button"
-            data-testid="analytics-auto-refresh-toggle"
-            aria-pressed={autoRefresh}
-            onClick={() => setAutoRefresh((prev) => !prev)}
-            className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
-              autoRefresh
-                ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
-                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-            }`}
-            title="Auto-refresh every 60 seconds (default OFF to conserve D1 quota)"
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                autoRefresh ? 'bg-sky-400 animate-ping' : 'bg-zinc-500'
-              }`}
-            />
-            {autoRefresh ? 'Auto (60s)' : 'Paused'}
-          </button>
-
-          {/* Manual Refresh (bypasses 45s cache via ?force=1) */}
+          {/* Manual Refresh Only (bypasses 5m cache via ?force=1) */}
           <button
             type="button"
             data-testid="analytics-manual-refresh-btn"
             onClick={() => void fetchMetrics(true, true)}
             disabled={refreshing || loading}
-            className="p-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] transition-all disabled:opacity-50 cursor-pointer"
-            title="Force Refresh Now"
+            className="px-3 py-2 rounded-xl text-xs font-bold bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            title="Manual Refresh (bypasses 5-minute edge cache)"
           >
-            <RefreshCw className={`w-4 h-4 ${refreshing || loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
