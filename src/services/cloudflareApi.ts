@@ -4651,8 +4651,6 @@ class CloudflareApiService {
       },
       sources: {
         hasOmdbKey: Boolean(json?.sources?.hasOmdbKey),
-        hasTmdbKey: Boolean(json?.sources?.hasTmdbKey),
-        tvMazeReady: json?.sources?.tvMazeReady !== false,
       },
       checkedAt: json?.checkedAt || new Date().toISOString(),
     };
@@ -4660,7 +4658,7 @@ class CloudflareApiService {
 
   /**
    * IMDb Telemetry & Scoring Health Engine:
-   * Sequential throttled live rating probe using IMDb (OMDb) -> TMDB -> TVMaze ONLY.
+   * Sequential throttled live rating probe using IMDb via OMDb API ONLY.
    */
   public async probeAdminDiagnosticsRatings(
     params: {
@@ -4704,8 +4702,6 @@ class CloudflareApiService {
       hasMore: Boolean(json?.hasMore),
       sources: {
         hasOmdbKey: Boolean(json?.sources?.hasOmdbKey),
-        hasTmdbKey: Boolean(json?.sources?.hasTmdbKey),
-        tvMazeReady: json?.sources?.tvMazeReady !== false,
       },
       results: Array.isArray(json?.results) ? json.results : [],
     };

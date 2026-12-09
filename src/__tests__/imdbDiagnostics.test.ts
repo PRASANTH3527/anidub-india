@@ -13,7 +13,7 @@ import { handleAdminDiagnosticsRoutes } from '../server/routes/adminDiagnosticsR
 import { createJsonResponder, type CloudflareEnv } from '../server/routes/shared';
 import { TEMP_BYPASS_ADMIN_AUTH } from '../utils/auth';
 
-describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)', () => {
+describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb ONLY)', () => {
   it('1. Computes real D1 Title Schema Coverage, Corrupt Records, and Missing/Outdated/All scope counts', () => {
     const now = Date.parse('2026-12-08T12:00:00Z');
     const recent = '2026-12-01T12:00:00Z';
@@ -105,29 +105,13 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     );
   });
 
-  it('2. Resolves IMDb via OMDb using TMDB external_ids when both keys are configured', async () => {
+  it('2. Resolves IMDb via OMDb directly using OMDB_API_KEY', async () => {
     const requestedUrls: string[] = [];
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
       requestedUrls.push(url);
 
-      if (url.includes('api.themoviedb.org/3/search/tv')) {
-        return new Response(
-          JSON.stringify({
-            results: [
-              { id: 127532, name: 'Solo Leveling', vote_average: 8.5, vote_count: 900, genre_ids: [16] },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      if (url.includes('api.themoviedb.org/3/tv/127532/external_ids')) {
-        return new Response(JSON.stringify({ imdb_id: 'tt21209876' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('www.omdbapi.com') && url.includes('i=tt21209876')) {
+      if (url.includes('www.omdbapi.com') && url.includes('Solo+Leveling')) {
         return new Response(
           JSON.stringify({
             Response: 'True',
@@ -143,7 +127,7 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
 
     const result = await resolveLiveRatingForAnime(
       { id: 10, title: 'Solo Leveling', type: 'TV Series', rating: 8.0 },
-      { OMDB_API_KEY: 'test-omdb', TMDB_API_KEY: 'test-tmdb' },
+      { OMDB_API_KEY: 'test-omdb' },
       { fetchImpl: mockFetch, timeoutMs: 2000 }
     );
 
@@ -154,13 +138,12 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     assert.equal(result.imdbId, 'tt21209876');
     assert.equal(result.externalUrl, 'https://www.imdb.com/title/tt21209876/');
     assert.equal(
-      requestedUrls.some((u) => /jikan|myanimelist|anilist/i.test(u)),
+      requestedUrls.some((u) => /jikan|myanimelist|anilist|themoviedb|tvmaze/i.test(u)),
       false
     );
   });
 
-  it('3. Retries OMDb without &type when typed query misses, then falls back to TMDB or TVMaze (TV series only)', async () => {
-    // 3A. OMDb retry without &type
+  it('3. Retries OMDb without &type when typed query misses', async () => {
     const omdbCalls: string[] = [];
     const omdbRetryFetch: typeof fetch = async (input) => {
       const url = String(input);
@@ -190,65 +173,6 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     assert.equal(dbz.source, 'IMDb');
     assert.equal(dbz.liveRating, 8.8);
     assert.equal(dbz.diff, 0.8);
-
-    // 3B. TMDB fallback when OMDb has no key
-    const tmdbFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('api.themoviedb.org/3/search/movie')) {
-        return new Response(
-          JSON.stringify({
-            results: [
-              { id: 372058, title: 'Your Name.', vote_average: 8.48, vote_count: 11000, genre_ids: [16] },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      return new Response('{}', { status: 404 });
-    };
-    const movie = await resolveLiveRatingForAnime(
-      { id: 12, title: 'Your Name', type: 'Movie', rating: null },
-      { TMDB_API_KEY: 'test-tmdb' },
-      { fetchImpl: tmdbFetch }
-    );
-    assert.equal(movie.source, 'TMDB');
-    assert.equal(movie.liveRating, 8.5);
-    assert.equal(movie.status, 'missing_local');
-    assert.equal(movie.externalUrl, 'https://www.themoviedb.org/movie/372058');
-
-    // 3C. TVMaze zero-key backup for TV series ONLY (movies must NOT call TVMaze)
-    const tvMazeUrls: string[] = [];
-    const tvMazeFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      tvMazeUrls.push(url);
-      return new Response(
-        JSON.stringify({
-          name: 'Death Note',
-          url: 'https://www.tvmaze.com/shows/1820/death-note',
-          rating: { average: 8.7 },
-          externals: { imdb: 'tt0877057' },
-        }),
-        { status: 200 }
-      );
-    };
-
-    const tvSeriesRes = await resolveLiveRatingForAnime(
-      { id: 13, title: 'Death Note', type: 'TV Series', rating: 8.7 },
-      {},
-      { fetchImpl: tvMazeFetch }
-    );
-    assert.equal(tvSeriesRes.source, 'TVMaze');
-    assert.equal(tvSeriesRes.liveRating, 8.7);
-    assert.equal(tvSeriesRes.status, 'match');
-    assert.equal(tvSeriesRes.imdbId, 'tt0877057');
-
-    const movieNoKeys = await resolveLiveRatingForAnime(
-      { id: 14, title: 'Suzume', type: 'Movie', rating: 7.8 },
-      {},
-      { fetchImpl: tvMazeFetch }
-    );
-    assert.equal(movieNoKeys.status, 'not_found');
-    assert.equal(tvMazeUrls.length, 1); // TVMaze was NOT called for the Movie
   });
 
   it('4. Isolates upstream timeouts/errors cleanly and redacts API keys from errorMessage', async () => {
@@ -258,7 +182,7 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
 
     const items = await runSequentialRatingProbe(
       [{ id: 21, title: 'Bleach', type: 'TV Series', rating: 7.8 }],
-      { OMDB_API_KEY: 'SUPER_SECRET_OMDB', TMDB_API_KEY: 'SUPER_SECRET_TMDB' },
+      { OMDB_API_KEY: 'SUPER_SECRET_OMDB' },
       { fetchImpl: failingFetch, throttleMs: 0, timeoutMs: 500 }
     );
 
@@ -267,7 +191,6 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     assert.equal(items[0].liveRating, null);
     assert.ok(items[0].errorMessage);
     assert.equal(items[0].errorMessage?.includes('SUPER_SECRET_OMDB'), false);
-    assert.equal(items[0].errorMessage?.includes('SUPER_SECRET_TMDB'), false);
   });
 
   it('5. Strictly validates sync ratings within [1.0, 10.0] rounded to 1 decimal place', () => {
@@ -311,7 +234,7 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     }
   });
 
-  it('7. Contains zero Jikan / MyAnimeList / AniList API calls or UI copy in IMDb & Diagnostics files', () => {
+  it('7. Contains zero Jikan / MyAnimeList / AniList / TMDB / TVMaze API calls or UI copy in IMDb & Diagnostics files', () => {
     const filesToCheck = [
       path.resolve('src/components/admin/AdminImdbCheckerTab.tsx'),
       path.resolve('src/server/routes/adminDiagnosticsRoutes.ts'),
@@ -320,16 +243,15 @@ describe('IMDb Telemetry & Scoring Health Engine (IMDb/OMDb, TMDB, TVMaze ONLY)'
     for (const filePath of filesToCheck) {
       const content = fs.readFileSync(filePath, 'utf8');
       assert.equal(
-        /api\.jikan\.moe|myanimelist\.net|graphql\.anilist\.co/i.test(content),
+        /api\.jikan\.moe|myanimelist\.net|graphql\.anilist\.co|themoviedb\.org|tvmaze\.com/i.test(content),
         false,
-        `Found forbidden anime API endpoint in ${filePath}`
+        `Found forbidden external API endpoint in ${filePath}`
       );
-      // In AdminImdbCheckerTab UI, ensure zero visible Jikan/MyAnimeList/AniList copy
       if (filePath.endsWith('AdminImdbCheckerTab.tsx')) {
         assert.equal(
-          /\b(jikan|myanimelist|anilist)\b/i.test(content),
+          /\b(jikan|myanimelist|anilist|tmdb|tvmaze)\b/i.test(content),
           false,
-          `Found forbidden Jikan/MyAnimeList/AniList reference in ${filePath}`
+          `Found forbidden reference in ${filePath}`
         );
       }
     }

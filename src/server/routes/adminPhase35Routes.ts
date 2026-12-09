@@ -701,7 +701,6 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       const omdbKey = String(env.OMDB_API_KEY || '').trim();
       const probed = await runSequentialRatingProbe(rows, {
         OMDB_API_KEY: env.OMDB_API_KEY,
-        TMDB_API_KEY: env.TMDB_API_KEY,
       });
 
       const results: ImdbRatingCandidate[] = probed.map((item) => {
@@ -722,7 +721,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           note:
             item.source && item.matchedTitle
               ? `Matched "${item.matchedTitle}" via ${item.source}`
-              : item.errorMessage || 'No verified rating found from IMDb, TMDB, or TVMaze.',
+              : item.errorMessage || 'No verified rating found from IMDb.',
         };
       });
 
@@ -731,7 +730,6 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           success: true,
           checkedAt: new Date().toISOString(),
           omdbConfigured: Boolean(omdbKey),
-          tmdbConfigured: Boolean(String(env.TMDB_API_KEY || '').trim()),
           results,
         },
         200,

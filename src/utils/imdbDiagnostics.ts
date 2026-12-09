@@ -12,7 +12,7 @@
 import { redactSensitiveTokens } from './adminLegacyRestore';
 
 export type DiagnosticsScope = 'missing' | 'outdated' | 'all';
-export type ProbeSource = 'IMDb' | 'TMDB' | 'TVMaze';
+export type ProbeSource = 'IMDb';
 export type ProbeItemStatus = 'match' | 'mismatch' | 'missing_local' | 'not_found' | 'error';
 
 export interface CorruptRecordItem {
@@ -24,8 +24,6 @@ export interface CorruptRecordItem {
 
 export interface DiagnosticsSourcesStatus {
   hasOmdbKey: boolean;
-  hasTmdbKey: boolean;
-  tvMazeReady: boolean;
 }
 
 export interface DiagnosticsHealthReport {
@@ -64,7 +62,6 @@ export interface DiagnosticsProbeItem {
 
 export interface DiagnosticsProbeEnv {
   OMDB_API_KEY?: string;
-  TMDB_API_KEY?: string;
 }
 
 export interface DiagnosticsProbeOptions {
@@ -93,7 +90,7 @@ export function sanitizeSyncRating(raw: unknown): number | null {
 }
 
 /**
- * Validates a live rating returned from IMDb/OMDb, TMDB, or TVMaze (0.1 to 10.0, 1 decimal).
+ * Validates a live rating returned from IMDb/OMDb (0.1 to 10.0, 1 decimal).
  */
 export function sanitizeExternalRating(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
@@ -377,14 +374,6 @@ export function evaluateProbeItemStatus(
   };
 }
 
-function normalizeTitleForComparison(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/\b(season\s*\d+|part\s*\d+|cour\s*\d+|s\d+|ova|ona|dub|sub)\b/gi, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
 function stripSeasonSuffixForSearch(title: string): string {
   const cleaned = title
     .replace(/\s*[:\-–—]?\s*\b(?:season\s*\d+|part\s*\d+|cour\s*\d+|the\s+final\s+season)\b.*$/i, '')
@@ -418,122 +407,8 @@ async function fetchJsonWithTimeout(
   }
 }
 
-interface TmdbCandidate {
-  id: number;
-  mediaType: 'tv' | 'movie';
-  title: string;
-  voteAverage: number | null;
-  imdbId: string | null;
-}
-
-function pickBestTmdbCandidate(
-  rawResults: unknown,
-  targetTitle: string,
-  preferredMedia: 'tv' | 'movie'
-): Omit<TmdbCandidate, 'imdbId'> | null {
-  if (!Array.isArray(rawResults) || rawResults.length === 0) return null;
-
-  const normTarget = normalizeTitleForComparison(targetTitle);
-  let best: Omit<TmdbCandidate, 'imdbId'> | null = null;
-  let bestScore = -1;
-
-  for (const item of rawResults) {
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as Record<string, any>;
-    const id = Number(rec.id);
-    if (!Number.isInteger(id) || id <= 0) continue;
-
-    const mediaType: 'tv' | 'movie' =
-      rec.media_type === 'movie'
-        ? 'movie'
-        : rec.media_type === 'tv'
-          ? 'tv'
-          : preferredMedia;
-
-    if (rec.media_type && rec.media_type !== 'tv' && rec.media_type !== 'movie') {
-      continue;
-    }
-
-    const title = String(rec.name || rec.title || rec.original_name || rec.original_title || '').trim();
-    if (!title) continue;
-
-    const voteAverage = sanitizeExternalRating(rec.vote_average);
-    const voteCount = Number(rec.vote_count) || 0;
-    const genreIds = Array.isArray(rec.genre_ids) ? rec.genre_ids : [];
-    const isAnimation = genreIds.includes(16);
-
-    const normCandidate = normalizeTitleForComparison(title);
-    const normOriginal = normalizeTitleForComparison(
-      String(rec.original_name || rec.original_title || '')
-    );
-
-    let score = 0;
-    if (normCandidate === normTarget || normOriginal === normTarget) score += 100;
-    else if (normCandidate.includes(normTarget) || normTarget.includes(normCandidate)) score += 50;
-    if (isAnimation) score += 25;
-    if (mediaType === preferredMedia) score += 10;
-    if (voteAverage !== null) score += 15;
-    score += Math.min(20, Math.log10(voteCount + 1) * 5);
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = { id, mediaType, title, voteAverage };
-    }
-  }
-
-  return best;
-}
-
-async function lookupTmdbCandidate(
-  queryTitle: string,
-  typeHint: 'movie' | 'series',
-  tmdbKey: string,
-  timeoutMs: number,
-  fetchImpl: typeof fetch,
-  fetchExternalImdbId: boolean
-): Promise<TmdbCandidate | null> {
-  const preferredMedia: 'tv' | 'movie' = typeHint === 'movie' ? 'movie' : 'tv';
-  const primaryEndpoint = preferredMedia === 'movie' ? 'search/movie' : 'search/tv';
-
-  const primaryUrl = `https://api.themoviedb.org/3/${primaryEndpoint}?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(queryTitle)}&include_adult=false`;
-  let picked: Omit<TmdbCandidate, 'imdbId'> | null = null;
-
-  const primaryRes = await fetchJsonWithTimeout(primaryUrl, timeoutMs, fetchImpl);
-  if (primaryRes.ok && primaryRes.data?.results) {
-    picked = pickBestTmdbCandidate(primaryRes.data.results, queryTitle, preferredMedia);
-  }
-
-  if (!picked) {
-    const multiUrl = `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(queryTitle)}&include_adult=false`;
-    const multiRes = await fetchJsonWithTimeout(multiUrl, timeoutMs, fetchImpl);
-    if (multiRes.ok && multiRes.data?.results) {
-      picked = pickBestTmdbCandidate(multiRes.data.results, queryTitle, preferredMedia);
-    }
-  }
-
-  if (!picked) return null;
-
-  let imdbId: string | null = null;
-  if (fetchExternalImdbId) {
-    try {
-      const extUrl = `https://api.themoviedb.org/3/${picked.mediaType}/${picked.id}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`;
-      const extRes = await fetchJsonWithTimeout(extUrl, timeoutMs, fetchImpl);
-      if (extRes.ok && typeof extRes.data?.imdb_id === 'string' && /^tt\d{5,}$/i.test(extRes.data.imdb_id.trim())) {
-        imdbId = extRes.data.imdb_id.trim();
-      }
-    } catch {
-      // Non-fatal: still have TMDB candidate
-    }
-  }
-
-  return { ...picked, imdbId };
-}
-
 /**
- * Resolves a live rating for a single anime record using ONLY mainstream sources:
- *   1. IMDb via OMDb (optionally using TMDB external_ids to get exact tt... ID)
- *   2. TMDB Fallback (vote_average)
- *   3. TVMaze Zero-Key Backup (TV series only)
+ * Resolves a live rating for a single anime record using ONLY IMDb via OMDb API.
  *
  * Strictly enforces a 6-second AbortController timeout per external fetch and
  * never throws—always returns a structured DiagnosticsProbeItem.
@@ -557,41 +432,16 @@ export async function resolveLiveRatingForAnime(
   const typeHint = resolveTypeHint(type);
   const searchTitle = stripSeasonSuffixForSearch(title);
   const omdbKey = String(env.OMDB_API_KEY || '').trim();
-  const tmdbKey = String(env.TMDB_API_KEY || '').trim();
 
   const existingImdbCandidate = String(row.imdb_id || row.imdbId || row.external_id || '').trim();
   let resolvedImdbId: string | null = /^tt\d{5,}$/i.test(existingImdbCandidate)
     ? existingImdbCandidate
     : null;
 
-  let tmdbCandidate: TmdbCandidate | null = null;
   let lastError: string | undefined;
 
-  // -------------------------------------------------------------------------
-  // 1. IMDb via OMDb (optionally resolving exact tt... IMDb ID via TMDB first)
-  // -------------------------------------------------------------------------
   if (omdbKey && title) {
     try {
-      if (!resolvedImdbId && tmdbKey) {
-        try {
-          tmdbCandidate = await lookupTmdbCandidate(
-            searchTitle,
-            typeHint,
-            tmdbKey,
-            timeoutMs,
-            fetchImpl,
-            true
-          );
-          if (tmdbCandidate?.imdbId) {
-            resolvedImdbId = tmdbCandidate.imdbId;
-          }
-        } catch (tmdbErr) {
-          lastError = redactSensitiveTokens(
-            tmdbErr instanceof Error ? tmdbErr.message : String(tmdbErr)
-          );
-        }
-      }
-
       const queryOmdb = async (params: URLSearchParams) => {
         const res = await fetchJsonWithTimeout(
           `https://www.omdbapi.com/?${params.toString()}`,
@@ -670,93 +520,6 @@ export async function resolveLiveRatingForAnime(
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 2. TMDB Fallback (vote_average)
-  // -------------------------------------------------------------------------
-  if (tmdbKey && title) {
-    try {
-      if (!tmdbCandidate) {
-        tmdbCandidate = await lookupTmdbCandidate(
-          searchTitle,
-          typeHint,
-          tmdbKey,
-          timeoutMs,
-          fetchImpl,
-          false
-        );
-      }
-      if (tmdbCandidate && tmdbCandidate.voteAverage !== null) {
-        const evaluated = evaluateProbeItemStatus(currentRating, tmdbCandidate.voteAverage);
-        return {
-          id,
-          title,
-          slug,
-          coverImage,
-          year: Number.isFinite(year) ? year : null,
-          type,
-          currentRating,
-          liveRating: tmdbCandidate.voteAverage,
-          diff: evaluated.diff,
-          source: 'TMDB',
-          matchedTitle: tmdbCandidate.title,
-          imdbId: tmdbCandidate.imdbId ?? resolvedImdbId,
-          externalUrl: `https://www.themoviedb.org/${tmdbCandidate.mediaType}/${tmdbCandidate.id}`,
-          status: evaluated.status,
-        };
-      }
-    } catch (err) {
-      lastError = redactSensitiveTokens(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 3. TVMaze Zero-Key Backup (TV Series Only)
-  // -------------------------------------------------------------------------
-  if (typeHint !== 'movie' && title) {
-    try {
-      const tvMazeUrl = `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(searchTitle)}`;
-      const res = await fetchJsonWithTimeout(tvMazeUrl, timeoutMs, fetchImpl);
-      if (res.ok && res.data && typeof res.data === 'object') {
-        const liveRating = sanitizeExternalRating(res.data?.rating?.average);
-        if (liveRating !== null) {
-          const tvMazeImdb =
-            typeof res.data?.externals?.imdb === 'string' &&
-            /^tt\d{5,}$/i.test(res.data.externals.imdb.trim())
-              ? res.data.externals.imdb.trim()
-              : resolvedImdbId;
-          const externalUrl = tvMazeImdb
-            ? `https://www.imdb.com/title/${tvMazeImdb}/`
-            : isSafeHttpsUrl(res.data?.url)
-              ? String(res.data.url)
-              : null;
-          const matchedTitle =
-            typeof res.data?.name === 'string' && res.data.name.trim()
-              ? res.data.name.trim()
-              : title;
-          const evaluated = evaluateProbeItemStatus(currentRating, liveRating);
-          return {
-            id,
-            title,
-            slug,
-            coverImage,
-            year: Number.isFinite(year) ? year : null,
-            type,
-            currentRating,
-            liveRating,
-            diff: evaluated.diff,
-            source: 'TVMaze',
-            matchedTitle,
-            imdbId: tvMazeImdb,
-            externalUrl,
-            status: evaluated.status,
-          };
-        }
-      }
-    } catch (err) {
-      lastError = redactSensitiveTokens(err instanceof Error ? err.message : String(err));
-    }
-  }
-
   return {
     id,
     title,
@@ -770,17 +533,12 @@ export async function resolveLiveRatingForAnime(
     source: null,
     matchedTitle: null,
     imdbId: resolvedImdbId,
-    externalUrl: null,
+    externalUrl: resolvedImdbId ? `https://www.imdb.com/title/${resolvedImdbId}/` : null,
     status: lastError ? 'error' : 'not_found',
     ...(lastError ? { errorMessage: lastError } : {}),
   };
 }
 
-/**
- * Sequentially probes a bounded list of anime rows with a configurable throttle
- * (default 280ms) so Cloudflare Workers stay well within CPU/wall limits and
- * upstream APIs never rate-limit.
- */
 export async function runSequentialRatingProbe(
   candidates: Array<Record<string, unknown>>,
   env: DiagnosticsProbeEnv,

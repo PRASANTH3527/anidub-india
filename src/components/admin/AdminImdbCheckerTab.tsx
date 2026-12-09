@@ -120,8 +120,6 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
     sourcesStatus ??
     healthReport?.sources ?? {
       hasOmdbKey: false,
-      hasTmdbKey: false,
-      tvMazeReady: true,
     };
   const effectiveLatencyMs = liveLatencyMs || healthReport?.d1LatencyMs || d1LatencyMs;
 
@@ -214,11 +212,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
     setIsProbing(true);
     setProbeError(null);
 
-    const activeSourceLabel = effectiveSources.hasOmdbKey
-      ? 'IMDb (OMDb)'
-      : effectiveSources.hasTmdbKey
-        ? 'TMDB'
-        : 'TVMaze';
+    const activeSourceLabel = 'IMDb (OMDb)';
     emitLog(
       `[PROBE] Checking up to ${batchSize} titles (scope=${scope}, offset=${nextOffset}) via ${activeSourceLabel}...`,
       'INFO'
@@ -454,12 +448,12 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Cross-reference D1 catalog ratings with live IMDb (OMDb) &amp; TMDB scores (with TVMaze backup) and verify schema integrity.
+                Cross-reference D1 catalog ratings with live IMDb (OMDb) scores and verify schema integrity.
               </p>
             </div>
           </div>
 
-          {/* Compact Mainstream Source Status Pills */}
+          {/* Compact Source Status Pill */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <span
               data-testid="source-pill-omdb"
@@ -478,30 +472,6 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
                 IMDb (OMDb): {effectiveSources.hasOmdbKey ? 'Active' : 'Add OMDB_API_KEY'}
               </span>
             </span>
-
-            <span
-              data-testid="source-pill-tmdb"
-              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${
-                effectiveSources.hasTmdbKey
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  effectiveSources.hasTmdbKey ? 'bg-emerald-400' : 'bg-slate-400'
-                }`}
-              />
-              <span>TMDB: {effectiveSources.hasTmdbKey ? 'Active' : 'Optional'}</span>
-            </span>
-
-            <span
-              data-testid="source-pill-tvmaze"
-              className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 text-[11px] font-bold inline-flex items-center gap-1.5"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-              <span>TVMaze: Ready</span>
-            </span>
           </div>
         </div>
 
@@ -513,7 +483,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
           >
             <Info className="w-4 h-4 shrink-0 text-amber-400" />
             <span>
-              Add <code className="px-1.5 py-0.5 rounded bg-black/30 font-mono text-amber-200">OMDB_API_KEY</code> in Cloudflare Pages Secrets for direct IMDb scores — TMDB &amp; TVMaze probes still run automatically.
+              Add <code className="px-1.5 py-0.5 rounded bg-black/30 font-mono text-amber-200">OMDB_API_KEY</code> in Cloudflare Pages Secrets for direct IMDb scores.
             </span>
           </div>
         )}
@@ -811,7 +781,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
             Ready to Probe Live Catalog Ratings
           </h3>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            Click <strong>Initiate Full Health Probe</strong> above to cross-check anime ratings against live IMDb (OMDb) &amp; TMDB scores (with TVMaze backup for TV series).
+            Click <strong>Initiate Full Health Probe</strong> above to cross-check anime ratings against live IMDb (OMDb) scores.
           </p>
         </div>
       ) : (
@@ -864,15 +834,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
                         {row.year ? ` · ${row.year}` : ''}
                       </span>
                       {row.source && (
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase ${
-                            row.source === 'IMDb'
-                              ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
-                              : row.source === 'TMDB'
-                                ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                                : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-400'
-                          }`}
-                        >
+                        <span className="px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-500/30 text-amber-400">
                           {row.source}
                         </span>
                       )}
@@ -887,7 +849,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
                           Probe error: {row.errorMessage || 'Upstream timeout'}
                         </span>
                       ) : (
-                        <span>No match found on IMDb, TMDB, or TVMaze.</span>
+                        <span>No match found on IMDb.</span>
                       )}
 
                       {safeExternalUrl && (
@@ -1030,7 +992,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
               </div>
               <div className="text-slate-300">
                 <span className="text-slate-500">[{new Date().toLocaleTimeString()}]</span>{' '}
-                <span className="text-cyan-400 font-bold">[INFO]</span> Telemetry &amp; IMDb/TMDB scoring probe standing by ({effectiveTotalLive} live D1 records).
+                <span className="text-cyan-400 font-bold">[INFO]</span> Telemetry &amp; IMDb scoring probe standing by ({effectiveTotalLive} live D1 records).
               </div>
             </>
           ) : (

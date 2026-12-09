@@ -7,11 +7,8 @@
  *
  * - POST /api/admin/diagnostics/probe
  *   Sequential throttled (280ms) live rating probe with strict 6s AbortController
- *   timeout per external fetch using ONLY mainstream sources:
- *     1. IMDb via OMDb (env.OMDB_API_KEY, optionally resolving tt... ID via TMDB)
- *     2. TMDB fallback (env.TMDB_API_KEY)
- *     3. TVMaze zero-key backup (TV series only)
- *   Zero Jikan / MyAnimeList / AniList calls.
+ *   timeout per external fetch using ONLY IMDb via OMDb API (env.OMDB_API_KEY).
+ *   Zero Jikan / MyAnimeList / AniList / TMDB / TVMaze calls.
  *
  * - POST /api/admin/diagnostics/sync-ratings
  *   Parameterized D1 batch/single rating sync validating 1.0..10.0 (1 decimal place).
@@ -98,11 +95,8 @@ export async function handleAdminDiagnosticsRoutes(
 
   const adminActor = session.email || session.userId;
   const hasOmdbKey = Boolean(String(env.OMDB_API_KEY || '').trim());
-  const hasTmdbKey = Boolean(String(env.TMDB_API_KEY || '').trim());
   const sources = {
     hasOmdbKey,
-    hasTmdbKey,
-    tvMazeReady: true,
   };
 
   // =========================================================================
@@ -217,7 +211,6 @@ export async function handleAdminDiagnosticsRoutes(
         candidates,
         {
           OMDB_API_KEY: env.OMDB_API_KEY,
-          TMDB_API_KEY: env.TMDB_API_KEY,
         },
         probeOptions
       );

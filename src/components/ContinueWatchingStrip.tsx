@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Play, Plus, RotateCcw, Lock, Sparkles, ChevronRight, CheckCircle2 } from 'lucide-react';
+import { Play, Plus, RotateCcw, Lock, Sparkles, ChevronRight, CheckCircle2, X } from 'lucide-react';
 import { cloudflareApi } from '../services/cloudflareApi';
 import { ACCOUNT_CHANGED_EVENT } from '../utils/accountIsolation';
 import {
@@ -13,6 +13,7 @@ import {
   CONTINUE_WATCHING_SYNC_EVENT,
   buildContinueWatchingList,
   buildPersonalIncrementSnapshot,
+  dismissAnimeFromContinueWatching,
   incrementCatalogAnimeProgressLocally,
   revertCatalogAnimeProgressLocally,
   type CatalogIncrementSnapshot,
@@ -410,6 +411,17 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
     [onSelectCatalogAnime, onOpenLibrary]
   );
 
+  const handleDismiss = useCallback(
+    (item: ContinueWatchingItem, e: React.MouseEvent) => {
+      e.stopPropagation();
+      e.preventDefault();
+      dismissAnimeFromContinueWatching(item.source, item.id, undefined, userId);
+      setStorageTick((t) => t + 1);
+      onShowToast?.(`Hidden "${item.title}" from Continue Watching`, 'info');
+    },
+    [userId, onShowToast]
+  );
+
   // Smart Visibility: Render nothing when there are 0 active in-progress items and no active undo banner
   if (items.length === 0 && !undoBanner) {
     return null;
@@ -542,6 +554,17 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
                       >
                         {item.progressLabel}
                       </span>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleDismiss(item, e)}
+                        data-testid={`continue-watching-dismiss-btn-${item.key}`}
+                        aria-label="Remove from Continue Watching"
+                        title="Dismiss from Continue Watching"
+                        className="w-5 h-5 rounded-md bg-[var(--bg-elevated)] hover:bg-rose-500/20 text-[var(--text-muted)] hover:text-rose-500 border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
 
                     <h3 className="text-xs sm:text-[13px] font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-hover)] truncate leading-tight transition-colors">

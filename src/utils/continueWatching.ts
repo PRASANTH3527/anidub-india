@@ -17,8 +17,113 @@ import { getAllWatchProgress, saveAnimeWatchProgress } from './watchProgress';
 export const CONTINUE_WATCHING_MAX_ITEMS = 10;
 export const CATALOG_PROGRESS_UPDATED_AT_KEY = 'anidub_catalog_progress_updated_at_v1';
 export const CONTINUE_WATCHING_SYNC_EVENT = 'anidub:continue-watching-updated';
+export const CONTINUE_WATCHING_DISMISSED_KEY = 'anidub_continue_watching_dismissed_v1';
 
 export type ContinueWatchingSource = 'catalog' | 'personal';
+
+export function getDismissedContinueWatchingMap(
+  storage?: Storage | null,
+  userId?: string | null
+): Record<string, number> {
+  const targetStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage) return {};
+  const map = readJsonMap<Record<string, number>>(CONTINUE_WATCHING_DISMISSED_KEY, targetStorage);
+  if (userId) {
+    const scopedMap = map[String(userId)];
+    return scopedMap && typeof scopedMap === 'object' && !Array.isArray(scopedMap) ? scopedMap : (map as any);
+  }
+  return map;
+}
+
+export function isAnimeDismissedFromContinueWatching(
+  source: ContinueWatchingSource,
+  id: number | string,
+  updatedAtMs: number,
+  storage?: Storage | null,
+  userId?: string | null
+): boolean {
+  const dismissedMap = getDismissedContinueWatchingMap(storage, userId);
+  const compositeKey = `${source}:${id}`;
+  const dismissedAtMs = Number(dismissedMap[compositeKey]) || Number(dismissedMap[String(id)]) || 0;
+  if (dismissedAtMs <= 0) return false;
+  // If progress was updated AFTER the dismissal timestamp, auto-reappear!
+  if (updatedAtMs > dismissedAtMs) {
+    return false;
+  }
+  return true;
+}
+
+export function dismissAnimeFromContinueWatching(
+  source: ContinueWatchingSource,
+  id: number | string,
+  storage?: Storage | null,
+  userId?: string | null
+): void {
+  const targetStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage) return;
+  const rawMap = readJsonMap<Record<string, any>>(CONTINUE_WATCHING_DISMISSED_KEY, targetStorage);
+  const compositeKey = `${source}:${id}`;
+  const nowMs = Date.now();
+  if (userId) {
+    const userKey = String(userId);
+    const userMap = rawMap[userKey] && typeof rawMap[userKey] === 'object' ? { ...rawMap[userKey] } : {};
+    userMap[compositeKey] = nowMs;
+    userMap[String(id)] = nowMs;
+    rawMap[userKey] = userMap;
+  } else {
+    rawMap[compositeKey] = nowMs;
+    rawMap[String(id)] = nowMs;
+  }
+  try {
+    targetStorage.setItem(CONTINUE_WATCHING_DISMISSED_KEY, JSON.stringify(rawMap));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearContinueWatchingDismissal(
+  source: ContinueWatchingSource,
+  id: number | string,
+  storage?: Storage | null,
+  userId?: string | null
+): void {
+  const targetStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage) return;
+  const rawMap = readJsonMap<Record<string, any>>(CONTINUE_WATCHING_DISMISSED_KEY, targetStorage);
+  const compositeKey = `${source}:${id}`;
+  let changed = false;
+  if (userId) {
+    const userKey = String(userId);
+    if (rawMap[userKey] && typeof rawMap[userKey] === 'object') {
+      const userMap = { ...rawMap[userKey] };
+      if (userMap[compositeKey]) {
+        delete userMap[compositeKey];
+        changed = true;
+      }
+      if (userMap[String(id)]) {
+        delete userMap[String(id)];
+        changed = true;
+      }
+      rawMap[userKey] = userMap;
+    }
+  } else {
+    if (rawMap[compositeKey]) {
+      delete rawMap[compositeKey];
+      changed = true;
+    }
+    if (rawMap[String(id)]) {
+      delete rawMap[String(id)];
+      changed = true;
+    }
+  }
+  if (changed) {
+    try {
+      targetStorage.setItem(CONTINUE_WATCHING_DISMISSED_KEY, JSON.stringify(rawMap));
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export interface ContinueWatchingItem {
   /** Unique composite key (`catalog:12` or `personal:45`) */
@@ -339,6 +444,10 @@ export function buildContinueWatchingList(params: {
     const updatedAtMs = Math.max(scopedUpdatedMs, storedUpdatedMs) || 1_000_000 - orderIndex;
     orderIndex += 1;
 
+    if (isAnimeDismissedFromContinueWatching('catalog', animeId, updatedAtMs, targetStorage, params.userId)) {
+      continue;
+    }
+
     const posterUrl =
       String(
         anime.cover_image ||
@@ -417,6 +526,10 @@ export function buildContinueWatchingList(params: {
 
       const parsedUpdated = Date.parse(item.updated_at || item.created_at || '');
       const updatedAtMs = Number.isFinite(parsedUpdated) && parsedUpdated > 0 ? parsedUpdated : 500_000;
+
+      if (isAnimeDismissedFromContinueWatching('personal', item.id, updatedAtMs, targetStorage, params.userId)) {
+        continue;
+      }
 
       const progressLabel = formatContinueWatchingProgressLabel({
         watchedEpisodes,
@@ -577,6 +690,9 @@ export function incrementCatalogAnimeProgressLocally(params: {
   } catch {
     // ignore
   }
+
+  // Clear any previous Continue Watching dismissal so item auto-reappears
+  clearContinueWatchingDismissal('catalog', animeId, targetStorage, params.userId);
 
   // Sync scoped watchProgress entry
   saveAnimeWatchProgress(
