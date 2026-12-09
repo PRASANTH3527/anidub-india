@@ -334,8 +334,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [genreSearchQuery, setGenreSearchQuery] = useState<string>('');
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
-  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState<boolean>(false);
-  const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Lazy-load lightweight full catalog index when the user opens OTT Hub coverage sheet OR types into the search bar
   useEffect(() => {
@@ -343,22 +341,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       onRequestFullCatalogIndex?.();
     }
   }, [isOttHubOpen, effectiveSearch, onRequestFullCatalogIndex]);
-
-  // Close instant search preview dropdown on outside click
-  useEffect(() => {
-    if (!isSearchDropdownOpen) return;
-    const handleOutsideMouseDown = (event: MouseEvent) => {
-      if (
-        searchContainerRef.current &&
-        event.target instanceof Node &&
-        !searchContainerRef.current.contains(event.target)
-      ) {
-        setIsSearchDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideMouseDown);
-    return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
-  }, [isSearchDropdownOpen]);
 
   // Lock background scroll & support Escape dismiss while Filter or OTT bottom sheet is open
   useEffect(() => {
@@ -1315,9 +1297,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         </div>
 
-        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls + Instant Search Preview Dropdown) */}
+        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls) */}
         <div className="space-y-1.5">
-          <div ref={searchContainerRef} className="relative">
+          <div className="relative">
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
               <input
@@ -1325,26 +1307,20 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 value={effectiveSearch}
                 onFocus={() => {
                   onRequestFullCatalogIndex?.();
-                  if ((effectiveSearch || '').trim().length >= 2) {
-                    setIsSearchDropdownOpen(true);
-                  }
                 }}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   handleSearchChange(nextVal);
-                  setIsSearchDropdownOpen(nextVal.trim().length >= 2);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    setIsSearchDropdownOpen(false);
                     const nextQuery = effectiveSearch || '';
                     setDebouncedSearch(nextQuery);
                     const trimmed = nextQuery.trim();
                     if (trimmed.length >= 2) {
                       setRecentSearches(addRecentSearch(trimmed, userId));
                     }
-                  } else if (e.key === 'Escape') {
-                    setIsSearchDropdownOpen(false);
+                    e.currentTarget.blur();
                   }
                 }}
                 data-testid="catalog-search-input"
@@ -1368,7 +1344,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     onClick={() => {
                       handleSearchChange('');
                       setDebouncedSearch('');
-                      setIsSearchDropdownOpen(false);
                     }}
                     aria-label={t('common:clear', 'Clear search query')}
                     data-testid="catalog-search-clear-btn"
@@ -1412,105 +1387,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 </button>
               </div>
             </div>
-
-            {/* Instant Search Preview Dropdown (Top 5 Scored Matches across full published catalog) */}
-            {isSearchDropdownOpen && (effectiveSearch || '').trim().length >= 2 && instantSearchMatches.length > 0 && (
-              <div
-                data-testid="instant-search-dropdown"
-                role="listbox"
-                aria-label="Instant anime search suggestions"
-                className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden divide-y divide-[var(--border-subtle)]"
-              >
-                {instantSearchMatches.map((item) => {
-                  const indianDubs = String(item.languages || '')
-                    .split(/[,•|/]+/)
-                    .map((s) => s.trim())
-                    .filter(
-                      (s) =>
-                        Boolean(s) &&
-                        !['japanese', 'english'].includes(s.toLowerCase())
-                    )
-                    .slice(0, 4);
-                  const primaryPlatform = String(item.platform || '')
-                    .split(/[,•|/]+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean)[0] || '';
-                  const numericRating = Number(item.rating);
-
-                  return (
-                    <button
-                      key={`instant_match_${item.id}`}
-                      type="button"
-                      role="option"
-                      data-testid={`instant-search-item-${item.id}`}
-                      onClick={() => {
-                        setIsSearchDropdownOpen(false);
-                        const trimmed = (effectiveSearch || '').trim();
-                        if (trimmed.length >= 2) {
-                          setRecentSearches(addRecentSearch(trimmed, userId));
-                        }
-                        handleSelectAnimeWithScrollSave(item);
-                      }}
-                      className="w-full px-3 py-2.5 flex items-center gap-3 text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] transition-colors duration-150 cursor-pointer"
-                    >
-                      <img
-                        src={item.cover_image}
-                        alt={item.title}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="w-10 h-14 object-cover rounded-md shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
-                      />
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-[var(--text-primary)] truncate">
-                            {item.title}
-                          </span>
-                          {Number.isFinite(numericRating) && numericRating > 0 && (
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#FBBF24] tabular-nums shrink-0">
-                              <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
-                              {numericRating.toFixed(1)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          {indianDubs.map((lang) => (
-                            <span
-                              key={`${item.id}_dub_${lang}`}
-                              className="px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] font-semibold"
-                            >
-                              {lang}
-                            </span>
-                          ))}
-                          {primaryPlatform && (
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] font-medium truncate max-w-[150px]">
-                              {primaryPlatform}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  data-testid="instant-search-view-all-btn"
-                  onClick={() => {
-                    setIsSearchDropdownOpen(false);
-                    const nextQuery = effectiveSearch || '';
-                    setDebouncedSearch(nextQuery);
-                    const trimmed = nextQuery.trim();
-                    if (trimmed.length >= 2) {
-                      setRecentSearches(addRecentSearch(trimmed, userId));
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-xs font-semibold text-[var(--accent-hover)] bg-[var(--bg-elevated)]/60 hover:bg-[var(--bg-elevated)] flex items-center justify-between transition-colors cursor-pointer"
-                >
-                  <span>Press Enter or tap to view all matches for &ldquo;{(effectiveSearch || '').trim()}&rdquo;</span>
-                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                </button>
-              </div>
-            )}
           </div>
 
 
@@ -2317,28 +2193,30 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         )}
 
         {/* 5. NETFLIX / CRUNCHYROLL-STYLE "CONTINUE WATCHING" QUICK-RESUME STRIP */}
-        <ContinueWatchingStrip
-          catalogAnimePool={[
-            ...(Array.isArray(savedWatchlistItems) ? savedWatchlistItems : []),
-            ...(Array.isArray(displayedAnime) ? displayedAnime : []),
-            ...(Array.isArray(catalogList) ? catalogList : []),
-            ...(Array.isArray(fullCatalogIndex) ? fullCatalogIndex : []),
-          ]}
-          watchlistIds={watchlist}
-          isAuthenticated={isAuthenticated}
-          userId={userId}
-          onSelectCatalogAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
-          onOpenLibrary={(section) => onOpenLibrary?.(section)}
-          onShowToast={(msg, type) => {
-            if (type === 'error') toast.error('Watch Progress', msg);
-            else if (type === 'info') toast.info('Watch Progress', msg);
-            else toast.success('Continue Watching', msg);
-          }}
-        />
+        {!(effectiveSearch || '').trim() && (
+          <ContinueWatchingStrip
+            catalogAnimePool={[
+              ...(Array.isArray(savedWatchlistItems) ? savedWatchlistItems : []),
+              ...(Array.isArray(displayedAnime) ? displayedAnime : []),
+              ...(Array.isArray(catalogList) ? catalogList : []),
+              ...(Array.isArray(fullCatalogIndex) ? fullCatalogIndex : []),
+            ]}
+            watchlistIds={watchlist}
+            isAuthenticated={isAuthenticated}
+            userId={userId}
+            onSelectCatalogAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
+            onOpenLibrary={(section) => onOpenLibrary?.(section)}
+            onShowToast={(msg, type) => {
+              if (type === 'error') toast.error('Watch Progress', msg);
+              else if (type === 'info') toast.info('Watch Progress', msg);
+              else toast.success('Continue Watching', msg);
+            }}
+          />
+        )}
       </div>
 
       {/* FOR YOU METADATA BANNER */}
-      {feedView === 'foryou' && (
+      {!(effectiveSearch || '').trim() && feedView === 'foryou' && (
         <div className="mt-2.5 mb-1">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[12px] p-3 flex items-center gap-3">
             <Sparkles className="w-4 h-4 text-[#F9C876] shrink-0" />
