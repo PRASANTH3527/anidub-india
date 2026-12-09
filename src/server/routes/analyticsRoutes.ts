@@ -12,7 +12,7 @@ import {
   formatRelativeTimeAgo,
   type TrafficSourceChannel,
 } from '../../utils/analytics';
-import { getErrorMessage, type RouteContext } from './shared';
+import { getErrorMessage, isMissingColumnError, type RouteContext } from './shared';
 
 export { isAnalyticsBotUserAgent };
 
@@ -63,17 +63,66 @@ interface TrackAnalyticsPayload {
   anime_title?: string | null;
 }
 
+export interface LightweightCatalogAnime {
+  id: number;
+  slug: string;
+  title: string;
+  cover_image: string | null;
+  languages: unknown;
+  platform: string | null;
+  watch_url: string | null;
+  status?: string | null;
+}
+
+export interface LightweightCatalogLookup {
+  rows: LightweightCatalogAnime[];
+  byId: Map<string, LightweightCatalogAnime>;
+  bySlug: Map<string, LightweightCatalogAnime>;
+  byLowerTitle: Map<string, LightweightCatalogAnime>;
+  byCanonicalWatchUrl: Map<string, { animeId: string; title: string }>;
+}
+
 export const SERVER_PAGEVIEW_DEDUPE_MS = 10_000;
 export const SERVER_SESSION_UPSERT_THROTTLE_MS = 180_000; // 3 minutes
+export const ANALYTICS_EDGE_CACHE_TTL_MS = 45_000; // 45 seconds
 const MAX_DEDUPE_MAP_ENTRIES = 5_000;
 
 const serverRecentPageviews = new Map<string, number>();
 const serverSessionLastUpsert = new Map<string, { ts: number; hasClerkUser: boolean }>();
-const migratedDbInstances = new WeakSet<object>();
+
+// In-memory 45-second TTL caches to prevent D1 overload
+const dashboardMemoryCache = new Map<string, { expiresAt: number; payload: Record<string, any> }>();
+const demandMemoryCache = new Map<string, { expiresAt: number; payload: Record<string, any> }>();
+let cachedCatalogLookup: { dbRef: any; expiresAt: number; lookup: LightweightCatalogLookup } | null = null;
 
 export function clearAnalyticsDedupeStateForTests(): void {
   serverRecentPageviews.clear();
   serverSessionLastUpsert.clear();
+  dashboardMemoryCache.clear();
+  demandMemoryCache.clear();
+  cachedCatalogLookup = null;
+}
+
+export function invalidateAnalyticsEdgeCache(): void {
+  dashboardMemoryCache.clear();
+  demandMemoryCache.clear();
+  cachedCatalogLookup = null;
+}
+
+export function getCachedDemandPayload(cacheKey: string): Record<string, any> | null {
+  const hit = demandMemoryCache.get(cacheKey);
+  if (hit && Date.now() < hit.expiresAt) {
+    return hit.payload;
+  }
+  if (hit) demandMemoryCache.delete(cacheKey);
+  return null;
+}
+
+export function setCachedDemandPayload(cacheKey: string, payload: Record<string, any>): void {
+  demandMemoryCache.set(cacheKey, {
+    expiresAt: Date.now() + ANALYTICS_EDGE_CACHE_TTL_MS,
+    payload,
+  });
 }
 
 function pruneTimestampMap<T>(
@@ -93,42 +142,105 @@ function pruneTimestampMap<T>(
 }
 
 /**
- * Idempotently ensures additive Edge Analytics v2 columns exist on D1 tables when supported.
- * Never calls `.bind()` so lightweight test mock DBs that inspect bound parameters are unaffected.
+ * Fetches the catalog ONCE with an ultra-lightweight query selecting ONLY minimal columns:
+ * `SELECT id, slug, title, cover_image, languages, platform, watch_url FROM anime`
+ * (never selecting synopsis, mixed_entries, or large blobs) and builds in-memory Map lookups.
+ * Cached in Worker memory for 45 seconds per DB instance.
  */
-async function ensureAnalyticsV2Schema(db: any): Promise<void> {
-  if (!db || typeof db !== 'object') return;
-  if (migratedDbInstances.has(db)) return;
-  migratedDbInstances.add(db);
+export async function getLightweightCatalogLookup(
+  db: any,
+  forceRefresh = false
+): Promise<LightweightCatalogLookup> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedCatalogLookup &&
+    cachedCatalogLookup.dbRef === db &&
+    now < cachedCatalogLookup.expiresAt
+  ) {
+    return cachedCatalogLookup.lookup;
+  }
 
-  const statements = [
-    "ALTER TABLE analytics_sessions ADD COLUMN is_bot INTEGER DEFAULT 0",
-    "ALTER TABLE analytics_sessions ADD COLUMN is_admin INTEGER DEFAULT 0",
-    "ALTER TABLE analytics_sessions ADD COLUMN referrer_source TEXT DEFAULT 'Direct'",
-    "ALTER TABLE analytics_events ADD COLUMN anime_id TEXT DEFAULT NULL",
-    "ALTER TABLE analytics_events ADD COLUMN anime_title TEXT DEFAULT NULL",
-    `CREATE TABLE IF NOT EXISTS analytics_dismissed_searches (
-      normalized_query TEXT PRIMARY KEY,
-      dismissed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      dismissed_by TEXT DEFAULT 'admin'
-    )`,
-  ];
-
-  for (const sql of statements) {
+  let rawRows: Array<Record<string, any>> = [];
+  if (db) {
     try {
-      const prepared = db.prepare(sql) as unknown as { run?: () => Promise<unknown> };
-      if (typeof prepared?.run === 'function') {
-        await prepared.run();
-      }
+      const res = await db
+        .prepare(
+          `SELECT id, slug, title, cover_image, languages, platform, watch_url
+           FROM anime
+           WHERE COALESCE(LOWER(TRIM(status)), '') NOT IN ('pending', 'rejected')`
+        )
+        .all();
+      rawRows = res?.results || [];
     } catch {
-      // Column or table already exists or mock DB does not support direct .run()
+      try {
+        const fallback = await db
+          .prepare(`SELECT id, slug, title, cover_image, languages, platform, watch_url FROM anime`)
+          .all();
+        rawRows = fallback?.results || [];
+      } catch {
+        rawRows = [];
+      }
     }
   }
+
+  const rows: LightweightCatalogAnime[] = [];
+  const byId = new Map<string, LightweightCatalogAnime>();
+  const bySlug = new Map<string, LightweightCatalogAnime>();
+  const byLowerTitle = new Map<string, LightweightCatalogAnime>();
+  const byCanonicalWatchUrl = new Map<string, { animeId: string; title: string }>();
+
+  for (const r of rawRows) {
+    const statusLower = String(r.status || '').trim().toLowerCase();
+    if (statusLower === 'pending' || statusLower === 'rejected') continue;
+
+    const idNum = Number(r.id);
+    const idStr = String(r.id ?? '').trim();
+    const titleStr = String(r.title || '').trim();
+    const slugStr = String(r.slug || '').trim().toLowerCase();
+
+    const item: LightweightCatalogAnime = {
+      id: Number.isFinite(idNum) ? idNum : 0,
+      slug: String(r.slug || '').trim(),
+      title: titleStr,
+      cover_image: r.cover_image ? String(r.cover_image) : null,
+      languages: r.languages ?? null,
+      platform: r.platform ? String(r.platform) : null,
+      watch_url: r.watch_url ? String(r.watch_url) : null,
+      status: r.status ? String(r.status) : null,
+    };
+
+    rows.push(item);
+    if (idStr) byId.set(idStr, item);
+    if (slugStr) bySlug.set(slugStr, item);
+    if (titleStr) byLowerTitle.set(titleStr.toLowerCase(), item);
+
+    const canonicalWatch = canonicalizeOutboundUrl(r.watch_url);
+    if (canonicalWatch && titleStr) {
+      byCanonicalWatchUrl.set(canonicalWatch, { animeId: idStr, title: titleStr });
+    }
+  }
+
+  const lookup: LightweightCatalogLookup = {
+    rows,
+    byId,
+    bySlug,
+    byLowerTitle,
+    byCanonicalWatchUrl,
+  };
+
+  cachedCatalogLookup = {
+    dbRef: db,
+    expiresAt: now + ANALYTICS_EDGE_CACHE_TTL_MS,
+    lookup,
+  };
+
+  return lookup;
 }
 
 function buildTrendBuckets(
   range: string,
-  sessionRows: Array<{ bucket: string; uniqueVisitors: number }>,
+  visitorMap: Map<string, number>,
   pvRows: Array<{ bucket: string; pageviews: number }>
 ): Array<{
   bucket: string;
@@ -136,10 +248,6 @@ function buildTrendBuckets(
   uniqueVisitors: number;
   pageviews: number;
 }> {
-  const visitorMap = new Map<string, number>();
-  for (const r of sessionRows) {
-    if (r.bucket) visitorMap.set(String(r.bucket), Number(r.uniqueVisitors) || 0);
-  }
   const pvMap = new Map<string, number>();
   for (const r of pvRows) {
     if (r.bucket) pvMap.set(String(r.bucket), Number(r.pageviews) || 0);
@@ -201,6 +309,39 @@ function buildTrendBuckets(
   }
 
   return series;
+}
+
+async function tryReadCloudflareEdgeCache(cacheUrlKey: string): Promise<Record<string, any> | null> {
+  try {
+    const cacheStorage = (globalThis as any).caches?.default;
+    if (!cacheStorage || typeof cacheStorage.match !== 'function') return null;
+    const hit = await cacheStorage.match(new Request(cacheUrlKey, { method: 'GET' }));
+    if (!hit) return null;
+    const parsed = await hit.json().catch(() => null);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function tryWriteCloudflareEdgeCache(
+  cacheUrlKey: string,
+  payload: Record<string, any>
+): Promise<void> {
+  try {
+    const cacheStorage = (globalThis as any).caches?.default;
+    if (!cacheStorage || typeof cacheStorage.put !== 'function') return;
+    const responseToCache = new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=45',
+      },
+    });
+    await cacheStorage.put(new Request(cacheUrlKey, { method: 'GET' }), responseToCache);
+  } catch {
+    // Ignore when caches.default is unavailable in local dev/unit tests
+  }
 }
 
 export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response | null> {
@@ -369,9 +510,8 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
       if (env.DB) {
         const db = env.DB;
-        await ensureAnalyticsV2Schema(db);
 
-        // 1. Throttled Session UPSERT (never merges an old region when country differs)
+        // 1. Throttled Session UPSERT storing integer is_bot = 0, is_admin = 0 at ingest time
         const prevSession = serverSessionLastUpsert.get(sessionId);
         const newlyAuthenticated = Boolean(clerkUserId && prevSession && !prevSession.hasClerkUser);
         const shouldUpsertSession =
@@ -386,40 +526,80 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
               (v) => nowMs - v.ts >= SERVER_SESSION_UPSERT_THROTTLE_MS
             );
           }
-          await db
-            .prepare(
-              `INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, started_at, last_active_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-               ON CONFLICT(session_id) DO UPDATE SET
-                 last_active_at = datetime('now'),
-                 clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
-                 country = CASE WHEN excluded.country != 'Unknown' THEN excluded.country ELSE analytics_sessions.country END,
-                 region = CASE
-                   WHEN excluded.country != 'Unknown' AND excluded.region != 'Unknown' THEN excluded.region
-                   WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
-                   ELSE analytics_sessions.region
-                 END,
-                 city = CASE
-                   WHEN excluded.country != 'Unknown' AND excluded.city != 'Unknown' THEN excluded.city
-                   WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
-                   ELSE analytics_sessions.city
-                 END
-               WHERE analytics_sessions.last_active_at <= datetime('now', '-2 minutes')
-                  OR (excluded.clerk_user_id IS NOT NULL AND analytics_sessions.clerk_user_id IS NULL)`
-            )
-            .bind(
-              sessionId,
-              clerkUserId,
-              ipHash,
-              country,
-              region,
-              city,
-              os,
-              browser,
-              deviceType,
-              referrerToStore
-            )
-            .run();
+          try {
+            await db
+              .prepare(
+                `INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, is_bot, is_admin, started_at, last_active_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, datetime('now'), datetime('now'))
+                 ON CONFLICT(session_id) DO UPDATE SET
+                   last_active_at = datetime('now'),
+                   is_bot = 0,
+                   is_admin = 0,
+                   clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
+                   country = CASE WHEN excluded.country != 'Unknown' THEN excluded.country ELSE analytics_sessions.country END,
+                   region = CASE
+                     WHEN excluded.country != 'Unknown' AND excluded.region != 'Unknown' THEN excluded.region
+                     WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
+                     ELSE analytics_sessions.region
+                   END,
+                   city = CASE
+                     WHEN excluded.country != 'Unknown' AND excluded.city != 'Unknown' THEN excluded.city
+                     WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
+                     ELSE analytics_sessions.city
+                   END
+                 WHERE analytics_sessions.last_active_at <= datetime('now', '-2 minutes')
+                    OR (excluded.clerk_user_id IS NOT NULL AND analytics_sessions.clerk_user_id IS NULL)`
+              )
+              .bind(
+                sessionId,
+                clerkUserId,
+                ipHash,
+                country,
+                region,
+                city,
+                os,
+                browser,
+                deviceType,
+                referrerToStore
+              )
+              .run();
+          } catch {
+            // Fallback if is_bot / is_admin columns have not been migrated yet
+            await db
+              .prepare(
+                `INSERT INTO analytics_sessions (session_id, clerk_user_id, ip_hash, country, region, city, os, browser, device_type, referrer, started_at, last_active_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                 ON CONFLICT(session_id) DO UPDATE SET
+                   last_active_at = datetime('now'),
+                   clerk_user_id = COALESCE(excluded.clerk_user_id, analytics_sessions.clerk_user_id),
+                   country = CASE WHEN excluded.country != 'Unknown' THEN excluded.country ELSE analytics_sessions.country END,
+                   region = CASE
+                     WHEN excluded.country != 'Unknown' AND excluded.region != 'Unknown' THEN excluded.region
+                     WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
+                     ELSE analytics_sessions.region
+                   END,
+                   city = CASE
+                     WHEN excluded.country != 'Unknown' AND excluded.city != 'Unknown' THEN excluded.city
+                     WHEN excluded.country != 'Unknown' AND excluded.country != analytics_sessions.country THEN 'Unknown'
+                     ELSE analytics_sessions.city
+                   END
+                 WHERE analytics_sessions.last_active_at <= datetime('now', '-2 minutes')
+                    OR (excluded.clerk_user_id IS NOT NULL AND analytics_sessions.clerk_user_id IS NULL)`
+              )
+              .bind(
+                sessionId,
+                clerkUserId,
+                ipHash,
+                country,
+                region,
+                city,
+                os,
+                browser,
+                deviceType,
+                referrerToStore
+              )
+              .run();
+          }
           serverSessionLastUpsert.set(sessionId, { ts: nowMs, hasClerkUser: Boolean(clerkUserId) });
         } else {
           sessionWriteSkipped = true;
@@ -476,7 +656,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           }
         }
 
-        // 3. Batched or Single Event Inserts (canonicalizing outbound URLs and attaching anime_id / anime_title)
+        // 3. Batched or Single Event Inserts (storing integer is_bot = 0, is_admin = 0, anime_id, anime_title)
         const insertSingleEvent = async (evt: AnalyticsEventPayload) => {
           const rawEvtType = String(evt.eventType || evt.type || '').slice(0, 120);
           const rawTarget = evt.targetId || evt.target ? String(evt.targetId || evt.target) : '';
@@ -491,19 +671,17 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
               ? String(evt.animeTitle ?? evt.anime_title).slice(0, 200)
               : null;
 
-          if (animeIdVal || animeTitleVal) {
-            try {
-              await db
-                .prepare(
-                  `INSERT INTO analytics_events (session_id, event_type, target_id, anime_id, anime_title, created_at)
-                   VALUES (?, ?, ?, ?, ?, datetime('now'))`
-                )
-                .bind(sessionId, rawEvtType, normTarget || null, animeIdVal, animeTitleVal)
-                .run();
-              return;
-            } catch {
-              // Fall back to baseline 3-column insert if anime_id/anime_title columns not yet migrated
-            }
+          try {
+            await db
+              .prepare(
+                `INSERT INTO analytics_events (session_id, event_type, target_id, anime_id, anime_title, is_bot, is_admin, created_at)
+                 VALUES (?, ?, ?, ?, ?, 0, 0, datetime('now'))`
+              )
+              .bind(sessionId, rawEvtType, normTarget || null, animeIdVal, animeTitleVal)
+              .run();
+            return;
+          } catch {
+            // Fall back to baseline 3-column insert if additive columns not yet migrated
           }
 
           await db
@@ -549,7 +727,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
   }
 
   // ===========================================================================
-  // 2. GET /api/analytics/dashboard (Admin only)
+  // 2. GET /api/analytics/dashboard (Admin only, 45s Cached & D1-Consolidated)
   // ===========================================================================
   if (path === '/api/analytics/dashboard' && method === 'GET') {
     const session = await getAdminAuth(request, env);
@@ -576,6 +754,61 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         '1';
       const excludeBots =
         rawExcludeBots !== '0' && rawExcludeBots.trim().toLowerCase() !== 'false';
+      const forceRefresh =
+        reqUrl.searchParams.get('force') === '1' ||
+        reqUrl.searchParams.get('force') === 'true';
+
+      const cacheKey = `dashboard:${range}:${excludeBots ? '1' : '0'}`;
+      const cfCacheUrl = `https://edge-analytics-cache.anidub.internal/dashboard?range=${encodeURIComponent(range)}&excludeBots=${excludeBots ? '1' : '0'}`;
+
+      if (!forceRefresh && env.DB) {
+        const memHit = dashboardMemoryCache.get(cacheKey);
+        if (memHit && Date.now() < memHit.expiresAt) {
+          return jsonResponse(memHit.payload, 200, request, {
+            'X-Analytics-Cache': 'HIT-MEM',
+            'Cache-Control': 'private, max-age=45',
+          });
+        }
+        const edgeHit = await tryReadCloudflareEdgeCache(cfCacheUrl);
+        if (edgeHit) {
+          dashboardMemoryCache.set(cacheKey, {
+            expiresAt: Date.now() + ANALYTICS_EDGE_CACHE_TTL_MS,
+            payload: edgeHit,
+          });
+          return jsonResponse(edgeHit, 200, request, {
+            'X-Analytics-Cache': 'HIT-EDGE',
+            'Cache-Control': 'private, max-age=45',
+          });
+        }
+      }
+
+      if (!env.DB) {
+        return jsonResponse({
+          success: true,
+          data: {
+            excludeBots,
+            liveUsersCount: 0,
+            totalSessions: 0,
+            uniqueVisitors: 0,
+            totalPageviews: 0,
+            avgDurationSeconds: 0,
+            avgScrollDepth: 0,
+            bounceRatePercent: 0,
+            trendSeries: buildTrendBuckets(range, new Map(), []),
+            trendingAnime: [],
+            trafficSources: [],
+            topPages: [],
+            regions: [],
+            cities: [],
+            countries: [],
+            devices: [],
+            browsers: [],
+            os: [],
+            outboundClicks: [],
+            recentEvents: [],
+          },
+        });
+      }
 
       let pvTimeFilter = '1=1';
       let sessionTimeFilter = '1=1';
@@ -603,84 +836,13 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         eventTimeFilter = "e.created_at >= datetime('now', '-90 days')";
       }
 
-      if (!env.DB) {
-        return jsonResponse({
-          success: true,
-          data: {
-            excludeBots,
-            liveUsersCount: 0,
-            totalSessions: 0,
-            uniqueVisitors: 0,
-            totalPageviews: 0,
-            avgDurationSeconds: 0,
-            avgScrollDepth: 0,
-            bounceRatePercent: 0,
-            trendSeries: buildTrendBuckets(range, [], []),
-            trendingAnime: [],
-            trafficSources: [],
-            topPages: [],
-            regions: [],
-            cities: [],
-            countries: [],
-            devices: [],
-            browsers: [],
-            os: [],
-            outboundClicks: [],
-            recentEvents: [],
-          },
-        });
-      }
-
-      await ensureAnalyticsV2Schema(env.DB);
-
-      // SQL filter clauses when "Exclude Bots & Admin" is ON (default)
-      const botAndAdminSessionFilter = excludeBots
-        ? `AND LOWER(COALESCE(s.browser, '')) NOT LIKE '%bot%'
-           AND LOWER(COALESCE(s.browser, '')) NOT LIKE '%headless%'
-           AND LOWER(COALESCE(s.os, '')) NOT LIKE '%bot%'
-           AND NOT EXISTS (
-             SELECT 1 FROM analytics_pageviews ap_adm
-             WHERE ap_adm.session_id = s.session_id
-               AND (
-                 LOWER(TRIM(ap_adm.path)) = '/admin'
-                 OR LOWER(TRIM(ap_adm.path)) LIKE '/admin/%'
-                 OR LOWER(TRIM(ap_adm.path)) LIKE '/admin?%'
-               )
-           )`
+      // Fast indexed integer filters (no correlated EXISTS/NOT EXISTS or 15x LIKE chains)
+      const botSessionFlagFilter = excludeBots
+        ? 'AND COALESCE(s.is_bot, 0) = 0 AND COALESCE(s.is_admin, 0) = 0'
         : '';
-
-      const adminPathFilter = excludeBots
-        ? `AND LOWER(TRIM(ap.path)) != '/admin'
-           AND LOWER(TRIM(ap.path)) NOT LIKE '/admin/%'
-           AND LOWER(TRIM(ap.path)) NOT LIKE '/admin?%'`
-        : '';
-
-      const pvSessionJoinFilter = excludeBots
-        ? `AND EXISTS (
-             SELECT 1 FROM analytics_sessions s
-             WHERE s.session_id = ap.session_id
-               ${botAndAdminSessionFilter}
-           )`
-        : '';
-
-      const eventSessionJoinFilter = excludeBots
-        ? `AND (
-             s.session_id IS NULL
-             OR (
-               LOWER(COALESCE(s.browser, '')) NOT LIKE '%bot%'
-               AND LOWER(COALESCE(s.browser, '')) NOT LIKE '%headless%'
-               AND LOWER(COALESCE(s.os, '')) NOT LIKE '%bot%'
-               AND NOT EXISTS (
-                 SELECT 1 FROM analytics_pageviews ap_adm
-                 WHERE ap_adm.session_id = s.session_id
-                   AND (
-                     LOWER(TRIM(ap_adm.path)) = '/admin'
-                     OR LOWER(TRIM(ap_adm.path)) LIKE '/admin/%'
-                     OR LOWER(TRIM(ap_adm.path)) LIKE '/admin?%'
-                   )
-               )
-             )
-           )`
+      const adminPathFilter = excludeBots ? "AND ap.path NOT LIKE '/admin%'" : '';
+      const botEventFlagFilter = excludeBots
+        ? 'AND COALESCE(e.is_bot, 0) = 0 AND COALESCE(e.is_admin, 0) = 0'
         : '';
 
       const trendBucketExprSession =
@@ -692,63 +854,94 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           ? "strftime('%Y-%m-%d %H:00', ap.created_at)"
           : "strftime('%Y-%m-%d', ap.created_at)";
 
-      const [
-        liveRes,
-        sessionsRawRes,
-        pvRes,
-        bounceRes,
-        topPagesRes,
-        animePvRes,
-        trendVisitorsRes,
-        trendPvRes,
-        outRes,
-        eventsRes,
-        catalogAnimeRes,
-        demandTrendingRes,
-      ] = await Promise.all([
-        env.DB.prepare(
-          `SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id)) as count
-           FROM analytics_sessions s
-           WHERE s.last_active_at >= datetime('now', '-3 minutes')
-             ${botAndAdminSessionFilter}`
-        ).first(),
-        env.DB.prepare(
-          `SELECT
-             s.session_id,
-             COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id) as visitor_key,
-             COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country,
-             COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-             COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-             COALESCE(NULLIF(LOWER(TRIM(s.device_type)), ''), 'desktop') as device_type,
-             COALESCE(NULLIF(TRIM(s.browser), ''), 'Unknown') as browser,
-             COALESCE(NULLIF(TRIM(s.os), ''), 'Unknown') as os,
-             COALESCE(NULLIF(TRIM(s.referrer), ''), 'direct') as referrer
-           FROM analytics_sessions s
-           WHERE ${sessionTimeFilter}
-             ${botAndAdminSessionFilter}
-           ORDER BY s.last_active_at DESC`
-        ).all<Record<string, any>>(),
-        env.DB.prepare(
-          `SELECT COUNT(*) as count,
-                  ROUND(AVG(ap.time_spent_seconds)) as avgDuration,
-                  ROUND(AVG(ap.max_scroll_depth)) as avgScroll
-           FROM analytics_pageviews ap
-           WHERE ${pvTimeFilter}
-             ${adminPathFilter}
-             ${pvSessionJoinFilter}`
-        ).first(),
-        env.DB.prepare(
-          `SELECT COUNT(*) as count
-           FROM (
-             SELECT ap.session_id
-             FROM analytics_pageviews ap
-             WHERE ${pvTimeFilter}
-               ${adminPathFilter}
-               ${pvSessionJoinFilter}
-             GROUP BY ap.session_id
-             HAVING COUNT(*) = 1
-           )`
-        ).first(),
+      // -----------------------------------------------------------------------
+      // BATCH 1: Core KPIs + Sessions (with Trend Bucket) + Top Pages + PV Trend
+      // (Max 4 fast indexed queries)
+      // -----------------------------------------------------------------------
+      const runCoreKpiQuery = async () => {
+        const sqlWithFlags = `
+          SELECT
+            COUNT(*) AS totalPageviews,
+            ROUND(AVG(ap.time_spent_seconds)) AS avgDuration,
+            ROUND(AVG(ap.max_scroll_depth)) AS avgScroll,
+            (SELECT COUNT(*) FROM (
+               SELECT ap2.session_id FROM analytics_pageviews ap2
+               WHERE ${pvTimeFilter.replace(/ap\./g, 'ap2.')} ${adminPathFilter.replace(/ap\./g, 'ap2.')}
+               GROUP BY ap2.session_id HAVING COUNT(*) = 1
+             )) AS singlePageSessions,
+            (SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id))
+             FROM analytics_sessions s
+             WHERE s.last_active_at >= datetime('now', '-3 minutes') ${botSessionFlagFilter}) AS liveUsersCount
+          FROM analytics_pageviews ap
+          WHERE ${pvTimeFilter} ${adminPathFilter}`;
+        try {
+          return await env.DB!.prepare(sqlWithFlags).first<Record<string, any>>();
+        } catch (err) {
+          if (!isMissingColumnError(err)) throw err;
+          const sqlFallback = `
+            SELECT
+              COUNT(*) AS totalPageviews,
+              ROUND(AVG(ap.time_spent_seconds)) AS avgDuration,
+              ROUND(AVG(ap.max_scroll_depth)) AS avgScroll,
+              (SELECT COUNT(*) FROM (
+                 SELECT ap2.session_id FROM analytics_pageviews ap2
+                 WHERE ${pvTimeFilter.replace(/ap\./g, 'ap2.')} ${adminPathFilter.replace(/ap\./g, 'ap2.')}
+                 GROUP BY ap2.session_id HAVING COUNT(*) = 1
+               )) AS singlePageSessions,
+              (SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id))
+               FROM analytics_sessions s
+               WHERE s.last_active_at >= datetime('now', '-3 minutes')) AS liveUsersCount
+            FROM analytics_pageviews ap
+            WHERE ${pvTimeFilter} ${adminPathFilter}`;
+          return await env.DB!.prepare(sqlFallback).first<Record<string, any>>();
+        }
+      };
+
+      const runSessionsQuery = async () => {
+        const sqlWithFlags = `
+          SELECT
+            s.session_id,
+            ${trendBucketExprSession} as bucket,
+            COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id) as visitor_key,
+            COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country,
+            COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
+            COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
+            COALESCE(NULLIF(LOWER(TRIM(s.device_type)), ''), 'desktop') as device_type,
+            COALESCE(NULLIF(TRIM(s.browser), ''), 'Unknown') as browser,
+            COALESCE(NULLIF(TRIM(s.os), ''), 'Unknown') as os,
+            COALESCE(NULLIF(TRIM(s.referrer), ''), 'direct') as referrer
+          FROM analytics_sessions s
+          WHERE ${sessionTimeFilter}
+            ${botSessionFlagFilter}
+          ORDER BY s.last_active_at DESC
+          LIMIT 2500`;
+        try {
+          return await env.DB!.prepare(sqlWithFlags).all<Record<string, any>>();
+        } catch (err) {
+          if (!isMissingColumnError(err)) throw err;
+          const sqlFallback = `
+            SELECT
+              s.session_id,
+              ${trendBucketExprSession} as bucket,
+              COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id) as visitor_key,
+              COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country,
+              COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
+              COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
+              COALESCE(NULLIF(LOWER(TRIM(s.device_type)), ''), 'desktop') as device_type,
+              COALESCE(NULLIF(TRIM(s.browser), ''), 'Unknown') as browser,
+              COALESCE(NULLIF(TRIM(s.os), ''), 'Unknown') as os,
+              COALESCE(NULLIF(TRIM(s.referrer), ''), 'direct') as referrer
+            FROM analytics_sessions s
+            WHERE ${sessionTimeFilter}
+            ORDER BY s.last_active_at DESC
+            LIMIT 2500`;
+          return await env.DB!.prepare(sqlFallback).all<Record<string, any>>();
+        }
+      };
+
+      const [coreKpiRes, sessionsRawRes, topPagesRes, trendPvRes] = await Promise.all([
+        runCoreKpiQuery().catch(() => null),
+        runSessionsQuery().catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT ap.path,
                   COUNT(*) as views,
@@ -757,33 +950,11 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
            FROM analytics_pageviews ap
            WHERE ${pvTimeFilter}
              ${adminPathFilter}
-             ${pvSessionJoinFilter}
            GROUP BY ap.path
            ORDER BY views DESC
-           LIMIT 12`
-        ).all<Record<string, any>>(),
-        env.DB.prepare(
-          `SELECT ap.path, COUNT(*) as views
-           FROM analytics_pageviews ap
-           WHERE ${pvTimeFilter}
-             AND LOWER(TRIM(ap.path)) LIKE '/anime/%'
-             ${pvSessionJoinFilter}
-           GROUP BY ap.path
-           ORDER BY views DESC
-           LIMIT 40`
+           LIMIT 10`
         )
-          .all<{ path: string; views: number }>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT ${trendBucketExprSession} as bucket,
-                  COUNT(DISTINCT COALESCE(NULLIF(TRIM(s.clerk_user_id), ''), NULLIF(TRIM(s.ip_hash), ''), s.session_id)) as uniqueVisitors
-           FROM analytics_sessions s
-           WHERE ${sessionTimeFilter}
-             ${botAndAdminSessionFilter}
-           GROUP BY bucket
-           ORDER BY bucket ASC`
-        )
-          .all<{ bucket: string; uniqueVisitors: number }>()
+          .all<Record<string, any>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT ${trendBucketExprPv} as bucket,
@@ -791,52 +962,102 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
            FROM analytics_pageviews ap
            WHERE ${pvTimeFilter}
              ${adminPathFilter}
-             ${pvSessionJoinFilter}
            GROUP BY bucket
-           ORDER BY bucket ASC`
+           ORDER BY bucket ASC
+           LIMIT 95`
         )
           .all<{ bucket: string; pageviews: number }>()
           .catch(() => ({ results: [] })),
+      ]);
+
+      // -----------------------------------------------------------------------
+      // BATCH 2: Secondary Card Queries (strictly bounded LIMITs + graceful fallbacks)
+      // + Single Ultra-Lightweight Cached Catalog Lookup
+      // -----------------------------------------------------------------------
+      const runOutboundQuery = async () => {
+        try {
+          return await env.DB!.prepare(
+            `SELECT e.target_id as url,
+                    e.event_type as provider,
+                    MAX(e.anime_title) as anime_title,
+                    COUNT(*) as clicks
+             FROM analytics_events e
+             WHERE ${eventTimeFilter}
+               AND (e.event_type LIKE 'clicked_%' OR e.event_type = 'outbound_click')
+               ${botEventFlagFilter}
+             GROUP BY e.target_id, e.event_type
+             ORDER BY clicks DESC
+             LIMIT 25`
+          ).all<Record<string, any>>();
+        } catch {
+          return await env.DB!.prepare(
+            `SELECT e.target_id as url,
+                    e.event_type as provider,
+                    COUNT(*) as clicks
+             FROM analytics_events e
+             WHERE ${eventTimeFilter}
+               AND (e.event_type LIKE 'clicked_%' OR e.event_type = 'outbound_click')
+             GROUP BY e.target_id, e.event_type
+             ORDER BY clicks DESC
+             LIMIT 25`
+          )
+            .all<Record<string, any>>()
+            .catch(() => ({ results: [] }));
+        }
+      };
+
+      const runRecentEventsQuery = async () => {
+        try {
+          return await env.DB!.prepare(
+            `SELECT e.id,
+                    e.session_id,
+                    e.event_type,
+                    e.target_id,
+                    e.anime_id,
+                    e.anime_title,
+                    e.created_at,
+                    COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
+                    COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
+                    COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country
+             FROM analytics_events e
+             LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
+             WHERE ${eventTimeFilter}
+               ${botEventFlagFilter}
+             ORDER BY e.id DESC
+             LIMIT 25`
+          ).all<Record<string, any>>();
+        } catch {
+          return await env.DB!.prepare(
+            `SELECT e.id,
+                    e.session_id,
+                    e.event_type,
+                    e.target_id,
+                    e.created_at,
+                    COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
+                    COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
+                    COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country
+             FROM analytics_events e
+             LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
+             WHERE ${eventTimeFilter}
+             ORDER BY e.id DESC
+             LIMIT 25`
+          )
+            .all<Record<string, any>>()
+            .catch(() => ({ results: [] }));
+        }
+      };
+
+      const [animePvRes, demandTrendingRes, outRes, eventsRes, catalogLookup] = await Promise.all([
         env.DB.prepare(
-          `SELECT e.target_id as url,
-                  e.event_type as provider,
-                  COUNT(*) as clicks
-           FROM analytics_events e
-           LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
-           WHERE ${eventTimeFilter}
-             AND (e.event_type LIKE 'clicked_%' OR e.event_type = 'outbound_click')
-             ${eventSessionJoinFilter}
-           GROUP BY e.target_id, e.event_type
-           ORDER BY clicks DESC
-           LIMIT 40`
+          `SELECT ap.path, COUNT(*) as views
+           FROM analytics_pageviews ap
+           WHERE ${pvTimeFilter}
+             AND ap.path LIKE '/anime/%'
+           GROUP BY ap.path
+           ORDER BY views DESC
+           LIMIT 10`
         )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT e.id,
-                  e.session_id,
-                  e.event_type,
-                  e.target_id,
-                  e.created_at,
-                  COALESCE(NULLIF(TRIM(s.region), ''), 'Unknown') as region,
-                  COALESCE(NULLIF(TRIM(s.city), ''), 'Unknown') as city,
-                  COALESCE(NULLIF(TRIM(s.country), ''), 'Unknown') as country
-           FROM analytics_events e
-           LEFT JOIN analytics_sessions s ON e.session_id = s.session_id
-           WHERE ${eventTimeFilter}
-             ${eventSessionJoinFilter}
-           ORDER BY e.id DESC
-           LIMIT 25`
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT id, title, slug, cover_image, watch_url, platforms_data
-           FROM anime
-           WHERE COALESCE(LOWER(TRIM(status)), '') != 'pending'
-             AND COALESCE(LOWER(TRIM(status)), '') != 'rejected'`
-        )
-          .all<Record<string, any>>()
+          .all<{ path: string; views: number }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT anime_id,
@@ -847,17 +1068,27 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
            WHERE anime_id IS NOT NULL
              AND TRIM(CAST(anime_id AS TEXT)) != ''
              AND ${eventTimeFilter.replace(/e\.created_at/g, 'created_at')}
-           GROUP BY anime_id`
+           GROUP BY anime_id
+           LIMIT 25`
         )
           .all<Record<string, any>>()
           .catch(() => ({ results: [] })),
+        runOutboundQuery(),
+        runRecentEventsQuery(),
+        getLightweightCatalogLookup(env.DB, forceRefresh),
       ]);
 
-      const sessionRows = sessionsRawRes?.results || [];
+      // Filter any legacy bot sessions in Worker JS (zero SQL cost)
+      const rawSessionRows = sessionsRawRes?.results || [];
+      const sessionRows = excludeBots
+        ? rawSessionRows.filter(
+            (s) => !isAnalyticsBotUserAgent(s.browser) && !isAnalyticsBotUserAgent(s.os)
+          )
+        : rawSessionRows;
       const totalSessions = sessionRows.length;
 
-      // Compute Unique Visitors, Device Split, Browsers, OS, Referrers, and Geography
-      // from the EXACT same filtered visitor set so totals always match 100%.
+      // Compute Unique Visitors, Device Split, Browsers, OS, Referrers, Geography,
+      // and Trend Visitor Buckets in a single JS pass over the exact same visitor set
       const uniqueVisitorsMap = new Map<
         string,
         {
@@ -868,6 +1099,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         }
       >();
 
+      const visitorBucketsMap = new Map<string, Set<string>>();
       const regionCountMap = new Map<string, { region: string; country: string; count: number }>();
       const cityCountMap = new Map<string, { city: string; country: string; count: number }>();
       const countryCountMap = new Map<string, { country: string; count: number }>();
@@ -878,6 +1110,16 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         const rawRef = String(s.referrer || 'direct');
         const utmFromRef = rawRef.startsWith('utm:') ? rawRef.slice(4) : null;
         const channel = categorizeTrafficSource(rawRef, utmFromRef);
+
+        if (s.bucket && visitorKey) {
+          const bKey = String(s.bucket);
+          let bSet = visitorBucketsMap.get(bKey);
+          if (!bSet) {
+            bSet = new Set<string>();
+            visitorBucketsMap.set(bKey, bSet);
+          }
+          bSet.add(visitorKey);
+        }
 
         if (!uniqueVisitorsMap.has(visitorKey)) {
           uniqueVisitorsMap.set(visitorKey, {
@@ -919,6 +1161,11 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
       const uniqueVisitors = uniqueVisitorsMap.size;
 
+      const visitorCountByBucket = new Map<string, number>();
+      for (const [bKey, bSet] of visitorBucketsMap.entries()) {
+        visitorCountByBucket.set(bKey, bSet.size);
+      }
+
       const deviceCounts = new Map<string, number>();
       const browserCounts = new Map<string, number>();
       const osCounts = new Map<string, number>();
@@ -945,15 +1192,15 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
       const regions = Array.from(regionCountMap.values())
         .sort((a, b) => b.count - a.count)
-        .slice(0, 10);
+        .slice(0, 15);
 
       const cities = Array.from(cityCountMap.values())
         .sort((a, b) => b.count - a.count)
-        .slice(0, 10);
+        .slice(0, 15);
 
       const countries = Array.from(countryCountMap.values())
         .sort((a, b) => b.count - a.count)
-        .slice(0, 8);
+        .slice(0, 15);
 
       const allChannels: TrafficSourceChannel[] = [
         'Direct',
@@ -973,47 +1220,12 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         .filter((item) => item.count > 0 || item.source === 'Direct' || item.source === 'Google Search')
         .sort((a, b) => b.count - a.count);
 
-      // Build catalog lookup indices for Anime Title resolution & Top 10 Trending Anime
-      const catalogRows = catalogAnimeRes?.results || [];
-      const animeById = new Map<string, Record<string, any>>();
-      const animeBySlug = new Map<string, Record<string, any>>();
-      const animeByLowerTitle = new Map<string, Record<string, any>>();
-      const urlToAnimeTitle = new Map<string, { animeId: string; title: string }>();
+      // In-memory Map lookups from getLightweightCatalogLookup
+      const { byId: animeById, bySlug: animeBySlug, byLowerTitle: animeByLowerTitle, byCanonicalWatchUrl: urlToAnimeTitle } = catalogLookup;
 
-      for (const a of catalogRows) {
-        const idStr = String(a.id || '').trim();
-        const titleStr = String(a.title || '').trim();
-        const slugStr = String(a.slug || '')
-          .trim()
-          .toLowerCase();
-        if (idStr) animeById.set(idStr, a);
-        if (slugStr) animeBySlug.set(slugStr, a);
-        if (titleStr) {
-          animeByLowerTitle.set(titleStr.toLowerCase(), a);
-        }
-        const watchUrl = canonicalizeOutboundUrl(a.watch_url);
-        if (watchUrl && titleStr) {
-          urlToAnimeTitle.set(watchUrl, { animeId: idStr, title: titleStr });
-        }
-        if (a.platforms_data && titleStr) {
-          try {
-            const parsed =
-              typeof a.platforms_data === 'string'
-                ? JSON.parse(a.platforms_data)
-                : a.platforms_data;
-            if (Array.isArray(parsed)) {
-              for (const p of parsed) {
-                const pUrl = canonicalizeOutboundUrl(p?.url || p?.watch_url);
-                if (pUrl) {
-                  urlToAnimeTitle.set(pUrl, { animeId: idStr, title: titleStr });
-                }
-              }
-            }
-          } catch {}
-        }
-      }
-
-      const resolveAnimeForUrl = (canonicalUrl: string): { animeId: string | null; animeTitle: string | null } => {
+      const resolveAnimeForUrl = (
+        canonicalUrl: string
+      ): { animeId: string | null; animeTitle: string | null } => {
         if (!canonicalUrl) return { animeId: null, animeTitle: null };
         const directMatch = urlToAnimeTitle.get(canonicalUrl);
         if (directMatch) {
@@ -1021,23 +1233,21 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         }
         const inferred = inferAnimeTitleFromOutboundUrl(canonicalUrl);
         if (inferred) {
-          const exact = animeByLowerTitle.get(inferred.toLowerCase());
-          if (exact) {
-            return { animeId: String(exact.id), title: String(exact.title) } as any;
-          }
-          // Substring match against catalog titles
           const lowerInf = inferred.toLowerCase();
-          for (const [lowerTitle, row] of animeByLowerTitle.entries()) {
-            if (lowerTitle.includes(lowerInf) || lowerInf.includes(lowerTitle)) {
-              return { animeId: String(row.id), animeTitle: String(row.title) };
-            }
+          const exact = animeByLowerTitle.get(lowerInf);
+          if (exact) {
+            return { animeId: String(exact.id), animeTitle: String(exact.title) };
+          }
+          const slugMatch = animeBySlug.get(lowerInf.replace(/\s+/g, '-'));
+          if (slugMatch) {
+            return { animeId: String(slugMatch.id), animeTitle: String(slugMatch.title) };
           }
           return { animeId: null, animeTitle: inferred };
         }
         return { animeId: null, animeTitle: null };
       };
 
-      // Merge and canonicalize Outbound OTT URLs
+      // Merge and canonicalize Outbound OTT URLs (LIMIT 25)
       const mergedOutboundMap = new Map<
         string,
         { url: string; provider: string; clicks: number; animeTitle: string | null }
@@ -1073,9 +1283,9 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
 
       const outboundClicks = Array.from(mergedOutboundMap.values())
         .sort((a, b) => b.clicks - a.clicks)
-        .slice(0, 12);
+        .slice(0, 25);
 
-      // Compute Top 10 Trending Anime (combining /anime/:slug pageviews + demand events)
+      // Compute Top 10 Trending Anime via in-memory Map lookup (never SQL LIKE joins)
       const trendingStatsByAnimeId = new Map<
         string,
         {
@@ -1089,7 +1299,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         }
       >();
 
-      const getOrInitTrendingEntry = (animeRow: Record<string, any>) => {
+      const getOrInitTrendingEntry = (animeRow: LightweightCatalogAnime) => {
         const idStr = String(animeRow.id);
         let entry = trendingStatsByAnimeId.get(idStr);
         if (!entry) {
@@ -1146,8 +1356,8 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         )
         .slice(0, 10);
 
-      // Enrich Recent Events for Live Action Feed
-      const recentEvents = (eventsRes?.results || []).map((evt) => {
+      // Enrich Recent Events for Live Action Feed (LIMIT 25)
+      const recentEvents = (eventsRes?.results || []).slice(0, 25).map((evt) => {
         const sanitizedGeo = sanitizeGeoRegion(evt.region, evt.country, evt.city);
         const badge = formatAnalyticsEventBadge(evt.event_type, evt.target_id);
         const canonicalTarget =
@@ -1155,8 +1365,10 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
             ? canonicalizeOutboundUrl(evt.target_id)
             : String(evt.target_id || '');
         const resolved = resolveAnimeForUrl(canonicalTarget);
+        const byAnimeId = evt.anime_id ? animeById.get(String(evt.anime_id).trim()) : undefined;
         const animeTitle =
           (evt.anime_title ? String(evt.anime_title).trim() : null) ||
+          (byAnimeId ? byAnimeId.title : null) ||
           resolved.animeTitle ||
           null;
 
@@ -1173,21 +1385,21 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         };
       });
 
-      const liveUsersCount = Number(liveRes?.count) || 0;
-      const totalPageviews = Number(pvRes?.count) || 0;
-      const avgDurationSeconds = Number(pvRes?.avgDuration) || 0;
-      const avgScrollDepth = Number(pvRes?.avgScroll) || 0;
-      const singlePv = Number(bounceRes?.count) || 0;
+      const liveUsersCount = Number(coreKpiRes?.liveUsersCount) || 0;
+      const totalPageviews = Number(coreKpiRes?.totalPageviews) || 0;
+      const avgDurationSeconds = Number(coreKpiRes?.avgDuration) || 0;
+      const avgScrollDepth = Number(coreKpiRes?.avgScroll) || 0;
+      const singlePv = Number(coreKpiRes?.singlePageSessions) || 0;
       const bounceRatePercent =
         totalSessions > 0 ? Math.min(100, Math.round((singlePv / totalSessions) * 100)) : 0;
 
       const trendSeries = buildTrendBuckets(
         range,
-        trendVisitorsRes?.results || [],
+        visitorCountByBucket,
         trendPvRes?.results || []
       );
 
-      return jsonResponse({
+      const responsePayload = {
         success: true,
         data: {
           excludeBots,
@@ -1201,7 +1413,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           trendSeries,
           trendingAnime,
           trafficSources,
-          topPages: topPagesRes?.results || [],
+          topPages: (topPagesRes?.results || []).slice(0, 10),
           regions,
           cities,
           countries,
@@ -1211,6 +1423,17 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
           outboundClicks,
           recentEvents,
         },
+      };
+
+      dashboardMemoryCache.set(cacheKey, {
+        expiresAt: Date.now() + ANALYTICS_EDGE_CACHE_TTL_MS,
+        payload: responsePayload,
+      });
+      await tryWriteCloudflareEdgeCache(cfCacheUrl, responsePayload);
+
+      return jsonResponse(responsePayload, 200, request, {
+        'X-Analytics-Cache': forceRefresh ? 'BYPASS' : 'MISS',
+        'Cache-Control': 'private, max-age=45',
       });
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);

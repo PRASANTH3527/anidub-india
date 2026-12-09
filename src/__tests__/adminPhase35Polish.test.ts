@@ -435,3 +435,59 @@ test('Edge Analytics v2: admin/bot detection, geo sanitization, OTT normalizatio
   assert.match(formatRelativeTimeAgo(new Date(Date.now() - 120_000).toISOString()), /2m ago/);
 });
 
+test('Edge Analytics v2: getLightweightCatalogLookup queries anime once per 45s TTL and builds in-memory Map lookups', async () => {
+  const {
+    getLightweightCatalogLookup,
+    invalidateAnalyticsEdgeCache,
+  } = await import('../server/routes/analyticsRoutes');
+
+  invalidateAnalyticsEdgeCache();
+
+  let dbQueryCount = 0;
+  let lastSql = '';
+  const mockDb = {
+    prepare: (sql: string) => {
+      lastSql = sql;
+      return {
+        all: async () => {
+          dbQueryCount += 1;
+          return {
+            results: [
+              {
+                id: 7,
+                slug: 'jujutsu-kaisen',
+                title: 'Jujutsu Kaisen',
+                cover_image: 'https://img.example/jjk.jpg',
+                languages: '["Tamil","Hindi","Telugu"]',
+                platform: 'Crunchyroll',
+                watch_url: 'https://www.crunchyroll.com/series/GRDV0019R/jujutsu-kaisen?utm_source=test',
+              },
+            ],
+          };
+        },
+      };
+    },
+  };
+
+  const firstLookup = await getLightweightCatalogLookup(mockDb, false);
+  assert.equal(dbQueryCount, 1);
+  assert.equal(lastSql.includes('synopsis'), false);
+  assert.equal(lastSql.includes('mixed_entries'), false);
+  assert.equal(firstLookup.byId.get('7')?.title, 'Jujutsu Kaisen');
+  assert.equal(firstLookup.bySlug.get('jujutsu-kaisen')?.id, 7);
+  assert.equal(
+    firstLookup.byCanonicalWatchUrl.get('https://www.crunchyroll.com/series/GRDV0019R/jujutsu-kaisen')?.title,
+    'Jujutsu Kaisen'
+  );
+
+  // Second call within 45s reuses in-memory cache without querying D1 again
+  const cachedLookup = await getLightweightCatalogLookup(mockDb, false);
+  assert.equal(dbQueryCount, 1);
+  assert.equal(cachedLookup.rows.length, 1);
+
+  // Force refresh bypasses cache
+  await getLightweightCatalogLookup(mockDb, true);
+  assert.equal(dbQueryCount, 2);
+});
+
+

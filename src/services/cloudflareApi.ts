@@ -3207,14 +3207,17 @@ class CloudflareApiService {
    */
   public async fetchAnalyticsDashboardDetailed(
     range: string = 'all',
-    excludeBots: boolean = true
-  ): Promise<{ ok: boolean; data: any | null; error?: string; status?: number }> {
+    excludeBots: boolean = true,
+    options?: { force?: boolean; signal?: AbortSignal }
+  ): Promise<{ ok: boolean; data: any | null; error?: string; status?: number; aborted?: boolean }> {
     try {
       const excludeParam = excludeBots ? '1' : '0';
+      const forceParam = options?.force ? '&force=1' : '';
       const res = await this.smartFetch(
-        `/api/analytics/dashboard?range=${encodeURIComponent(range)}&excludeBots=${excludeParam}`,
+        `/api/analytics/dashboard?range=${encodeURIComponent(range)}&excludeBots=${excludeParam}${forceParam}`,
         {
           headers: this.getHeaders(true),
+          signal: options?.signal,
         }
       );
       const json: any = await res.json().catch(() => ({}));
@@ -3232,6 +3235,13 @@ class CloudflareApiService {
         error: json?.error || `Analytics server returned HTTP ${res.status}`,
       };
     } catch (err: any) {
+      if (err?.name === 'AbortError' || options?.signal?.aborted) {
+        return {
+          ok: false,
+          data: null,
+          aborted: true,
+        };
+      }
       return {
         ok: false,
         data: null,
@@ -3245,9 +3255,10 @@ class CloudflareApiService {
    */
   public async fetchAnalyticsDashboard(
     range: string = 'all',
-    excludeBots: boolean = true
+    excludeBots: boolean = true,
+    options?: { force?: boolean; signal?: AbortSignal }
   ): Promise<any> {
-    const detailed = await this.fetchAnalyticsDashboardDetailed(range, excludeBots);
+    const detailed = await this.fetchAnalyticsDashboardDetailed(range, excludeBots, options);
     return detailed.ok ? detailed.data : null;
   }
 
@@ -4306,7 +4317,8 @@ class CloudflareApiService {
    */
   public async fetchAdminDemandAnalytics(
     timeframe: 'today' | '7d' | '30d' | '90d' = '30d',
-    excludeBots: boolean = true
+    excludeBots: boolean = true,
+    options?: { force?: boolean; signal?: AbortSignal }
   ): Promise<{
     success: boolean;
     tableReady: boolean;
@@ -4340,11 +4352,13 @@ class CloudflareApiService {
     };
   }> {
     const excludeParam = excludeBots ? '1' : '0';
+    const forceParam = options?.force ? '&force=1' : '';
     const res = await this.smartFetch(
-      `/api/admin/analytics/demand?timeframe=${encodeURIComponent(timeframe)}&excludeBots=${excludeParam}`,
+      `/api/admin/analytics/demand?timeframe=${encodeURIComponent(timeframe)}&excludeBots=${excludeParam}${forceParam}`,
       {
         method: 'GET',
         headers: this.getHeaders(true),
+        signal: options?.signal,
       }
     );
     const json = await res.json().catch(() => ({}));

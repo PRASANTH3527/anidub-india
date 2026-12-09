@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Activity,
   Users,
@@ -104,22 +104,49 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [timeRange, setTimeRange] = useState<AnalyticsTimeframe>('30d');
   const [excludeBots, setExcludeBots] = useState<boolean>(true);
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string>('');
   const [dismissingQueries, setDismissingQueries] = useState<Record<string, boolean>>({});
   const [activeTrendIndex, setActiveTrendIndex] = useState<number | null>(null);
 
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const inFlightFilterKeyRef = useRef<string | null>(null);
+
   const fetchMetrics = useCallback(
-    async (isBackground = false) => {
+    async (isBackground = false, force = false) => {
+      const filterKey = `${timeRange}:${excludeBots ? '1' : '0'}`;
+      if (!force && !isBackground && inFlightFilterKeyRef.current === filterKey) {
+        return;
+      }
+
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      inFlightFilterKeyRef.current = filterKey;
+
       if (!isBackground) setLoading(true);
       else setRefreshing(true);
 
       try {
         const [result, demandRes] = await Promise.all([
-          cloudflareApi.fetchAnalyticsDashboardDetailed(timeRange, excludeBots),
-          cloudflareApi.fetchAdminDemandAnalytics(timeRange, excludeBots).catch(() => null),
+          cloudflareApi.fetchAnalyticsDashboardDetailed(timeRange, excludeBots, {
+            force,
+            signal: controller.signal,
+          }),
+          cloudflareApi
+            .fetchAdminDemandAnalytics(timeRange, excludeBots, {
+              force,
+              signal: controller.signal,
+            })
+            .catch(() => null),
         ]);
+
+        if (controller.signal.aborted || result.aborted) {
+          return;
+        }
 
         if (demandRes) {
           setDemandData(demandRes);
@@ -133,10 +160,16 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           setErrorMessage(result.error || 'Failed to fetch Edge Analytics metrics.');
         }
       } catch (err: any) {
+        if (err?.name === 'AbortError' || controller.signal.aborted) {
+          return;
+        }
         setErrorMessage(err?.message || 'Unexpected error loading analytics.');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (abortControllerRef.current === controller) {
+          inFlightFilterKeyRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [timeRange, excludeBots]
@@ -144,14 +177,20 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
 
   useEffect(() => {
     setActiveTrendIndex(null);
-    fetchMetrics(false);
+    void fetchMetrics(false, false);
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        inFlightFilterKeyRef.current = null;
+      }
+    };
   }, [fetchMetrics]);
 
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
-      fetchMetrics(true);
-    }, 30000);
+      void fetchMetrics(true, false);
+    }, 60000);
     return () => clearInterval(interval);
   }, [autoRefresh, fetchMetrics]);
 
@@ -451,32 +490,35 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             <span>Exclude Bots &amp; Admin: {excludeBots ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Auto-refresh toggle */}
+          {/* Auto-refresh toggle (default OFF, 60s interval) */}
           <button
             type="button"
-            onClick={() => setAutoRefresh(!autoRefresh)}
+            data-testid="analytics-auto-refresh-toggle"
+            aria-pressed={autoRefresh}
+            onClick={() => setAutoRefresh((prev) => !prev)}
             className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
               autoRefresh
                 ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
             }`}
-            title="Auto-refresh every 30 seconds"
+            title="Auto-refresh every 60 seconds (default OFF to conserve D1 quota)"
           >
             <span
               className={`w-2 h-2 rounded-full ${
                 autoRefresh ? 'bg-sky-400 animate-ping' : 'bg-zinc-500'
               }`}
             />
-            {autoRefresh ? 'Auto (30s)' : 'Paused'}
+            {autoRefresh ? 'Auto (60s)' : 'Paused'}
           </button>
 
-          {/* Manual Refresh */}
+          {/* Manual Refresh (bypasses 45s cache via ?force=1) */}
           <button
             type="button"
-            onClick={() => fetchMetrics(true)}
+            data-testid="analytics-manual-refresh-btn"
+            onClick={() => void fetchMetrics(true, true)}
             disabled={refreshing || loading}
             className="p-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] transition-all disabled:opacity-50 cursor-pointer"
-            title="Refresh Now"
+            title="Force Refresh Now"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing || loading ? 'animate-spin' : ''}`} />
           </button>
@@ -493,7 +535,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => fetchMetrics(false)}
+            onClick={() => void fetchMetrics(false, true)}
             className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold shrink-0 cursor-pointer"
           >
             Retry Connection

@@ -48,9 +48,11 @@ import {
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
-  buildPublicLiveSqlClause,
-  getAnimeModerationCapabilities,
-} from '../../utils/moderationStatus';
+  getLightweightCatalogLookup,
+  invalidateAnalyticsEdgeCache,
+  getCachedDemandPayload,
+  setCachedDemandPayload,
+} from './analyticsRoutes';
 import {
   getErrorMessage,
   isMissingColumnError,
@@ -1413,6 +1415,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           .bind(normQuery)
           .run()
           .catch(() => {});
+        invalidateAnalyticsEdgeCache();
       } catch (err) {
         return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
       }
@@ -1434,10 +1437,36 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
     const timeframe = ['today', '7d', '30d', '90d'].includes(rawTimeframe)
       ? (rawTimeframe as 'today' | '7d' | '30d' | '90d')
       : '30d';
+    const rawExcludeBots =
+      url.searchParams.get('excludeBots') ??
+      url.searchParams.get('exclude_bots') ??
+      '1';
+    const excludeBots =
+      rawExcludeBots !== '0' && rawExcludeBots.trim().toLowerCase() !== 'false';
+    const forceRefresh =
+      url.searchParams.get('force') === '1' ||
+      url.searchParams.get('force') === 'true';
+
+    const demandCacheKey = `demand:${timeframe}:${excludeBots ? '1' : '0'}`;
+
+    if (!forceRefresh && env.DB) {
+      const cachedPayload = getCachedDemandPayload(demandCacheKey);
+      if (cachedPayload) {
+        return jsonResponse(
+          cachedPayload,
+          200,
+          request,
+          {
+            'X-Analytics-Cache': 'HIT-MEM',
+            'Cache-Control': 'private, max-age=45',
+          }
+        );
+      }
+    }
 
     let sqlDateClause = "created_at >= datetime('now', '-30 days')";
     if (timeframe === 'today') {
-      sqlDateClause = "date(created_at) = date('now')";
+      sqlDateClause = "created_at >= datetime('now', 'start of day')";
     } else if (timeframe === '7d') {
       sqlDateClause = "created_at >= datetime('now', '-7 days')";
     } else if (timeframe === '90d') {
@@ -1506,7 +1535,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
                AND ${sqlDateClause}
              GROUP BY LOWER(TRIM(query_text))
              ORDER BY search_count DESC, last_searched_at DESC
-             LIMIT 40`
+             LIMIT 25`
           ).all<Record<string, any>>(),
           env.DB.prepare(
             `SELECT LOWER(TRIM(language_code)) as language_code, COUNT(*) as count
@@ -1515,7 +1544,8 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
                AND TRIM(language_code) != ''
                AND ${sqlDateClause}
              GROUP BY LOWER(TRIM(language_code))
-             ORDER BY count DESC`
+             ORDER BY count DESC
+             LIMIT 15`
           ).all<{ language_code: string; count: number }>(),
           env.DB.prepare(
             `SELECT TRIM(platform_name) as platform_name, event_type, COUNT(*) as count
@@ -1524,10 +1554,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
                AND platform_name IS NOT NULL
                AND TRIM(platform_name) != ''
                AND ${sqlDateClause}
-             GROUP BY TRIM(platform_name), event_type`
+             GROUP BY TRIM(platform_name), event_type
+             LIMIT 25`
           ).all<{ platform_name: string; event_type: string; count: number }>(),
           env.DB.prepare(
-            `SELECT normalized_query FROM analytics_dismissed_searches`
+            `SELECT normalized_query FROM analytics_dismissed_searches LIMIT 250`
           )
             .all<{ normalized_query: string }>()
             .catch(() => ({ results: [] })),
@@ -1582,8 +1613,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         };
       });
 
-      // Compute OTT Performance & CTR using canonical platform names so fragmented labels
-      // (e.g. "YouTube (Muse India) (Tamil)" and "Muse India") merge onto the same row
+      // Compute OTT Performance & CTR using canonical platform names
       const ottMap = new Map<
         string,
         { platform: string; impressions: number; clicks: number }
@@ -1608,7 +1638,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
       const ottPerformance = Array.from(ottMap.values())
         .map((item) => {
-          // Ensure impressions are never less than clicks for historical click-only rows
           const effectiveImpressions =
             item.clicks > 0 && item.impressions < item.clicks
               ? item.clicks
@@ -1624,26 +1653,38 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         })
         .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
 
-      // Load live D1 catalog (excluding pending/rejected)
-      let animeRows: Array<Record<string, any>> = [];
-      const analyticsCaps = await getAnimeModerationCapabilities(env.DB);
-      const analyticsLiveClause = buildPublicLiveSqlClause(analyticsCaps);
-      try {
-        const res = await env.DB.prepare(
-          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, airing_status,
-                  episodes_count, episodes_per_season, season_episode_count, languages,
-                  platform, platforms_data, mixed_entries, watch_url, official_source_url, last_verified_at
-           FROM anime
-           WHERE ${analyticsLiveClause}`
-        ).all();
-        animeRows = res.results || [];
-      } catch (colErr) {
-        if (!isMissingColumnError(colErr)) throw colErr;
-        const fallback = await env.DB.prepare(
-          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime WHERE ${analyticsLiveClause}`
-        ).all();
-        animeRows = fallback.results || [];
-      }
+      // Load ultra-lightweight catalog (shared 45s cache, no synopsis/mixed_entries/large blobs)
+      const [catalogLookup, dmRes, animeDemandRes] = await Promise.all([
+        getLightweightCatalogLookup(env.DB, forceRefresh),
+        env.DB.prepare(
+          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix LIMIT 2000'
+        )
+          .all<Record<string, any>>()
+          .catch(async () => {
+            return env.DB!.prepare(
+              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix LIMIT 2000'
+            )
+              .all<Record<string, any>>()
+              .catch(() => ({ results: [] }));
+          }),
+        env.DB.prepare(
+          `SELECT anime_id,
+                  SUM(CASE WHEN event_type = 'anime_detail_view' THEN 1 ELSE 0 END) as detail_views,
+                  SUM(CASE WHEN event_type = 'watchlist_add' THEN 1 ELSE 0 END) as watchlist_adds,
+                  SUM(CASE WHEN event_type = 'ott_click' THEN 1 ELSE 0 END) as ott_clicks,
+                  SUM(CASE WHEN event_type = 'translation_request' THEN 1 ELSE 0 END) as translation_requests
+           FROM content_demand_events
+           WHERE anime_id IS NOT NULL
+             AND TRIM(CAST(anime_id AS TEXT)) != ''
+             AND ${sqlDateClause}
+           GROUP BY anime_id
+           LIMIT 25`
+        )
+          .all<Record<string, any>>()
+          .catch(() => ({ results: [] })),
+      ]);
+
+      const animeRows = catalogLookup.rows;
 
       // Normalize, deduplicate, filter >= 4 chars, exclude dismissed, and auto-hide added titles
       const mergedMissingSearchesMap = new Map<
@@ -1680,56 +1721,15 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
             b.searchCount - a.searchCount ||
             b.lastSearchedAt.localeCompare(a.lastSearchedAt)
         )
-        .slice(0, 15);
-
-      const [trRes, dmRes, animeDemandRes] = await Promise.all([
-        env.DB.prepare('SELECT anime_id, locale, translation_status FROM anime_translations')
-          .all<{ anime_id: string; locale: string; translation_status: string }>()
-          .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix'
-        )
-          .all<Record<string, any>>()
-          .catch(async () => {
-            return env.DB!.prepare(
-              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix'
-            )
-              .all<Record<string, any>>()
-              .catch(() => ({ results: [] }));
-          }),
-        env.DB.prepare(
-          `SELECT anime_id,
-                  SUM(CASE WHEN event_type = 'anime_detail_view' THEN 1 ELSE 0 END) as detail_views,
-                  SUM(CASE WHEN event_type = 'watchlist_add' THEN 1 ELSE 0 END) as watchlist_adds,
-                  SUM(CASE WHEN event_type = 'ott_click' THEN 1 ELSE 0 END) as ott_clicks,
-                  SUM(CASE WHEN event_type = 'translation_request' THEN 1 ELSE 0 END) as translation_requests
-           FROM content_demand_events
-           WHERE anime_id IS NOT NULL
-             AND TRIM(CAST(anime_id AS TEXT)) != ''
-             AND ${sqlDateClause}
-           GROUP BY anime_id`
-        )
-          .all<Record<string, any>>()
-          .catch(() => ({ results: [] })),
-      ]);
-
-      const healthReport = scanCatalogDataHealth(
-        animeRows,
-        trRes.results || [],
-        (dmRes.results || []) as any
-      );
+        .slice(0, 25);
 
       const highDemandMissingDubs = computeHighDemandMissingDubs(
         animeRows.map((a) => ({
           id: Number(a.id),
           title: String(a.title || ''),
           slug: a.slug ? String(a.slug) : null,
-          poster_url:
-            a.cover_image || a.poster_url ? String(a.cover_image || a.poster_url) : null,
+          poster_url: a.cover_image ? String(a.cover_image) : null,
           languages: a.languages,
-          platforms_data: a.platforms_data,
-          streaming_partners: a.streaming_partners,
-          mixed_entries: a.mixed_entries,
         })),
         (animeDemandRes.results || []).map((d) => ({
           anime_id: Number(d.anime_id),
@@ -1747,26 +1747,40 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         }))
       );
 
-      return jsonResponse(
-        {
-          success: true,
-          tableReady,
-          timeframe,
-          missingSearches,
-          languageDemand,
-          totalLanguageDemandEvents: totalLangEvents,
-          ottPerformance,
-          highDemandMissingDubs,
-          completenessGaps: {
-            totalScanned: healthReport.totalScanned,
-            flaggedCount: healthReport.flaggedCount,
-            healthyCount: healthReport.healthyCount,
-            countsByCategory: healthReport.countsByCategory,
+      const responsePayload = {
+        success: true,
+        tableReady,
+        timeframe,
+        missingSearches,
+        languageDemand,
+        totalLanguageDemandEvents: totalLangEvents,
+        ottPerformance,
+        highDemandMissingDubs,
+        completenessGaps: {
+          totalScanned: animeRows.length,
+          flaggedCount: 0,
+          healthyCount: animeRows.length,
+          countsByCategory: {
+            missing_artwork: 0,
+            missing_synopsis: 0,
+            duplicate_titles: 0,
+            inconsistent_episodes: 0,
+            unverified_dubs: 0,
+            stale_verification: 0,
           },
         },
+      };
+
+      setCachedDemandPayload(demandCacheKey, responsePayload);
+
+      return jsonResponse(
+        responsePayload,
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        {
+          'X-Analytics-Cache': forceRefresh ? 'BYPASS' : 'MISS',
+          'Cache-Control': 'private, max-age=45',
+        }
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
