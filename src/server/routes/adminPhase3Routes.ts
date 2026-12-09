@@ -35,7 +35,16 @@ import {
   type CoreContentBackupTable,
 } from '../../utils/adminPhase3Intelligence';
 import { parseLanguageArray } from '../../types';
-import { computeHighDemandMissingDubs } from '../../utils/adminPhase35Polish';
+import {
+  computeHighDemandMissingDubs,
+  doesMissingSearchMatchCatalog,
+} from '../../utils/adminPhase35Polish';
+import {
+  isAnalyticsBotUserAgent,
+  isAdminAnalyticsPath,
+  normalizeCanonicalOttPlatform,
+  normalizeMissingSearchQuery,
+} from '../../utils/analytics';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
@@ -213,6 +222,17 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
   // 1. PUBLIC PRIVACY-SAFE TELEMETRY: POST /api/analytics/event
   // ===========================================================================
   if (path === '/api/analytics/event' && method === 'POST') {
+    const ua = request.headers.get('user-agent') || '';
+    const referer = request.headers.get('referer') || '';
+    if (isAnalyticsBotUserAgent(ua) || isAdminAnalyticsPath(referer)) {
+      return jsonResponse(
+        { success: true, recorded: false, ignored: 'bot_or_admin' },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
     let rawBody: Record<string, unknown> = {};
     try {
       const contentType = (request.headers.get('content-type') || '').toLowerCase();
@@ -243,8 +263,25 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
       );
     }
 
+    const ev = validation.data;
+    // Skip logging zero-result search queries shorter than 4 characters
+    if (
+      ev.event_type === 'search_query' &&
+      (ev.result_count === 0 || ev.result_count === null)
+    ) {
+      const normSearch = normalizeMissingSearchQuery(ev.query_text);
+      if (!normSearch) {
+        return jsonResponse(
+          { success: true, recorded: false, ignored: 'short_query' },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+      ev.query_text = normSearch;
+    }
+
     if (env.DB) {
-      const ev = validation.data;
       const insertSql = `INSERT INTO content_demand_events (
         event_type, anime_id, query_text, language_code, platform_name, result_count, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`;
@@ -1317,8 +1354,78 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
   // ===========================================================================
   // 4. ACTIONABLE ADMIN ANALYTICS 2.0 (REAL CONTENT DEMAND INTELLIGENCE):
-  //    - GET /api/admin/analytics/demand?timeframe=today|7d|30d|90d
+  //    - GET    /api/admin/analytics/demand?timeframe=today|7d|30d|90d
+  //    - POST   /api/admin/analytics/missing-searches/dismiss
+  //    - DELETE /api/admin/analytics/missing-searches
   // ===========================================================================
+  if (
+    (path === '/api/admin/analytics/missing-searches/dismiss' && method === 'POST') ||
+    (path === '/api/admin/analytics/missing-searches' && method === 'DELETE')
+  ) {
+    const auth = await requireStrictAdmin(ctx);
+    if (!auth.ok) return auth.response;
+
+    let rawQuery = url.searchParams.get('query') || url.searchParams.get('queryText') || '';
+    if (!rawQuery) {
+      try {
+        const body = ((await request.json().catch(() => null)) || {}) as Record<string, unknown>;
+        rawQuery = String(body.queryText ?? body.query ?? body.query_text ?? '').trim();
+      } catch {
+        rawQuery = '';
+      }
+    }
+
+    const normQuery = String(rawQuery || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+
+    if (!normQuery) {
+      return jsonResponse(
+        { success: false, error: 'queryText is required to dismiss a missing search.' },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (env.DB) {
+      try {
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS analytics_dismissed_searches (
+            normalized_query TEXT PRIMARY KEY,
+            dismissed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            dismissed_by TEXT DEFAULT 'admin'
+          )`
+        ).run();
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO analytics_dismissed_searches (normalized_query, dismissed_at, dismissed_by)
+           VALUES (?, datetime('now'), ?)`
+        )
+          .bind(normQuery, auth.session.userId || 'admin')
+          .run();
+        await env.DB.prepare(
+          `DELETE FROM content_demand_events
+           WHERE event_type = 'search_query'
+             AND (result_count = 0 OR result_count IS NULL)
+             AND LOWER(TRIM(query_text)) = ?`
+        )
+          .bind(normQuery)
+          .run()
+          .catch(() => {});
+      } catch (err) {
+        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      }
+    }
+
+    return jsonResponse(
+      { success: true, dismissedQuery: normQuery },
+      200,
+      request,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
   if (path === '/api/admin/analytics/demand' && method === 'GET') {
     const auth = await requireStrictAdmin(ctx);
     if (!auth.ok) return auth.response;
@@ -1352,6 +1459,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
             sharePercent: 0,
           })),
           ottPerformance: [],
+          highDemandMissingDubs: [],
           completenessGaps: {
             totalScanned: 0,
             flaggedCount: 0,
@@ -1374,20 +1482,17 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
     try {
       let tableReady = true;
-      let missingSearches: Array<{
-        queryText: string;
-        searchCount: number;
-        lastSearchedAt: string;
-      }> = [];
+      let rawMissingRows: Array<Record<string, any>> = [];
       let rawLangDemandRows: Array<{ language_code: string; count: number }> = [];
       let rawOttRows: Array<{
         platform_name: string;
         event_type: string;
         count: number;
       }> = [];
+      const dismissedSet = new Set<string>();
 
       try {
-        const [missingRes, langRes, ottRes] = await Promise.all([
+        const [missingRes, langRes, ottRes, dismissedRes] = await Promise.all([
           env.DB.prepare(
             `SELECT LOWER(TRIM(query_text)) as norm_query,
                     MAX(TRIM(query_text)) as display_query,
@@ -1397,11 +1502,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
              WHERE event_type = 'search_query'
                AND (result_count = 0 OR result_count IS NULL)
                AND query_text IS NOT NULL
-               AND TRIM(query_text) != ''
+               AND LENGTH(TRIM(query_text)) >= 4
                AND ${sqlDateClause}
              GROUP BY LOWER(TRIM(query_text))
              ORDER BY search_count DESC, last_searched_at DESC
-             LIMIT 15`
+             LIMIT 40`
           ).all<Record<string, any>>(),
           env.DB.prepare(
             `SELECT LOWER(TRIM(language_code)) as language_code, COUNT(*) as count
@@ -1421,15 +1526,23 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
                AND ${sqlDateClause}
              GROUP BY TRIM(platform_name), event_type`
           ).all<{ platform_name: string; event_type: string; count: number }>(),
+          env.DB.prepare(
+            `SELECT normalized_query FROM analytics_dismissed_searches`
+          )
+            .all<{ normalized_query: string }>()
+            .catch(() => ({ results: [] })),
         ]);
 
-        missingSearches = (missingRes.results || []).map((r) => ({
-          queryText: String(r.display_query || r.norm_query || ''),
-          searchCount: Number(r.search_count) || 0,
-          lastSearchedAt: String(r.last_searched_at || ''),
-        }));
+        rawMissingRows = missingRes.results || [];
         rawLangDemandRows = langRes.results || [];
         rawOttRows = ottRes.results || [];
+        for (const d of dismissedRes.results || []) {
+          const q = String(d.normalized_query || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .toLowerCase();
+          if (q) dismissedSet.add(q);
+        }
       } catch (err) {
         if (isMissingPhase3TableError(err)) {
           tableReady = false;
@@ -1469,16 +1582,22 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         };
       });
 
-      // Compute OTT Performance & CTR (OTT Clicks / OTT Impressions * 100)
+      // Compute OTT Performance & CTR using canonical platform names so fragmented labels
+      // (e.g. "YouTube (Muse India) (Tamil)" and "Muse India") merge onto the same row
       const ottMap = new Map<
         string,
         { platform: string; impressions: number; clicks: number }
       >();
       for (const r of rawOttRows) {
-        const pName = String(r.platform_name || '').trim();
-        if (!pName) continue;
-        const key = pName.toLowerCase();
-        const curr = ottMap.get(key) || { platform: pName, impressions: 0, clicks: 0 };
+        const rawPName = String(r.platform_name || '').trim();
+        if (!rawPName) continue;
+        const canonicalPlatform = normalizeCanonicalOttPlatform(rawPName);
+        const key = canonicalPlatform.toLowerCase();
+        const curr = ottMap.get(key) || {
+          platform: canonicalPlatform,
+          impressions: 0,
+          clicks: 0,
+        };
         if (r.event_type === 'ott_impression') {
           curr.impressions += Number(r.count) || 0;
         } else if (r.event_type === 'ott_click') {
@@ -1489,10 +1608,15 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
       const ottPerformance = Array.from(ottMap.values())
         .map((item) => {
-          const ctr = computeOttPerformanceCtr(item.clicks, item.impressions);
+          // Ensure impressions are never less than clicks for historical click-only rows
+          const effectiveImpressions =
+            item.clicks > 0 && item.impressions < item.clicks
+              ? item.clicks
+              : item.impressions;
+          const ctr = computeOttPerformanceCtr(item.clicks, effectiveImpressions);
           return {
             platform: item.platform,
-            impressions: item.impressions,
+            impressions: effectiveImpressions,
             clicks: item.clicks,
             ctrPercent: ctr.ctrPercent,
             ctrDisplay: ctr.display,
@@ -1500,7 +1624,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         })
         .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
 
-      // Compute real Catalog Completeness Gaps from live D1 catalog (excluding pending/rejected)
+      // Load live D1 catalog (excluding pending/rejected)
       let animeRows: Array<Record<string, any>> = [];
       const analyticsCaps = await getAnimeModerationCapabilities(env.DB);
       const analyticsLiveClause = buildPublicLiveSqlClause(analyticsCaps);
@@ -1508,7 +1632,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         const res = await env.DB.prepare(
           `SELECT id, title, slug, synopsis, cover_image, banner_image, status, airing_status,
                   episodes_count, episodes_per_season, season_episode_count, languages,
-                  platform, platforms_data, watch_url, official_source_url, last_verified_at
+                  platform, platforms_data, mixed_entries, watch_url, official_source_url, last_verified_at
            FROM anime
            WHERE ${analyticsLiveClause}`
         ).all();
@@ -1521,14 +1645,55 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         animeRows = fallback.results || [];
       }
 
+      // Normalize, deduplicate, filter >= 4 chars, exclude dismissed, and auto-hide added titles
+      const mergedMissingSearchesMap = new Map<
+        string,
+        { queryText: string; searchCount: number; lastSearchedAt: string }
+      >();
+
+      for (const r of rawMissingRows) {
+        const normQuery = normalizeMissingSearchQuery(r.norm_query || r.display_query);
+        if (!normQuery) continue;
+        if (dismissedSet.has(normQuery)) continue;
+        if (doesMissingSearchMatchCatalog(normQuery, animeRows)) continue;
+
+        const existing = mergedMissingSearchesMap.get(normQuery);
+        const count = Number(r.search_count) || 0;
+        const lastAt = String(r.last_searched_at || '');
+        if (existing) {
+          existing.searchCount += count;
+          if (lastAt > existing.lastSearchedAt) {
+            existing.lastSearchedAt = lastAt;
+          }
+        } else {
+          mergedMissingSearchesMap.set(normQuery, {
+            queryText: normQuery,
+            searchCount: count,
+            lastSearchedAt: lastAt,
+          });
+        }
+      }
+
+      const missingSearches = Array.from(mergedMissingSearchesMap.values())
+        .sort(
+          (a, b) =>
+            b.searchCount - a.searchCount ||
+            b.lastSearchedAt.localeCompare(a.lastSearchedAt)
+        )
+        .slice(0, 15);
+
       const [trRes, dmRes, animeDemandRes] = await Promise.all([
         env.DB.prepare('SELECT anime_id, locale, translation_status FROM anime_translations')
           .all<{ anime_id: string; locale: string; translation_status: string }>()
           .catch(() => ({ results: [] })),
-        env.DB.prepare('SELECT anime_id, language, availability_status, verified_at, verified, status FROM anime_dub_matrix')
+        env.DB.prepare(
+          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix'
+        )
           .all<Record<string, any>>()
           .catch(async () => {
-            return env.DB!.prepare('SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix')
+            return env.DB!.prepare(
+              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix'
+            )
               .all<Record<string, any>>()
               .catch(() => ({ results: [] }));
           }),
@@ -1559,7 +1724,12 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           id: Number(a.id),
           title: String(a.title || ''),
           slug: a.slug ? String(a.slug) : null,
-          poster_url: (a.cover_image || a.poster_url) ? String(a.cover_image || a.poster_url) : null,
+          poster_url:
+            a.cover_image || a.poster_url ? String(a.cover_image || a.poster_url) : null,
+          languages: a.languages,
+          platforms_data: a.platforms_data,
+          streaming_partners: a.streaming_partners,
+          mixed_entries: a.mixed_entries,
         })),
         (animeDemandRes.results || []).map((d) => ({
           anime_id: Number(d.anime_id),
@@ -1570,7 +1740,8 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         })),
         (dmRes.results || []).map((m) => ({
           anime_id: Number(m.anime_id),
-          language: String(m.language || ''),
+          language: String(m.language || m.language_code || ''),
+          language_code: String(m.language_code || m.language || ''),
           verified: Boolean(m.verified_at || Number(m.verified) === 1 || m.verified === true),
           status: String(m.availability_status || m.status || 'complete'),
         }))

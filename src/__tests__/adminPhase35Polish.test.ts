@@ -12,8 +12,21 @@ import {
   checkDailyAiUsageQuota,
   scanExtendedDataHealth,
   computeHighDemandMissingDubs,
+  doesMissingSearchMatchCatalog,
 } from '../utils/adminPhase35Polish';
 import { validateContentDemandEvent } from '../utils/adminPhase3Intelligence';
+import {
+  isAdminAnalyticsPath,
+  isAnalyticsBotUserAgent,
+  sanitizeGeoRegion,
+  normalizeCanonicalOttPlatform,
+  canonicalizeOutboundUrl,
+  inferAnimeTitleFromOutboundUrl,
+  categorizeTrafficSource,
+  formatAnalyticsEventBadge,
+  formatRelativeTimeAgo,
+  normalizeMissingSearchQuery,
+} from '../utils/analytics';
 import { TEMP_BYPASS_ADMIN_AUTH } from '../utils/auth';
 import { handleAdminPhase35Routes } from '../server/routes/adminPhase35Routes';
 
@@ -321,3 +334,104 @@ test('validateContentDemandEvent supports Phase 3.5 anime_detail_view, watchlist
   });
   assert.equal(missingAnimeId.ok, false);
 });
+
+test('Edge Analytics v2: computeHighDemandMissingDubs reads anime.languages and never falsely flags fully dubbed titles', () => {
+  const ranked = computeHighDemandMissingDubs(
+    [
+      {
+        id: 10,
+        title: 'Lord of Mysteries',
+        slug: 'lord-of-mysteries',
+        languages: '["Tamil","Hindi","Telugu"]',
+      },
+      {
+        id: 11,
+        title: 'Chainsaw Man: The Movie - Reze Arc',
+        slug: 'chainsaw-man-reze-arc',
+        languages: 'Tamil, Hindi, Telugu',
+      },
+      {
+        id: 12,
+        title: 'Partial Dub Anime',
+        slug: 'partial-dub-anime',
+        languages: '["Hindi"]',
+      },
+    ],
+    [
+      { anime_id: 10, detail_views: 150, watchlist_adds: 40 },
+      { anime_id: 11, detail_views: 200, watchlist_adds: 60 },
+      { anime_id: 12, detail_views: 90, watchlist_adds: 10 },
+    ],
+    [] // empty anime_dub_matrix
+  );
+
+  // Titles 10 and 11 already have Tamil, Hindi, and Telugu in anime.languages -> never flagged!
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].anime_id, 12);
+  assert.deepEqual(ranked[0].verified_languages, ['Hindi']);
+  assert.deepEqual(ranked[0].missing_languages, ['Tamil', 'Telugu']);
+});
+
+test('Edge Analytics v2: doesMissingSearchMatchCatalog auto-hides queries matching published catalog titles', () => {
+  const catalog = [
+    { title: 'Frieren: Beyond Journey’s End', slug: 'frieren-beyond-journeys-end', status: 'ongoing' },
+    { title: 'Solo Leveling', slug: 'solo-leveling', status: 'completed' },
+    { title: 'Hidden Draft Anime', slug: 'hidden-draft-anime', status: 'pending' },
+  ];
+
+  assert.equal(doesMissingSearchMatchCatalog('frieren', catalog), true);
+  assert.equal(doesMissingSearchMatchCatalog('Solo Leveling', catalog), true);
+  assert.equal(doesMissingSearchMatchCatalog('hidden draft', catalog), false);
+  assert.equal(doesMissingSearchMatchCatalog('blue lock movie', catalog), false);
+});
+
+test('Edge Analytics v2: admin/bot detection, geo sanitization, OTT normalization, and URL canonicalization', () => {
+  assert.equal(isAdminAnalyticsPath('/admin'), true);
+  assert.equal(isAdminAnalyticsPath('/admin/analytics'), true);
+  assert.equal(isAdminAnalyticsPath('/anime/jujutsu-kaisen'), false);
+
+  assert.equal(isAnalyticsBotUserAgent('Mozilla/5.0 (compatible; Googlebot/2.1)'), true);
+  assert.equal(isAnalyticsBotUserAgent('Mozilla/5.0 HeadlessChrome/120.0.0.0'), true);
+  assert.equal(isAnalyticsBotUserAgent('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0'), false);
+
+  assert.deepEqual(sanitizeGeoRegion('Tamil Nadu', 'HK'), {
+    region: 'Unknown',
+    country: 'HK',
+    city: 'Unknown',
+  });
+  assert.deepEqual(sanitizeGeoRegion('Tamil Nadu', 'IN'), {
+    region: 'Tamil Nadu',
+    country: 'IN',
+    city: 'Unknown',
+  });
+  assert.deepEqual(sanitizeGeoRegion('California', 'US'), {
+    region: 'California',
+    country: 'US',
+    city: 'Unknown',
+  });
+
+  assert.equal(normalizeCanonicalOttPlatform('YouTube (Muse India) (Tamil)'), 'YouTube (Muse India)');
+  assert.equal(normalizeCanonicalOttPlatform('Muse India'), 'YouTube (Muse India)');
+  assert.equal(normalizeCanonicalOttPlatform('Ani-One India (Hindi)'), 'YouTube (Ani-One India)');
+  assert.equal(normalizeCanonicalOttPlatform('Amazon Prime Video India'), 'Prime Video');
+  assert.equal(normalizeCanonicalOttPlatform('Crunchyroll India'), 'Crunchyroll');
+
+  assert.equal(
+    canonicalizeOutboundUrl('https://www.crunchyroll.com/series/GRDV0019R/jujutsu-kaisen/?utm_source=anidub#ep1'),
+    'https://www.crunchyroll.com/series/GRDV0019R/jujutsu-kaisen'
+  );
+  assert.equal(
+    inferAnimeTitleFromOutboundUrl('https://www.crunchyroll.com/series/GRDV0019R/jujutsu-kaisen'),
+    'Jujutsu Kaisen'
+  );
+
+  assert.equal(categorizeTrafficSource('https://t.me/anidubindia', null), 'Telegram');
+  assert.equal(categorizeTrafficSource('https://www.google.co.in/search?q=anidub', null), 'Google Search');
+  assert.equal(categorizeTrafficSource('', null), 'Direct');
+
+  assert.equal(formatAnalyticsEventBadge('outbound_click', 'https://www.crunchyroll.com/series/123').label, 'Crunchyroll Click');
+  assert.equal(formatAnalyticsEventBadge('search_query', 'naruto').label, 'Search');
+  assert.equal(normalizeMissingSearchQuery('  Frieren   Season 2  '), 'frieren season 2');
+  assert.match(formatRelativeTimeAgo(new Date(Date.now() - 120_000).toISOString()), /2m ago/);
+});
+

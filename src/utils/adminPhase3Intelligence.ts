@@ -5,6 +5,7 @@
 
 import { languageCodeToName, languageNameToCode } from './adminOpsPro';
 import { sanitizeOptionalHttpsImageUrl } from './animeDetailsV2';
+import { normalizeCanonicalOttPlatform } from './analytics';
 
 export const FRANCHISE_RELATION_LABELS = [
   'Main Series',
@@ -417,7 +418,9 @@ export function validateContentDemandEvent(
   }
 
   const rawPlatform = String(input.platform_name ?? input.platformName ?? '').trim();
-  const platformName = rawPlatform ? rawPlatform.slice(0, 80) : null;
+  const platformName = rawPlatform
+    ? normalizeCanonicalOttPlatform(rawPlatform).slice(0, 80)
+    : null;
 
   if ((rawType === 'ott_impression' || rawType === 'ott_click') && !platformName) {
     return {

@@ -847,21 +847,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           if (dedupedInitial.length > 0) {
             onInitialCatalogLoaded?.(dedupedInitial);
           }
-          const trimmedQuery = normalizedApiSearch.trim();
-          if (trimmedQuery.length >= 2) {
-            void cloudflareApi.trackDemandEvent({
-              event_type: 'search_query',
-              query_text: trimmedQuery,
-              result_count:
-                typeof resolvedMeta.totalItems === 'number'
-                  ? resolvedMeta.totalItems
-                  : dedupedInitial.length,
-              language_code:
-                selectedLanguage && !selectedLanguage.toLowerCase().startsWith('all')
-                  ? selectedLanguage
-                  : undefined,
-            });
-          }
         } else {
           setRawAnimeList((prev) => {
             const merged = deduplicateAnimeById(prev, filteredNormalized);
@@ -940,6 +925,45 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       abortControllerRef.current?.abort();
     };
   }, [filterSignature]);
+
+  // Debounced zero-result search logging: only log after user stops typing for 2000ms
+  // (or presses Enter) AND trimmed query is >= 4 characters with 0 catalog matches.
+  const lastLoggedMissingSearchRef = useRef<string>('');
+  const logZeroResultSearchIfEligible = useCallback(
+    (rawQuery: string) => {
+      const normalized = String(rawQuery || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      if (normalized.length < 4) return;
+      if (lastLoggedMissingSearchRef.current === normalized) return;
+      lastLoggedMissingSearchRef.current = normalized;
+      void cloudflareApi.trackDemandEvent({
+        event_type: 'search_query',
+        query_text: normalized,
+        result_count: 0,
+        language_code:
+          selectedLanguage && !selectedLanguage.toLowerCase().startsWith('all')
+            ? selectedLanguage
+            : undefined,
+      });
+    },
+    [selectedLanguage]
+  );
+
+  useEffect(() => {
+    const normalized = String(effectiveSearch || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+    if (normalized.length < 4 || catalogStatus !== 'empty' || loading || rawAnimeList.length > 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      logZeroResultSearchIfEligible(normalized);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [effectiveSearch, catalogStatus, loading, rawAnimeList.length, logZeroResultSearchIfEligible]);
 
   const handleLoadMoreManual = useCallback(() => {
     if (loading || isFetchingNextPage || isFetchingRef.current || !paginationMeta.hasNextPage) {
@@ -1319,6 +1343,14 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     const trimmed = nextQuery.trim();
                     if (trimmed.length >= 2) {
                       setRecentSearches(addRecentSearch(trimmed, userId));
+                    }
+                    if (
+                      trimmed.length >= 4 &&
+                      catalogStatus === 'empty' &&
+                      !loading &&
+                      rawAnimeList.length === 0
+                    ) {
+                      logZeroResultSearchIfEligible(trimmed);
                     }
                     e.currentTarget.blur();
                   }

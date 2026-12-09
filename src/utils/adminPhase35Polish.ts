@@ -455,12 +455,87 @@ export interface HighDemandMissingDubItem {
 
 const CORE_REGIONAL_DUB_LANGUAGES = ['Tamil', 'Hindi', 'Telugu'] as const;
 
+function normalizeCoreRegionalLanguageName(raw: unknown): string | null {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === 'ta' || clean === 'tamil' || clean.includes('tamil')) return 'Tamil';
+  if (clean === 'hi' || clean === 'hindi' || clean.includes('hindi')) return 'Hindi';
+  if (clean === 'te' || clean === 'telugu' || clean.includes('telugu')) return 'Telugu';
+  if (clean === 'ml' || clean === 'malayalam' || clean.includes('malayalam')) return 'Malayalam';
+  if (clean === 'kn' || clean === 'kannada' || clean.includes('kannada')) return 'Kannada';
+  if (clean === 'bn' || clean === 'bengali' || clean.includes('bengali')) return 'Bengali';
+  return null;
+}
+
+function collectAnimeCatalogLanguages(
+  anime: {
+    languages?: unknown;
+    platforms_data?: unknown;
+    streaming_partners?: unknown;
+    mixed_entries?: unknown;
+  },
+  targetSet: Set<string>
+): void {
+  const inspectValue = (val: unknown) => {
+    if (!val) return;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return;
+      if (
+        (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+        (trimmed.startsWith('{') && trimmed.endsWith('}'))
+      ) {
+        try {
+          inspectValue(JSON.parse(trimmed));
+          return;
+        } catch {
+          // Fall through to token split
+        }
+      }
+      const tokens = trimmed.split(/[,|/;•+]+/);
+      for (const tok of tokens) {
+        const mapped = normalizeCoreRegionalLanguageName(tok);
+        if (mapped) targetSet.add(mapped);
+      }
+      return;
+    }
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        inspectValue(item);
+      }
+      return;
+    }
+    if (typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      if (obj.languages) inspectValue(obj.languages);
+      if (obj.dub_languages) inspectValue(obj.dub_languages);
+      if (obj.language) inspectValue(obj.language);
+      if (obj.language_code) inspectValue(obj.language_code);
+      for (const [k, v] of Object.entries(obj)) {
+        const mappedKey = normalizeCoreRegionalLanguageName(k);
+        if (mappedKey && v !== false && v !== 0 && v !== null) {
+          targetSet.add(mappedKey);
+        }
+      }
+    }
+  };
+
+  inspectValue(anime.languages);
+  inspectValue(anime.platforms_data);
+  inspectValue(anime.streaming_partners);
+  inspectValue(anime.mixed_entries);
+}
+
 export function computeHighDemandMissingDubs(
   animeRows: Array<{
     id: number;
     title: string;
     slug?: string | null;
     poster_url?: string | null;
+    languages?: unknown;
+    platforms_data?: unknown;
+    streaming_partners?: unknown;
+    mixed_entries?: unknown;
   }>,
   demandEventsByAnime: Array<{
     anime_id: number;
@@ -471,19 +546,24 @@ export function computeHighDemandMissingDubs(
   }>,
   verifiedDubMatrixRows: Array<{
     anime_id: number;
-    language: string;
+    language?: string;
+    language_code?: string;
     verified: number | boolean;
     status?: string | null;
   }>
 ): HighDemandMissingDubItem[] {
   const animeById = new Map<number, (typeof animeRows)[number]>();
+  const verifiedLangsByAnime = new Map<number, Set<string>>();
+
   for (const a of animeRows || []) {
     if (a && typeof a.id === 'number') {
       animeById.set(a.id, a);
+      const langSet = verifiedLangsByAnime.get(a.id) || new Set<string>();
+      collectAnimeCatalogLanguages(a, langSet);
+      verifiedLangsByAnime.set(a.id, langSet);
     }
   }
 
-  const verifiedLangsByAnime = new Map<number, Set<string>>();
   for (const row of verifiedDubMatrixRows || []) {
     const isVerified = row.verified === true || Number(row.verified) === 1;
     const status = String(row.status || '').toLowerCase();
@@ -491,10 +571,13 @@ export function computeHighDemandMissingDubs(
 
     const animeId = Number(row.anime_id);
     const set = verifiedLangsByAnime.get(animeId) || new Set<string>();
+    const rawLang = row.language || row.language_code || '';
     const normalizedLang =
+      normalizeCoreRegionalLanguageName(rawLang) ||
       CORE_REGIONAL_DUB_LANGUAGES.find(
-        (l) => l.toLowerCase() === String(row.language || '').trim().toLowerCase()
-      ) || String(row.language || '').trim();
+        (l) => l.toLowerCase() === String(rawLang).trim().toLowerCase()
+      ) ||
+      String(rawLang).trim();
     if (normalizedLang) set.add(normalizedLang);
     verifiedLangsByAnime.set(animeId, set);
   }
@@ -534,3 +617,56 @@ export function computeHighDemandMissingDubs(
 
   return results.sort((a, b) => b.total_demand_events - a.total_demand_events).slice(0, 15);
 }
+
+/**
+ * Checks whether a normalized missing-search query now matches an approved/live title,
+ * alternative title, or slug in the catalog so added titles are automatically hidden.
+ */
+export function doesMissingSearchMatchCatalog(
+  rawQuery: unknown,
+  catalogRows: Array<{
+    title?: unknown;
+    hindi_title?: unknown;
+    hindiTitle?: unknown;
+    slug?: unknown;
+  }>
+): boolean {
+  const normQuery = String(rawQuery || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!normQuery || normQuery.length < 4) return false;
+  const compactQuery = normQuery.replace(/\s+/g, '');
+
+  for (const row of catalogRows || []) {
+    if (!row) continue;
+    const statusLower = String((row as any).status || (row as any).moderation_status || (row as any).approval_status || '').trim().toLowerCase();
+    if (statusLower === 'pending' || statusLower === 'rejected') continue;
+    const candidates = [
+      row.title,
+      row.hindi_title,
+      row.hindiTitle,
+      row.slug ? String(row.slug).replace(/-/g, ' ') : '',
+    ];
+    for (const candidate of candidates) {
+      const normCand = String(candidate || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+      if (!normCand) continue;
+      const compactCand = normCand.replace(/\s+/g, '');
+      if (normCand === normQuery || compactCand === compactQuery) {
+        return true;
+      }
+      if (
+        normCand.length >= 4 &&
+        normQuery.length >= 4 &&
+        (normCand.includes(normQuery) || normQuery.includes(normCand))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+

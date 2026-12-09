@@ -1,31 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useUser } from '../lib/clerk';
-import { 
-  getOrCreateSessionId, 
-  sendAnalyticsPayload, 
+import {
+  getOrCreateSessionId,
+  sendAnalyticsPayload,
   calculateScrollDepth,
   trackAnalyticsEvent,
   flushAnalyticsEventQueue,
-  SESSION_HEARTBEAT_INTERVAL_MS
+  isAdminAnalyticsPath,
+  setAnalyticsAdminSessionActive,
+  SESSION_HEARTBEAT_INTERVAL_MS,
 } from '../utils/analytics';
 
 export interface GodModeTrackerProps {
   currentPath?: string;
   activeAnimeSlug?: string | null;
   activeTab?: string;
+  isAdminSession?: boolean;
 }
 
 export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
   currentPath,
   activeAnimeSlug,
-  activeTab
+  activeTab,
+  isAdminSession = false,
 }) => {
   const { user } = useUser();
   const clerkUserId = user?.id || null;
   const [trackerReady, setTrackerReady] = useState(false);
 
+  // Sync admin session exclusion flag globally so all telemetry calls skip admin sessions
+  useEffect(() => {
+    setAnalyticsAdminSessionActive(Boolean(isAdminSession || activeTab === 'admin'));
+  }, [isAdminSession, activeTab]);
+
   // Resolve current active effective route path
   const effectivePath = React.useMemo(() => {
+    if (activeTab === 'admin') return '/admin';
     if (activeAnimeSlug) return `/anime/${activeAnimeSlug}`;
     if (currentPath) return currentPath;
     if (activeTab && activeTab !== 'home' && activeTab !== 'catalog') return `/${activeTab}`;
@@ -44,6 +54,8 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
 
   // Flush current pageview metrics & queued UI interaction events to edge backend
   const flushPageviewMetrics = (isBeacon: boolean = false) => {
+    if (isAdminSession || isAdminAnalyticsPath(activePathRef.current)) return;
+
     flushAnalyticsEventQueue(isBeacon);
 
     const timeSpent = Math.max(0, Math.round((Date.now() - startTimeRef.current) / 1000));
@@ -71,8 +83,8 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
   useEffect(() => {
     if (!trackerReady) return;
 
-    // If path changed, flush stats for the previous path first
-    if (activePathRef.current !== effectivePath) {
+    // If path changed, flush stats for the previous path first (if it wasn't /admin*)
+    if (activePathRef.current !== effectivePath && !isAdminAnalyticsPath(activePathRef.current)) {
       flushPageviewMetrics(false);
     }
 
@@ -80,7 +92,11 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     startTimeRef.current = Date.now();
     maxScrollRef.current = calculateScrollDepth();
 
-    // Register new pageview
+    // Never register pageviews on /admin* or when admin session is active
+    if (isAdminSession || isAdminAnalyticsPath(effectivePath)) {
+      return;
+    }
+
     const sessionId = getOrCreateSessionId();
     sendAnalyticsPayload({
       sessionId,
@@ -88,9 +104,9 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
       type: 'pageview',
       path: effectivePath,
       timeSpentSeconds: 0,
-      maxScrollDepth: maxScrollRef.current
+      maxScrollDepth: maxScrollRef.current,
     });
-  }, [effectivePath, trackerReady]);
+  }, [effectivePath, trackerReady, isAdminSession]);
 
   // 2. Scroll depth passive listener
   useEffect(() => {
@@ -124,7 +140,6 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
       if (document.visibilityState === 'hidden') {
         flushPageviewMetrics(true);
       } else {
-        // Reset start time upon returning to tab
         startTimeRef.current = Date.now();
       }
     };
@@ -146,41 +161,78 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, []);
+  }, [isAdminSession]);
 
   // 4. Automatic Outbound Link & Click Tracker
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const handleGlobalClick = (e: MouseEvent) => {
+      if (isAdminSession || isAdminAnalyticsPath(window.location.pathname)) return;
+
       const target = (e.target as HTMLElement)?.closest('a, button');
       if (!target) return;
 
       const href = target.getAttribute('href') || target.getAttribute('data-href');
-      const actionTitle = target.getAttribute('title') || target.getAttribute('data-track') || target.textContent?.trim().slice(0, 30);
+      const actionTitle =
+        target.getAttribute('title') ||
+        target.getAttribute('data-track') ||
+        target.textContent?.trim().slice(0, 30);
+
+      const animeContainer = target.closest('[data-anime-title], [data-anime-id]');
+      const animeId =
+        target.getAttribute('data-anime-id') ||
+        animeContainer?.getAttribute('data-anime-id') ||
+        null;
+      const animeTitle =
+        target.getAttribute('data-anime-title') ||
+        animeContainer?.getAttribute('data-anime-title') ||
+        null;
 
       // Detect outbound streaming platform clicks
       if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
         try {
           const url = new URL(href);
           const currentHost = window.location.host;
-          
+
           if (url.host !== currentHost) {
             let eventType = 'outbound_click';
             const lowerHost = url.host.toLowerCase();
             if (lowerHost.includes('crunchyroll')) eventType = 'clicked_crunchyroll';
             else if (lowerHost.includes('netflix')) eventType = 'clicked_netflix';
-            else if (lowerHost.includes('jiocinema') || lowerHost.includes('hotstar')) eventType = 'clicked_jiocinema';
-            else if (lowerHost.includes('youtube')) eventType = 'clicked_youtube';
-            else if (lowerHost.includes('bilibili')) eventType = 'clicked_bilibili';
+            else if (
+              lowerHost.includes('jiocinema') ||
+              lowerHost.includes('hotstar') ||
+              lowerHost.includes('jiohotstar')
+            ) {
+              eventType = 'clicked_jiocinema';
+            } else if (
+              lowerHost.includes('primevideo') ||
+              lowerHost.includes('amazon.in') ||
+              lowerHost.includes('amazon.com')
+            ) {
+              eventType = 'clicked_prime_video';
+            } else if (lowerHost.includes('sonyliv')) {
+              eventType = 'clicked_sonyliv';
+            } else if (lowerHost.includes('youtube') || lowerHost.includes('youtu.be')) {
+              eventType = 'clicked_youtube';
+            } else if (lowerHost.includes('bilibili')) {
+              eventType = 'clicked_bilibili';
+            }
 
-            trackAnalyticsEvent(eventType, href, clerkUserIdRef.current);
+            trackAnalyticsEvent(eventType, href, clerkUserIdRef.current, {
+              animeId,
+              animeTitle,
+            });
           }
         } catch {}
       } else if (target.getAttribute('data-track-event')) {
         const customEvent = target.getAttribute('data-track-event');
         if (customEvent) {
-          trackAnalyticsEvent(customEvent, actionTitle || '', clerkUserIdRef.current);
+          trackAnalyticsEvent(customEvent, actionTitle || '', clerkUserIdRef.current, {
+            animeId,
+            animeTitle,
+          });
         }
       }
     };
@@ -189,12 +241,18 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     return () => {
       document.removeEventListener('click', handleGlobalClick, { capture: true });
     };
-  }, []);
+  }, [isAdminSession]);
 
-  // 5. Periodic Heartbeat Ping (Every 3 minutes) for Live Users tracking, gated by visibility & sessionStorage
+  // 5. Periodic Heartbeat Ping (Every 3 minutes) for Live Users tracking
   useEffect(() => {
     const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (
+        !isAdminSession &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        typeof window !== 'undefined' &&
+        !isAdminAnalyticsPath(window.location.pathname)
+      ) {
         const sessionId = getOrCreateSessionId();
         sendAnalyticsPayload({
           sessionId,
@@ -205,7 +263,7 @@ export const GodModeTracker: React.FC<GodModeTrackerProps> = ({
     }, SESSION_HEARTBEAT_INTERVAL_MS);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [isAdminSession]);
 
   // 6. Defer tracker activation until browser is idle after load (non-blocking)
   useEffect(() => {

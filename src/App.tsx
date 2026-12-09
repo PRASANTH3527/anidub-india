@@ -1285,7 +1285,11 @@ export default function App() {
       
       {/* GOD-MODE FIRST-PARTY EDGE ANALYTICS & TELEMETRY TRACKER */}
       <Suspense fallback={null}>
-        <GodModeTracker activeTab={activeTab} activeAnimeSlug={activeAnimeSlug} />
+        <GodModeTracker
+          activeTab={activeTab}
+          activeAnimeSlug={activeAnimeSlug}
+          isAdminSession={Boolean(isAdminAuthenticated && isClerkAdmin)}
+        />
       </Suspense>
 
       {/* OFFLINE STATUS INDICATOR (PWA) */}

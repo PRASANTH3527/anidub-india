@@ -22,6 +22,11 @@ import {
   writeWatchlistToStorage,
 } from '../utils/watchlist';
 import { CACHE_TTLS, queryCache } from './queryCache';
+import {
+  isAdminAnalyticsPath,
+  isAnalyticsAdminSessionActive,
+  normalizeCanonicalOttPlatform,
+} from '../utils/analytics';
 
 export interface PartnerEntry {
   name?: string;
@@ -3201,12 +3206,17 @@ class CloudflareApiService {
    * GOD-MODE ANALYTICS: Fetch live dashboard metrics from D1 Edge Analytics with explicit error diagnostics
    */
   public async fetchAnalyticsDashboardDetailed(
-    range: string = 'all'
+    range: string = 'all',
+    excludeBots: boolean = true
   ): Promise<{ ok: boolean; data: any | null; error?: string; status?: number }> {
     try {
-      const res = await this.smartFetch(`/api/analytics/dashboard?range=${encodeURIComponent(range)}`, {
-        headers: this.getHeaders(true),
-      });
+      const excludeParam = excludeBots ? '1' : '0';
+      const res = await this.smartFetch(
+        `/api/analytics/dashboard?range=${encodeURIComponent(range)}&excludeBots=${excludeParam}`,
+        {
+          headers: this.getHeaders(true),
+        }
+      );
       const json: any = await res.json().catch(() => ({}));
       if (res.ok && json?.success !== false) {
         return {
@@ -3233,8 +3243,11 @@ class CloudflareApiService {
   /**
    * GOD-MODE ANALYTICS: Fetch live dashboard metrics from D1 Edge Analytics
    */
-  public async fetchAnalyticsDashboard(range: string = 'all'): Promise<any> {
-    const detailed = await this.fetchAnalyticsDashboardDetailed(range);
+  public async fetchAnalyticsDashboard(
+    range: string = 'all',
+    excludeBots: boolean = true
+  ): Promise<any> {
+    const detailed = await this.fetchAnalyticsDashboardDetailed(range, excludeBots);
     return detailed.ok ? detailed.data : null;
   }
 
@@ -3960,11 +3973,25 @@ class CloudflareApiService {
     result_count?: number | null;
   }): void {
     try {
+      if (
+        isAnalyticsAdminSessionActive() ||
+        (typeof window !== 'undefined' &&
+          window.location &&
+          isAdminAnalyticsPath(window.location.pathname))
+      ) {
+        return;
+      }
+      const normalizedPayload = {
+        ...payload,
+        ...(payload.platform_name
+          ? { platform_name: normalizeCanonicalOttPlatform(payload.platform_name) }
+          : {}),
+      };
       const url = getCloudflareUrl('/api/analytics/event');
       void fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(normalizedPayload),
         keepalive: true,
       }).catch(() => {});
     } catch {
@@ -4278,7 +4305,8 @@ class CloudflareApiService {
    * Actionable Admin Analytics 2.0 (Real Content Demand Intelligence)
    */
   public async fetchAdminDemandAnalytics(
-    timeframe: 'today' | '7d' | '30d' | '90d' = '30d'
+    timeframe: 'today' | '7d' | '30d' | '90d' = '30d',
+    excludeBots: boolean = true
   ): Promise<{
     success: boolean;
     tableReady: boolean;
@@ -4311,8 +4339,9 @@ class CloudflareApiService {
       countsByCategory: Record<string, number>;
     };
   }> {
+    const excludeParam = excludeBots ? '1' : '0';
     const res = await this.smartFetch(
-      `/api/admin/analytics/demand?timeframe=${encodeURIComponent(timeframe)}`,
+      `/api/admin/analytics/demand?timeframe=${encodeURIComponent(timeframe)}&excludeBots=${excludeParam}`,
       {
         method: 'GET',
         headers: this.getHeaders(true),
@@ -4337,6 +4366,24 @@ class CloudflareApiService {
         healthyCount: 0,
         countsByCategory: {},
       },
+    };
+  }
+
+  public async dismissAdminMissingSearch(
+    queryText: string
+  ): Promise<{ success: boolean; dismissedQuery?: string }> {
+    const res = await this.smartFetch('/api/admin/analytics/missing-searches/dismiss', {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ queryText }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to dismiss missing search (HTTP ${res.status})`);
+    }
+    return {
+      success: Boolean(json?.success),
+      dismissedQuery: json?.dismissedQuery,
     };
   }
 

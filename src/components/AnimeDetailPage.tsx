@@ -2324,6 +2324,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             <a
                               key={entryRenderKey}
                               data-testid="platform-ott-watch-card"
+                              data-anime-id={String(anime.id)}
+                              data-anime-title={anime.title}
                               href={ottUrl}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -2331,9 +2333,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 void cloudflareApi.trackDemandEvent({
                                   event_type: 'ott_click',
                                   anime_id: String(anime.id),
-                                  platform_name: displaySubLabel
-                                    ? `${platform} (${displaySubLabel})`
-                                    : platform,
+                                  platform_name: platform,
                                   language_code: uiLocale,
                                 });
                               }}
