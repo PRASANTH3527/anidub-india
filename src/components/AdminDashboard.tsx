@@ -19,7 +19,6 @@ import {
   type AdminFeedbackItem, type AdminOverviewStats, type FeedbackStatus,
 } from './admin/types';
 import {
-  scanCatalogDataHealth,
   validateCsvDryRunRows,
   type AnimeEditorTabId,
   type CsvDryRunSummary,
@@ -389,16 +388,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     ) {
       void fetchFullIndexForTools(false);
     }
-    if (isClerkAdminAuthorized && activeTab === 'data_health') {
-      cloudflareApi
-        .fetchAdminDataHealth()
-        .then((dh: any) => {
-          if (dh?.report && typeof dh.report.flaggedCount === 'number') {
-            setServerDataHealthFlaggedCount(dh.report.flaggedCount);
-          }
-        })
-        .catch(() => {});
-    }
   }, [isClerkAdminAuthorized, activeTab, fetchFullIndexForTools]);
 
   // 2. Fetch Pending Submissions (Never auto-populating false default dub languages!)
@@ -679,19 +668,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [cfStatus, fullAdminIndex, catalogItems, catalogTotalItems, pendingItems, feedbackList]
   );
 
-  // 9. Data Health Report
+  // 9. Data Health Report (lazy-loaded from /api/admin/data-health when Data Health tab opens; never scan lightweight /api/anime/index)
   const dataHealthPool = useMemo(
     () => (fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems),
     [fullAdminIndex, catalogItems]
   );
 
-  const localQaDataHealthScan = useMemo(
-    () => scanCatalogDataHealth(dataHealthPool),
-    [dataHealthPool]
-  );
-
-  const effectiveDataHealthBadgeCount =
-    serverDataHealthFlaggedCount ?? localQaDataHealthScan.flaggedCount;
+  const effectiveDataHealthBadgeCount = serverDataHealthFlaggedCount ?? 0;
 
   const dataHealthReport = useMemo(() => {
     const audited = dataHealthPool

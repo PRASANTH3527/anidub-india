@@ -180,6 +180,84 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
     );
   });
 
+  it('4b. Catalog Data Health & QA Scanner detects missing_platform_links across platforms_data and platform text column, and respects last_verified_date', () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const sampleCatalog = [
+      {
+        id: 101,
+        title: 'Shinchan India TV Broadcast',
+        slug: 'shinchan-india-tv',
+        cover_image: 'https://s4.anilist.co/shinchan.jpg',
+        banner_image: 'https://s4.anilist.co/shinchan-banner.jpg',
+        synopsis: 'A full verified synopsis for Shinchan airing across Indian TV channels.',
+        languages: 'Hindi, Tamil, Telugu',
+        platform: 'Sony YAY! | Hungama TV | Crunchyroll',
+        watch_url: '',
+        platforms_data: JSON.stringify([
+          { name: 'Sony YAY!', url: '' },
+          { name: 'Hungama TV', url: '   ' },
+          { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/shinchan' },
+        ]),
+        episodes_count: 50,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 102,
+        title: 'Healthy Verified Entry',
+        slug: 'healthy-verified-entry',
+        cover_image: 'https://s4.anilist.co/healthy.jpg',
+        banner_image: 'https://s4.anilist.co/healthy-banner.jpg',
+        synopsis: 'A full verified synopsis with all valid artwork, links, and recent verification date.',
+        languages: 'Hindi',
+        platform: 'Crunchyroll, Netflix',
+        watch_url: '',
+        platforms_data: JSON.stringify([
+          { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/healthy' },
+          { name: 'Netflix', url: 'https://www.netflix.com/title/12345' },
+        ]),
+        episodes_count: 24,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 103,
+        title: 'Multi-Platform Partial Link Entry',
+        slug: 'multi-platform-partial',
+        cover_image: 'https://s4.anilist.co/partial.jpg',
+        banner_image: 'https://s4.anilist.co/partial-banner.jpg',
+        synopsis: 'A full verified synopsis where Crunchyroll has a link in platforms_data and watch_url, but Cartoon Network has no entry in platforms_data.',
+        languages: 'Hindi, Tamil',
+        platform: 'Crunchyroll | Cartoon Network',
+        watch_url: 'https://www.crunchyroll.com/partial',
+        platforms_data: JSON.stringify([
+          { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/partial' },
+        ]),
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+    ];
+
+    const report = scanCatalogDataHealth(sampleCatalog, { nowMs: Date.now() });
+    assert.equal(report.totalScanned, 3);
+    assert.equal(report.healthyCount, 1);
+    assert.equal(report.flaggedCount, 2);
+    assert.equal(report.countsByCategory.missing_platform_links, 2);
+    assert.equal(report.countsByCategory.stale_verification, 0);
+
+    const missingLinkIssues = report.issues.filter(
+      (iss) => iss.category === 'missing_platform_links'
+    );
+    assert.equal(missingLinkIssues.length, 2);
+    assert.equal(missingLinkIssues[0].label, 'MISSING PLATFORM LINK');
+    assert.equal(
+      missingLinkIssues[0].detail,
+      'Platform link is empty for: Sony YAY!, Hungama TV'
+    );
+    assert.equal(
+      missingLinkIssues[1].detail,
+      'Platform link is empty for: Cartoon Network'
+    );
+  });
+
   it('5. Safe CSV Import Dry-Run detects duplicates, missing titles, and never auto-populates false dub language defaults', () => {
     const existing = [{ id: 10, title: 'Naruto', slug: 'naruto' }];
     const summary = validateCsvDryRunRows(

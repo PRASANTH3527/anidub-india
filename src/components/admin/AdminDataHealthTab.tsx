@@ -123,6 +123,7 @@ const SCANNER_CATEGORIES: Array<{
   { id: 'all', label: 'All Flagged Issues' },
   { id: 'missing_artwork', label: 'Missing Posters / Banners' },
   { id: 'missing_synopsis', label: 'Missing Synopsis' },
+  { id: 'missing_platform_links', label: 'Missing Platform Links' },
   { id: 'duplicate_titles', label: 'Potential Duplicates' },
   { id: 'inconsistent_episodes', label: 'Inconsistent Episodes' },
   { id: 'unverified_dubs', label: 'Unverified Dub Claims' },
@@ -163,6 +164,10 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     checkedLinks: number;
   } | null>(null);
   const cancelLinksRef = useRef(false);
+  const catalogListRef = useRef(catalogList);
+  useEffect(() => {
+    catalogListRef.current = catalogList;
+  }, [catalogList]);
 
   const runServerScan = useCallback(async () => {
     setIsScanning(true);
@@ -179,7 +184,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
         setExtendedCounts(normalized.countsByCategory);
       } else {
         const localExt = scanExtendedDataHealth({
-          animeRows: catalogList.map((a) => ({
+          animeRows: catalogListRef.current.map((a) => ({
             id: Number(a.id),
             title: String(a.title || ''),
             slug: a.slug ?? null,
@@ -193,7 +198,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     } catch (err: any) {
       setScanError(err?.message || 'Unable to run server Data Health scan; using local catalog audit.');
       const localExt = scanExtendedDataHealth({
-        animeRows: catalogList.map((a) => ({
+        animeRows: catalogListRef.current.map((a) => ({
           id: Number(a.id),
           title: String(a.title || ''),
           slug: a.slug ?? null,
@@ -206,7 +211,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     } finally {
       setIsScanning(false);
     }
-  }, [catalogList]);
+  }, []);
 
   useEffect(() => {
     runServerScan();
@@ -282,10 +287,24 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   const activeLinkReport = chunkedLinkReport || linkCheckReport;
   const effectiveCheckingLinks = chunkedRunning || isCheckingLinks;
 
-  // Fallback local scan if server scan hasn't resolved yet
+  // Only fall back to local catalogList scan if server scan hasn't resolved AND catalogList actually contains full QA columns
+  // (never scan the lightweight /api/anime/index payload which omits banner_image, synopsis, platforms_data, watch_url, and last_verified_date)
   const activeScanReport: DataHealthScanReport = useMemo(() => {
     if (serverScanReport) return serverScanReport;
-    return scanCatalogDataHealth(catalogList);
+    const hasFullQaColumns = catalogList.some(
+      (row) =>
+        row &&
+        typeof row === 'object' &&
+        ('synopsis' in row ||
+          'banner_image' in row ||
+          'platforms_data' in row ||
+          'last_verified_date' in row ||
+          'last_verified_at' in row)
+    );
+    if (hasFullQaColumns) {
+      return scanCatalogDataHealth(catalogList);
+    }
+    return scanCatalogDataHealth([]);
   }, [serverScanReport, catalogList]);
 
   const animeById = useMemo(() => {
@@ -662,11 +681,15 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             );
           })}
           {filteredIssues.slice(0, 120).map((issue, idx) => {
-            const fullAnime = animeById.get(String(issue.animeId)) || {
+            const baseAnime = animeById.get(String(issue.animeId));
+            const fullAnime = {
+              ...(baseAnime || {}),
+              ...(issue.rawRow || {}),
               id: issue.animeId,
-              title: issue.title,
-              slug: issue.slug,
-              cover_image: issue.cover_image,
+              title: issue.title || issue.rawRow?.title || baseAnime?.title,
+              slug: issue.slug || issue.rawRow?.slug || baseAnime?.slug,
+              cover_image:
+                issue.cover_image || issue.rawRow?.cover_image || baseAnime?.cover_image,
             };
             return (
               <div

@@ -703,35 +703,55 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
-      const modCaps = await getAnimeModerationCapabilities(env.DB);
-      const liveClause = buildPublicLiveSqlClause(modCaps);
       let animeRows: Array<Record<string, any>> = [];
+      const filterPublishedRows = (rows: Array<Record<string, any>>) => {
+        const published = rows.filter(
+          (row) =>
+            row.is_published === undefined ||
+            row.is_published === null ||
+            Number(row.is_published) === 1 ||
+            row.is_published === true
+        );
+        return published.length > 0 ? published : rows;
+      };
+
       try {
         const res = await env.DB.prepare(
-          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, airing_status,
-                  episodes_count, episodes_per_season, season_episode_count, languages,
-                  platform, platforms_data, watch_url, official_source_url, last_verified_at
+          `SELECT id, title, slug, cover_image, banner_image, synopsis, platform, watch_url, platforms_data, episodes_count, episodes_per_season, mixed_entries, languages, last_verified_date, last_verified_at, is_published
            FROM anime
-           WHERE ${liveClause}
-           ORDER BY id DESC`
+           ORDER BY id DESC
+           LIMIT 1000`
         ).all();
-        animeRows = res.results || [];
+        animeRows = filterPublishedRows(res.results || []);
       } catch (colErr) {
         if (!isMissingColumnError(colErr)) throw colErr;
-        const fallback = await env.DB.prepare(
-          `SELECT id, title, slug, synopsis, cover_image, banner_image, status, episodes_count, languages, platform, watch_url FROM anime WHERE ${liveClause} ORDER BY id DESC`
-        ).all();
-        animeRows = fallback.results || [];
+        try {
+          const fallback = await env.DB.prepare(
+            `SELECT id, title, slug, cover_image, banner_image, synopsis, platform, watch_url, platforms_data, episodes_count, episodes_per_season, mixed_entries, languages, last_verified_date, is_published
+             FROM anime
+             ORDER BY id DESC
+             LIMIT 1000`
+          ).all();
+          animeRows = filterPublishedRows(fallback.results || []);
+        } catch {
+          const legacyFallback = await env.DB.prepare(
+            `SELECT id, title, slug, cover_image, banner_image, synopsis, platform, watch_url, platforms_data, episodes_count, episodes_per_season, mixed_entries, languages, last_verified_at, is_published
+             FROM anime
+             ORDER BY id DESC
+             LIMIT 1000`
+          ).all();
+          animeRows = filterPublishedRows(legacyFallback.results || []);
+        }
       }
 
       const [dmRes, frRes] = await Promise.all([
         env.DB.prepare(
-          'SELECT anime_id, availability_status, verified_at FROM anime_dub_matrix'
+          'SELECT anime_id, availability_status, verified_at FROM anime_dub_matrix LIMIT 2000'
         )
           .all<{ anime_id: string; availability_status: string; verified_at: string | null }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          'SELECT id, franchise_key, anime_id, relation_label, watch_order FROM anime_franchise_links'
+          'SELECT id, franchise_key, anime_id, relation_label, watch_order FROM anime_franchise_links LIMIT 2000'
         )
           .all<Record<string, any>>()
           .catch(() => ({ results: [] })),

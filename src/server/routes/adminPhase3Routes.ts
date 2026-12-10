@@ -1505,6 +1505,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
             countsByCategory: {
               missing_artwork: 0,
               missing_synopsis: 0,
+              missing_platform_links: 0,
               duplicate_titles: 0,
               inconsistent_episodes: 0,
               unverified_dubs: 0,
@@ -1737,6 +1738,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           countsByCategory: {
             missing_artwork: 0,
             missing_synopsis: 0,
+            missing_platform_links: 0,
             duplicate_titles: 0,
             inconsistent_episodes: 0,
             unverified_dubs: 0,

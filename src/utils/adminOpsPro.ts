@@ -561,6 +561,7 @@ export function computeMetadataFieldDiffs(
 export type QaIssueCategory =
   | 'missing_artwork'
   | 'missing_synopsis'
+  | 'missing_platform_links'
   | 'duplicate_titles'
   | 'inconsistent_episodes'
   | 'unverified_dubs'
@@ -586,6 +587,7 @@ export interface QaFlaggedIssueRow extends QaIssueDetail {
   title: string;
   slug: string;
   cover_image: string;
+  rawRow?: Record<string, any>;
 }
 
 export interface QaFlaggedAnimeItem {
@@ -597,6 +599,7 @@ export interface QaFlaggedAnimeItem {
   languages: string[];
   platform: string;
   lastVerifiedAt: string | null;
+  rawRow?: Record<string, any>;
   issues: QaIssueDetail[];
 }
 
@@ -613,6 +616,159 @@ export interface QaHealthScanReport {
 }
 
 export type DataHealthScanReport = QaHealthScanReport;
+
+const PLACEHOLDER_PLATFORM_TOKENS = new Set([
+  '',
+  'none',
+  'n/a',
+  'na',
+  'null',
+  'undefined',
+  'unknown',
+  'tba',
+  'tbd',
+  '-',
+]);
+
+export function isValidHttpWatchUrl(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (!/^https?:\/\/\S+/i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function parsePlatformsDataArray(rawPlatformsData: unknown): Array<Record<string, any>> {
+  if (!rawPlatformsData) return [];
+  const normalizeEntry = (item: unknown): Record<string, any> | null => {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      return trimmed ? { name: trimmed, url: '' } : null;
+    }
+    if (item && typeof item === 'object') {
+      return item as Record<string, any>;
+    }
+    return null;
+  };
+
+  if (Array.isArray(rawPlatformsData)) {
+    return rawPlatformsData.map(normalizeEntry).filter((item): item is Record<string, any> => item !== null);
+  }
+  if (typeof rawPlatformsData === 'string') {
+    const trimmed = rawPlatformsData.trim();
+    if (!trimmed || trimmed === '[]' || trimmed === 'null') return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map(normalizeEntry).filter((item): item is Record<string, any> => item !== null);
+      }
+      if (parsed && typeof parsed === 'object') {
+        return Object.entries(parsed).map(([key, val]) => {
+          if (typeof val === 'string') {
+            return { name: key, url: val };
+          }
+          if (val && typeof val === 'object') {
+            return { name: key, ...(val as Record<string, any>) };
+          }
+          return { name: key, url: '' };
+        });
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function parsePlatformNamesList(rawPlatform: unknown): string[] {
+  if (!rawPlatform) return [];
+  const rawTokens: string[] = Array.isArray(rawPlatform)
+    ? rawPlatform.map((v) => String(v ?? ''))
+    : String(rawPlatform).split(/[|,]/);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const token of rawTokens) {
+    const cleaned = token.trim();
+    const lower = cleaned.toLowerCase();
+    if (!cleaned || PLACEHOLDER_PLATFORM_TOKENS.has(lower)) continue;
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      result.push(cleaned);
+    }
+  }
+  return result;
+}
+
+export function findMissingPlatformLinksForRow(row: Record<string, any>): string[] {
+  const platformsDataItems = parsePlatformsDataArray(
+    row.platforms_data ?? row.platformsData ?? row.streaming_partners ?? row.streamingPartners
+  );
+  const platformsWithValidUrl = new Set<string>();
+  const platformsSeenInData = new Set<string>();
+  const validUrlsInPlatformsData = new Set<string>();
+  const missingMap = new Map<string, string>();
+
+  for (const item of platformsDataItems) {
+    const rawName = String(
+      item?.name ?? item?.platform ?? item?.provider ?? item?.title ?? item?.label ?? ''
+    ).trim();
+    if (!rawName) continue;
+    const lowerName = rawName.toLowerCase();
+    if (PLACEHOLDER_PLATFORM_TOKENS.has(lowerName)) continue;
+
+    platformsSeenInData.add(lowerName);
+    const rawUrl =
+      item?.url ?? item?.watch_url ?? item?.watchUrl ?? item?.link ?? item?.href ?? item?.streamUrl ?? '';
+
+    if (isValidHttpWatchUrl(rawUrl)) {
+      platformsWithValidUrl.add(lowerName);
+      validUrlsInPlatformsData.add(String(rawUrl).trim());
+      missingMap.delete(lowerName);
+    } else if (!platformsWithValidUrl.has(lowerName)) {
+      if (!missingMap.has(lowerName)) {
+        missingMap.set(lowerName, rawName);
+      }
+    }
+  }
+
+  const textPlatforms = parsePlatformNamesList(row.platform ?? row.platforms);
+  const topLevelWatchUrl = String(
+    row.watch_url ?? row.watchUrl ?? row.streamUrl ?? row.official_source_url ?? ''
+  ).trim();
+  const hasValidTopLevelWatchUrl = isValidHttpWatchUrl(topLevelWatchUrl);
+  // A single top-level watch_url only covers an unlisted platform when platforms_data has no entries
+  // and only a single platform is listed in `platform` (or topLevelWatchUrl isn't already belonging to another platform in platforms_data).
+  const canUseTopLevelWatchUrlFallback =
+    hasValidTopLevelWatchUrl &&
+    platformsDataItems.length === 0 &&
+    textPlatforms.length === 1 &&
+    !validUrlsInPlatformsData.has(topLevelWatchUrl);
+
+  for (const platformName of textPlatforms) {
+    const lowerName = platformName.toLowerCase();
+    if (platformsWithValidUrl.has(lowerName)) {
+      continue;
+    }
+    if (platformsSeenInData.has(lowerName)) {
+      if (!missingMap.has(lowerName)) {
+        missingMap.set(lowerName, platformName);
+      }
+      continue;
+    }
+    if (!canUseTopLevelWatchUrlFallback) {
+      if (!missingMap.has(lowerName)) {
+        missingMap.set(lowerName, platformName);
+      }
+    }
+  }
+
+  return Array.from(missingMap.values());
+}
 
 export function scanCatalogDataHealth(
   animeRows: Array<Record<string, any>>,
@@ -639,6 +795,7 @@ export function scanCatalogDataHealth(
   const categoryCounts: Record<QaIssueCategory, number> = {
     missing_artwork: 0,
     missing_synopsis: 0,
+    missing_platform_links: 0,
     duplicate_titles: 0,
     inconsistent_episodes: 0,
     unverified_dubs: 0,
@@ -691,7 +848,13 @@ export function scanCatalogDataHealth(
         : [];
     const platform = String(row.platform || '').trim();
     const watchUrl = String(row.watch_url || row.streamUrl || row.official_source_url || '').trim();
-    const lastVerifiedAt = row.last_verified_at ? String(row.last_verified_at) : null;
+    const rawLastVerified =
+      row.last_verified_date ||
+      row.last_verified_at ||
+      row.lastVerifiedDate ||
+      row.lastVerifiedAt ||
+      null;
+    const lastVerifiedAt = rawLastVerified ? String(rawLastVerified).trim() || null : null;
 
     const issues: QaIssueDetail[] = [];
 
@@ -725,7 +888,19 @@ export function scanCatalogDataHealth(
       });
     }
 
-    // 3. Potential duplicate titles
+    // 3. Missing platform links
+    const missingPlatformNames = findMissingPlatformLinksForRow(row);
+    if (missingPlatformNames.length > 0) {
+      issues.push({
+        category: 'missing_platform_links',
+        severity: 'warning',
+        label: 'MISSING PLATFORM LINK',
+        detail: `Platform link is empty for: ${missingPlatformNames.join(', ')}`,
+        targetEditorTab: 'dubs',
+      });
+    }
+
+    // 4. Potential duplicate titles
     const normTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, '').trim();
     const dupIds = normTitle ? titleFrequency.get(normTitle) || [] : [];
     if (dupIds.length > 1) {
@@ -738,7 +913,7 @@ export function scanCatalogDataHealth(
       });
     }
 
-    // 4. Inconsistent episode counts
+    // 5. Inconsistent episode counts
     const epCount = Number(row.episodes_count ?? row.episodes ?? row.episode_count ?? 0);
     const epsPerSeason = String(row.episodes_per_season || row.season_episode_count || '').trim();
     let seasonSum = 0;
@@ -766,10 +941,17 @@ export function scanCatalogDataHealth(
       });
     }
 
-    // 5. Unverified dub claims
+    // 6. Unverified dub claims
     const matrixEntries = matrixByAnime.get(animeId) || [];
     const hasVerifiedMatrix = matrixEntries.some(
       (m) => m.availability_status === 'complete' || m.availability_status === 'partial'
+    );
+    const hasValidPlatformsDataUrl = parsePlatformsDataArray(
+      row.platforms_data ?? row.platformsData
+    ).some((item) =>
+      isValidHttpWatchUrl(
+        item?.url ?? item?.watch_url ?? item?.watchUrl ?? item?.link ?? item?.href ?? item?.streamUrl
+      )
     );
     if (rawLangs.length === 0 && !hasVerifiedMatrix) {
       issues.push({
@@ -779,7 +961,7 @@ export function scanCatalogDataHealth(
         detail: 'No verified Indian dub languages or matrix records assigned.',
         targetEditorTab: 'dubs',
       });
-    } else if (rawLangs.length > 0 && !platform && !watchUrl && !hasVerifiedMatrix) {
+    } else if (rawLangs.length > 0 && !platform && !watchUrl && !hasValidPlatformsDataUrl && !hasVerifiedMatrix) {
       issues.push({
         category: 'unverified_dubs',
         severity: 'warning',
@@ -789,7 +971,7 @@ export function scanCatalogDataHealth(
       });
     }
 
-    // 6. Stale OTT verification dates (> 90 days)
+    // 7. Stale OTT verification dates (> 90 days)
     const latestMatrixVerified = matrixEntries
       .map((m) => (m.verified_at ? Date.parse(m.verified_at) : NaN))
       .filter((n) => Number.isFinite(n))
@@ -830,6 +1012,7 @@ export function scanCatalogDataHealth(
           title,
           slug,
           cover_image: posterUrl || '/logo.png',
+          rawRow: row,
         });
       }
       flaggedItems.push({
@@ -841,6 +1024,7 @@ export function scanCatalogDataHealth(
         languages: rawLangs,
         platform,
         lastVerifiedAt,
+        rawRow: row,
         issues,
       });
     }

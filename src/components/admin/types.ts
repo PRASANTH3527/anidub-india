@@ -30,6 +30,7 @@ export type DataHealthFilter =
   | 'all'
   | 'missing_artwork'
   | 'missing_synopsis'
+  | 'missing_platform_links'
   | 'duplicate_titles'
   | 'inconsistent_episodes'
   | 'unverified_dubs'
