@@ -1,5 +1,10 @@
 import { getAuth, getAdminAuth, extractClientIp } from '../../utils/auth';
-import { buildLanguageLikePatterns, buildPaginatedMeta, parsePaginationQuery } from '../../utils/pagination';
+import {
+  buildLanguageLikePatterns,
+  buildPaginatedMeta,
+  compareAnimeByExploreSort,
+  parsePaginationQuery,
+} from '../../utils/pagination';
 import { computeDynamicLanguageFilters, extractUniqueLanguagesFromAnimeList, formatLanguagesBulletList } from '../../utils/languages';
 import {
   validateExternalImageUrl,
@@ -50,9 +55,12 @@ import {
 
 import {
   BASE_PUBLISHED_CLAUSE,
+  COMMUNITY_SORT_MIN_VOTES,
   buildAdminCatalogSqlClause,
+  buildExploreDefaultOrderBySql,
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
+  syncAnimeUserRatingAggregates,
 } from '../../utils/moderationStatus';
 
 export { BASE_PUBLISHED_CLAUSE };
@@ -151,11 +159,16 @@ const franchiseLinksCacheByDb = new WeakMap<
   object,
   { expiresAt: number; map: Map<string, string> }
 >();
+const catalogIndexCacheByDb = new WeakMap<
+  object,
+  { expiresAt: number; data: Record<string, unknown>[] }
+>();
 
 export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
   if (db && typeof db === 'object') {
     catalogSummaryCacheByDb.delete(db);
     franchiseLinksCacheByDb.delete(db);
+    catalogIndexCacheByDb.delete(db);
   }
 }
 
@@ -386,15 +399,36 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
   ) {
     try {
       if (env.DB) {
+        const bypassIndexCache = url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
+        const dbObj = env.DB as unknown as object;
+        if (!bypassIndexCache && dbObj && typeof dbObj === 'object') {
+          const cachedIdx = catalogIndexCacheByDb.get(dbObj);
+          if (cachedIdx && Date.now() < cachedIdx.expiresAt) {
+            return jsonResponse(
+              {
+                data: cachedIdx.data,
+                total: cachedIdx.data.length,
+                mode: 'index',
+              },
+              200,
+              request,
+              {
+                'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+              }
+            );
+          }
+        }
+
         const indexCaps = await getAnimeModerationCapabilities(env.DB);
         const indexLiveClause = buildPublicLiveSqlClause(indexCaps);
+        const indexOrderSql = buildExploreDefaultOrderBySql(indexCaps);
         let rows: Record<string, unknown>[] = [];
         try {
           const res = await env.DB.prepare(
-            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count, studio, mixed_entries
+            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, user_rating_avg, user_rating_count, type, year, platform, popularity, episodes_count, studio, mixed_entries
              FROM anime
              WHERE ${indexLiveClause}
-             ORDER BY popularity DESC, id DESC`
+             ${indexOrderSql}`
           ).all();
           rows = res.results || [];
         } catch (colErr) {
@@ -404,7 +438,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
                FROM anime
                WHERE ${indexLiveClause}
-               ORDER BY popularity DESC, id DESC`
+               ORDER BY LOWER(title) ASC`
             ).all();
             rows = midRes.results || [];
           } catch (midErr) {
@@ -413,55 +447,55 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
                FROM anime
                WHERE ${indexLiveClause}
-               ORDER BY popularity DESC, id DESC`
+               ORDER BY LOWER(title) ASC`
             ).all();
             rows = fallbackRes.results || [];
           }
         }
 
-        const franchiseKeyByAnimeId = new Map<string, string>();
-        try {
-          const franchiseRes = await env.DB.prepare(
-            `SELECT anime_id, franchise_key FROM anime_franchise_links`
-          ).all();
-          for (const fRow of franchiseRes.results || []) {
-            if (fRow.anime_id !== undefined && fRow.franchise_key) {
-              franchiseKeyByAnimeId.set(String(fRow.anime_id), String(fRow.franchise_key));
-            }
-          }
-        } catch {
-          // Optional table in minimal test setups
+        const franchiseKeyByAnimeId = await getCachedFranchiseLinksMap(env.DB);
+
+        const lightweight = rows
+          .map((row) => {
+            const canonicalStatus = resolveCanonicalAnimeStatus(row as Record<string, string | null | undefined>);
+            const coverUrl = typeof row.cover_image === 'string' ? row.cover_image : '';
+            const releaseYear = row.year ?? null;
+            const fKey = franchiseKeyByAnimeId.get(String(row.id)) || null;
+            const userRatingAvg = Number(row.user_rating_avg) || 0;
+            const userRatingCount = Math.max(0, Math.floor(Number(row.user_rating_count) || 0));
+            return {
+              id: row.id,
+              slug: row.slug || null,
+              title: row.title,
+              cover_url: coverUrl,
+              cover_image: coverUrl,
+              genres: row.genres || '',
+              languages: row.languages || '',
+              status: canonicalStatus,
+              airing_status: canonicalStatus,
+              rating: row.rating !== undefined && row.rating !== null ? Number(row.rating) : 0,
+              user_rating_avg: userRatingAvg,
+              user_rating_count: userRatingCount,
+              type: row.type || 'TV Series',
+              release_year: releaseYear,
+              year: releaseYear,
+              platform: row.platform || '',
+              popularity: Number(row.popularity) || 0,
+              episodes_count: row.episodes_count !== undefined ? row.episodes_count : null,
+              studio: typeof row.studio === 'string' ? row.studio : '',
+              ...(fKey ? { franchise_key: fKey } : {}),
+              ...(row.mixed_entries !== undefined ? { mixed_entries: row.mixed_entries } : {}),
+            };
+          })
+          .sort((a, b) => compareAnimeByExploreSort(a, b, 'default'));
+
+        if (dbObj && typeof dbObj === 'object') {
+          catalogIndexCacheByDb.set(dbObj, {
+            expiresAt: Date.now() + PUBLIC_CATALOG_MEMORY_TTL_MS,
+            data: lightweight,
+          });
         }
 
-        const lightweight = rows.map((row) => {
-          const canonicalStatus = resolveCanonicalAnimeStatus(row as Record<string, string | null | undefined>);
-          const coverUrl = typeof row.cover_image === 'string' ? row.cover_image : '';
-          const releaseYear = row.year ?? null;
-          const fKey = franchiseKeyByAnimeId.get(String(row.id)) || null;
-          return {
-            id: row.id,
-            slug: row.slug || null,
-            title: row.title,
-            cover_url: coverUrl,
-            cover_image: coverUrl,
-            genres: row.genres || '',
-            languages: row.languages || '',
-            status: canonicalStatus,
-            airing_status: canonicalStatus,
-            rating: row.rating !== undefined && row.rating !== null ? Number(row.rating) : 0,
-            type: row.type || 'TV Series',
-            release_year: releaseYear,
-            year: releaseYear,
-            platform: row.platform || '',
-            popularity: Number(row.popularity) || 0,
-            episodes_count: row.episodes_count !== undefined ? row.episodes_count : null,
-            studio: typeof row.studio === 'string' ? row.studio : '',
-            ...(fKey ? { franchise_key: fKey } : {}),
-            ...(row.mixed_entries !== undefined ? { mixed_entries: row.mixed_entries } : {}),
-          };
-        });
-
-        const bypassIndexCache = url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
         return jsonResponse(
           {
             data: lightweight,
@@ -558,7 +592,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const tvBroadcast = url.searchParams.get('tvBroadcast') === 'true';
       const rawSearch = url.searchParams.get('search') || url.searchParams.get('q');
       const search = rawSearch && !rawSearch.trim().toLowerCase().startsWith('/admin') ? rawSearch.trim() : '';
-      const sort = url.searchParams.get('sort') || 'popularity';
+      const rawSortParam = (url.searchParams.get('sort') || '').trim().toLowerCase();
+      const sort = rawSortParam || (adminCatalog || includePending ? 'id_desc' : 'default');
       const selectedMatrixLangCode =
         language &&
         language !== 'All' &&
@@ -793,12 +828,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           }
 
           const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-          let orderSql = 'ORDER BY popularity DESC, id DESC';
-          if (sort === 'rating') orderSql = 'ORDER BY rating DESC, id DESC';
-          else if (sort === 'newest') orderSql = 'ORDER BY year DESC, id DESC';
-          else if (sort === 'title') orderSql = 'ORDER BY title ASC, id DESC';
-          else if (sort === 'id_desc') orderSql = 'ORDER BY id DESC';
-          else if (sort === 'id_asc') orderSql = 'ORDER BY id ASC';
+          let orderSql = buildExploreDefaultOrderBySql(catalogCaps, COMMUNITY_SORT_MIN_VOTES);
+          if (sort === 'community' || sort === 'community_rated' || sort === 'user_rating') {
+            orderSql = buildExploreDefaultOrderBySql(catalogCaps, 1);
+          } else if (sort === 'rating' || sort === 'imdb' || sort === 'top_rated_imdb') {
+            orderSql = 'ORDER BY COALESCE(rating, 0) DESC, LOWER(title) ASC, id DESC';
+          } else if (sort === 'newest' || sort === 'release_year' || sort === 'year') {
+            orderSql = 'ORDER BY COALESCE(year, 0) DESC, LOWER(title) ASC, id DESC';
+          } else if (sort === 'title' || sort === 'a_to_z' || sort === 'az') {
+            orderSql = 'ORDER BY LOWER(title) ASC, id DESC';
+          } else if (sort === 'title_desc' || sort === 'z_to_a' || sort === 'za') {
+            orderSql = 'ORDER BY LOWER(title) DESC, id DESC';
+          } else if (sort === 'recently_added' || sort === 'latest' || sort === 'id_desc') {
+            orderSql = 'ORDER BY id DESC';
+          } else if (sort === 'id_asc') {
+            orderSql = 'ORDER BY id ASC';
+          } else if (sort === 'popularity') {
+            orderSql = 'ORDER BY COALESCE(popularity, 0) DESC, LOWER(title) ASC, id DESC';
+          }
 
           const localeParam = normalizeTranslationLocale(url.searchParams.get('locale') || url.searchParams.get('lang'));
 
@@ -809,12 +856,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (search) {
             // 100% Automatic Full-Catalog Search: evaluate all rows matching the non-search filters
             // using scoreAnimeMatch / rankAnimeSearchResults across the entire published catalog.
-            const allCandidatesRes = await env.DB.prepare(
-              `SELECT * FROM anime ${whereSql} ${orderSql} LIMIT 500`
-            )
-              .bind(...params)
-              .all();
-            const candidateRows = allCandidatesRes.results || [];
+            let candidateRows: Record<string, unknown>[] = [];
+            try {
+              const allCandidatesRes = await env.DB.prepare(
+                `SELECT * FROM anime ${whereSql} ${orderSql} LIMIT 500`
+              )
+                .bind(...params)
+                .all();
+              candidateRows = allCandidatesRes.results || [];
+            } catch (orderErr) {
+              if (!isMissingColumnError(orderErr)) throw orderErr;
+              const fallbackCandidatesRes = await env.DB.prepare(
+                `SELECT * FROM anime ${whereSql} ORDER BY LOWER(title) ASC LIMIT 500`
+              )
+                .bind(...params)
+                .all();
+              candidateRows = fallbackCandidatesRes.results || [];
+            }
 
             const franchiseKeyByAnimeId = await getCachedFranchiseLinksMap(env.DB);
 
@@ -835,14 +893,20 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 includePlatformNamesFallback: false,
               });
               const fKey = franchiseKeyByAnimeId.get(String(row.id));
+              const userRatingAvg = Number(row.user_rating_avg) || 0;
+              const userRatingCount = Math.max(0, Math.floor(Number(row.user_rating_count) || 0));
               const baseRow =
                 parsedPartners.length === 0
                   ? {
                       ...canonicalRow,
+                      user_rating_avg: userRatingAvg,
+                      user_rating_count: userRatingCount,
                       ...(fKey ? { franchise_key: fKey } : {}),
                     }
                   : {
                       ...canonicalRow,
+                      user_rating_avg: userRatingAvg,
+                      user_rating_count: userRatingCount,
                       ...(fKey ? { franchise_key: fKey } : {}),
                       streaming_partners: parsedPartners,
                       platforms_data: parsedPartners,
@@ -852,18 +916,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               return mergePublishedTranslation(baseRow, translationsByAnimeId.get(String(row.id)), localeParam);
             });
 
-            const searchSort =
-              sort === 'rating' ||
-              sort === 'newest' ||
-              sort === 'title' ||
-              sort === 'popularity' ||
-              sort === 'relevance'
-                ? sort
-                : 'popularity';
             const ranked = rankAnimeSearchResults(
               normalizedCandidates as Array<Record<string, unknown> & SearchableAnimeRecord>,
               search,
-              { sort: searchSort }
+              { sort }
             );
             totalItems = ranked.length;
             meta = buildPaginatedMeta(totalItems, page, limit);
@@ -875,8 +931,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
             if (totalItems > 0) {
               const queryParams = [...params, limit, offset];
-              const dataRes = await env.DB.prepare(`SELECT * FROM anime ${whereSql} ${orderSql} LIMIT ? OFFSET ?`).bind(...queryParams).all();
-              const rawRows = dataRes.results || [];
+              let rawRows: Record<string, unknown>[] = [];
+              try {
+                const dataRes = await env.DB.prepare(
+                  `SELECT * FROM anime ${whereSql} ${orderSql} LIMIT ? OFFSET ?`
+                )
+                  .bind(...queryParams)
+                  .all();
+                rawRows = dataRes.results || [];
+              } catch (orderErr) {
+                if (!isMissingColumnError(orderErr)) throw orderErr;
+                const fallbackDataRes = await env.DB.prepare(
+                  `SELECT * FROM anime ${whereSql} ORDER BY LOWER(title) ASC LIMIT ? OFFSET ?`
+                )
+                  .bind(...queryParams)
+                  .all();
+                rawRows = fallbackDataRes.results || [];
+              }
+
               const translationsByAnimeId =
                 localeParam && localeParam !== 'en'
                   ? await fetchPublishedTranslationsMap(
@@ -892,11 +964,19 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   defaultWhenEmpty: false,
                   includePlatformNamesFallback: false,
                 });
+                const userRatingAvg = Number(row.user_rating_avg) || 0;
+                const userRatingCount = Math.max(0, Math.floor(Number(row.user_rating_count) || 0));
                 const baseRow =
                   parsedPartners.length === 0
-                    ? canonicalRow
+                    ? {
+                        ...canonicalRow,
+                        user_rating_avg: userRatingAvg,
+                        user_rating_count: userRatingCount,
+                      }
                     : {
                         ...canonicalRow,
+                        user_rating_avg: userRatingAvg,
+                        user_rating_count: userRatingCount,
                         streaming_partners: parsedPartners,
                         platforms_data: parsedPartners,
                         watch_providers: parsedPartners,
@@ -2861,6 +2941,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
           const avgScore = statsRes?.average_score != null ? Number(Number(statsRes.average_score).toFixed(1)) : roundedRating;
           const totalVotes = Number(statsRes?.total_votes || 1);
+
+          await syncAnimeUserRatingAggregates(env.DB, animeId);
+          invalidatePublicCatalogMemoryCaches(env.DB);
 
           return jsonResponse(
             {

@@ -704,6 +704,107 @@ function parsePlatformNamesList(rawPlatform: unknown): string[] {
   return result;
 }
 
+const EXEMPT_NON_OTT_SUBSTRINGS = [
+  'sony yay',
+  'hungama',
+  'super hungama',
+  'cartoon network',
+  'pogo',
+  'disney channel',
+  'disney xd',
+  'disney junior',
+  'marvel hq',
+  'sonic',
+  'nickelodeon',
+  'animax',
+  'etv bal bharat',
+  'chutti tv',
+  'kushi tv',
+  'kochu tv',
+  'chintu tv',
+  'gubbare',
+  'discovery kids',
+  'toonami',
+  'jetix',
+  'indian theatrical',
+  'theatrical',
+  'cinema',
+  'pvr',
+  'inox',
+  'theatre',
+  'theater',
+];
+
+export function isExemptNonOttPlatform(
+  rawPlatformName: unknown,
+  item?: Record<string, any>
+): boolean {
+  if (item && typeof item === 'object') {
+    if (item.isTvBroadcast === true) return true;
+    const itemType = String(item.deliveryType ?? item.type ?? '')
+      .trim()
+      .toLowerCase();
+    if (
+      itemType === 'tv' ||
+      itemType === 'telecast' ||
+      itemType === 'broadcast' ||
+      itemType === 'theatrical' ||
+      itemType === 'cinema'
+    ) {
+      return true;
+    }
+  }
+
+  const raw = String(rawPlatformName ?? '').trim();
+  if (!raw) return true;
+
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[!.,+]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || PLACEHOLDER_PLATFORM_TOKENS.has(cleaned)) return true;
+
+  // Explicit OTT streaming platforms that contain "TV" in their brand name
+  if (cleaned === 'apple tv' || cleaned.startsWith('apple tv ')) {
+    return false;
+  }
+
+  // Exact or word-boundary matches for short TV/cinema tokens (CN, TV, Nick, PVR, INOX)
+  if (
+    cleaned === 'cn' ||
+    cleaned === 'tv' ||
+    cleaned === 'nick' ||
+    /\b(cn|nick|pvr|inox)\b/i.test(cleaned)
+  ) {
+    return true;
+  }
+
+  // Any platform name ending with "TV" (e.g., Hungama TV, Chutti TV, Kushi TV, Kochu TV, Chintu TV)
+  if (/(^|\s)tv$/i.test(cleaned)) {
+    return true;
+  }
+
+  // Any platform name containing Channel, Telecast, Broadcast, Theatrical, Cinema, Theatre, Theater
+  if (
+    /\b(channel|telecast|broadcast|theatrical|cinema|theatre|theater)s?\b/i.test(
+      cleaned
+    )
+  ) {
+    return true;
+  }
+
+  // Substring match against known TV channels & theatrical releases
+  for (const sub of EXEMPT_NON_OTT_SUBSTRINGS) {
+    if (cleaned.includes(sub)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function findMissingPlatformLinksForRow(row: Record<string, any>): string[] {
   const platformsDataItems = parsePlatformsDataArray(
     row.platforms_data ?? row.platformsData ?? row.streaming_partners ?? row.streamingPartners
@@ -721,6 +822,12 @@ export function findMissingPlatformLinksForRow(row: Record<string, any>): string
     const lowerName = rawName.toLowerCase();
     if (PLACEHOLDER_PLATFORM_TOKENS.has(lowerName)) continue;
 
+    // Skip TV telecast channels and theatrical releases (they do not have clickable watch URLs)
+    if (isExemptNonOttPlatform(rawName, item)) {
+      platformsSeenInData.add(lowerName);
+      continue;
+    }
+
     platformsSeenInData.add(lowerName);
     const rawUrl =
       item?.url ?? item?.watch_url ?? item?.watchUrl ?? item?.link ?? item?.href ?? item?.streamUrl ?? '';
@@ -737,19 +844,27 @@ export function findMissingPlatformLinksForRow(row: Record<string, any>): string
   }
 
   const textPlatforms = parsePlatformNamesList(row.platform ?? row.platforms);
+  const ottTextPlatforms = textPlatforms.filter((pName) => !isExemptNonOttPlatform(pName));
+  const ottPlatformsDataItems = platformsDataItems.filter((item) => {
+    const rawName = String(
+      item?.name ?? item?.platform ?? item?.provider ?? item?.title ?? item?.label ?? ''
+    ).trim();
+    return Boolean(rawName) && !isExemptNonOttPlatform(rawName, item);
+  });
+
   const topLevelWatchUrl = String(
     row.watch_url ?? row.watchUrl ?? row.streamUrl ?? row.official_source_url ?? ''
   ).trim();
   const hasValidTopLevelWatchUrl = isValidHttpWatchUrl(topLevelWatchUrl);
-  // A single top-level watch_url only covers an unlisted platform when platforms_data has no entries
-  // and only a single platform is listed in `platform` (or topLevelWatchUrl isn't already belonging to another platform in platforms_data).
+  // A single top-level watch_url covers an unlisted OTT platform when no OTT entries exist in platforms_data
+  // and only a single OTT platform is listed in `platform` (even if TV channels are also present).
   const canUseTopLevelWatchUrlFallback =
     hasValidTopLevelWatchUrl &&
-    platformsDataItems.length === 0 &&
-    textPlatforms.length === 1 &&
+    ottPlatformsDataItems.length === 0 &&
+    ottTextPlatforms.length === 1 &&
     !validUrlsInPlatformsData.has(topLevelWatchUrl);
 
-  for (const platformName of textPlatforms) {
+  for (const platformName of ottTextPlatforms) {
     const lowerName = platformName.toLowerCase();
     if (platformsWithValidUrl.has(lowerName)) {
       continue;
@@ -846,7 +961,16 @@ export function scanCatalogDataHealth(
             .map((s: string) => s.trim())
             .filter(Boolean)
         : [];
-    const platform = String(row.platform || '').trim();
+    const parsedDataPlatformNames = parsePlatformsDataArray(
+      row.platforms_data ?? row.platformsData
+    )
+      .map((item) =>
+        String(item?.name ?? item?.platform ?? item?.provider ?? item?.title ?? item?.label ?? '').trim()
+      )
+      .filter(Boolean);
+    const platform = String(
+      row.platform || (parsedDataPlatformNames.length > 0 ? parsedDataPlatformNames.join(', ') : '')
+    ).trim();
     const watchUrl = String(row.watch_url || row.streamUrl || row.official_source_url || '').trim();
     const rawLastVerified =
       row.last_verified_date ||
@@ -1040,6 +1164,131 @@ export function scanCatalogDataHealth(
     countsByCategory: categoryCounts,
     items: flaggedItems,
     issues: flatIssues,
+  };
+}
+
+/**
+ * Ensures any server or cached QaHealthScanReport strictly excludes non-OTT TV channels
+ * and theatrical releases from `missing_platform_links`, recalculating category counts,
+ * `flaggedCount`, and `healthyCount` accurately.
+ */
+export function sanitizeDataHealthReportForOttOnly(
+  report: QaHealthScanReport
+): QaHealthScanReport {
+  if (!report || !Array.isArray(report.issues)) return report;
+
+  const sanitizeIssueDetail = <T extends QaIssueDetail & { rawRow?: Record<string, any> }>(
+    iss: T
+  ): T | null => {
+    if (iss.category !== 'missing_platform_links') return iss;
+    if (iss.rawRow && typeof iss.rawRow === 'object') {
+      const missingOtt = findMissingPlatformLinksForRow(iss.rawRow);
+      if (missingOtt.length === 0) return null;
+      return {
+        ...iss,
+        label: 'MISSING PLATFORM LINK',
+        detail: `Platform link is empty for: ${missingOtt.join(', ')}`,
+      };
+    }
+    const prefix = 'Platform link is empty for:';
+    const rawList = iss.detail.startsWith(prefix)
+      ? iss.detail.slice(prefix.length)
+      : iss.detail;
+    const remainingOtt = rawList
+      .split(',')
+      .map((s) => s.trim())
+      .filter((name) => Boolean(name) && !isExemptNonOttPlatform(name));
+    if (remainingOtt.length === 0) return null;
+    return {
+      ...iss,
+      label: 'MISSING PLATFORM LINK',
+      detail: `Platform link is empty for: ${remainingOtt.join(', ')}`,
+    };
+  };
+
+  const sanitizedIssues: QaFlaggedIssueRow[] = [];
+  for (const iss of report.issues) {
+    const cleaned = sanitizeIssueDetail(iss);
+    if (cleaned) sanitizedIssues.push(cleaned);
+  }
+
+  const sanitizedItems: QaFlaggedAnimeItem[] = [];
+  for (const item of report.items || []) {
+    const itemIssues = (item.issues || [])
+      .map((iss) =>
+        sanitizeIssueDetail(
+          item.rawRow ? { ...iss, rawRow: item.rawRow } : iss
+        )
+      )
+      .filter((iss): iss is QaIssueDetail => iss !== null);
+    if (itemIssues.length > 0) {
+      sanitizedItems.push({
+        ...item,
+        issues: itemIssues,
+      });
+    }
+  }
+
+  const baseCounts = (report.countsByCategory || report.categoryCounts || {}) as Partial<
+    Record<QaIssueCategory, number>
+  >;
+  const nextCounts: Record<QaIssueCategory, number> = {
+    ...baseCounts,
+    missing_artwork: baseCounts.missing_artwork ?? 0,
+    missing_synopsis: baseCounts.missing_synopsis ?? 0,
+    missing_platform_links: 0,
+    duplicate_titles: baseCounts.duplicate_titles ?? 0,
+    inconsistent_episodes: baseCounts.inconsistent_episodes ?? 0,
+    unverified_dubs: baseCounts.unverified_dubs ?? 0,
+    stale_verification: baseCounts.stale_verification ?? 0,
+  };
+
+  const missingPlatformAnimeIds = new Set<string>();
+  const allFlaggedAnimeIds = new Set<string>();
+  for (const iss of sanitizedIssues) {
+    allFlaggedAnimeIds.add(String(iss.animeId));
+    if (iss.category === 'missing_platform_links') {
+      missingPlatformAnimeIds.add(String(iss.animeId));
+    }
+  }
+  nextCounts.missing_platform_links = missingPlatformAnimeIds.size;
+
+  const totalScanned =
+    Number(report.totalScanned ?? report.totalCatalogScanned ?? 0) || 0;
+  const orphanCount = Number(
+    (report.countsByCategory as any)?.orphan_franchise_links ??
+      (report.categoryCounts as any)?.orphan_franchise_links ??
+      0
+  );
+  const conflictAnimeIds = new Set<string>();
+  const rawConflicts = (report as any)?.extended?.conflictingWatchOrders;
+  if (Array.isArray(rawConflicts)) {
+    for (const c of rawConflicts) {
+      if (Array.isArray(c?.anime_ids)) {
+        for (const aid of c.anime_ids) {
+          conflictAnimeIds.add(String(aid));
+        }
+      }
+    }
+  }
+  for (const aid of conflictAnimeIds) {
+    allFlaggedAnimeIds.add(aid);
+  }
+
+  const flaggedCount = allFlaggedAnimeIds.size + orphanCount;
+  const healthyCount =
+    totalScanned > 0
+      ? Math.max(0, totalScanned - allFlaggedAnimeIds.size)
+      : report.healthyCount;
+
+  return {
+    ...report,
+    healthyCount,
+    flaggedCount,
+    categoryCounts: nextCounts,
+    countsByCategory: nextCounts,
+    items: sanitizedItems,
+    issues: sanitizedIssues,
   };
 }
 

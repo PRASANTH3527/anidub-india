@@ -14,6 +14,13 @@
 export interface ModerationD1Like {
   prepare: (sql: string) => {
     all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }>;
+    first?: <T = Record<string, unknown>>() => Promise<T | null>;
+    run?: () => Promise<unknown>;
+    bind?: (...values: unknown[]) => {
+      all?: <T = Record<string, unknown>>() => Promise<{ results?: T[] }>;
+      first?: <T = Record<string, unknown>>() => Promise<T | null>;
+      run?: () => Promise<unknown>;
+    };
   };
 }
 
@@ -26,6 +33,8 @@ export interface AnimeModerationSchemaCapabilities {
   hasIsPending?: boolean;
   hasIsHidden?: boolean;
   hasIsPublished: boolean;
+  hasUserRatingAvg?: boolean;
+  hasUserRatingCount?: boolean;
 }
 
 const DEFAULT_CAPABILITIES: AnimeModerationSchemaCapabilities = {
@@ -37,9 +46,108 @@ const DEFAULT_CAPABILITIES: AnimeModerationSchemaCapabilities = {
   hasIsPending: false,
   hasIsHidden: false,
   hasIsPublished: true,
+  hasUserRatingAvg: true,
+  hasUserRatingCount: true,
 };
 
 const schemaCapabilitiesCache = new WeakMap<object, AnimeModerationSchemaCapabilities>();
+const ratingBackfillCompletedSet = new WeakSet<object>();
+
+export const COMMUNITY_SORT_MIN_VOTES = 10000;
+
+export function buildExploreDefaultOrderBySql(
+  caps?: Pick<AnimeModerationSchemaCapabilities, 'hasUserRatingAvg' | 'hasUserRatingCount'> | null,
+  minVotes: number = COMMUNITY_SORT_MIN_VOTES
+): string {
+  const safeThreshold = Math.max(1, Math.floor(Number(minVotes) || COMMUNITY_SORT_MIN_VOTES));
+  if (!caps || (caps.hasUserRatingAvg !== false && caps.hasUserRatingCount !== false)) {
+    return `ORDER BY CASE WHEN COALESCE(user_rating_count, 0) >= ${safeThreshold} THEN 0 ELSE 1 END ASC, CASE WHEN COALESCE(user_rating_count, 0) >= ${safeThreshold} THEN COALESCE(user_rating_avg, 0) ELSE 0 END DESC, CASE WHEN COALESCE(user_rating_count, 0) >= ${safeThreshold} THEN COALESCE(user_rating_count, 0) ELSE 0 END DESC, LOWER(title) ASC`;
+  }
+  return 'ORDER BY LOWER(title) ASC';
+}
+
+async function backfillAnimeUserRatingAggregatesOnce(db: any): Promise<void> {
+  if (!db || typeof db !== 'object' || ratingBackfillCompletedSet.has(db)) return;
+  ratingBackfillCompletedSet.add(db);
+
+  try {
+    const aggregatedByAnimeId = new Map<number, { avg: number; count: number }>();
+
+    // 1. Read grouped aggregates from anime_user_ratings (primary website rating table)
+    try {
+      const primaryRes = await db
+        .prepare(
+          `SELECT anime_id, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS rating_count
+           FROM anime_user_ratings
+           GROUP BY anime_id
+           LIMIT 500`
+        )
+        .all();
+      for (const row of primaryRes?.results || []) {
+        const numericId = Number(row?.anime_id);
+        const count = Number(row?.rating_count) || 0;
+        const avg = Number(row?.avg_rating) || 0;
+        if (Number.isInteger(numericId) && numericId > 0 && count > 0) {
+          aggregatedByAnimeId.set(numericId, {
+            avg: Math.round(avg * 100) / 100,
+            count,
+          });
+        }
+      }
+    } catch {
+      // anime_user_ratings table may not exist yet in some test mocks
+    }
+
+    // 2. Fallback to legacy user_ratings table for any anime not present in anime_user_ratings
+    try {
+      const legacyRes = await db
+        .prepare(
+          `SELECT anime_id, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS rating_count
+           FROM user_ratings
+           GROUP BY anime_id
+           LIMIT 500`
+        )
+        .all();
+      for (const row of legacyRes?.results || []) {
+        const numericId = Number(row?.anime_id);
+        const count = Number(row?.rating_count) || 0;
+        const avg = Number(row?.avg_rating) || 0;
+        if (
+          Number.isInteger(numericId) &&
+          numericId > 0 &&
+          count > 0 &&
+          !aggregatedByAnimeId.has(numericId)
+        ) {
+          aggregatedByAnimeId.set(numericId, {
+            avg: Math.round(avg * 100) / 100,
+            count,
+          });
+        }
+      }
+    } catch {
+      // user_ratings table may not exist in some test mocks
+    }
+
+    if (aggregatedByAnimeId.size === 0) return;
+
+    for (const [animeId, stats] of aggregatedByAnimeId.entries()) {
+      try {
+        const stmt = db.prepare(
+          `UPDATE anime
+           SET user_rating_avg = ?, user_rating_count = ?
+           WHERE id = ? AND (COALESCE(user_rating_count, 0) != ? OR COALESCE(user_rating_avg, 0) != ?)`
+        );
+        if (typeof stmt?.bind === 'function') {
+          await stmt.bind(stats.avg, stats.count, animeId, stats.count, stats.avg).run?.();
+        }
+      } catch {
+        // Ignore individual row update error on mock DBs
+      }
+    }
+  } catch {
+    // Never fail catalog query if backfill encounters a mock DB
+  }
+}
 
 /**
  * Inspects the `anime` table columns once per DB instance so SQL moderation
@@ -69,6 +177,37 @@ export async function getAnimeModerationCapabilities(
         .filter(Boolean)
     );
 
+    let hasUserRatingAvg = colSet.has('user_rating_avg');
+    let hasUserRatingCount = colSet.has('user_rating_count');
+
+    if (!hasUserRatingAvg) {
+      try {
+        const stmt = db.prepare('ALTER TABLE anime ADD COLUMN user_rating_avg REAL DEFAULT 0');
+        if (typeof stmt?.run === 'function') {
+          await stmt.run();
+          hasUserRatingAvg = true;
+        }
+      } catch (err: any) {
+        if (String(err?.message || err || '').toLowerCase().includes('duplicate column')) {
+          hasUserRatingAvg = true;
+        }
+      }
+    }
+
+    if (!hasUserRatingCount) {
+      try {
+        const stmt = db.prepare('ALTER TABLE anime ADD COLUMN user_rating_count INTEGER DEFAULT 0');
+        if (typeof stmt?.run === 'function') {
+          await stmt.run();
+          hasUserRatingCount = true;
+        }
+      } catch (err: any) {
+        if (String(err?.message || err || '').toLowerCase().includes('duplicate column')) {
+          hasUserRatingCount = true;
+        }
+      }
+    }
+
     const caps: AnimeModerationSchemaCapabilities = {
       hasSubmissionStatus: colSet.has('submissionstatus'),
       hasApprovalStatus: colSet.has('approval_status'),
@@ -78,12 +217,118 @@ export async function getAnimeModerationCapabilities(
       hasIsPending: colSet.has('is_pending'),
       hasIsHidden: colSet.has('is_hidden'),
       hasIsPublished: colSet.has('is_published'),
+      hasUserRatingAvg,
+      hasUserRatingCount,
     };
     schemaCapabilitiesCache.set(db, caps);
+
+    if (hasUserRatingAvg && hasUserRatingCount) {
+      await backfillAnimeUserRatingAggregatesOnce(db);
+    }
+
     return caps;
   } catch {
     return DEFAULT_CAPABILITIES;
   }
+}
+
+/**
+ * Recalculates and persists `user_rating_avg` and `user_rating_count` on the `anime` row
+ * whenever a visitor submits, updates, or deletes a website rating.
+ */
+export async function syncAnimeUserRatingAggregates(
+  db: any,
+  animeIdOrSlug: string | number
+): Promise<{ user_rating_avg: number; user_rating_count: number }> {
+  const rawKey = String(animeIdOrSlug ?? '').trim();
+  if (!db || !rawKey || typeof db.prepare !== 'function') {
+    return { user_rating_avg: 0, user_rating_count: 0 };
+  }
+
+  await getAnimeModerationCapabilities(db);
+
+  let resolvedAnimeId = rawKey;
+  const numericCandidate = Number(rawKey);
+  if (!Number.isInteger(numericCandidate) || numericCandidate <= 0) {
+    try {
+      const row = await db
+        .prepare('SELECT id FROM anime WHERE slug = ? OR CAST(id AS TEXT) = ? LIMIT 1')
+        .bind(rawKey, rawKey)
+        .first();
+      if (row?.id !== undefined && row?.id !== null) {
+        resolvedAnimeId = String(row.id);
+      }
+    } catch {
+      // Keep rawKey
+    }
+  }
+
+  let ratingCount = 0;
+  let ratingAvg = 0;
+
+  // 1. Check primary website ratings table (`anime_user_ratings`)
+  try {
+    const primaryStats = await db
+      .prepare(
+        `SELECT ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total_ratings
+         FROM anime_user_ratings
+         WHERE anime_id = ?`
+      )
+      .bind(resolvedAnimeId)
+      .first();
+    const cnt = Number(primaryStats?.total_ratings || 0);
+    if (cnt > 0) {
+      ratingCount = cnt;
+      ratingAvg = Math.round((Number(primaryStats?.avg_rating) || 0) * 100) / 100;
+    }
+  } catch {
+    // Ignore if anime_user_ratings does not exist
+  }
+
+  // 2. Fallback to `user_ratings` if `anime_user_ratings` has 0 rows for this anime
+  if (ratingCount === 0) {
+    try {
+      const legacyStats = await db
+        .prepare(
+          `SELECT ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total_ratings
+           FROM user_ratings
+           WHERE CAST(anime_id AS TEXT) = ?`
+        )
+        .bind(resolvedAnimeId)
+        .first();
+      const cnt = Number(legacyStats?.total_ratings || 0);
+      if (cnt > 0) {
+        ratingCount = cnt;
+        ratingAvg = Math.round((Number(legacyStats?.avg_rating) || 0) * 100) / 100;
+      }
+    } catch {
+      // Ignore if user_ratings does not exist
+    }
+  }
+
+  try {
+    const numericId = Number(resolvedAnimeId);
+    if (Number.isInteger(numericId) && numericId > 0) {
+      await db
+        .prepare('UPDATE anime SET user_rating_avg = ?, user_rating_count = ? WHERE id = ?')
+        .bind(ratingAvg, ratingCount, numericId)
+        .run();
+    } else {
+      await db
+        .prepare(
+          'UPDATE anime SET user_rating_avg = ?, user_rating_count = ? WHERE CAST(id AS TEXT) = ? OR slug = ?'
+        )
+        .bind(ratingAvg, ratingCount, resolvedAnimeId, resolvedAnimeId)
+        .run();
+    }
+  } catch {
+    // Ignore if columns are unavailable in a read-only test mock
+  }
+
+  return {
+    user_rating_avg: ratingAvg,
+    user_rating_count: ratingCount,
+  };
 }
 
 function colRef(col: string, alias?: string): string {

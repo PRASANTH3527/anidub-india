@@ -42,10 +42,13 @@ const PLATFORMS = [
 ];
 
 const SORTS = [
-  { label: 'Most Upvoted', value: 'popularity' },
-  { label: 'Highest Rated', value: 'rating' },
-  { label: 'Newest Release', value: 'newest' },
-  { label: 'Title (A-Z)', value: 'title' },
+  { label: 'Default (A–Z / Community 10k+)', value: 'default' },
+  { label: 'A to Z', value: 'title' },
+  { label: 'Z to A', value: 'title_desc' },
+  { label: 'Top Rated (IMDb)', value: 'rating' },
+  { label: 'Community Rated', value: 'community' },
+  { label: 'Recently Added', value: 'recently_added' },
+  { label: 'Release Year (Newest)', value: 'newest' },
 ];
 
 export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
@@ -75,7 +78,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('All Platforms');
-  const [selectedSort, setSelectedSort] = useState('popularity');
+  const [selectedSort, setSelectedSort] = useState('default');
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<AnimeCardData[]>([]);

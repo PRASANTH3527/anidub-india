@@ -275,7 +275,19 @@ export function parseFiltersFromSearchParams(searchStr: string): CatalogUrlFilte
   }
 
   const rawSort = (params.get('sort') || '').trim().toLowerCase();
-  if (rawSort && ['popularity', 'rating', 'newest', 'title'].includes(rawSort)) {
+  if (
+    rawSort &&
+    [
+      'default',
+      'title',
+      'title_desc',
+      'rating',
+      'community',
+      'recently_added',
+      'newest',
+      'popularity',
+    ].includes(rawSort)
+  ) {
     result.sort = rawSort;
   }
 
@@ -303,7 +315,7 @@ export function buildShareableFilterQuery(filters: CatalogUrlFilterState): strin
   if (filters.status && filters.status !== 'All' && filters.status !== 'All Status') {
     params.set('status', filters.status);
   }
-  if (filters.sort && filters.sort !== 'popularity') {
+  if (filters.sort && filters.sort !== 'default') {
     params.set('sort', filters.sort);
   }
 

@@ -609,7 +609,17 @@ export function scoreAnimeMatch(anime: SearchableAnimeRecord, rawQuery: string):
 
 export interface RankAnimeSearchOptions {
   limit?: number;
-  sort?: 'relevance' | 'popularity' | 'rating' | 'newest' | 'title';
+  sort?:
+    | 'relevance'
+    | 'default'
+    | 'popularity'
+    | 'rating'
+    | 'community'
+    | 'recently_added'
+    | 'newest'
+    | 'title'
+    | 'title_desc'
+    | string;
 }
 
 export interface RankedAnimeMatch<T> {
@@ -620,7 +630,7 @@ export interface RankedAnimeMatch<T> {
 /**
  * Ranks a list of anime records against `rawQuery` using `scoreAnimeMatch`.
  * Sorts primarily by relevance score bucket, breaking ties with the requested sort mode
- * (or popularity/rating).
+ * (or smart default Website User Ratings First -> A-Z).
  */
 export function rankAnimeSearchResults<T extends SearchableAnimeRecord>(
   items: readonly T[],
@@ -641,29 +651,58 @@ export function rankAnimeSearchResults<T extends SearchableAnimeRecord>(
     }
   }
 
-  const tieSort = options?.sort || 'relevance';
+  const tieSort = String(options?.sort || 'default').trim().toLowerCase();
 
   scored.sort((a, b) => {
     if (b.score !== a.score) {
       return b.score - a.score;
     }
-    if (tieSort === 'rating') {
+    if (tieSort === 'rating' || tieSort === 'imdb') {
       const rDiff = (Number(b.item.rating) || 0) - (Number(a.item.rating) || 0);
       if (rDiff !== 0) return rDiff;
-    } else if (tieSort === 'newest') {
+    } else if (tieSort === 'newest' || tieSort === 'release_year') {
       const yDiff = (Number(b.item.year) || 0) - (Number(a.item.year) || 0);
       if (yDiff !== 0) return yDiff;
-    } else if (tieSort === 'title') {
-      return String(a.item.title || '').localeCompare(String(b.item.title || ''));
+    } else if (tieSort === 'title' || tieSort === 'a_to_z') {
+      return String(a.item.title || '')
+        .toLowerCase()
+        .localeCompare(String(b.item.title || '').toLowerCase());
+    } else if (tieSort === 'title_desc' || tieSort === 'z_to_a') {
+      return String(b.item.title || '')
+        .toLowerCase()
+        .localeCompare(String(a.item.title || '').toLowerCase());
+    } else if (tieSort === 'recently_added' || tieSort === 'id_desc') {
+      return (Number(b.item.id) || 0) - (Number(a.item.id) || 0);
+    } else if (tieSort === 'popularity') {
+      const popDiff = (Number(b.item.popularity) || 0) - (Number(a.item.popularity) || 0);
+      if (popDiff !== 0) return popDiff;
     }
 
-    const popDiff = (Number(b.item.popularity) || 0) - (Number(a.item.popularity) || 0);
-    if (popDiff !== 0) return popDiff;
-    const ratingDiff = (Number(b.item.rating) || 0) - (Number(a.item.rating) || 0);
-    if (ratingDiff !== 0) return ratingDiff;
+    // Smart default tie-breaker: Qualified website user ratings (>= 10,000 votes) first -> A to Z
+    const minVotes =
+      tieSort === 'community' || tieSort === 'community_rated' || tieSort === 'user_rating'
+        ? 1
+        : 10000;
+    const aCount = Math.max(0, Number(a.item.user_rating_count) || 0);
+    const bCount = Math.max(0, Number(b.item.user_rating_count) || 0);
+    const aQualified = aCount >= minVotes;
+    const bQualified = bCount >= minVotes;
+    const aBucket = aQualified ? 0 : 1;
+    const bBucket = bQualified ? 0 : 1;
+    if (aBucket !== bBucket) return aBucket - bBucket;
+    if (aQualified && bQualified) {
+      const avgDiff = (Number(b.item.user_rating_avg) || 0) - (Number(a.item.user_rating_avg) || 0);
+      if (avgDiff !== 0) return avgDiff;
+      if (bCount !== aCount) return bCount - aCount;
+    }
+    const aTitle = String(a.item.title || '').trim().toLowerCase();
+    const bTitle = String(b.item.title || '').trim().toLowerCase();
+    if (aTitle < bTitle) return -1;
+    if (aTitle > bTitle) return 1;
     return (Number(b.item.id) || 0) - (Number(a.item.id) || 0);
   });
 
   const ranked = scored.map((entry) => entry.item);
   return options?.limit && options.limit > 0 ? ranked.slice(0, options.limit) : ranked;
 }
+

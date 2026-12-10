@@ -16,6 +16,7 @@ import type { DataHealthFilter } from './types';
 import { cloudflareApi, type AdminLinkCheckResponse } from '../../services/cloudflareApi';
 import {
   scanCatalogDataHealth,
+  sanitizeDataHealthReportForOttOnly,
   type DataHealthScanReport,
   type DataHealthIssueCategory,
   type AnimeEditorTabId,
@@ -175,7 +176,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     try {
       const res: any = await cloudflareApi.fetchAdminDataHealth();
       if (res.report) {
-        setServerScanReport(res.report);
+        setServerScanReport(sanitizeDataHealthReportForOttOnly(res.report));
       }
       const extRaw: ExtendedDataHealthReport | undefined = res.report?.extended || res.extended;
       if (extRaw) {
@@ -587,18 +588,21 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
       )}
 
       {/* Scanner Category Filter Pills */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" data-testid="data-health-filter-bar">
         {SCANNER_CATEGORIES.map((pill) => {
-          const count =
+          const categoryCount =
             pill.id === 'all'
               ? totalCombinedIssues
               : isExtendedFilter(pill.id)
                 ? extendedCounts[pill.id] || 0
-                : activeScanReport.countsByCategory[pill.id as DataHealthIssueCategory] || 0;
+                : activeScanReport.countsByCategory?.[pill.id as DataHealthIssueCategory] ??
+                  activeScanReport.categoryCounts?.[pill.id as DataHealthIssueCategory] ??
+                  activeScanReport.issues.filter((iss) => iss.category === pill.id).length;
           return (
             <button
               key={pill.id}
               type="button"
+              data-testid={`data-health-filter-${pill.id}`}
               onClick={() => setHealthFilter(pill.id)}
               className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 cursor-pointer ${
                 effectiveHealthFilter === pill.id
@@ -608,7 +612,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             >
               <span>{pill.label}</span>
               <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-black/15">
-                {count}
+                {categoryCount}
               </span>
             </button>
           );

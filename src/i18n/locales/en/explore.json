@@ -42,11 +42,15 @@
     "allStatuses": "All Statuses",
     "allLengths": "Any Length",
     "sort": {
-      "latest": "Latest Added",
-      "rating": "Top Rated",
-      "popular": "Most Popular",
-      "title": "A–Z Title",
-      "year": "Newest Release"
+      "default": "Default (A–Z / Community 10k+)",
+      "title": "A to Z",
+      "title_desc": "Z to A",
+      "rating": "Top Rated (IMDb)",
+      "community": "Community Rated",
+      "recently_added": "Recently Added",
+      "latest": "Recently Added",
+      "year": "Release Year (Newest)",
+      "popular": "Most Popular"
     },
     "lengths": {
       "short": "Short (1–12 eps)",

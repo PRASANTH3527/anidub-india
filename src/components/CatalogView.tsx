@@ -82,6 +82,8 @@ export interface Anime {
   genres: string;
   popularity: number;
   likesCount?: number;
+  user_rating_avg?: number;
+  user_rating_count?: number;
   languages?: string;
   platform?: string;
   type?: string;
@@ -192,6 +194,16 @@ interface ExploreCatalogCacheSnapshot {
 let exploreCatalogMemoryCache: ExploreCatalogCacheSnapshot | null = null;
 const EXPLORE_SCROLL_STORAGE_KEY = 'anidub_explore_scroll_y_v1';
 
+export function invalidateExploreCatalogMemoryCache(): void {
+  exploreCatalogMemoryCache = null;
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('anidub:catalog-ratings-updated', () => {
+    exploreCatalogMemoryCache = null;
+  });
+}
+
 const GENRES = [
   'All Genres',
   'Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Isekai',
@@ -203,11 +215,14 @@ const GENRES = [
 const PLATFORMS: string[] = [...CANONICAL_OTT_FILTER_OPTIONS];
 const TYPES = ['All Types', 'TV Series', 'Movie', 'OVA', 'Special'];
 const STATUSES = ['All Status', 'Airing', 'Completed', 'Upcoming'];
-const SORTS = [
-  { label: 'Most Upvoted', value: 'popularity' },
-  { label: 'Highest Rated', value: 'rating' },
-  { label: 'Newest', value: 'newest' },
-  { label: 'A–Z', value: 'title' },
+export const SORTS = [
+  { label: 'Default (A–Z / Community 10k+)', value: 'default' },
+  { label: 'A to Z', value: 'title' },
+  { label: 'Z to A', value: 'title_desc' },
+  { label: 'Top Rated (IMDb)', value: 'rating' },
+  { label: 'Community Rated', value: 'community' },
+  { label: 'Recently Added', value: 'recently_added' },
+  { label: 'Release Year (Newest)', value: 'newest' },
 ];
 
 const FEATURED_PLATFORMS = [
@@ -321,7 +336,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     () => initialUrlFilters.status || 'All Status'
   );
   const [selectedSort, setSelectedSort] = useState<string>(
-    () => initialUrlFilters.sort || 'popularity'
+    () => initialUrlFilters.sort || 'default'
   );
   const [episodeLength, setEpisodeLength] = useState<EpisodeLengthBucket>('any');
   const [minRating, setMinRating] = useState<number>(0);
@@ -747,6 +762,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         languages: item.languages || '',
         platform: item.platform || '',
         type: item.type || 'TV Series',
+        user_rating_avg: Number(item.user_rating_avg) || 0,
+        user_rating_count: Math.max(0, Math.floor(Number(item.user_rating_count) || 0)),
       }));
       return normalized;
     },
@@ -926,6 +943,21 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     };
   }, [filterSignature]);
 
+  // Re-fetch when website user ratings are updated so Explore immediately reflects the promoted rating order
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleRatingsUpdated = () => {
+      restoredFilterSignatureRef.current = null;
+      exploreCatalogMemoryCache = null;
+      setBatchesInCycle(0);
+      setIsCyclePaused(false);
+      setAppendError(null);
+      fetchCatalogBatch(1, 'reset');
+    };
+    window.addEventListener('anidub:catalog-ratings-updated', handleRatingsUpdated);
+    return () => window.removeEventListener('anidub:catalog-ratings-updated', handleRatingsUpdated);
+  }, [fetchCatalogBatch]);
+
   // Debounced zero-result search logging: only log after user stops typing for 2000ms
   // (or presses Enter) AND trimmed query is >= 4 characters with 0 catalog matches.
   const lastLoggedMissingSearchRef = useRef<string>('');
@@ -1074,7 +1106,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     setSelectedPlatform('All Platforms');
     setSelectedType('All Types');
     setSelectedStatus('All Status');
-    setSelectedSort('popularity');
+    setSelectedSort('default');
     setEpisodeLength('any');
     setMinRating(0);
     setFullyDubbedOnly(false);
@@ -1231,7 +1263,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       selectedPlatform !== 'All Platforms',
       selectedType !== 'All Types',
       selectedStatus !== 'All Status',
-      selectedSort !== 'popularity',
+      selectedSort !== 'default',
       episodeLength !== 'any',
       minRating > 0,
       fullyDubbedOnly,
@@ -1629,22 +1661,30 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                     {t('explore:filterSheet.quickSort', 'Quick Sort')}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {SORTS.map((sortOpt) => {
                       const active = selectedSort === sortOpt.value;
                       const sortKeyMap: Record<string, string> = {
-                        popularity: 'explore:filterSheet.sort.popular',
-                        rating: 'explore:filterSheet.sort.rating',
-                        newest: 'explore:filterSheet.sort.year',
+                        default: 'explore:filterSheet.sort.default',
                         title: 'explore:filterSheet.sort.title',
+                        title_desc: 'explore:filterSheet.sort.title_desc',
+                        rating: 'explore:filterSheet.sort.rating',
+                        community: 'explore:filterSheet.sort.community',
+                        recently_added: 'explore:filterSheet.sort.recently_added',
+                        newest: 'explore:filterSheet.sort.year',
+                        popularity: 'explore:filterSheet.sort.popular',
                       };
+                      const isDefaultChip = sortOpt.value === 'default';
                       return (
                         <button
                           key={`sort_chip_${sortOpt.value}`}
                           type="button"
+                          data-testid={`explore-sort-chip-${sortOpt.value}`}
                           onClick={() => setSelectedSort(sortOpt.value)}
                           aria-pressed={active}
                           className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center text-center ${
+                            isDefaultChip ? 'col-span-2 sm:col-span-3' : ''
+                          } ${
                             active
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'

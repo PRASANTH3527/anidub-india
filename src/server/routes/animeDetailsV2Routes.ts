@@ -37,6 +37,8 @@ import {
   type VerifiedCastEntry,
 } from '../../utils/animeDetailsV2';
 import { parseLanguageArray } from '../../types';
+import { syncAnimeUserRatingAggregates } from '../../utils/moderationStatus';
+import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
 import { getErrorMessage, type RouteContext } from './shared';
 
 async function resolveCanonicalAnimeId(
@@ -645,11 +647,11 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         .bind(animeId, auth.session.userId, displayName, rating, review_text, has_spoilers)
         .run();
 
-      const payload = await fetchAnimeUserRatingsPayload(
-        env.DB,
-        animeId,
-        auth.session.userId
-      );
+      const [payload] = await Promise.all([
+        fetchAnimeUserRatingsPayload(env.DB, animeId, auth.session.userId),
+        syncAnimeUserRatingAggregates(env.DB, animeId),
+      ]);
+      invalidatePublicCatalogMemoryCaches(env.DB);
 
       return jsonResponse(
         {
@@ -700,11 +702,11 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         .bind(animeId, auth.session.userId)
         .run();
 
-      const payload = await fetchAnimeUserRatingsPayload(
-        env.DB,
-        animeId,
-        auth.session.userId
-      );
+      const [payload] = await Promise.all([
+        fetchAnimeUserRatingsPayload(env.DB, animeId, auth.session.userId),
+        syncAnimeUserRatingAggregates(env.DB, animeId),
+      ]);
+      invalidatePublicCatalogMemoryCaches(env.DB);
 
       return jsonResponse(
         {
@@ -758,11 +760,11 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
       }
 
       await env.DB.prepare('DELETE FROM anime_user_ratings WHERE id = ?').bind(ratingId).run();
-      const payload = await fetchAnimeUserRatingsPayload(
-        env.DB,
-        animeId,
-        auth.session.userId
-      );
+      const [payload] = await Promise.all([
+        fetchAnimeUserRatingsPayload(env.DB, animeId, auth.session.userId),
+        syncAnimeUserRatingAggregates(env.DB, animeId),
+      ]);
+      invalidatePublicCatalogMemoryCaches(env.DB);
 
       return jsonResponse(
         {

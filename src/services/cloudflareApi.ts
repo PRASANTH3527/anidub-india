@@ -106,6 +106,8 @@ export interface AnimePayload {
   communityRating?: number;
   community_votes?: number;
   communityVotes?: number;
+  user_rating_avg?: number;
+  user_rating_count?: number;
   user_rating?: number | null;
   userRating?: number | null;
   reviews?: AnimeReviewResponse[];
@@ -1009,6 +1011,13 @@ class CloudflareApiService {
     this.catalogIndexPromise = null;
     this.removeCatalogIndexFromSessionStorage();
     queryCache.invalidatePrefix(['catalog:', 'schedule:', 'anime:', 'pulse:']);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent('anidub:catalog-ratings-updated'));
+      } catch {
+        // Ignore in non-DOM test environments
+      }
+    }
   }
 
   /**
@@ -1661,7 +1670,7 @@ class CloudflareApiService {
     if (!res.ok) {
       throw new Error(json?.error || `Failed to save your anime rating (HTTP ${res.status})`);
     }
-    queryCache.invalidatePrefix(['anime:', 'catalog:']);
+    this.clearCatalogIndexCache();
     return {
       tableReady: json.tableReady !== false,
       anime_id: String(json.anime_id || animeId),
@@ -1712,7 +1721,7 @@ class CloudflareApiService {
     if (!res.ok) {
       throw new Error(json?.error || `Failed to delete rating (HTTP ${res.status})`);
     }
-    queryCache.invalidatePrefix(['anime:', 'catalog:']);
+    this.clearCatalogIndexCache();
     return {
       tableReady: json.tableReady !== false,
       anime_id: String(json.anime_id || animeId),
@@ -2726,7 +2735,7 @@ class CloudflareApiService {
       });
       if (res.ok) {
         const ratingData = await res.json();
-        queryCache.invalidatePrefix(['catalog:', 'anime:']);
+        this.clearCatalogIndexCache();
         return ratingData;
       }
       const errData = await res.json().catch(() => ({}));
@@ -2771,7 +2780,7 @@ class CloudflareApiService {
       });
       if (res.ok) {
         const data = await res.json();
-        queryCache.invalidatePrefix(['catalog:', 'anime:']);
+        this.clearCatalogIndexCache();
         return {
           success: true,
           rating: data.communityRating || data.rating || rating,
