@@ -167,6 +167,81 @@ function roundOneDecimal(val: number): number {
 }
 
 /**
+ * Validates that a score is a finite number between 1 and 10 in exact 0.5 increments.
+ */
+export function isValidHalfPointScore(raw: unknown): boolean {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return false;
+  if (typeof raw === 'string' && raw.trim() === '') return false;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  return (
+    Number.isFinite(num) &&
+    num >= 1 &&
+    num <= 10 &&
+    Math.abs(num * 2 - Math.round(num * 2)) < 1e-9
+  );
+}
+
+/**
+ * Parses a score strictly as a 1–10 value in 0.5 increments, or returns null if invalid.
+ */
+export function parseHalfPointScore(raw: unknown): number | null {
+  if (!isValidHalfPointScore(raw)) return null;
+  const num = Number(raw);
+  return Math.round(num * 2) / 2;
+}
+
+/**
+ * Clamps any numeric rating into [1, 10] and snaps to the nearest 0.5 step.
+ */
+export function normalizeHalfPointScore(raw: unknown, fallback = 8): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.max(1, Math.min(10, num));
+  return Math.round(clamped * 2) / 2;
+}
+
+/**
+ * Formats a rating cleanly: whole numbers render without trailing `.0` (e.g., `9`),
+ * while decimal values render to 1 decimal place (e.g., `8.5`).
+ */
+export function formatRatingScore(score: number): string {
+  const num = Number(score);
+  if (!Number.isFinite(num)) return '0';
+  const rounded = roundOneDecimal(num);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+/**
+ * Splits a 1–10 half-point score into its whole-number base button (1–10),
+ * whether the `+0.5` toggle is active, and whether `+0.5` is allowed (disabled at 10).
+ */
+export function decomposeHalfPointScore(score: number): {
+  snapped: number;
+  base: number;
+  hasHalf: boolean;
+  canToggleHalf: boolean;
+} {
+  const snapped = normalizeHalfPointScore(score, 8);
+  const base = Math.floor(snapped);
+  const hasHalf = Math.abs(snapped - base - 0.5) < 1e-9;
+  return {
+    snapped,
+    base,
+    hasHalf,
+    canToggleHalf: base < 10,
+  };
+}
+
+/**
+ * Toggles +0.5 on/off for the current score, clamping at 10 so scores never exceed 10.
+ */
+export function toggleHalfPointOnScore(score: number): number {
+  const { base, hasHalf, canToggleHalf } = decomposeHalfPointScore(score);
+  if (!canToggleHalf) return 10;
+  return hasHalf ? base : base + 0.5;
+}
+
+/**
  * Computes deterministic 1-decimal overall dub quality score across all 5 criteria.
  */
 export function computeOverallDubScore(scores: DubReviewScores): number {
@@ -180,29 +255,32 @@ export function computeOverallDubScore(scores: DubReviewScores): number {
 }
 
 /**
- * Human-readable verdict label for a 1–10 dub rating score.
+ * Human-readable verdict label for a 1–10 dub rating score using numeric ranges
+ * so half-point values (e.g. 8.5, 9.5) always map accurately.
  */
 export function getDubScoreVerdictLabel(score: number): string {
-  const rounded = Math.round(score);
-  if (rounded <= 2) return 'Poor';
-  if (rounded <= 4) return 'Fair';
-  if (rounded <= 6) return 'Decent';
-  if (rounded <= 8) return 'Great Dub';
-  return 'Masterpiece';
+  const num = Number(score);
+  if (!Number.isFinite(num)) return 'Decent';
+  if (num >= 9) return 'Masterpiece';
+  if (num >= 8) return 'Great Dub';
+  if (num >= 7) return 'Good Dub';
+  if (num >= 5) return 'Decent';
+  if (num >= 3) return 'Fair';
+  return 'Poor';
 }
 
 /**
- * Maps a single 1-tap quick rating score (1–10) uniformly across all 5 dub quality dimensions
+ * Maps a single quick rating score (1–10 in 0.5 increments) uniformly across all 5 dub quality dimensions
  * so existing backend endpoints, D1 schema, and Community Dub Score breakdowns work seamlessly.
  */
 export function buildQuickDubScores(quickScore: number): DubReviewScores {
-  const clamped = Math.max(1, Math.min(10, Math.round(Number(quickScore) || 8)));
+  const normalized = normalizeHalfPointScore(quickScore, 8);
   return {
-    voice_acting: clamped,
-    voice_casting: clamped,
-    translation_quality: clamped,
-    lip_sync: clamped,
-    emotional_delivery: clamped,
+    voice_acting: normalized,
+    voice_casting: normalized,
+    translation_quality: normalized,
+    lip_sync: normalized,
+    emotional_delivery: normalized,
   };
 }
 
@@ -260,11 +338,11 @@ export function upsertLocalDubReviewForAnime(
   const existingList = readLocalDubReviewsForAnime(animeKey, store);
   const nowIso = new Date().toISOString();
   const scores: DubReviewScores = {
-    voice_acting: Math.max(1, Math.min(10, Math.round(payload.voice_acting))),
-    voice_casting: Math.max(1, Math.min(10, Math.round(payload.voice_casting))),
-    translation_quality: Math.max(1, Math.min(10, Math.round(payload.translation_quality))),
-    lip_sync: Math.max(1, Math.min(10, Math.round(payload.lip_sync))),
-    emotional_delivery: Math.max(1, Math.min(10, Math.round(payload.emotional_delivery))),
+    voice_acting: normalizeHalfPointScore(payload.voice_acting, 8),
+    voice_casting: normalizeHalfPointScore(payload.voice_casting, 8),
+    translation_quality: normalizeHalfPointScore(payload.translation_quality, 8),
+    lip_sync: normalizeHalfPointScore(payload.lip_sync, 8),
+    emotional_delivery: normalizeHalfPointScore(payload.emotional_delivery, 8),
   };
   const overall_score = computeOverallDubScore(scores);
   const langLower = payload.dub_language.trim().toLowerCase();
@@ -370,11 +448,11 @@ export function validateDubReviewPayload(input: Record<string, unknown>): {
   }
 
   const parseScore = (raw: unknown, label: string): number | string => {
-    const num = Number(raw);
-    if (!Number.isInteger(num) || num < 1 || num > 10) {
-      return `${label} score must be an integer between 1 and 10.`;
+    const parsed = parseHalfPointScore(raw);
+    if (parsed === null) {
+      return `${label} score must be between 1 and 10 in 0.5 increments.`;
     }
-    return num;
+    return parsed;
   };
 
   const voice_acting = parseScore(input.voice_acting, 'Voice Acting');
@@ -672,12 +750,14 @@ export function createEmptyRatingDistribution(): Record<number, number> {
 }
 
 export function getAnimeScoreVerdictLabel(score: number): string {
-  const rounded = Math.round(score);
-  if (rounded <= 2) return 'Poor';
-  if (rounded <= 4) return 'Fair';
-  if (rounded <= 6) return 'Decent';
-  if (rounded <= 8) return 'Great';
-  return 'Masterpiece';
+  const num = Number(score);
+  if (!Number.isFinite(num)) return 'Decent';
+  if (num >= 9) return 'Masterpiece';
+  if (num >= 8) return 'Great';
+  if (num >= 7) return 'Good';
+  if (num >= 5) return 'Decent';
+  if (num >= 3) return 'Fair';
+  return 'Poor';
 }
 
 export function validateAnimeUserRatingPayload(input: Record<string, unknown>): {
@@ -691,13 +771,9 @@ export function validateAnimeUserRatingPayload(input: Record<string, unknown>): 
   ok: false;
   error: string;
 } {
-  const rawRating = input.rating;
-  if (rawRating === null || rawRating === undefined || rawRating === '') {
-    return { ok: false, error: 'Rating must be an integer between 1 and 10.' };
-  }
-  const num = Number(rawRating);
-  if (!Number.isInteger(num) || num < 1 || num > 10) {
-    return { ok: false, error: 'Rating must be an integer between 1 and 10.' };
+  const parsedRating = parseHalfPointScore(input.rating);
+  if (parsedRating === null) {
+    return { ok: false, error: 'Rating must be between 1 and 10 in 0.5 increments.' };
   }
 
   const rawText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
@@ -711,7 +787,7 @@ export function validateAnimeUserRatingPayload(input: Record<string, unknown>): 
   return {
     ok: true,
     data: {
-      rating: num,
+      rating: parsedRating,
       review_text: rawText,
       has_spoilers: hasSpoilers,
     },
@@ -723,11 +799,11 @@ export function buildRatingDistributionFromRows(
 ): Record<number, number> {
   const dist = createEmptyRatingDistribution();
   for (const row of rows) {
-    const score = Math.round(Number(row.rating));
+    const rawNum = Number(row.rating);
     const cnt = Math.max(0, Math.round(Number(row.count ?? row.cnt ?? 0)));
-    if (score >= 1 && score <= 10) {
-      dist[score] = cnt;
-    }
+    if (!Number.isFinite(rawNum) || rawNum < 1 || rawNum > 10 || cnt <= 0) continue;
+    const bucket = Math.max(1, Math.min(10, Math.floor(rawNum)));
+    dist[bucket] = (dist[bucket] || 0) + cnt;
   }
   return dist;
 }

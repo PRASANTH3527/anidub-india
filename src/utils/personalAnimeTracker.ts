@@ -136,6 +136,36 @@ function stripHtmlTags(raw: unknown): string {
   return raw.replace(/<[^>]*>?/gm, '').trim();
 }
 
+export const MAX_PERSONAL_POSTER_DATA_URL_CHARS = 70_000;
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i;
+
+/**
+ * Sanitizes a Personal Anime Tracker poster reference.
+ * Supports:
+ * - Standard `http://` / `https://` URLs and relative `/` paths (max 1000 chars)
+ * - Compact client-compressed `data:image/(webp|jpeg|jpg|png);base64,...` thumbnails (max ~51 KB binary)
+ * Rejects SVG, HTML, javascript:, or oversized payloads.
+ */
+export function sanitizePersonalPosterUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  if (/^data:/i.test(trimmed)) {
+    if (trimmed.length > MAX_PERSONAL_POSTER_DATA_URL_CHARS) {
+      return '';
+    }
+    return SAFE_IMAGE_DATA_URL_RE.test(trimmed) ? trimmed : '';
+  }
+
+  const cleaned = stripHtmlTags(trimmed).slice(0, 1000);
+  if (cleaned && (/^https?:\/\//i.test(cleaned) || cleaned.startsWith('/'))) {
+    return cleaned;
+  }
+  return '';
+}
+
 export function normalizePersonalWatchLanguage(raw: unknown): PersonalWatchLanguage {
   const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (value === 'english dub' || value === 'english' || value === 'en' || value === 'eng dub') {
@@ -255,10 +285,7 @@ export function validatePersonalAnimeInput(
     }
   }
 
-  let posterUrl = stripHtmlTags(input.poster_url ?? '').slice(0, 1000);
-  if (posterUrl && !/^https?:\/\//i.test(posterUrl) && !posterUrl.startsWith('/')) {
-    posterUrl = '';
-  }
+  const posterUrl = sanitizePersonalPosterUrl(input.poster_url);
 
   const mediaType = normalizePersonalMediaType(input.media_type);
   const watchLanguage = normalizePersonalWatchLanguage(input.watch_language);
@@ -393,7 +420,7 @@ export function normalizePersonalAnimeRow(raw: unknown): PersonalAnimeItem | nul
     user_id: typeof row.user_id === 'string' ? row.user_id : undefined,
     external_mal_id: externalMalId,
     title,
-    poster_url: typeof row.poster_url === 'string' ? row.poster_url.trim() : '',
+    poster_url: sanitizePersonalPosterUrl(row.poster_url),
     media_type: normalizePersonalMediaType(row.media_type),
     watch_language: normalizePersonalWatchLanguage(row.watch_language),
     status: normalizePersonalWatchStatus(row.status),

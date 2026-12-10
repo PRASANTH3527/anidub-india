@@ -58,6 +58,7 @@ import {
 import {
   computeDubReviewAggregates,
   computeDubReviewAggregatesByLanguage,
+  formatRatingScore,
   createEmptyAnimeUserRatingsData,
   deleteLocalDubReviewForAnime,
   mergeRemoteAndLocalDubReviews,
@@ -3158,7 +3159,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 </span>
                                 <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[#B45309] dark:text-[#FBBF24] text-[11px] font-bold tabular-nums flex items-center gap-1">
                                   <Star className="w-3 h-3 fill-current" />
-                                  {rev.rating}/10
+                                  {formatRatingScore(rev.rating)} / 10
                                 </span>
                                 {rev.isSpoiler && (
                                   <span className="px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#FBBF24]/30 text-[10px] font-bold uppercase">

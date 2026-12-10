@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Lock,
   Plus,
@@ -16,8 +16,17 @@ import {
   Loader2,
   CloudOff,
   LogIn,
+  Upload,
+  Link2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { cloudflareApi } from '../services/cloudflareApi';
+import {
+  compressPosterImageFile,
+  searchAniListAnime,
+  type AniListSearchSuggestion,
+} from '../utils/personalPosterHelper';
 import {
   PERSONAL_MEDIA_TYPES,
   PERSONAL_WATCH_LANGUAGES,
@@ -60,6 +69,10 @@ const PersonalPosterImage: React.FC<{
   className?: string;
 }> = ({ src, title, mediaType, className = '' }) => {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
   const initials =
     (title || 'Anime')
       .replace(/[^a-zA-Z0-9]/g, ' ')
@@ -142,6 +155,20 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const [formPersonalRating, setFormPersonalRating] = useState<string>('');
   const [formPersonalNotes, setFormPersonalNotes] = useState<string>('');
   const [formSeasons, setFormSeasons] = useState<PersonalSeasonEntry[]>([]);
+
+  // AniList instant auto-search + gallery upload + optional manual URL state
+  const [aniListSuggestions, setAniListSuggestions] = useState<AniListSearchSuggestion[]>([]);
+  const [isSearchingAniList, setIsSearchingAniList] = useState(false);
+  const [aniListSearchError, setAniListSearchError] = useState<string | null>(null);
+  const [showAniListDropdown, setShowAniListDropdown] = useState(false);
+  const [aniListHasSearched, setAniListHasSearched] = useState(false);
+  const [showManualPosterUrl, setShowManualPosterUrl] = useState(false);
+  const [isCompressingPoster, setIsCompressingPoster] = useState(false);
+  const [posterUploadNotice, setPosterUploadNotice] = useState<string | null>(null);
+  const [posterUploadError, setPosterUploadError] = useState<string | null>(null);
+  const skipNextAutoSearchRef = useRef(false);
+  const aniListAbortRef = useRef<AbortController | null>(null);
+  const posterFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Watch Progress Episode Grid Modal state
   const [activeProgressId, setActiveProgressId] = useState<string | number | null>(null);
@@ -252,7 +279,151 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
     return computePersonalAnimeProgress(activeProgressItem, activeSeasonNum);
   }, [activeProgressItem, activeSeasonNum]);
 
+  const resetPosterHelperState = useCallback(() => {
+    aniListAbortRef.current?.abort();
+    aniListAbortRef.current = null;
+    setAniListSuggestions([]);
+    setIsSearchingAniList(false);
+    setAniListSearchError(null);
+    setShowAniListDropdown(false);
+    setAniListHasSearched(false);
+    setShowManualPosterUrl(false);
+    setIsCompressingPoster(false);
+    setPosterUploadNotice(null);
+    setPosterUploadError(null);
+  }, []);
+
+  const runAniListSearch = useCallback(async (rawQuery: string) => {
+    const query = rawQuery.trim();
+    if (query.length < 2) {
+      aniListAbortRef.current?.abort();
+      setAniListSuggestions([]);
+      setAniListSearchError(null);
+      setShowAniListDropdown(false);
+      setAniListHasSearched(false);
+      setIsSearchingAniList(false);
+      return;
+    }
+
+    aniListAbortRef.current?.abort();
+    const controller = new AbortController();
+    aniListAbortRef.current = controller;
+
+    setIsSearchingAniList(true);
+    setAniListSearchError(null);
+    setShowAniListDropdown(true);
+
+    try {
+      const results = await searchAniListAnime(query, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setAniListSuggestions(results);
+      setAniListHasSearched(true);
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      setAniListSuggestions([]);
+      setAniListHasSearched(true);
+      setAniListSearchError(
+        err instanceof Error
+          ? err.message
+          : 'AniList search is unavailable right now. You can still enter details manually.'
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsSearchingAniList(false);
+      }
+    }
+  }, []);
+
+  // Debounced (400ms) AniList search when the user types in the Anime Title field
+  useEffect(() => {
+    if (!isEditorOpen) return;
+    if (skipNextAutoSearchRef.current) {
+      skipNextAutoSearchRef.current = false;
+      return;
+    }
+
+    const trimmed = formTitle.trim();
+    if (trimmed.length < 2) {
+      aniListAbortRef.current?.abort();
+      setAniListSuggestions([]);
+      setAniListSearchError(null);
+      setShowAniListDropdown(false);
+      setAniListHasSearched(false);
+      setIsSearchingAniList(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runAniListSearch(trimmed);
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [formTitle, isEditorOpen, runAniListSearch]);
+
+  // Abort any in-flight AniList lookup when the modal closes or unmounts
+  useEffect(() => {
+    if (!isEditorOpen) {
+      aniListAbortRef.current?.abort();
+    }
+    return () => {
+      aniListAbortRef.current?.abort();
+    };
+  }, [isEditorOpen]);
+
+  const handleSelectAniListSuggestion = (suggestion: AniListSearchSuggestion) => {
+    skipNextAutoSearchRef.current = true;
+    setFormTitle(suggestion.title);
+    if (suggestion.posterLarge) {
+      setFormPosterUrl(suggestion.posterLarge);
+    }
+    setFormMediaType(suggestion.mediaType);
+    if (suggestion.episodes && suggestion.episodes >= 1) {
+      setFormTotalEpisodes(String(suggestion.episodes));
+    } else if (suggestion.mediaType === 'Movie') {
+      setFormTotalEpisodes('1');
+    }
+    setShowAniListDropdown(false);
+    setAniListSearchError(null);
+    setPosterUploadError(null);
+    setPosterUploadNotice('Auto-filled from AniList');
+  };
+
+  const handleGalleryPosterSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsCompressingPoster(true);
+    setPosterUploadError(null);
+    setPosterUploadNotice(null);
+
+    try {
+      const compressed = await compressPosterImageFile(file);
+      setFormPosterUrl(compressed.dataUrl);
+      const kb = Math.max(1, Math.round(compressed.byteSize / 1024));
+      setPosterUploadNotice(`Uploaded & compressed (${kb} KB)`);
+    } catch (err) {
+      setPosterUploadError(
+        err instanceof Error ? err.message : 'Could not process the selected image.'
+      );
+    } finally {
+      setIsCompressingPoster(false);
+    }
+  };
+
+  const handleRemovePoster = () => {
+    setFormPosterUrl('');
+    setPosterUploadNotice(null);
+    setPosterUploadError(null);
+  };
+
   const openAddModal = () => {
+    resetPosterHelperState();
+    skipNextAutoSearchRef.current = true;
     setEditingItem(null);
     setFormTitle('');
     setFormPosterUrl('');
@@ -268,6 +439,8 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   };
 
   const openEditModal = (item: PersonalAnimeItem) => {
+    resetPosterHelperState();
+    skipNextAutoSearchRef.current = true;
     setEditingItem(item);
     setFormTitle(item.title);
     setFormPosterUrl(item.poster_url || '');
@@ -1240,20 +1413,272 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 </div>
               )}
 
-              {/* 1. Anime Title */}
-              <div>
-                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                  Anime Title *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="e.g., Bocchi the Rock!"
-                  data-testid="personal-form-title"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                />
+              {/* 1. Anime Title + Instant AniList Auto-Search */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="personal-anime-title-input"
+                    className="block text-xs font-bold text-[var(--text-secondary)]"
+                  >
+                    Anime Title *
+                  </label>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Type to auto-fill poster &amp; episodes
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    id="personal-anime-title-input"
+                    type="text"
+                    required
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    onFocus={() => {
+                      if (aniListSuggestions.length > 0) {
+                        setShowAniListDropdown(true);
+                      }
+                    }}
+                    placeholder="e.g., Bocchi the Rock!"
+                    autoComplete="off"
+                    data-testid="personal-form-title"
+                    className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSearchingAniList || formTitle.trim().length < 2}
+                    onClick={() => void runAniListSearch(formTitle)}
+                    data-testid="personal-anilist-search-btn"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-primary)] text-[var(--accent-primary)] hover:text-[var(--accent-on-primary)] border border-[var(--accent-primary)]/30 text-xs font-bold transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {isSearchingAniList ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="whitespace-nowrap">Search Poster</span>
+                  </button>
+                </div>
+
+                {/* Non-blocking AniList network / rate-limit notice */}
+                {aniListSearchError && (
+                  <p
+                    data-testid="personal-anilist-error"
+                    className="text-[11px] font-medium text-amber-500 px-1"
+                  >
+                    {aniListSearchError}
+                  </p>
+                )}
+
+                {/* AniList Suggestion Dropdown */}
+                {showAniListDropdown && (isSearchingAniList || aniListSuggestions.length > 0 || (aniListHasSearched && !aniListSearchError)) && (
+                  <div
+                    data-testid="personal-anilist-suggestions"
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
+                      <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                        {isSearchingAniList
+                          ? 'Searching AniList...'
+                          : aniListSuggestions.length > 0
+                            ? 'Tap a match to auto-fill poster & details'
+                            : 'No AniList matches found'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAniListDropdown(false)}
+                        aria-label="Close AniList suggestions"
+                        className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {isSearchingAniList && aniListSuggestions.length === 0 ? (
+                      <div className="py-5 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+                        <span>Looking up posters on AniList...</span>
+                      </div>
+                    ) : aniListSuggestions.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-[var(--text-muted)]">
+                        No matches found for “{formTitle.trim()}”. You can still add it manually or upload a poster below.
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                        {aniListSuggestions.map((suggestion) => (
+                          <button
+                            key={`${suggestion.anilistId}-${suggestion.title}`}
+                            type="button"
+                            onClick={() => handleSelectAniListSuggestion(suggestion)}
+                            data-testid="personal-anilist-suggestion"
+                            className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--accent-soft)]/70 active:bg-[var(--accent-soft)] transition-colors cursor-pointer"
+                          >
+                            <div className="w-9 h-[52px] rounded-lg overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shrink-0">
+                              <PersonalPosterImage
+                                src={suggestion.posterMedium || suggestion.posterLarge}
+                                title={suggestion.title}
+                                mediaType={suggestion.mediaType}
+                                className="w-full h-full"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs sm:text-[13px] font-bold text-[var(--text-primary)] line-clamp-1">
+                                {suggestion.title}
+                              </p>
+                              {suggestion.secondaryTitle && (
+                                <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">
+                                  {suggestion.secondaryTitle}
+                                </p>
+                              )}
+                              <p className="mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                                <span>{suggestion.mediaType}</span>
+                                <span className="mx-1.5 text-[var(--text-muted)]">•</span>
+                                <span className="tabular-nums">
+                                  {suggestion.episodes
+                                    ? `${suggestion.episodes} ${suggestion.episodes === 1 ? 'Ep' : 'Eps'}`
+                                    : suggestion.mediaType === 'Movie'
+                                      ? '1 Ep'
+                                      : 'TBA'}
+                                </span>
+                              </p>
+                            </div>
+                            <span className="text-[11px] font-bold text-[var(--accent-primary)] shrink-0">
+                              Use
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Live Poster Preview + Mobile Gallery Upload + Collapsible Manual URL */}
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3.5 space-y-3">
+                <div className="flex items-center gap-3.5">
+                  <div
+                    data-testid="personal-poster-preview"
+                    className="w-16 h-24 rounded-xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shrink-0 shadow-xs"
+                  >
+                    <PersonalPosterImage
+                      src={formPosterUrl}
+                      title={formTitle.trim() || 'New Anime'}
+                      mediaType={formMediaType}
+                      className="w-full h-full"
+                    />
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          Poster Artwork
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-secondary)]">
+                          {formPosterUrl.startsWith('data:image/')
+                            ? 'Gallery Upload'
+                            : formPosterUrl.trim()
+                              ? 'Poster Ready'
+                              : 'Initials Badge'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-snug">
+                        {posterUploadNotice
+                          ? posterUploadNotice
+                          : formPosterUrl.trim()
+                            ? 'Shown on your private tracker card.'
+                            : 'Pick an AniList match above or upload a thumbnail from your gallery.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={posterFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleGalleryPosterSelect(e)}
+                        data-testid="personal-poster-file-input"
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={isCompressingPoster}
+                        onClick={() => posterFileInputRef.current?.click()}
+                        data-testid="personal-poster-upload-btn"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-xs font-bold text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {isCompressingPoster ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                        )}
+                        <span>{isCompressingPoster ? 'Compressing...' : 'Upload from Gallery'}</span>
+                      </button>
+
+                      {formPosterUrl.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleRemovePoster}
+                          data-testid="personal-poster-remove-btn"
+                          className="inline-flex items-center justify-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-bold text-rose-500 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {posterUploadError && (
+                      <p
+                        data-testid="personal-poster-upload-error"
+                        className="text-[11px] font-medium text-rose-500"
+                      >
+                        {posterUploadError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Collapsible optional manual poster URL input */}
+                <div className="pt-2 border-t border-[var(--border-subtle)]/70">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualPosterUrl((prev) => !prev)}
+                    aria-expanded={showManualPosterUrl}
+                    data-testid="personal-poster-url-toggle"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Paste image URL instead</span>
+                    {showManualPosterUrl ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {showManualPosterUrl && (
+                    <div className="mt-2 space-y-1">
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={formPosterUrl.startsWith('data:') ? '' : formPosterUrl}
+                        onChange={(e) => {
+                          setFormPosterUrl(e.target.value);
+                          setPosterUploadNotice(null);
+                          setPosterUploadError(null);
+                        }}
+                        placeholder="https://example.com/poster.jpg"
+                        aria-label="Poster image URL"
+                        data-testid="personal-poster-url-input"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                      />
+                      <p className="text-[10.5px] text-[var(--text-muted)]">
+                        Optional. Leave blank to keep the stylized initials badge.
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 2. Media Type Segmented Pills */}
@@ -1428,22 +1853,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 </div>
               </div>
 
-              {/* 6. Poster URL (Optional) */}
-              <div>
-                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
-                  Poster Image URL (Optional)
-                </label>
-                <input
-                  type="url"
-                  value={formPosterUrl}
-                  onChange={(e) => setFormPosterUrl(e.target.value)}
-                  placeholder="https://example.com/poster.jpg"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                />
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                  Leave blank to auto-render a stylized dark/purple badge poster with your anime's initials.
-                </p>
-              </div>
 
               {/* 7. Personal Rating (1–10) & Private Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

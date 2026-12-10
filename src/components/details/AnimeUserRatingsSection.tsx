@@ -10,9 +10,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  formatRatingScore,
   getAnimeScoreVerdictLabel,
+  normalizeHalfPointScore,
   type AnimeUserRatingsData,
 } from '../../utils/animeDetailsV2';
+import { HalfPointRatingPicker } from './HalfPointRatingPicker';
 
 export interface AnimeUserRatingSubmitPayload {
   rating: number;
@@ -34,7 +37,6 @@ export interface AnimeUserRatingsSectionProps {
   retryLabel?: string;
 }
 
-const SCORE_VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 const DISTRIBUTION_ORDER = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as const;
 
 export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = ({
@@ -51,13 +53,14 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
   retryLabel = 'Failed — Retry',
 }) => {
   const current = data.currentUserRating;
-  const [selectedScore, setSelectedScore] = useState<number>(() => current?.rating || 9);
+  const [selectedScore, setSelectedScore] = useState<number>(() =>
+    current?.rating ? normalizeHalfPointScore(current.rating, 9) : 9
+  );
   const [reviewText, setReviewText] = useState<string>(() => current?.review_text || '');
   const [hasSpoilers, setHasSpoilers] = useState<boolean>(() => Boolean(current?.has_spoilers));
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [lastSubmittedPayload, setLastSubmittedPayload] =
     useState<AnimeUserRatingSubmitPayload | null>(null);
-  const [poppedScore, setPoppedScore] = useState<number | null>(null);
   const [isBreakdownOpen, setIsBreakdownOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -66,7 +69,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
 
   useEffect(() => {
     if (current) {
-      setSelectedScore(current.rating);
+      setSelectedScore(normalizeHalfPointScore(current.rating, 9));
       setReviewText(current.review_text || '');
       setHasSpoilers(Boolean(current.has_spoilers));
       setIsEditing(false);
@@ -109,7 +112,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
 
   const handleStartEditing = () => {
     if (!current) return;
-    setSelectedScore(current.rating);
+    setSelectedScore(normalizeHalfPointScore(current.rating, 9));
     setReviewText(current.review_text || '');
     setHasSpoilers(Boolean(current.has_spoilers));
     setIsEditing(true);
@@ -217,7 +220,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
                     const count = Number(data.distribution?.[score] || 0);
                     const pct = data.totalRatings > 0 ? (count / data.totalRatings) * 100 : 0;
                     const barWidth = count > 0 ? Math.max(8, (count / maxBucketCount) * 100) : 0;
-                    const isUserScore = current?.rating === score;
+                    const isUserScore = current ? Math.floor(Number(current.rating)) === score : false;
 
                     return (
                       <div key={score} className="flex items-center gap-2 text-[11px]">
@@ -292,7 +295,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
                   <span>
                     Your Anime Rating:{' '}
                     <span className="text-[#D97706] dark:text-[#FBBF24] tabular-nums">
-                      ★ {current.rating}/10
+                      ★ {formatRatingScore(current.rating)} / 10
                     </span>
                   </span>
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)]">
@@ -362,64 +365,21 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
               )}
             </div>
 
-            {/* 1–10 Tappable Grid (matches QuickDubRatingCard design) */}
-            <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                  Your Score:
-                </span>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <Star className="w-3.5 h-3.5 text-[#D97706] dark:text-[#FBBF24] fill-current" />
-                  <span
-                    data-testid="live-user-anime-score"
-                    className="text-[13px] font-extrabold text-[var(--text-primary)] tabular-nums"
-                  >
-                    {selectedScore} / 10
-                  </span>
-                  <span className="text-[11px] font-bold text-[var(--accent-primary)]">
-                    · {verdictLabel}
-                  </span>
-                </div>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-label="Select anime rating score from 1 to 10"
-                className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
-              >
-                {SCORE_VALUES.map((val) => {
-                  const isSelected = selectedScore === val;
-                  const isFilledUpTo = val <= selectedScore;
-                  const isPopped = poppedScore === val;
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      data-testid={`anime-score-chip-${val}`}
-                      onClick={() => {
-                        setSelectedScore(val);
-                        setPoppedScore(val);
-                      }}
-                      onAnimationEnd={() => {
-                        if (poppedScore === val) setPoppedScore(null);
-                      }}
-                      className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
-                        isPopped ? 'animate-micro-pop ' : ''
-                      }${
-                        isSelected
-                          ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs scale-[1.02]'
-                          : isFilledUpTo
-                            ? 'bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] border-[#F59E0B]/35 hover:border-[#F59E0B]'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <span>{val}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            {/* 1–10 Tappable Grid + Synced +0.5 Pill & 0.5-Step Slider */}
+            <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3">
+              <HalfPointRatingPicker
+                score={selectedScore}
+                onChangeScore={(next) => setSelectedScore(normalizeHalfPointScore(next, 9))}
+                verdictLabel={verdictLabel}
+                headingLabel="Your Score:"
+                radioGroupAriaLabel="Select anime rating score from 1 to 10"
+                sliderAriaLabel="Adjust anime rating score in 0.5 increments from 1 to 10"
+                scoreBadgeTestId="live-user-anime-score"
+                chipTestIdPrefix="anime-score-chip"
+                halfToggleTestId="anime-score-half-toggle"
+                sliderTestId="anime-score-range-slider"
+                sliderId="anime-user-rating-slider"
+              />
             </div>
 
             {/* Optional Quick Review Textarea + Spoilers + Submit */}

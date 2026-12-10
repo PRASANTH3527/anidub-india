@@ -39,6 +39,7 @@ import { autoSyncAnimeDubMatrix, languageNameToCode } from '../../utils/adminOps
 import { fetchPublishedTranslationsMap } from './translationRoutes';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { archiveEntityToRecycleBin, recordAnimeRevision } from './adminPhase35Routes';
+import { parseHalfPointScore } from '../../utils/animeDetailsV2';
 import { checkOptimisticConcurrencyConflict, computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import {
   normalizeAnimeSlug,
@@ -2634,14 +2635,27 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         const comment = String(body.comment || '').trim();
-        const ratingVal = body.rating !== undefined && body.rating !== null ? Number(body.rating) : NaN;
-        if (!comment && (!Number.isFinite(ratingVal) || ratingVal < 1 || ratingVal > 10)) {
-          return jsonResponse({ success: false, error: 'Review comment or valid rating (1-10) is required' }, 400, request);
+        const hasRatingInput =
+          body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '';
+        const parsedHalfRating = hasRatingInput ? parseHalfPointScore(body.rating) : null;
+        if (hasRatingInput && parsedHalfRating === null) {
+          return jsonResponse(
+            { success: false, error: 'Rating must be between 1 and 10 in 0.5 increments.' },
+            400,
+            request
+          );
+        }
+        if (!comment && parsedHalfRating === null) {
+          return jsonResponse(
+            { success: false, error: 'Review comment or valid rating (1-10 in 0.5 increments) is required' },
+            400,
+            request
+          );
         }
 
         const cleanUserName = String(body.user_name || session.username || 'Anonymous').slice(0, 50);
         const cleanUserAvatar = String(body.user_avatar || '').slice(0, 500);
-        const cleanRating = Number.isFinite(ratingVal) && ratingVal >= 1 && ratingVal <= 10 ? Math.round(ratingVal) : 10;
+        const cleanRating = parsedHalfRating ?? 10;
         const cleanLanguage = String(body.language || body.dub_language || 'Hindi').trim().slice(0, 40) || 'Hindi';
         const cleanComment = comment.slice(0, 2000);
         const isSpoilerBool = Boolean(body.spoiler ?? body.spoilers ?? body.is_spoiler ?? body.isSpoiler);
@@ -2911,16 +2925,18 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const match = path.match(/^\/api\/anime\/([0-9]+)\/rate/);
           if (match) animeId = Number(match[1]);
         }
-        const rating = Number(body.rating);
+        const parsedRating = parseHalfPointScore(body.rating);
 
         if (!animeId || isNaN(animeId)) {
           return jsonResponse({ error: 'Valid anime_id is required' }, 400, request);
         }
-        if (isNaN(rating) || rating < 1 || rating > 10) {
-          return jsonResponse({ error: 'Rating must be a score between 1 and 10.' }, 400, request);
+        if (parsedRating === null) {
+          return jsonResponse(
+            { error: 'Rating must be between 1 and 10 in 0.5 increments.' },
+            400,
+            request
+          );
         }
-
-        const roundedRating = Math.round(rating);
 
         if (env.DB) {
           await env.DB.prepare(
@@ -2930,7 +2946,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                rating = excluded.rating,
                created_at = CURRENT_TIMESTAMP;`
           )
-            .bind(userId, animeId, roundedRating)
+            .bind(userId, animeId, parsedRating)
             .run();
 
           const statsRes = await env.DB.prepare(
@@ -2939,7 +2955,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             .bind(animeId)
             .first();
 
-          const avgScore = statsRes?.average_score != null ? Number(Number(statsRes.average_score).toFixed(1)) : roundedRating;
+          const avgScore =
+            statsRes?.average_score != null
+              ? Number(Number(statsRes.average_score).toFixed(1))
+              : parsedRating;
           const totalVotes = Number(statsRes?.total_votes || 1);
 
           await syncAnimeUserRatingAggregates(env.DB, animeId);
@@ -2949,14 +2968,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             {
               success: true,
               anime_id: animeId,
-              rating: roundedRating,
+              rating: parsedRating,
               average_score: avgScore,
               averageScore: avgScore,
               communityRating: avgScore,
               community_rating: avgScore,
               total_votes: totalVotes,
               totalVotes,
-              userRating: roundedRating,
+              userRating: parsedRating,
             },
             200,
             request
@@ -2967,14 +2986,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           {
             success: true,
             anime_id: animeId,
-            rating: roundedRating,
-            average_score: roundedRating,
-            averageScore: roundedRating,
-            communityRating: roundedRating,
-            community_rating: roundedRating,
+            rating: parsedRating,
+            average_score: parsedRating,
+            averageScore: parsedRating,
+            communityRating: parsedRating,
+            community_rating: parsedRating,
             total_votes: 1,
             totalVotes: 1,
-            userRating: roundedRating,
+            userRating: parsedRating,
           },
           200,
           request

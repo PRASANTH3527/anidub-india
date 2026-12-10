@@ -77,7 +77,7 @@ async function backfillAnimeUserRatingAggregatesOnce(db: any): Promise<void> {
     try {
       const primaryRes = await db
         .prepare(
-          `SELECT anime_id, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS rating_count
+          `SELECT anime_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS rating_count
            FROM anime_user_ratings
            GROUP BY anime_id
            LIMIT 500`
@@ -89,7 +89,7 @@ async function backfillAnimeUserRatingAggregatesOnce(db: any): Promise<void> {
         const avg = Number(row?.avg_rating) || 0;
         if (Number.isInteger(numericId) && numericId > 0 && count > 0) {
           aggregatedByAnimeId.set(numericId, {
-            avg: Math.round(avg * 100) / 100,
+            avg: Math.round(avg * 10) / 10,
             count,
           });
         }
@@ -102,7 +102,7 @@ async function backfillAnimeUserRatingAggregatesOnce(db: any): Promise<void> {
     try {
       const legacyRes = await db
         .prepare(
-          `SELECT anime_id, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS rating_count
+          `SELECT anime_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS rating_count
            FROM user_ratings
            GROUP BY anime_id
            LIMIT 500`
@@ -119,7 +119,7 @@ async function backfillAnimeUserRatingAggregatesOnce(db: any): Promise<void> {
           !aggregatedByAnimeId.has(numericId)
         ) {
           aggregatedByAnimeId.set(numericId, {
-            avg: Math.round(avg * 100) / 100,
+            avg: Math.round(avg * 10) / 10,
             count,
           });
         }
@@ -270,7 +270,7 @@ export async function syncAnimeUserRatingAggregates(
   try {
     const primaryStats = await db
       .prepare(
-        `SELECT ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total_ratings
+        `SELECT ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS total_ratings
          FROM anime_user_ratings
          WHERE anime_id = ?`
       )
@@ -279,7 +279,7 @@ export async function syncAnimeUserRatingAggregates(
     const cnt = Number(primaryStats?.total_ratings || 0);
     if (cnt > 0) {
       ratingCount = cnt;
-      ratingAvg = Math.round((Number(primaryStats?.avg_rating) || 0) * 100) / 100;
+      ratingAvg = Math.round((Number(primaryStats?.avg_rating) || 0) * 10) / 10;
     }
   } catch {
     // Ignore if anime_user_ratings does not exist
@@ -290,7 +290,7 @@ export async function syncAnimeUserRatingAggregates(
     try {
       const legacyStats = await db
         .prepare(
-          `SELECT ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total_ratings
+          `SELECT ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS total_ratings
            FROM user_ratings
            WHERE CAST(anime_id AS TEXT) = ?`
         )
@@ -299,7 +299,7 @@ export async function syncAnimeUserRatingAggregates(
       const cnt = Number(legacyStats?.total_ratings || 0);
       if (cnt > 0) {
         ratingCount = cnt;
-        ratingAvg = Math.round((Number(legacyStats?.avg_rating) || 0) * 100) / 100;
+        ratingAvg = Math.round((Number(legacyStats?.avg_rating) || 0) * 10) / 10;
       }
     } catch {
       // Ignore if user_ratings does not exist

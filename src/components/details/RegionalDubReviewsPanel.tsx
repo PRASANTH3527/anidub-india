@@ -18,8 +18,10 @@ import {
   DUB_REVIEW_DIMENSIONS,
   buildQuickDubScores,
   computeOverallDubScore,
+  formatRatingScore,
   getAnimeScoreVerdictLabel,
   getDubScoreVerdictLabel,
+  normalizeHalfPointScore,
   type AnimeUserRatingRecord,
   type AnimeUserRatingsData,
   type DubReviewAggregate,
@@ -32,6 +34,7 @@ import {
   AnimeUserRatingsSection,
   type AnimeUserRatingSubmitPayload,
 } from './AnimeUserRatingsSection';
+import { HalfPointRatingPicker } from './HalfPointRatingPicker';
 
 export interface DubReviewSubmitPayload {
   dub_language: string;
@@ -105,8 +108,6 @@ const LOCALE_TO_LANGUAGE_MAP: Record<string, string> = {
   kn: 'Kannada',
   bn: 'Bengali',
 };
-
-const QUICK_SCORE_VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 function resolveSelectableLanguages(
   availableLanguages: string[],
@@ -218,7 +219,6 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   const [lastSubmittedPayload, setLastSubmittedPayload] = useState<DubReviewSubmitPayload | null>(
     null
   );
-  const [poppedDubScore, setPoppedDubScore] = useState<number | null>(null);
 
   useEffect(() => {
     if (selectableLanguages.length > 0 && !selectableLanguages.includes(selectedFormLang)) {
@@ -240,11 +240,17 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   useEffect(() => {
     if (forceOpenEditCounter > 0 && existingUserReviewForLang) {
       setScores({
-        voice_acting: existingUserReviewForLang.voice_acting,
-        voice_casting: existingUserReviewForLang.voice_casting,
-        translation_quality: existingUserReviewForLang.translation_quality,
-        lip_sync: existingUserReviewForLang.lip_sync,
-        emotional_delivery: existingUserReviewForLang.emotional_delivery,
+        voice_acting: normalizeHalfPointScore(existingUserReviewForLang.voice_acting, 8),
+        voice_casting: normalizeHalfPointScore(existingUserReviewForLang.voice_casting, 8),
+        translation_quality: normalizeHalfPointScore(
+          existingUserReviewForLang.translation_quality,
+          8
+        ),
+        lip_sync: normalizeHalfPointScore(existingUserReviewForLang.lip_sync, 8),
+        emotional_delivery: normalizeHalfPointScore(
+          existingUserReviewForLang.emotional_delivery,
+          8
+        ),
       });
       setReviewText(existingUserReviewForLang.review_text || '');
       setHasSpoilers(Boolean(existingUserReviewForLang.has_spoilers));
@@ -253,30 +259,27 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   }, [forceOpenEditCounter, existingUserReviewForLang]);
 
   const liveOverallScore = useMemo(() => computeOverallDubScore(scores), [scores]);
-  const roundedQuickScore = useMemo(() => Math.round(liveOverallScore), [liveOverallScore]);
   const verdictLabel = useMemo(
     () => getDubScoreVerdictLabel(liveOverallScore),
     [liveOverallScore]
   );
 
-  const handleQuickScoreTap = (scoreValue: number) => {
-    const nextScores = buildQuickDubScores(scoreValue);
-    setScores(nextScores);
-    setPoppedDubScore(scoreValue);
+  const handleQuickScoreChange = (scoreValue: number) => {
+    setScores(buildQuickDubScores(scoreValue));
   };
 
   const handleSliderChange = (key: DubReviewDimensionKey, value: number) => {
-    const clamped = Math.max(1, Math.min(10, Math.round(value)));
-    setScores((prev) => ({ ...prev, [key]: clamped }));
+    const normalized = normalizeHalfPointScore(value, 8);
+    setScores((prev) => ({ ...prev, [key]: normalized }));
   };
 
   const handleStartEditing = (review: DubReviewRecord) => {
     setScores({
-      voice_acting: review.voice_acting,
-      voice_casting: review.voice_casting,
-      translation_quality: review.translation_quality,
-      lip_sync: review.lip_sync,
-      emotional_delivery: review.emotional_delivery,
+      voice_acting: normalizeHalfPointScore(review.voice_acting, 8),
+      voice_casting: normalizeHalfPointScore(review.voice_casting, 8),
+      translation_quality: normalizeHalfPointScore(review.translation_quality, 8),
+      lip_sync: normalizeHalfPointScore(review.lip_sync, 8),
+      emotional_delivery: normalizeHalfPointScore(review.emotional_delivery, 8),
     });
     setReviewText(review.review_text || '');
     setHasSpoilers(Boolean(review.has_spoilers));
@@ -336,7 +339,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                 <span>
                   Your {existingUserReviewForLang.dub_language} Rating:{' '}
                   <span className="text-[#D97706] dark:text-[#FBBF24] tabular-nums">
-                    ★ {Number(existingUserReviewForLang.overall_score).toFixed(1).replace(/\.0$/, '')}/10
+                    ★ {formatRatingScore(Number(existingUserReviewForLang.overall_score))} / 10
                   </span>
                 </span>
                 <span className="text-[var(--text-muted)]">·</span>
@@ -482,61 +485,22 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
             })}
           </div>
 
-          {/* Step 2: Thumb-Friendly 1-Tap Score Selector (1–10 chips + Live Score Verdict Badge) */}
+          {/* Step 2: Thumb-Friendly 1–10 + Half-Point (.5) Score Selector */}
           <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                2. Your Score:
-              </span>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                <Star className="w-3.5 h-3.5 text-[#D97706] dark:text-[#FBBF24] fill-current" />
-                <span
-                  data-testid="live-dub-overall-score"
-                  className="text-[13px] font-extrabold text-[var(--text-primary)] tabular-nums"
-                >
-                  {liveOverallScore.toFixed(1)} / 10
-                </span>
-                <span className="text-[11px] font-bold text-[var(--accent-primary)]">
-                  · {verdictLabel}
-                </span>
-              </div>
-            </div>
-
-            <div
-              role="radiogroup"
-              aria-label="Select dub rating score from 1 to 10"
-              className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
-            >
-              {QUICK_SCORE_VALUES.map((val) => {
-                const isSelected = roundedQuickScore === val;
-                const isFilledUpTo = val <= roundedQuickScore;
-                const isPopped = poppedDubScore === val;
-                return (
-                  <button
-                    key={val}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    data-testid={`quick-score-chip-${val}`}
-                    onClick={() => handleQuickScoreTap(val)}
-                    onAnimationEnd={() => {
-                      if (poppedDubScore === val) setPoppedDubScore(null);
-                    }}
-                    className={`min-h-[38px] rounded-[9px] border text-[13px] font-extrabold tabular-nums flex items-center justify-center gap-0.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
-                      isPopped ? 'animate-micro-pop ' : ''
-                    }${
-                      isSelected
-                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs scale-[1.02]'
-                        : isFilledUpTo
-                          ? 'bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] border-[#F59E0B]/35 hover:border-[#F59E0B]'
-                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <span>{val}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <HalfPointRatingPicker
+              score={liveOverallScore}
+              displayScoreOverride={liveOverallScore}
+              onChangeScore={handleQuickScoreChange}
+              verdictLabel={verdictLabel}
+              headingLabel="2. Your Score:"
+              radioGroupAriaLabel="Select dub rating score from 1 to 10"
+              sliderAriaLabel="Adjust dub rating score in 0.5 increments from 1 to 10"
+              scoreBadgeTestId="live-dub-overall-score"
+              chipTestIdPrefix="quick-score-chip"
+              halfToggleTestId="dub-score-half-toggle"
+              sliderTestId="dub-score-range-slider"
+              sliderId={`${variant}-dub-quick-slider`}
+            />
 
             {/* Collapsible 5-Slider Breakdown Toggle */}
             <div className="pt-0.5 flex items-center justify-between gap-2">
@@ -559,7 +523,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
               </button>
             </div>
 
-            {/* Optional 5 Criterion Sliders (Collapsed by Default) */}
+            {/* Optional 5 Criterion Sliders (Collapsed by Default, 0.5-Step Precision) */}
             {showDetailedSliders && (
               <div
                 data-testid="detailed-dub-sliders-grid"
@@ -583,7 +547,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                           {dim.label}
                         </label>
                         <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--accent-primary)] tabular-nums">
-                          {val}/10
+                          {formatRatingScore(val)} / 10
                         </span>
                       </div>
                       <input
@@ -592,7 +556,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
                         type="range"
                         min={1}
                         max={10}
-                        step={1}
+                        step={0.5}
                         value={val}
                         onChange={(e) => handleSliderChange(dim.key, Number(e.target.value))}
                         className="w-full h-2 bg-[var(--bg-elevated)] rounded-lg appearance-none cursor-pointer accent-[var(--accent-primary)]"
@@ -1171,9 +1135,9 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                       </span>
                       <span className="px-2 py-0.5 rounded-[6px] bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/35 text-[11px] font-bold tabular-nums inline-flex items-center gap-1">
                         <Star className="w-3 h-3 fill-current" />
-                        Anime Rating • {rev.rating}/10
+                        Anime Rating • {formatRatingScore(rev.rating)} / 10
                       </span>
-                      {rev.has_spoilers && (
+                      {Boolean(rev.has_spoilers) && (
                         <span className="px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#FBBF24]/30 text-[10px] font-bold uppercase">
                           Spoiler
                         </span>
@@ -1221,7 +1185,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                     )
                   ) : (
                     <p className="text-[12px] text-[var(--text-muted)] italic">
-                      Rated {rev.rating}/10 ({getAnimeScoreVerdictLabel(rev.rating)})
+                      Rated {formatRatingScore(rev.rating)} / 10 ({getAnimeScoreVerdictLabel(rev.rating)})
                     </p>
                   )}
                 </article>
@@ -1246,9 +1210,9 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                     </span>
                     <span className="px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 text-[11px] font-bold tabular-nums inline-flex items-center gap-1">
                       <Mic className="w-3 h-3" />
-                      {rev.dub_language} Dub • {Number(rev.overall_score).toFixed(1)}/10
+                      {rev.dub_language} Dub • {formatRatingScore(Number(rev.overall_score))} / 10
                     </span>
-                    {rev.has_spoilers && (
+                    {Boolean(rev.has_spoilers) && (
                       <span className="px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border border-[#FBBF24]/30 text-[10px] font-bold uppercase">
                         Spoiler
                       </span>
@@ -1284,7 +1248,7 @@ export const RegionalDubReviewsPanel: React.FC<RegionalDubReviewsPanelProps> = (
                         {dim.shortLabel}
                       </span>
                       <span className="font-bold text-[var(--text-primary)] tabular-nums">
-                        {rev[dim.key]}
+                        {formatRatingScore(rev[dim.key])}
                       </span>
                     </div>
                   ))}
