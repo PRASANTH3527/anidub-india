@@ -1552,7 +1552,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         ? `${anime.episodesCount} Episodes`
         : UNVERIFIED_COUNT_LABEL);
 
-  const officialSourceUrl = (anime as any).officialSourceUrl || (anime as any).official_source_url;
   const hasVerifiedGenres = Array.isArray(anime.genres) && anime.genres.length > 0;
   const hasVerifiedStudio = Boolean(anime.studio && anime.studio.trim().length > 0);
 
@@ -2487,7 +2486,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-2 gap-2.5">
                         <div className="p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                           <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
                             {isSpecialOrOva ? <>FORMAT &amp; EPISODES</> : <>SEASONS &amp; EPISODES</>}
@@ -2505,29 +2504,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </div>
                           <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
                             {hasVerifiedStudio ? anime.studio : 'Studio not listed'}
-                          </div>
-                        </div>
-
-                        <div className="col-span-2 md:col-span-1 p-3 rounded-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-                          <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                            OFFICIAL SOURCE
-                          </div>
-                          <div className="mt-1 text-[13px] font-bold text-[var(--text-primary)] truncate">
-                            {officialSourceUrl ? (
-                              <a
-                                href={officialSourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline"
-                              >
-                                <span>Official Stream</span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </a>
-                            ) : verifiedPlatforms.length > 0 ? (
-                              verifiedPlatforms.join(', ')
-                            ) : (
-                              'Source not verified'
-                            )}
                           </div>
                         </div>
                       </div>
