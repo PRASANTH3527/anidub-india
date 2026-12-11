@@ -169,6 +169,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const skipNextAutoSearchRef = useRef(false);
   const aniListAbortRef = useRef<AbortController | null>(null);
   const posterFileInputRef = useRef<HTMLInputElement | null>(null);
+  const persistSeqRef = useRef<Record<string, number>>({});
 
   // Watch Progress Episode Grid Modal state
   const [activeProgressId, setActiveProgressId] = useState<string | number | null>(null);
@@ -457,13 +458,17 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
   const persistUpdatedItem = useCallback(
     async (updated: PersonalAnimeItem, toastMessage?: string) => {
+      const key = String(updated.id);
+      const seq = (persistSeqRef.current[key] ?? 0) + 1;
+      persistSeqRef.current[key] = seq;
+
       setItems((prev) =>
-        prev.map((entry) => (String(entry.id) === String(updated.id) ? updated : entry))
+        prev.map((entry) => (String(entry.id) === key ? updated : entry))
       );
       setSyncingItemId(updated.id);
 
       try {
-        if (isAuthenticated && !String(updated.id).startsWith('local-')) {
+        if (isAuthenticated && !key.startsWith('local-')) {
           const saved = await cloudflareApi.updatePersonalAnime(updated.id, {
             external_mal_id: updated.external_mal_id,
             title: updated.title,
@@ -477,9 +482,12 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
             personal_rating: updated.personal_rating,
             personal_notes: updated.personal_notes,
           });
-          setItems((prev) =>
-            prev.map((entry) => (String(entry.id) === String(updated.id) ? saved : entry))
-          );
+          // Only apply server response if no newer local toggle superseded this request
+          if (persistSeqRef.current[key] === seq) {
+            setItems((prev) =>
+              prev.map((entry) => (String(entry.id) === key ? saved : entry))
+            );
+          }
         } else {
           const res = upsertGuestPersonalAnime({
             id: updated.id,
@@ -495,7 +503,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
             personal_rating: updated.personal_rating,
             personal_notes: updated.personal_notes,
           });
-          if (res.ok) {
+          if (res.ok && persistSeqRef.current[key] === seq) {
             setItems(res.items);
           }
         }
@@ -503,7 +511,9 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not save progress update');
       } finally {
-        setSyncingItemId(null);
+        if (persistSeqRef.current[key] === seq) {
+          setSyncingItemId(null);
+        }
       }
     },
     [isAuthenticated, notify]
@@ -607,23 +617,28 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
     await persistUpdatedItem(updated, `Advanced 1 episode on "${item.title}"`);
   };
 
-  const handleToggleEpisodeInModal = async (epNum: number) => {
+  const handleToggleEpisodeInModal = async (seasonNum: number, epNum: number) => {
     if (!activeProgressItem) return;
-    const updated = togglePersonalEpisodeWatched(activeProgressItem, activeSeasonNum, epNum);
+    const updated = togglePersonalEpisodeWatched(activeProgressItem, epNum, seasonNum);
     setActiveProgressId(updated.id);
     await persistUpdatedItem(updated);
   };
 
   const handleMarkSeasonWatchedInModal = async () => {
     if (!activeProgressItem) return;
-    const updated = markPersonalSeasonWatched(activeProgressItem, activeSeasonNum);
+    const targetSeason = activeProgressSummary?.activeSeasonNumber ?? activeSeasonNum;
+    const updated = markPersonalSeasonWatched(activeProgressItem, targetSeason);
     setActiveProgressId(updated.id);
-    await persistUpdatedItem(updated, `Marked season ${activeSeasonNum} as fully watched!`);
+    await persistUpdatedItem(updated, `Marked season ${targetSeason} as fully watched!`);
   };
 
   const handleConfirmResetProgress = async () => {
     if (!confirmResetItem) return;
-    const updated = resetPersonalSeasonProgress(confirmResetItem);
+    const targetSeason =
+      String(activeProgressId) === String(confirmResetItem.id)
+        ? (activeProgressSummary?.activeSeasonNumber ?? activeSeasonNum)
+        : undefined;
+    const updated = resetPersonalSeasonProgress(confirmResetItem, targetSeason);
     await persistUpdatedItem(updated, `Reset progress for "${confirmResetItem.title}"`);
     setConfirmResetItem(null);
     if (String(activeProgressId) === String(updated.id)) {
@@ -1098,7 +1113,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
           aria-modal="true"
           aria-label={`Watch Progress for ${activeProgressItem.title}`}
         >
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl space-y-5 animate-sheet-up">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] sm:p-6 shadow-2xl space-y-5 animate-sheet-up">
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
@@ -1180,8 +1195,12 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                       type="button"
                       onClick={() => {
                         setPoppedItemId(`modal-${activeProgressItem.id}`);
-                        void handleToggleEpisodeInModal(activeProgressSummary.nextUnwatchedEpisode);
+                        void handleToggleEpisodeInModal(
+                          activeProgressSummary.activeSeasonNumber,
+                          activeProgressSummary.nextUnwatchedEpisode
+                        );
                       }}
+                      data-testid="modal-plus-one-btn"
                       onAnimationEnd={() => {
                         if (poppedItemId === `modal-${activeProgressItem.id}`) setPoppedItemId(null);
                       }}
@@ -1312,24 +1331,26 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     </div>
                   )}
 
-                  <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 max-h-[300px] overflow-y-auto pr-1">
-                    {visibleEpisodes.map((ep) => {
-                      const isWatched = watchedSet.has(ep);
+                  <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 max-h-[300px] overflow-y-auto pr-1 pb-2">
+                    {visibleEpisodes.map((epNum) => {
+                      const seasonKey = activeProgressSummary.activeSeasonNumber;
+                      const isWatched = watchedSet.has(epNum);
                       return (
                         <button
-                          key={ep}
+                          key={`s${seasonKey}-ep${epNum}`}
                           type="button"
-                          onClick={() => handleToggleEpisodeInModal(ep)}
+                          data-testid={`personal-ep-btn-s${seasonKey}-ep${epNum}`}
+                          onClick={() => void handleToggleEpisodeInModal(seasonKey, epNum)}
                           aria-pressed={isWatched}
-                          aria-label={`Episode ${ep}${isWatched ? ', watched' : ', unwatched'}`}
-                          className={`h-11 rounded-xl font-mono text-xs font-bold flex items-center justify-center gap-1 border transition-all select-none active:scale-95 tabular-nums ${
+                          aria-label={`Episode ${epNum}${isWatched ? ', watched' : ', unwatched'}`}
+                          className={`h-11 rounded-xl font-mono text-xs font-bold flex items-center justify-center gap-1 border transition-all select-none active:scale-95 tabular-nums cursor-pointer ${
                             isWatched
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-sm'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
                           }`}
                         >
                           {isWatched && <Check className="w-3 h-3 shrink-0" />}
-                          <span>{ep}</span>
+                          <span>{epNum}</span>
                         </button>
                       );
                     })}

@@ -16,9 +16,8 @@ export interface DynamicIslandProps {
 
 /**
  * Standardized Eclipse Toast Notification:
- * - Mobile: positioned cleanly ABOVE the 56px mobile bottom navigation bar
- *   (`bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)]`)
- * - Desktop: positioned at `md:top-4 md:bottom-auto`
+ * - Positioned cleanly at the top safe-area across mobile and desktop so it never
+ *   overlaps bottom-sheet modals, episode grids, or the mobile navigation bar.
  * - 180ms transition respecting `prefers-reduced-motion`
  * - 44x44px accessible dismiss button
  */
@@ -29,14 +28,14 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   return (
     <div
       data-testid="eclipse-toast-container"
-      className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)] md:bottom-auto md:top-4 left-0 right-0 z-[100] flex justify-center pointer-events-none px-3 sm:px-4 font-sans"
+      className="fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:top-4 left-0 right-0 z-[100] flex justify-center pointer-events-none px-3 sm:px-4 font-sans"
     >
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.97 }}
+            initial={{ opacity: 0, y: -12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.97 }}
+            exit={{ opacity: 0, y: -8, scale: 0.97 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             role="status"
             aria-live="polite"
