@@ -5,7 +5,6 @@
  */
 
 import {
-  matchCanonicalPlatformName,
   normalizeStreamingPartnerUrlKey,
   parsePlatformList,
   resolveAnimeStreamingPartners,
@@ -16,6 +15,7 @@ import {
   writeScopedJson,
   writeScopedString,
 } from './accountIsolation';
+import { filterIndianDubLanguages } from './languages';
 
 export interface OttPlatformConfig {
   id: string;
@@ -116,6 +116,7 @@ export const FREE_LEGAL_PLATFORM_PATTERNS = [
 
 export const TV_BROADCAST_PLATFORM_PATTERNS = [
   'sony yay',
+  'sony aath',
   'cartoon network',
   'hungama',
   'super hungama',
@@ -127,7 +128,28 @@ export const TV_BROADCAST_PLATFORM_PATTERNS = [
   'marvel hq',
   'disney xd',
   'animax',
+  'tata play anime local',
+  'indian theatrical',
 ] as const;
+
+/**
+ * Explicit allowlist of linear Indian TV broadcast channels & theatrical releases.
+ * ONLY platforms matching this list (case-insensitive) may display the "TV Broadcast"
+ * badge and "Broadcast on Indian TV • No official OTT stream" subtitle in Where to Watch.
+ * OTT/YouTube platforms with missing URLs must NEVER be mislabeled as TV Broadcasts.
+ */
+export const LINEAR_TV_BROADCAST_CHANNELS = [
+  'cartoon network india',
+  'sony yay!',
+  'sony aath',
+  'hungama tv',
+  'pogo',
+  'etv bal bharat',
+  'tata play anime local',
+  'indian theatrical',
+] as const;
+
+const LINEAR_TV_BROADCAST_CHANNEL_SET = new Set<string>(LINEAR_TV_BROADCAST_CHANNELS);
 
 export const MY_SUBSCRIPTIONS_STORAGE_KEY = 'anidub_my_subscriptions';
 export const MY_SUBSCRIPTIONS_ENABLED_KEY = 'anidub_my_subscriptions_enabled';
@@ -189,22 +211,37 @@ const CANONICAL_OTT_ALIAS_MAP: Record<string, string> = {
   'muse india': 'Muse India',
   'youtube (muse india)': 'Muse India',
   'muse asia': 'Muse India',
+  'youtube (muse asia)': 'Muse India',
   muse: 'Muse India',
   'ani-one': 'Ani-One India',
   'ani-one india': 'Ani-One India',
+  'ani-one asia': 'Ani-One India',
   'anione india': 'Ani-One India',
+  'anione asia': 'Ani-One India',
   anione: 'Ani-One India',
+  'ani one': 'Ani-One India',
+  'ani one india': 'Ani-One India',
   'youtube (ani-one)': 'Ani-One India',
   'youtube (ani-one india)': 'Ani-One India',
+  'youtube (ani-one asia)': 'Ani-One India',
   youtube: 'YouTube',
   'sony liv': 'Sony LIV',
   sonyliv: 'Sony LIV',
   'sony yay': 'Sony YAY!',
   'sony yay!': 'Sony YAY!',
+  'sony aath': 'Sony Aath',
   zee5: 'Zee5',
+  'zee 5': 'Zee5',
+  'amazon mx player': 'Amazon MX Player',
+  'mx player': 'Amazon MX Player',
   bilibili: 'Bilibili',
+  'cartoon network': 'Cartoon Network India',
   'cartoon network india': 'Cartoon Network India',
+  'hungama tv': 'Hungama TV',
+  pogo: 'Pogo',
   'etv bal bharat': 'ETV Bal Bharat',
+  'tata play anime local': 'Tata Play Anime Local',
+  'indian theatrical': 'Indian Theatrical',
 };
 
 /**
@@ -328,13 +365,30 @@ export function isFreeLegalStreaming(anime: {
 }
 
 /**
+ * Strictly checks whether a platform name belongs to the explicit linear TV broadcast
+ * allowlist (case-insensitive). Used by Where to Watch (India) so OTT/YouTube platforms
+ * without a URL are never mislabeled as TV Broadcasts.
+ */
+export function isLinearTvBroadcastChannel(platformName: unknown): boolean {
+  const clean = String(platformName || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!clean) return false;
+  if (LINEAR_TV_BROADCAST_CHANNEL_SET.has(clean)) return true;
+  const canonical = (CANONICAL_OTT_ALIAS_MAP[clean] || clean).toLowerCase();
+  return LINEAR_TV_BROADCAST_CHANNEL_SET.has(canonical);
+}
+
+/**
  * Returns true if the given platform/channel name is an Indian TV broadcast channel
- * (e.g. Cartoon Network India, Hungama TV, Sony YAY!, Pogo, Disney Channel, Super Hungama,
- * Sonic, Marvel HQ, ETV Bal Bharat, Animax) or explicitly marked as TV Broadcast.
+ * (e.g. Cartoon Network India, Hungama TV, Sony YAY!, Sony Aath, Pogo, ETV Bal Bharat,
+ * Tata Play Anime Local, Indian Theatrical) or explicitly marked as TV Broadcast.
  */
 export function isTvBroadcastPlatformName(platformName: unknown): boolean {
   const lower = String(platformName || '').trim().toLowerCase();
   if (!lower) return false;
+  if (isLinearTvBroadcastChannel(lower)) return true;
   if (lower.includes('tv broadcast') || lower.includes('tv channel') || lower === 'tv') {
     return true;
   }
@@ -399,31 +453,40 @@ function urlMatchesPlatformHint(platformName: string, url: string): boolean {
 }
 
 /**
- * Resolves whether a platform entry on an anime record is an OTT streaming link or a TV Broadcast entry.
- * Treats Indian TV channels, entries explicitly marked as TV Broadcast, and entries without a valid
- * external stream URL as TV Broadcast entries rather than clickable OTT streaming links.
+ * Resolves whether a platform entry on an anime record is an OTT streaming link,
+ * an OTT platform without a direct URL ("Available on OTT"), or a linear TV Broadcast channel.
+ * ONLY platforms in `LINEAR_TV_BROADCAST_CHANNELS` are marked `isTvBroadcast: true`.
  */
 export function resolvePlatformWatchEntry(
   platformName: string,
   anime: Record<string, any> | null | undefined,
   allPlatformNames?: string[]
 ): ResolvedPlatformWatchEntry {
-  const cleanName = String(platformName || '').trim();
-  const lowerName = cleanName.toLowerCase();
-  const isExplicitTvChannel = isTvBroadcastPlatformName(cleanName);
+  const rawName = String(platformName || '').trim();
+  const canonicalName = normalizeCanonicalOttName(rawName) || rawName;
+  const lowerRaw = rawName.toLowerCase();
+  const lowerCanonical = canonicalName.toLowerCase();
+  const isExplicitTvChannel = isLinearTvBroadcastChannel(canonicalName);
 
   let directUrl: string | null = null;
-  let explicitTvFlag = false;
 
   if (anime && typeof anime === 'object') {
-    // 1. Check anime.streamingLinks map (exact or case-insensitive)
+    const matchesTargetName = (candidate: unknown): boolean => {
+      const cRaw = String(candidate || '').trim().toLowerCase();
+      if (!cRaw) return false;
+      if (cRaw === lowerRaw || cRaw === lowerCanonical) return true;
+      const cCanonical = normalizeCanonicalOttName(cRaw).toLowerCase();
+      return Boolean(cCanonical && cCanonical === lowerCanonical);
+    };
+
+    // 1. Check anime.streamingLinks map (exact, case-insensitive, or canonical alias)
     if (anime.streamingLinks && typeof anime.streamingLinks === 'object') {
-      const exact = anime.streamingLinks[cleanName];
+      const exact = anime.streamingLinks[rawName] ?? anime.streamingLinks[canonicalName];
       if (hasValidExternalStreamUrl(exact)) {
         directUrl = String(exact).trim();
       } else {
         for (const [k, v] of Object.entries(anime.streamingLinks)) {
-          if (k.trim().toLowerCase() === lowerName && hasValidExternalStreamUrl(v)) {
+          if (matchesTargetName(k) && hasValidExternalStreamUrl(v)) {
             directUrl = String(v).trim();
             break;
           }
@@ -449,15 +512,8 @@ export function resolvePlatformWatchEntry(
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
         if (!item || typeof item !== 'object') continue;
-        const itemName = String(item.name || item.platform || '').trim().toLowerCase();
-        if (!itemName || itemName !== lowerName) continue;
-        if (
-          item.isTvBroadcast === true ||
-          item.is_tv_broadcast === true ||
-          String(item.deliveryType || item.delivery_type || '').toLowerCase().includes('tv')
-        ) {
-          explicitTvFlag = true;
-        }
+        const itemName = item.name || item.platform || '';
+        if (!matchesTargetName(itemName)) continue;
         if (!directUrl && hasValidExternalStreamUrl(item.url)) {
           directUrl = String(item.url).trim();
         }
@@ -465,43 +521,124 @@ export function resolvePlatformWatchEntry(
     }
 
     // 3. Fall back to top-level watch_url / streamUrl ONLY for non-TV platforms
-    if (!directUrl && !isExplicitTvChannel && !explicitTvFlag) {
+    if (!directUrl && !isExplicitTvChannel) {
       const topUrl = String(anime.watch_url || anime.streamUrl || anime.watchUrl || '').trim();
       if (hasValidExternalStreamUrl(topUrl)) {
-        const nonTvPlatforms = (allPlatformNames || [cleanName]).filter(
-          (p) => !isTvBroadcastPlatformName(p)
+        const nonTvPlatforms = (allPlatformNames || [canonicalName]).filter(
+          (p) => !isLinearTvBroadcastChannel(p)
         );
-        if (nonTvPlatforms.length <= 1 || urlMatchesPlatformHint(cleanName, topUrl)) {
+        if (nonTvPlatforms.length <= 1 || urlMatchesPlatformHint(canonicalName, topUrl)) {
           directUrl = topUrl;
         }
       }
     }
   }
 
-  const hasValidUrl = hasValidExternalStreamUrl(directUrl);
-  const isTvBroadcast = isExplicitTvChannel || explicitTvFlag || !hasValidUrl;
+  const hasValidUrl = !isExplicitTvChannel && hasValidExternalStreamUrl(directUrl);
+  const isTvBroadcast = isExplicitTvChannel;
 
   return {
-    name: cleanName,
-    directUrl: isTvBroadcast ? null : directUrl,
+    name: canonicalName,
+    directUrl: hasValidUrl ? directUrl : null,
     isTvBroadcast,
-    isExplicitTvChannel: isExplicitTvChannel || explicitTvFlag,
+    isExplicitTvChannel,
     hasValidUrl,
   };
 }
 
 /**
- * Resolves ALL watch entries for an anime's "Where to Watch" hub without collapsing
- * multiple saved links that share the same platform name (e.g., two YouTube (Muse India)
- * playlists for Tamil and Telugu dubs). Preserves each entry's directUrl, optional label,
- * and per-entry dub languages while remaining 100% compatible with legacy single-entry records.
+ * Resolves ALL watch entries for an anime's "Where to Watch (India)" hub:
+ * - Canonically normalizes aliases (e.g. "YouTube (Ani-One)" & "Ani-One India" -> "Ani-One India")
+ * - Deduplicates repeated cards for the same platform while preserving distinct non-empty
+ *   playlist URLs (e.g., separate Hindi vs Tamil playlists on Muse India / Ani-One India)
+ * - Strictly marks `isTvBroadcast: true` ONLY for channels in `LINEAR_TV_BROADCAST_CHANNELS`
+ * - Filters out non-Indian languages (such as "Japanese") from every entry's `languages` array
  */
 export function resolveAllPlatformWatchEntries(
   anime: Record<string, any> | null | undefined,
   fallbackPlatformNames?: string[]
 ): ResolvedPlatformWatchEntry[] {
   const results: ResolvedPlatformWatchEntry[] = [];
-  const coveredCanonicalNames = new Set<string>();
+
+  const mergeEntryInto = (
+    target: ResolvedPlatformWatchEntry,
+    incoming: {
+      directUrl: string | null;
+      hasValidUrl: boolean;
+      label?: string;
+      languages: string[];
+    }
+  ) => {
+    if (!target.isTvBroadcast && !target.hasValidUrl && incoming.hasValidUrl && incoming.directUrl) {
+      target.directUrl = incoming.directUrl;
+      target.hasValidUrl = true;
+    }
+    if (!target.label && incoming.label) {
+      target.label = incoming.label;
+    }
+    if (incoming.languages.length > 0) {
+      target.languages = filterIndianDubLanguages([
+        ...(target.languages || []),
+        ...incoming.languages,
+      ]);
+    }
+  };
+
+  const upsertWatchEntry = (candidate: {
+    canonicalName: string;
+    canonicalLower: string;
+    directUrl: string | null;
+    isTvBroadcast: boolean;
+    isExplicitTvChannel: boolean;
+    hasValidUrl: boolean;
+    label?: string;
+    languages: string[];
+    idx: number;
+  }) => {
+    const urlKey = candidate.hasValidUrl
+      ? normalizeStreamingPartnerUrlKey(candidate.directUrl || '')
+      : '';
+
+    const samePlatformEntries = results.filter(
+      (r) => normalizeCanonicalOttName(r.name).toLowerCase() === candidate.canonicalLower
+    );
+
+    if (urlKey) {
+      // 1a. Same platform + same normalized URL -> merge into existing card
+      const sameUrlMatch = samePlatformEntries.find(
+        (r) => r.hasValidUrl && normalizeStreamingPartnerUrlKey(r.directUrl || '') === urlKey
+      );
+      if (sameUrlMatch) {
+        mergeEntryInto(sameUrlMatch, candidate);
+        return;
+      }
+
+      // 1b. Same platform already exists WITHOUT a URL -> upgrade that card instead of duplicating
+      const emptyUrlMatch = samePlatformEntries.find((r) => !r.hasValidUrl);
+      if (emptyUrlMatch) {
+        mergeEntryInto(emptyUrlMatch, candidate);
+        return;
+      }
+      // 1c. Otherwise distinct non-empty URL on the same platform (e.g. Hindi vs Tamil playlists) -> keep both!
+    } else if (samePlatformEntries.length > 0) {
+      // Empty URL candidate for an already-represented platform -> merge languages/label into existing card
+      const preferredTarget =
+        samePlatformEntries.find((r) => r.hasValidUrl) || samePlatformEntries[0];
+      mergeEntryInto(preferredTarget, candidate);
+      return;
+    }
+
+    results.push({
+      key: `${candidate.canonicalLower}::${urlKey || candidate.label || candidate.languages.join(',') || candidate.idx}::${results.length}`,
+      name: candidate.canonicalName,
+      directUrl: candidate.isTvBroadcast ? null : candidate.hasValidUrl ? candidate.directUrl : null,
+      isTvBroadcast: candidate.isTvBroadcast,
+      isExplicitTvChannel: candidate.isExplicitTvChannel,
+      hasValidUrl: candidate.hasValidUrl,
+      ...(candidate.label ? { label: candidate.label } : {}),
+      ...(candidate.languages.length > 0 ? { languages: candidate.languages } : {}),
+    });
+  };
 
   const structuredPartners = resolveAnimeStreamingPartners(anime, {
     defaultWhenEmpty: false,
@@ -509,47 +646,47 @@ export function resolveAllPlatformWatchEntries(
   });
 
   if (structuredPartners.length > 0) {
-    const allNames = structuredPartners.map((p) => p.name).filter(Boolean);
+    const allNames = structuredPartners
+      .map((p) => normalizeCanonicalOttName(p.name || p.platform))
+      .filter(Boolean);
     structuredPartners.forEach((partner, idx) => {
-      const cleanName = String(partner.name || partner.platform || '').trim();
-      if (!cleanName) return;
-      const canonicalLower = matchCanonicalPlatformName(cleanName).toLowerCase();
-      coveredCanonicalNames.add(canonicalLower);
+      const rawName = String(partner.name || partner.platform || '').trim();
+      const canonicalName = normalizeCanonicalOttName(rawName) || rawName;
+      if (!canonicalName) return;
+      const canonicalLower = canonicalName.toLowerCase();
 
-      const isExplicitTvChannel =
-        isTvBroadcastPlatformName(cleanName) || Boolean(partner.isTvBroadcast);
-      let directUrl: string | null = hasValidExternalStreamUrl(partner.url)
-        ? String(partner.url).trim()
-        : null;
+      const isExplicitTvChannel = isLinearTvBroadcastChannel(canonicalName);
+      let directUrl: string | null =
+        !isExplicitTvChannel && hasValidExternalStreamUrl(partner.url)
+          ? String(partner.url).trim()
+          : null;
 
       // Only fall back to single-URL resolver if this platform appears once and has no direct URL
       const sameNameCount = structuredPartners.filter(
-        (p) => matchCanonicalPlatformName(p.name || p.platform).toLowerCase() === canonicalLower
+        (p) => normalizeCanonicalOttName(p.name || p.platform).toLowerCase() === canonicalLower
       ).length;
       if (!directUrl && !isExplicitTvChannel && sameNameCount === 1) {
-        const fallbackResolved = resolvePlatformWatchEntry(cleanName, anime, allNames);
+        const fallbackResolved = resolvePlatformWatchEntry(canonicalName, anime, allNames);
         if (fallbackResolved.hasValidUrl && fallbackResolved.directUrl) {
           directUrl = fallbackResolved.directUrl;
         }
       }
 
-      const hasValidUrl = hasValidExternalStreamUrl(directUrl);
-      const isTvBroadcast = isExplicitTvChannel || !hasValidUrl;
+      const hasValidUrl = !isExplicitTvChannel && hasValidExternalStreamUrl(directUrl);
+      const isTvBroadcast = isExplicitTvChannel;
       const cleanLabel = String(partner.label || '').trim() || undefined;
-      const cleanLangs = Array.isArray(partner.languages)
-        ? partner.languages.map((l) => String(l || '').trim()).filter(Boolean)
-        : [];
-      const urlKey = normalizeStreamingPartnerUrlKey(directUrl || '');
+      const cleanLangs = filterIndianDubLanguages(partner.languages);
 
-      results.push({
-        key: `${canonicalLower}::${urlKey || cleanLabel || cleanLangs.join(',') || idx}::${idx}`,
-        name: cleanName,
-        directUrl: isTvBroadcast ? null : directUrl,
+      upsertWatchEntry({
+        canonicalName,
+        canonicalLower,
+        directUrl,
         isTvBroadcast,
         isExplicitTvChannel,
         hasValidUrl,
-        ...(cleanLabel ? { label: cleanLabel } : {}),
-        ...(cleanLangs.length > 0 ? { languages: cleanLangs } : {}),
+        label: cleanLabel,
+        languages: cleanLangs,
+        idx,
       });
     });
   }
@@ -559,14 +696,20 @@ export function resolveAllPlatformWatchEntries(
     : [];
 
   for (let i = 0; i < fallbackList.length; i++) {
-    const platformName = fallbackList[i].trim();
-    const canonicalLower = matchCanonicalPlatformName(platformName).toLowerCase();
-    if (coveredCanonicalNames.has(canonicalLower)) continue;
-    coveredCanonicalNames.add(canonicalLower);
-    const resolved = resolvePlatformWatchEntry(platformName, anime, fallbackList);
-    results.push({
-      ...resolved,
-      key: `${canonicalLower}::fallback::${i}`,
+    const rawPlatformName = fallbackList[i].trim();
+    const canonicalName = normalizeCanonicalOttName(rawPlatformName) || rawPlatformName;
+    if (!canonicalName) continue;
+    const canonicalLower = canonicalName.toLowerCase();
+    const resolved = resolvePlatformWatchEntry(canonicalName, anime, fallbackList);
+    upsertWatchEntry({
+      canonicalName: resolved.name,
+      canonicalLower,
+      directUrl: resolved.directUrl,
+      isTvBroadcast: resolved.isTvBroadcast,
+      isExplicitTvChannel: resolved.isExplicitTvChannel,
+      hasValidUrl: resolved.hasValidUrl,
+      languages: [],
+      idx: i,
     });
   }
 

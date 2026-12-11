@@ -14,6 +14,7 @@ import {
   normalizeSeasonEntryType,
   type SeasonEntryType,
 } from './animeContentType';
+import { normalizeCanonicalOttName } from './ottHub';
 
 export const CORE_INDIAN_DUB_LANGUAGES = [
   'Hindi',
@@ -40,6 +41,45 @@ export type DubMatrixAvailabilityStatus =
   | 'announced'
   | 'unavailable'
   | 'unverified';
+
+/**
+ * Priority order when multiple `anime_dub_matrix` rows exist for the same `(season, language)`
+ * across different platforms (e.g. Complete 170/170 on JioHotstar & Crunchyroll vs Partial 63/170
+ * on Ani-One India). `complete` ALWAYS ranks strictly highest.
+ */
+export const DUB_AVAILABILITY_STATUS_PRIORITY: Record<DubMatrixAvailabilityStatus, number> = {
+  complete: 6,
+  ongoing: 5,
+  partial: 4,
+  announced: 3,
+  discontinued: 2,
+  unverified: 1,
+  unavailable: 0,
+};
+
+export function getDubAvailabilityStatusPriority(status: DubMatrixAvailabilityStatus | undefined): number {
+  if (!status) return 0;
+  return DUB_AVAILABILITY_STATUS_PRIORITY[status] ?? 0;
+}
+
+function mergeCanonicalPlatformLists(...rawSources: Array<string | string[] | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const src of rawSources) {
+    if (!src) continue;
+    const tokens = Array.isArray(src) ? src : String(src).split(/[,|]+/);
+    for (const tok of tokens) {
+      const canonical = normalizeCanonicalOttName(tok) || String(tok || '').trim();
+      if (!canonical) continue;
+      const key = canonical.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(canonical);
+      }
+    }
+  }
+  return out;
+}
 
 const INTERNAL_MANUAL_DEFAULT_NOTE = 'manually verified in admin dub matrix';
 
@@ -90,6 +130,7 @@ export interface LanguageDubProgress {
   badgeText: string;
   isVerified?: boolean;
   platformName?: string | null;
+  platforms?: string[];
   evidenceNote?: string | null;
 }
 
@@ -206,6 +247,7 @@ interface VerifiedLangCount {
   verified: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
   platformName?: string | null;
+  platforms?: string[];
   evidenceNote?: string | null;
 }
 
@@ -360,6 +402,9 @@ function buildLanguageRows(
 
   return orderedLanguages.map((language) => {
     const info = langMap.get(language);
+    const resolvedPlatforms = mergeCanonicalPlatformLists(info?.platforms, info?.platformName);
+    const resolvedPlatformName =
+      resolvedPlatforms.length > 0 ? resolvedPlatforms.join(', ') : info?.platformName ?? null;
     if (!info || !info.available) {
       return {
         language,
@@ -371,7 +416,8 @@ function buildLanguageRows(
         label: 'Unavailable',
         badgeText: 'Unavailable',
         isVerified: false,
-        platformName: info?.platformName ?? null,
+        platformName: resolvedPlatformName,
+        platforms: resolvedPlatforms,
       };
     }
 
@@ -406,7 +452,8 @@ function buildLanguageRows(
           label: badgeText,
           badgeText,
           isVerified: isVerifiedStatus,
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
           evidenceNote,
         };
       }
@@ -434,7 +481,8 @@ function buildLanguageRows(
           label: badgeText,
           badgeText,
           isVerified: isVerifiedStatus,
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
           evidenceNote,
         };
       }
@@ -462,7 +510,8 @@ function buildLanguageRows(
           label: badgeText,
           badgeText,
           isVerified: isVerifiedStatus,
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
           evidenceNote,
         };
       }
@@ -490,7 +539,8 @@ function buildLanguageRows(
           label: badgeText,
           badgeText,
           isVerified: isVerifiedStatus,
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
           evidenceNote,
         };
       }
@@ -506,7 +556,8 @@ function buildLanguageRows(
           label: 'Announced',
           badgeText: 'Announced',
           isVerified: isVerifiedStatus,
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
           evidenceNote,
         };
       }
@@ -522,7 +573,8 @@ function buildLanguageRows(
         label: 'Available',
         badgeText: 'Available',
         isVerified: false,
-        platformName: info.platformName ?? null,
+        platformName: resolvedPlatformName,
+        platforms: resolvedPlatforms,
         evidenceNote,
       };
     }
@@ -541,7 +593,8 @@ function buildLanguageRows(
           label: `${clampedDubbed}/${total} episodes`,
           badgeText: 'Fully Dubbed',
           isVerified: Boolean(info.verified),
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
         };
       }
       if (clampedDubbed > 0) {
@@ -554,7 +607,8 @@ function buildLanguageRows(
           label: `${clampedDubbed}/${total} episodes`,
           badgeText: 'In Progress',
           isVerified: Boolean(info.verified),
-          platformName: info.platformName ?? null,
+          platformName: resolvedPlatformName,
+          platforms: resolvedPlatforms,
         };
       }
       return {
@@ -566,7 +620,8 @@ function buildLanguageRows(
         label: 'Unavailable',
         badgeText: 'Unavailable',
         isVerified: false,
-        platformName: info.platformName ?? null,
+        platformName: resolvedPlatformName,
+        platforms: resolvedPlatforms,
       };
     }
 
@@ -580,7 +635,8 @@ function buildLanguageRows(
         label: `${dubbed} ${dubbed === 1 ? 'episode' : 'episodes'} dubbed`,
         badgeText: 'Dubbed',
         isVerified: Boolean(info.verified),
-        platformName: info.platformName ?? null,
+        platformName: resolvedPlatformName,
+        platforms: resolvedPlatforms,
       };
     }
 
@@ -594,7 +650,8 @@ function buildLanguageRows(
       label: 'Available',
       badgeText: 'Available',
       isVerified: false,
-      platformName: info.platformName ?? null,
+      platformName: resolvedPlatformName,
+      platforms: resolvedPlatforms,
     };
   });
 }
@@ -693,6 +750,19 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
       }
       const resolvedSlotTotal = slotTotal ?? maxMatrixTotal;
 
+      interface ParsedMatrixCandidate {
+        dubbed: number | null;
+        rowTotal: number | null;
+        availabilityStatus: DubMatrixAvailabilityStatus;
+        isVerified: boolean;
+        isAvailable: boolean;
+        platforms: string[];
+        evidenceNote: string | null;
+      }
+
+      // 1. Group rows by normalized language name so multi-platform rows for the same
+      //    (season, language) can be ranked cleanly instead of blindly overwriting.
+      const candidatesByLang = new Map<string, ParsedMatrixCandidate[]>();
       for (const mRow of rows) {
         const langName = dubMatrixLanguageCodeToName(mRow.language_code ?? mRow.language);
         if (!langName || isExcludedLanguage(langName)) continue;
@@ -730,47 +800,101 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           availabilityStatus === 'discontinued' ||
           availabilityStatus === 'announced';
         const isAvailable = availabilityStatus !== 'unavailable';
-        const platformName =
-          typeof (mRow.platform_name ?? mRow.platform) === 'string' &&
-          String(mRow.platform_name ?? mRow.platform).trim()
-            ? String(mRow.platform_name ?? mRow.platform).trim()
-            : null;
+        const rowPlatforms = mergeCanonicalPlatformLists(
+          typeof (mRow.platform_name ?? mRow.platform) === 'string'
+            ? String(mRow.platform_name ?? mRow.platform)
+            : null
+        );
         const evidenceNote = extractPublicDubEvidenceNote(mRow.evidence_note);
 
-        slotMap.set(langName, {
-          episodesDubbed: dubbed,
-          totalEpisodes: rowTotal,
-          available: isAvailable,
-          verified: isVerified,
+        const list = candidatesByLang.get(langName) || [];
+        list.push({
+          dubbed,
+          rowTotal,
           availabilityStatus,
-          platformName,
+          isVerified,
+          isAvailable,
+          platforms: rowPlatforms,
           evidenceNote,
         });
+        candidatesByLang.set(langName, list);
+      }
 
-        // Also update anime-wide baseLangMap for overall summary
-        if (isAvailable) {
+      // 2. For each language in this season, pick the highest-priority row
+      //    (`complete` ALWAYS ahead of `partial`/lower statuses, tie-breaking by highest `dubbed_episodes`)
+      //    and merge ALL canonically deduplicated platforms from every available row.
+      for (const [langName, candidates] of candidatesByLang.entries()) {
+        const ranked = [...candidates].sort((a, b) => {
+          const rankDiff =
+            getDubAvailabilityStatusPriority(b.availabilityStatus) -
+            getDubAvailabilityStatusPriority(a.availabilityStatus);
+          if (rankDiff !== 0) return rankDiff;
+          const dubbedDiff = (b.dubbed ?? -1) - (a.dubbed ?? -1);
+          if (dubbedDiff !== 0) return dubbedDiff;
+          const totalDiff = (b.rowTotal ?? -1) - (a.rowTotal ?? -1);
+          if (totalDiff !== 0) return totalDiff;
+          const noteDiff = (b.evidenceNote ? 1 : 0) - (a.evidenceNote ? 1 : 0);
+          if (noteDiff !== 0) return noteDiff;
+          return b.platforms.length - a.platforms.length;
+        });
+
+        const best = ranked[0];
+        const availableCandidates = ranked.filter((c) => c.isAvailable);
+        const mergedPlatforms = mergeCanonicalPlatformLists(
+          ...availableCandidates.map((c) => c.platforms)
+        );
+        const mergedPlatformName = mergedPlatforms.length > 0 ? mergedPlatforms.join(', ') : null;
+        const bestEvidenceNote =
+          best.evidenceNote ??
+          ranked.find(
+            (c) => c.availabilityStatus === best.availabilityStatus && Boolean(c.evidenceNote)
+          )?.evidenceNote ??
+          null;
+
+        slotMap.set(langName, {
+          episodesDubbed: best.dubbed,
+          totalEpisodes: best.rowTotal,
+          available: best.isAvailable,
+          verified: best.isVerified,
+          availabilityStatus: best.availabilityStatus,
+          platformName: mergedPlatformName,
+          platforms: mergedPlatforms,
+          evidenceNote: bestEvidenceNote,
+        });
+
+        // 3. Update anime-wide baseLangMap ONCE per (season, language) using the merged winner
+        //    so duplicate platform rows in the same season never double-count episodes or downgrade Complete.
+        if (best.isAvailable) {
           const prev = baseLangMap.get(langName);
+          const hasPrevMatrix = Boolean(prev?.availabilityStatus);
           const nextDubbed =
-            dubbed !== null && prev?.episodesDubbed !== null && prev?.episodesDubbed !== undefined
-              ? prev.episodesDubbed + dubbed
-              : dubbed ?? prev?.episodesDubbed ?? null;
+            hasPrevMatrix && best.dubbed !== null && prev?.episodesDubbed !== null && prev?.episodesDubbed !== undefined
+              ? prev.episodesDubbed + best.dubbed
+              : best.dubbed ?? prev?.episodesDubbed ?? null;
           const nextTotal =
-            rowTotal !== null && prev?.totalEpisodes !== null && prev?.totalEpisodes !== undefined && prev?.availabilityStatus
-              ? prev.totalEpisodes + rowTotal
-              : rowTotal ?? prev?.totalEpisodes ?? totalEpisodes;
+            hasPrevMatrix && best.rowTotal !== null && prev?.totalEpisodes !== null && prev?.totalEpisodes !== undefined
+              ? prev.totalEpisodes + best.rowTotal
+              : best.rowTotal ?? prev?.totalEpisodes ?? totalEpisodes;
+          const combinedPlatforms = mergeCanonicalPlatformLists(
+            prev?.platforms,
+            prev?.platformName,
+            mergedPlatforms
+          );
           baseLangMap.set(langName, {
             episodesDubbed: nextDubbed,
             totalEpisodes: nextTotal,
             available: true,
-            verified: isVerified || Boolean(prev?.verified),
-            availabilityStatus:
-              prev?.availabilityStatus === 'partial' || availabilityStatus === 'partial'
+            verified: best.isVerified || Boolean(prev?.verified),
+            availabilityStatus: hasPrevMatrix
+              ? prev?.availabilityStatus === 'partial' || best.availabilityStatus === 'partial'
                 ? 'partial'
-                : prev?.availabilityStatus === 'ongoing' || availabilityStatus === 'ongoing'
+                : prev?.availabilityStatus === 'ongoing' || best.availabilityStatus === 'ongoing'
                   ? 'ongoing'
-                  : availabilityStatus,
-            platformName: platformName ?? prev?.platformName ?? null,
-            evidenceNote: evidenceNote ?? prev?.evidenceNote ?? null,
+                  : best.availabilityStatus
+              : best.availabilityStatus,
+            platformName: combinedPlatforms.length > 0 ? combinedPlatforms.join(', ') : null,
+            platforms: combinedPlatforms,
+            evidenceNote: bestEvidenceNote ?? prev?.evidenceNote ?? null,
           });
         }
       }
@@ -1054,6 +1178,7 @@ export interface NormalizedSeasonLanguageRow {
   availabilityStatus?: DubMatrixAvailabilityStatus;
   isVerified?: boolean;
   platformName?: string | null;
+  platforms?: string[];
   evidenceNote?: string | null;
 }
 
@@ -1220,6 +1345,7 @@ export function normalizeDubSeasonBreakdowns(
         availabilityStatus: l.availabilityStatus,
         isVerified: Boolean(l.isVerified),
         platformName: l.platformName ?? null,
+        platforms: l.platforms ?? [],
         evidenceNote: l.evidenceNote ?? null,
       })),
   }));

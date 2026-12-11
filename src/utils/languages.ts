@@ -98,6 +98,52 @@ export function normalizeLanguageName(rawLang: string): string {
 }
 
 /**
+ * Returns true if a language token represents a non-Indian track
+ * (e.g. Japanese, Japanese Sub, English, Korean, Chinese, Romaji).
+ */
+export function isNonIndianDubLanguage(lang: unknown): boolean {
+  if (typeof lang !== 'string') return true;
+  const trimmed = lang.trim();
+  if (!trimmed) return true;
+  if (isExcludedLanguage(trimmed)) return true;
+  if (/\b(japanese|jpn|jap|english|korean|chinese|romaji)\b/i.test(trimmed)) {
+    return true;
+  }
+  const normalized = normalizeLanguageName(trimmed);
+  return !normalized || isExcludedLanguage(normalized);
+}
+
+/**
+ * Filters a language list (or delimited string) to deduplicated Indian regional dub
+ * languages only, always stripping "Japanese" and other non-Indian language pills.
+ */
+export function filterIndianDubLanguages(rawLanguages: unknown): string[] {
+  const tokens: string[] = [];
+  if (Array.isArray(rawLanguages)) {
+    for (const item of rawLanguages) {
+      if (item !== null && item !== undefined) {
+        tokens.push(...String(item).split(/[,/|•+]+/));
+      }
+    }
+  } else if (typeof rawLanguages === 'string') {
+    tokens.push(...rawLanguages.split(/[,/|•+]+/));
+  }
+
+  const deduped = new Map<string, string>();
+  for (const token of tokens) {
+    const cleaned = token.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (!cleaned || isNonIndianDubLanguage(cleaned)) continue;
+    const normalized = normalizeLanguageName(cleaned);
+    if (!normalized || isNonIndianDubLanguage(normalized)) continue;
+    const key = normalized.toLowerCase();
+    if (!deduped.has(key)) {
+      deduped.set(key, normalized);
+    }
+  }
+  return Array.from(deduped.values());
+}
+
+/**
  * Extracts and deduplicates all unique Indian regional language names from an array of anime objects.
  * Filters out Japanese, English, Romaji, Korean, and Chinese so only Indian regional languages are counted and displayed.
  */

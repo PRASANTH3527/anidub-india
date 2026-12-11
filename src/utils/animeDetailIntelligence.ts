@@ -9,6 +9,8 @@
 
 import type { Anime, WatchlistStatus } from '../types';
 import type { DubProgressResult } from './dubProgress';
+import { isNonIndianDubLanguage } from './languages';
+import { normalizeCanonicalOttName } from './ottHub';
 
 export const DUB_SCRIPT_BADGES: Record<string, string> = {
   Tamil: 'த',
@@ -173,9 +175,26 @@ export function buildIndianDubIntelligenceCards(
   anime: Partial<Anime> & Record<string, any>,
   dubProgress: DubProgressResult | null
 ): IndianDubIntelligenceCard[] {
-  const verifiedPlatforms: string[] = Array.isArray(anime.platforms)
-    ? anime.platforms.filter((p): p is string => Boolean(p && String(p).trim()))
-    : [];
+  const dedupeCanonicalPlatforms = (list: string[]): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of list) {
+      const canonical = normalizeCanonicalOttName(raw) || String(raw || '').trim();
+      if (!canonical) continue;
+      const key = canonical.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(canonical);
+      }
+    }
+    return out;
+  };
+
+  const verifiedPlatforms: string[] = dedupeCanonicalPlatforms(
+    Array.isArray(anime.platforms)
+      ? anime.platforms.filter((p): p is string => Boolean(p && String(p).trim()))
+      : []
+  );
   const partnerEntries = parseStreamingPartnersRaw(anime);
 
   const resolvePlatformsForLanguage = (language: string): string[] => {
@@ -189,7 +208,7 @@ export function buildIndianDubIntelligenceCards(
       .map((p) => p.name);
 
     if (matchedPartners.length > 0) {
-      return Array.from(new Set(matchedPartners));
+      return dedupeCanonicalPlatforms(matchedPartners);
     }
     return verifiedPlatforms;
   };
@@ -253,7 +272,7 @@ export function buildIndianDubIntelligenceCards(
   const seen = new Set<string>();
   const addLang = (lang: string) => {
     const clean = String(lang || '').trim();
-    if (!clean) return;
+    if (!clean || isNonIndianDubLanguage(clean)) return;
     const key = clean.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);

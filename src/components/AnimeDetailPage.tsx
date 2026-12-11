@@ -17,9 +17,9 @@ import { cloudflareApi, type AnimeTranslationItem } from '../services/cloudflare
 import { generateOttUrl } from '../utils/ottRedirect';
 import {
   formatWhereToWatchCtaBadge,
+  normalizeCanonicalOttName,
   resolveAllPlatformWatchEntries,
 } from '../utils/ottHub';
-import { matchCanonicalPlatformName } from '../utils/dataNormalization';
 import { OptimizedImage } from './OptimizedImage';
 import {
   buildDubProgressBreakdown,
@@ -52,6 +52,7 @@ import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleDate, formatLocaleNumber, LANGUAGE_REGISTRY } from '../i18n/languageRegistry';
 import {
+  filterIndianDubLanguages,
   preferredDubLanguageToLocaleCode,
   readPreferredDubLanguage,
 } from '../utils/languages';
@@ -1295,14 +1296,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     : [];
 
   const resolvedWatchPlatforms = useMemo(
-    () => resolveAllPlatformWatchEntries(anime as any, verifiedPlatforms),
-    [verifiedPlatforms, anime]
+    () => resolveAllPlatformWatchEntries(mergedAnimeRecord || (anime as any), verifiedPlatforms),
+    [verifiedPlatforms, mergedAnimeRecord, anime]
   );
 
   const platformOccurrenceCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of resolvedWatchPlatforms) {
-      const key = matchCanonicalPlatformName(entry.name).toLowerCase();
+      const key = (normalizeCanonicalOttName(entry.name) || entry.name).toLowerCase();
       counts.set(key, (counts.get(key) || 0) + 1);
     }
     return counts;
@@ -1314,12 +1315,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(resolvedWatchPlatforms);
 
   const getLanguagesForPlatform = (platformName: string): string[] => {
-    const pLower = platformName.toLowerCase();
+    const pCanonical = (normalizeCanonicalOttName(platformName) || platformName).toLowerCase();
     const matched = indianDubCards
-      .filter((c) => c.platforms.some((p) => p.toLowerCase() === pLower))
+      .filter((c) =>
+        c.platforms.some(
+          (p) => (normalizeCanonicalOttName(p) || p).toLowerCase() === pCanonical
+        )
+      )
       .map((c) => c.language);
-    if (matched.length > 0) return matched;
-    return indianDubCards.map((c) => c.language);
+    if (matched.length > 0) return filterIndianDubLanguages(matched);
+    return filterIndianDubLanguages(indianDubCards.map((c) => c.language));
   };
 
   const updatedDateDisplay = anime.lastUpdated
@@ -2239,12 +2244,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {resolvedWatchPlatforms.map((entry, idx) => {
                           const platform = entry.name;
-                          const canonicalKey = matchCanonicalPlatformName(platform).toLowerCase();
+                          const canonicalKey = (
+                            normalizeCanonicalOttName(platform) || platform
+                          ).toLowerCase();
                           const isMultiLinkPlatform = (platformOccurrenceCounts.get(canonicalKey) || 0) > 1;
-                          const entrySpecificLanguages =
-                            Array.isArray(entry.languages) && entry.languages.length > 0
-                              ? entry.languages
-                              : [];
+                          const entrySpecificLanguages = filterIndianDubLanguages(entry.languages);
                           const platformLanguages =
                             entrySpecificLanguages.length > 0
                               ? entrySpecificLanguages
@@ -2316,6 +2320,60 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 >
                                   <Tv className="w-3 h-3 shrink-0" />
                                   TV Broadcast
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          if (!entry.hasValidUrl || !entry.directUrl) {
+                            return (
+                              <div
+                                key={entryRenderKey}
+                                data-testid="platform-ott-available-card"
+                                className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                                    <PlatformIcon
+                                      platform={platform}
+                                      className="w-4 h-4 text-[var(--text-primary)]"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[14px] font-bold text-[var(--text-primary)] break-words">
+                                        {platform}
+                                        {displaySubLabel ? (
+                                          <span className="font-semibold text-[var(--accent-primary)]">
+                                            {' '}• {displaySubLabel}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                      {isPlatformExplicitlyVerified && (
+                                        <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
+                                          Verified India
+                                        </span>
+                                      )}
+                                    </div>
+                                    {platformLanguages.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {platformLanguages.map((lang) => (
+                                          <span
+                                            key={lang}
+                                            className="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]"
+                                          >
+                                            {lang}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <span
+                                  data-testid="ott-available-badge"
+                                  className="min-h-[30px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] inline-flex items-center gap-1 text-[11px] font-bold shrink-0"
+                                >
+                                  Available on OTT
                                 </span>
                               </div>
                             );
@@ -2663,11 +2721,19 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               const matchedCard = cardByLanguage.get(
                                 seasonLangRow.language.toLowerCase()
                               );
+                              const rowPlatforms =
+                                Array.isArray(seasonLangRow.platforms) &&
+                                seasonLangRow.platforms.length > 0
+                                  ? seasonLangRow.platforms
+                                  : seasonLangRow.platformName
+                                    ? seasonLangRow.platformName
+                                        .split(/[,|]+/)
+                                        .map((p) => normalizeCanonicalOttName(p) || p.trim())
+                                        .filter(Boolean)
+                                    : matchedCard?.platforms || [];
                               return {
                                 language: seasonLangRow.language,
-                                platforms: seasonLangRow.platformName
-                                  ? [seasonLangRow.platformName]
-                                  : matchedCard?.platforms || [],
+                                platforms: rowPlatforms,
                                 fallbackStatus:
                                   matchedCard?.status || ('Listed' as IndianDubStatus),
                                 seasonLangRow,
@@ -2745,7 +2811,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                             <span>Verified</span>
                                           </span>
                                         )}
-                                        <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                                        <span
+                                          data-testid={`dub-platforms-${langKey}`}
+                                          className="text-[11px] font-medium text-[var(--text-secondary)] break-words"
+                                        >
                                           • {platformText}
                                         </span>
                                       </div>
