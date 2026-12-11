@@ -3,7 +3,7 @@ import {
   CheckCircle2, XCircle, Plus, Search, ShieldAlert, Clock, Film, Download, Upload, LogOut,
   Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, LayoutDashboard,
   PanelLeftClose, PanelLeftOpen, Layers, Palette, ExternalLink, Star, Zap, RefreshCw,
-  Command, MessageSquare, AlertTriangle,
+  Command, MessageSquare, AlertTriangle, TrendingUp,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../context/ThemeContext';
@@ -50,6 +50,11 @@ import {
 
 const AnalyticsDashboard = lazy(() =>
   import('./AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
+);
+const AdminPersonalTrackerInsightsTab = lazy(() =>
+  import('./admin/AdminPersonalTrackerInsightsTab').then((m) => ({
+    default: m.AdminPersonalTrackerInsightsTab,
+  }))
 );
 
 export interface AdminDashboardProps {
@@ -1469,6 +1474,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         { id: 'data_health', label: 'Data Health QA', icon: ShieldCheck, badge: dataHealthReport.summary.all > 0 ? dataHealthReport.summary.all : undefined },
         { id: 'imdb_checker', label: 'IMDb Ratings Checker', icon: Star },
         { id: 'analytics', label: 'Analytics 2.0', icon: BarChart3 },
+        { id: 'personal_insights', label: 'Top Personal Anime', icon: TrendingUp },
       ],
     },
     {
@@ -1701,7 +1707,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             const displayLabel =
               tabItem.id === 'moderation' ? 'Pending Reviews' : tabItem.id === 'catalog' ? 'Anime Catalog' : tabItem.id === 'imdb_checker' ? 'IMDb & Diagnostics' : tabItem.id === 'analytics' ? 'Edge Analytics' : tabItem.id === 'settings' ? 'Cloud Infrastructure' : tabItem.label;
             const TabIcon =
-              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
+              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'personal_insights' ? TrendingUp : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
             const badgeCount =
               tabItem.id === 'moderation' ? pendingItems.length : tabItem.id === 'catalog' ? overviewStats.totalAnimeCount : tabItem.id === 'data_health' ? dataHealthReport.summary.all : 0;
             return (
@@ -2021,6 +2027,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   handleSelectNavTab('data_health');
                 }}
                 onJumpToDubsMatrix={() => handleFilterCatalogByLanguage('Unverified')}
+              />
+            </Suspense>
+          )}
+
+          {/* SECTION 8B: PERSONAL TRACKER INSIGHTS (TOP TRACKED ANIME — Lazy Loaded) */}
+          {effectiveTab === 'personal_insights' && (
+            <Suspense fallback={<AdminSkeleton />}>
+              <AdminPersonalTrackerInsightsTab
+                onAddMissingAnimeTitle={(missingTitle) => {
+                  handleOpenModularEditor({ title: missingTitle }, 'identity');
+                }}
               />
             </Suspense>
           )}

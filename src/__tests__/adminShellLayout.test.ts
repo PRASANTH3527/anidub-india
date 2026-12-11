@@ -72,7 +72,7 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
   }
   assert.deepEqual(
     [...ADMIN_TOOLS_TABS],
-    ['imdb_checker', 'data_health', 'franchises']
+    ['imdb_checker', 'data_health', 'franchises', 'personal_insights']
   );
 
   for (const moreTab of ADMIN_MORE_TABS) {
@@ -94,6 +94,7 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
     'data_health',
     'franchises',
     'analytics',
+    'personal_insights',
     'settings',
   ] as const) {
     assert.ok(pillIds.has(required), `Missing quick-tab pill for ${required}`);

@@ -10,6 +10,7 @@ export type AdminActiveTab =
   | 'data_health'
   | 'imdb_checker'
   | 'analytics'
+  | 'personal_insights'
   | 'backup'
   | 'recycle_bin'
   | 'activity_log'

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Star,
   Terminal,
+  TrendingUp,
   Upload,
   Wrench,
   X,
@@ -180,6 +181,12 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
                     label: 'Data Health QA',
                     sub: 'Artwork, OTT links, duplicates & platform cleanup',
                     icon: ShieldCheck,
+                  },
+                  {
+                    id: 'personal_insights',
+                    label: 'Top Personal Anime',
+                    sub: 'Most-saved anime across user personal trackers',
+                    icon: TrendingUp,
                   },
                   {
                     id: 'franchises',

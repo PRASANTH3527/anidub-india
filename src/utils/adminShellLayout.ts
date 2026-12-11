@@ -115,6 +115,7 @@ export const ADMIN_TOOLS_TABS: readonly AdminActiveTab[] = [
   'imdb_checker',
   'data_health',
   'franchises',
+  'personal_insights',
 ] as const;
 
 export const ADMIN_STUDIO_TABS: readonly AdminActiveTab[] = [
@@ -136,6 +137,7 @@ export const ADMIN_QUICK_PILL_TABS: ReadonlyArray<{
   { id: 'catalog', label: 'Anime Catalog' },
   { id: 'imdb_checker', label: 'IMDb & Diagnostics' },
   { id: 'analytics', label: 'Edge Analytics' },
+  { id: 'personal_insights', label: 'Top Personal Anime' },
   { id: 'settings', label: 'Cloud Infrastructure' },
   { id: 'backup', label: 'Bulk CSV & Backup' },
   { id: 'data_health', label: 'Data Health' },

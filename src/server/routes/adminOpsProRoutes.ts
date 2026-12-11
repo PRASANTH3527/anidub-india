@@ -12,6 +12,7 @@
  * - POST   /api/admin/import-csv/dry-run
  * - GET    /api/admin/activity-logs
  * - POST   /api/admin/activity-logs
+ * - GET    /api/admin/personal-tracker-top
  */
 
 import { getAdminAuth } from '../../utils/auth';
@@ -44,6 +45,12 @@ import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
 } from '../../utils/moderationStatus';
+import {
+  PERSONAL_TRACKER_SUMMARY_SQL,
+  buildPersonalTrackerTopSql,
+  normalizePersonalTrackerTopRow,
+  parsePersonalTrackerInsightsParams,
+} from '../../utils/personalTrackerInsights';
 
 export interface AdminActivityLogInput {
   actor_id?: string | null;
@@ -1229,6 +1236,146 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     });
 
     return jsonResponse({ success: true }, 200, request, { 'Cache-Control': 'no-store' });
+  }
+
+  // ===========================================================================
+  // 8. PERSONAL TRACKER INSIGHTS (TOP TRACKED ANIME):
+  //    GET /api/admin/personal-tracker-top
+  //    Strictly aggregated counts only — NEVER queries or exposes `personal_notes`,
+  //    `user_id`, usernames, or emails.
+  // ===========================================================================
+  if (path === '/api/admin/personal-tracker-top' && method === 'GET') {
+    const auth = await requireStrictAdmin(ctx);
+    if (!auth.ok) return auth.response;
+
+    const params = parsePersonalTrackerInsightsParams(url.searchParams);
+    const emptyResponse = (tableReady: boolean) =>
+      jsonResponse(
+        {
+          success: true,
+          tableReady,
+          summary: {
+            total_entries: 0,
+            unique_titles: 0,
+            active_tracker_users: 0,
+          },
+          items: [],
+          pagination: {
+            limitKey: params.limitKey,
+            limit: params.limit,
+            offset: params.offset,
+            returned: 0,
+            has_more: false,
+            next_offset: null,
+          },
+          filters: {
+            language: params.language,
+            range: params.range,
+            search: params.search,
+          },
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+
+    if (!env.DB) {
+      return emptyResponse(false);
+    }
+
+    try {
+      const { sql, binds } = buildPersonalTrackerTopSql(params);
+      let summaryRow: Record<string, unknown> | null = null;
+      let groupedRows: Array<Record<string, unknown>> = [];
+
+      try {
+        const [sumRes, topRes] = await Promise.all([
+          env.DB.prepare(PERSONAL_TRACKER_SUMMARY_SQL).first<Record<string, unknown>>(),
+          env.DB.prepare(sql)
+            .bind(...binds)
+            .all<Record<string, unknown>>(),
+        ]);
+        summaryRow = sumRes || null;
+        groupedRows = Array.isArray(topRes.results) ? topRes.results : [];
+      } catch (tableErr) {
+        if (isMissingOpsProTableError(tableErr)) {
+          return emptyResponse(false);
+        }
+        throw tableErr;
+      }
+
+      const hasMore = groupedRows.length > params.limit;
+      const pageRows = hasMore ? groupedRows.slice(0, params.limit) : groupedRows;
+
+      // Cross-check returned normalized titles against `anime.title` in safe chunks of 80 binds
+      // so large limits (100 or 500) never exceed SQLite/D1's 100-parameter limit.
+      const normalizedTitles = Array.from(
+        new Set(
+          pageRows
+            .map((r) => String(r.normalized_title || '').trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      const catalogTitleSet = new Set<string>();
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < normalizedTitles.length; i += CHUNK_SIZE) {
+        const chunk = normalizedTitles.slice(i, i + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const catalogRes = await env.DB.prepare(
+          `SELECT LOWER(TRIM(title)) AS norm_title FROM anime WHERE LOWER(TRIM(title)) IN (${placeholders})`
+        )
+          .bind(...chunk)
+          .all<{ norm_title?: string }>()
+          .catch(() => ({ results: [] }));
+        for (const row of catalogRes.results || []) {
+          const norm = String(row.norm_title || '').trim().toLowerCase();
+          if (norm) catalogTitleSet.add(norm);
+        }
+      }
+
+      const items = pageRows.map((row, idx) =>
+        normalizePersonalTrackerTopRow(row, params.offset + idx + 1, catalogTitleSet)
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          tableReady: true,
+          summary: {
+            total_entries: Math.max(0, Math.floor(Number(summaryRow?.total_entries || 0))),
+            unique_titles: Math.max(0, Math.floor(Number(summaryRow?.unique_titles || 0))),
+            active_tracker_users: Math.max(
+              0,
+              Math.floor(Number(summaryRow?.active_tracker_users || 0))
+            ),
+          },
+          items,
+          pagination: {
+            limitKey: params.limitKey,
+            limit: params.limit,
+            offset: params.offset,
+            returned: items.length,
+            has_more: hasMore,
+            next_offset: hasMore ? params.offset + items.length : null,
+          },
+          filters: {
+            language: params.language,
+            range: params.range,
+            search: params.search,
+          },
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse(
+        { success: false, error: getErrorMessage(err) },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
   }
 
   return null;

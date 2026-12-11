@@ -3817,6 +3817,73 @@ class CloudflareApiService {
   }
 
   /**
+   * ADMIN OPS PRO: Personal Tracker Insights (Top Tracked Anime)
+   * Lazy-loaded only when the admin opens the "Top Personal Anime" tab.
+   */
+  public async fetchAdminPersonalTrackerTop(params?: {
+    limit?: import('../utils/personalTrackerInsights').PersonalTrackerLimitOption;
+    offset?: number;
+    language?: import('../utils/personalTrackerInsights').PersonalTrackerLanguageFilter;
+    range?: import('../utils/personalTrackerInsights').PersonalTrackerRangeFilter;
+    search?: string;
+  }): Promise<import('../utils/personalTrackerInsights').PersonalTrackerInsightsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (typeof params?.offset === 'number' && params.offset > 0) {
+      qs.set('offset', String(Math.floor(params.offset)));
+    }
+    if (params?.language && params.language !== 'all') {
+      qs.set('language', params.language);
+    }
+    if (params?.range && params.range !== 'all') {
+      qs.set('range', params.range);
+    }
+    if (params?.search && params.search.trim()) {
+      qs.set('search', params.search.trim());
+    }
+    const queryStr = qs.toString();
+    const res = await this.smartFetch(
+      `/api/admin/personal-tracker-top${queryStr ? `?${queryStr}` : ''}`,
+      {
+        method: 'GET',
+        headers: this.getHeaders(true),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        json?.error || `Failed to load Personal Tracker insights (HTTP ${res.status})`
+      );
+    }
+    return {
+      success: Boolean(json?.success),
+      tableReady: json?.tableReady !== false,
+      summary: {
+        total_entries: Number(json?.summary?.total_entries) || 0,
+        unique_titles: Number(json?.summary?.unique_titles) || 0,
+        active_tracker_users: Number(json?.summary?.active_tracker_users) || 0,
+      },
+      items: Array.isArray(json?.items) ? json.items : [],
+      pagination: {
+        limitKey: json?.pagination?.limitKey || params?.limit || '10',
+        limit: Number(json?.pagination?.limit) || 10,
+        offset: Number(json?.pagination?.offset) || 0,
+        returned: Number(json?.pagination?.returned) || 0,
+        has_more: Boolean(json?.pagination?.has_more),
+        next_offset:
+          typeof json?.pagination?.next_offset === 'number'
+            ? json.pagination.next_offset
+            : null,
+      },
+      filters: {
+        language: json?.filters?.language || params?.language || 'all',
+        range: json?.filters?.range || params?.range || 'all',
+        search: typeof json?.filters?.search === 'string' ? json.filters.search : '',
+      },
+    };
+  }
+
+  /**
    * ADMIN OPS PRO (Phase 2): Unified Moderation Inbox (Pending Submissions, 5-Slider Dub Reviews, General Reviews, Feedback)
    */
   public async fetchAdminModerationInbox(): Promise<{
