@@ -42,6 +42,7 @@ import {
 import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
 import { isTvBroadcastPlatformName } from '../utils/ottHub';
 import { SEASON_ENTRY_TYPE_OPTIONS, normalizeSeasonEntryType } from '../utils/animeContentType';
+import { AdminAnimeDubMatrixSection } from './admin/AdminAnimeDubMatrixSection';
 import { useTranslation } from 'react-i18next';
 
 interface DubInfoModalProps {
@@ -1672,6 +1673,37 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Mobile-Friendly Per-Language Dub Matrix Editor (Admin Edit Mode Only, Lazy-Loaded) */}
+                {isEditMode && isAdminSessionVerified && initialData?.id && (() => {
+                  const seasonEpisodesMap: Record<number, number> = {};
+                  mixedEntries.forEach((entry, idx) => {
+                    const parsedSeason = parseInt(String(entry.seasonNumber || '').replace(/[^\d]/g, ''), 10);
+                    const sNum = Number.isInteger(parsedSeason) && parsedSeason > 0 ? parsedSeason : idx + 1;
+                    const parsedEps = parseInt(String(entry.episodes || ''), 10);
+                    if (Number.isInteger(parsedEps) && parsedEps > 0) {
+                      seasonEpisodesMap[sNum] = parsedEps;
+                    }
+                  });
+                  const primaryPartnerName =
+                    streamingPartners.find((p) => Boolean(p.name?.trim()))?.name?.trim() ||
+                    (typeof initialData?.platform === 'string'
+                      ? initialData.platform.split('|')[0]?.trim() || ''
+                      : '');
+                  const activeLanguages = Array.from(
+                    new Set(
+                      mixedEntries.flatMap((m) => (Array.isArray(m.languages) ? m.languages : []))
+                    )
+                  );
+                  return (
+                    <AdminAnimeDubMatrixSection
+                      animeId={initialData.id}
+                      defaultPlatform={primaryPartnerName}
+                      seasonEpisodesMap={seasonEpisodesMap}
+                      defaultLanguages={activeLanguages}
+                    />
+                  );
+                })()}
 
                 {/* Inline Cross-Field Auto-Check Warnings (Platform/URL, Title/Slug, Duplicates) */}
                 {(() => {

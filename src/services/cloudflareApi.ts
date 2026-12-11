@@ -3794,6 +3794,74 @@ class CloudflareApiService {
   }
 
   /**
+   * ADMIN OPS PRO: Fetch per-language dub matrix rows for a single anime
+   * Lazy-loaded only when the admin expands "Dub Episodes Matrix (Per Language)".
+   */
+  public async fetchAdminAnimeDubMatrix(animeId: string | number): Promise<{
+    success: boolean;
+    tableReady: boolean;
+    animeId: string;
+    rows: Array<import('../utils/adminOpsPro').DubMatrixRowInput & { id?: number }>;
+  }> {
+    const cleanId = encodeURIComponent(String(animeId).trim());
+    const res = await this.smartFetch(`/api/admin/anime/${cleanId}/dub-matrix`, {
+      method: 'GET',
+      headers: this.getHeaders(true),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to load anime dub matrix (HTTP ${res.status})`);
+    }
+    return {
+      success: Boolean(json?.success),
+      tableReady: json?.tableReady !== false,
+      animeId: String(json?.animeId ?? animeId),
+      rows: Array.isArray(json?.rows) ? json.rows : [],
+    };
+  }
+
+  /**
+   * ADMIN OPS PRO: Save per-language dub matrix rows (and optional deletions) for a single anime.
+   */
+  public async saveAdminAnimeDubMatrix(
+    animeId: string | number,
+    payload: {
+      entries: import('../utils/adminOpsPro').DubMatrixRowInput[];
+      deletedIds?: number[];
+    }
+  ): Promise<{
+    success: boolean;
+    animeId: string;
+    savedCount: number;
+    deletedCount: number;
+    verifiedAt?: string;
+    rows: Array<import('../utils/adminOpsPro').DubMatrixRowInput & { id?: number }>;
+  }> {
+    const cleanId = encodeURIComponent(String(animeId).trim());
+    const res = await this.smartFetch(`/api/admin/anime/${cleanId}/dub-matrix`, {
+      method: 'PUT',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({
+        entries: payload.entries,
+        deletedIds: payload.deletedIds || [],
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to save anime dub matrix (HTTP ${res.status})`);
+    }
+    this.clearCatalogIndexCache();
+    return {
+      success: Boolean(json?.success),
+      animeId: String(json?.animeId ?? animeId),
+      savedCount: Number(json?.savedCount) || 0,
+      deletedCount: Number(json?.deletedCount) || 0,
+      verifiedAt: json?.verifiedAt,
+      rows: Array.isArray(json?.rows) ? json.rows : [],
+    };
+  }
+
+  /**
    * ADMIN OPS PRO (Phase 2): Catalog Data Health & QA Scanner
    */
   public async fetchAdminDataHealth(): Promise<{

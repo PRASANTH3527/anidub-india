@@ -23,14 +23,39 @@ export const CORE_INDIAN_DUB_LANGUAGES = [
   'Kannada',
 ] as const;
 
-export type DubProgressStatus = 'complete' | 'partial' | 'announced' | 'available' | 'unavailable';
+export type DubProgressStatus =
+  | 'complete'
+  | 'partial'
+  | 'ongoing'
+  | 'discontinued'
+  | 'announced'
+  | 'available'
+  | 'unavailable';
 
 export type DubMatrixAvailabilityStatus =
   | 'complete'
   | 'partial'
+  | 'ongoing'
+  | 'discontinued'
   | 'announced'
   | 'unavailable'
   | 'unverified';
+
+const INTERNAL_MANUAL_DEFAULT_NOTE = 'manually verified in admin dub matrix';
+
+/**
+ * Returns a clean user-facing dub note ONLY when an admin entered a custom manual note.
+ * Internal markers (`'Auto-synced...'` and the default manual verification marker) are hidden.
+ */
+export function extractPublicDubEvidenceNote(rawNote: unknown): string | null {
+  if (typeof rawNote !== 'string') return null;
+  const trimmed = rawNote.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('auto-synced')) return null;
+  if (lower === INTERNAL_MANUAL_DEFAULT_NOTE) return null;
+  return trimmed;
+}
 
 const DUB_MATRIX_CODE_TO_LANGUAGE: Record<string, string> = {
   ta: 'Tamil',
@@ -65,6 +90,7 @@ export interface LanguageDubProgress {
   badgeText: string;
   isVerified?: boolean;
   platformName?: string | null;
+  evidenceNote?: string | null;
 }
 
 export interface SeasonDubProgress {
@@ -180,6 +206,7 @@ interface VerifiedLangCount {
   verified: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
   platformName?: string | null;
+  evidenceNote?: string | null;
 }
 
 interface RawD1DubMatrixRow {
@@ -357,7 +384,10 @@ function buildLanguageRows(
       const isVerifiedStatus =
         matrixStatus === 'complete' ||
         matrixStatus === 'partial' ||
+        matrixStatus === 'ongoing' ||
+        matrixStatus === 'discontinued' ||
         matrixStatus === 'announced';
+      const evidenceNote = info.evidenceNote ?? null;
 
       if (matrixStatus === 'complete') {
         const effTotal = total ?? (dubbed !== null && dubbed > 0 ? dubbed : null);
@@ -377,6 +407,7 @@ function buildLanguageRows(
           badgeText,
           isVerified: isVerifiedStatus,
           platformName: info.platformName ?? null,
+          evidenceNote,
         };
       }
 
@@ -404,6 +435,63 @@ function buildLanguageRows(
           badgeText,
           isVerified: isVerifiedStatus,
           platformName: info.platformName ?? null,
+          evidenceNote,
+        };
+      }
+
+      if (matrixStatus === 'ongoing') {
+        const effDubbed = dubbed !== null && dubbed >= 0 ? dubbed : null;
+        const effTotal = total !== null && total > 0 ? total : null;
+        const pct =
+          effDubbed !== null && effTotal !== null
+            ? Math.round((Math.min(effDubbed, effTotal) / effTotal) * 100)
+            : 50;
+        const badgeText =
+          effDubbed !== null && effTotal !== null
+            ? `${effDubbed}/${effTotal} eps · Ongoing`
+            : effDubbed !== null
+              ? `${effDubbed} eps · Ongoing`
+              : 'Ongoing';
+        return {
+          language,
+          status: 'ongoing',
+          availabilityStatus: 'ongoing',
+          episodesDubbed: effDubbed,
+          totalEpisodes: effTotal,
+          percent: pct,
+          label: badgeText,
+          badgeText,
+          isVerified: isVerifiedStatus,
+          platformName: info.platformName ?? null,
+          evidenceNote,
+        };
+      }
+
+      if (matrixStatus === 'discontinued') {
+        const effDubbed = dubbed !== null && dubbed >= 0 ? dubbed : null;
+        const effTotal = total !== null && total > 0 ? total : null;
+        const pct =
+          effDubbed !== null && effTotal !== null
+            ? Math.round((Math.min(effDubbed, effTotal) / effTotal) * 100)
+            : 0;
+        const badgeText =
+          effDubbed !== null && effTotal !== null
+            ? `${effDubbed}/${effTotal} eps · Discontinued`
+            : effDubbed !== null
+              ? `${effDubbed} eps · Discontinued`
+              : 'Discontinued';
+        return {
+          language,
+          status: 'discontinued',
+          availabilityStatus: 'discontinued',
+          episodesDubbed: effDubbed,
+          totalEpisodes: effTotal,
+          percent: pct,
+          label: badgeText,
+          badgeText,
+          isVerified: isVerifiedStatus,
+          platformName: info.platformName ?? null,
+          evidenceNote,
         };
       }
 
@@ -419,6 +507,7 @@ function buildLanguageRows(
           badgeText: 'Announced',
           isVerified: isVerifiedStatus,
           platformName: info.platformName ?? null,
+          evidenceNote,
         };
       }
 
@@ -434,6 +523,7 @@ function buildLanguageRows(
         badgeText: 'Available',
         isVerified: false,
         platformName: info.platformName ?? null,
+        evidenceNote,
       };
     }
 
@@ -620,6 +710,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         if (
           rawStatus === 'complete' ||
           rawStatus === 'partial' ||
+          rawStatus === 'ongoing' ||
+          rawStatus === 'discontinued' ||
           rawStatus === 'announced' ||
           rawStatus === 'unavailable' ||
           rawStatus === 'unverified'
@@ -634,6 +726,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         const isVerified =
           availabilityStatus === 'complete' ||
           availabilityStatus === 'partial' ||
+          availabilityStatus === 'ongoing' ||
+          availabilityStatus === 'discontinued' ||
           availabilityStatus === 'announced';
         const isAvailable = availabilityStatus !== 'unavailable';
         const platformName =
@@ -641,6 +735,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           String(mRow.platform_name ?? mRow.platform).trim()
             ? String(mRow.platform_name ?? mRow.platform).trim()
             : null;
+        const evidenceNote = extractPublicDubEvidenceNote(mRow.evidence_note);
 
         slotMap.set(langName, {
           episodesDubbed: dubbed,
@@ -649,6 +744,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           verified: isVerified,
           availabilityStatus,
           platformName,
+          evidenceNote,
         });
 
         // Also update anime-wide baseLangMap for overall summary
@@ -670,8 +766,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             availabilityStatus:
               prev?.availabilityStatus === 'partial' || availabilityStatus === 'partial'
                 ? 'partial'
-                : availabilityStatus,
+                : prev?.availabilityStatus === 'ongoing' || availabilityStatus === 'ongoing'
+                  ? 'ongoing'
+                  : availabilityStatus,
             platformName: platformName ?? prev?.platformName ?? null,
+            evidenceNote: evidenceNote ?? prev?.evidenceNote ?? null,
           });
         }
       }
@@ -955,6 +1054,7 @@ export interface NormalizedSeasonLanguageRow {
   availabilityStatus?: DubMatrixAvailabilityStatus;
   isVerified?: boolean;
   platformName?: string | null;
+  evidenceNote?: string | null;
 }
 
 export interface NormalizedSeasonBreakdown {
@@ -973,7 +1073,10 @@ export function formatSeasonDubEpisodeBadge(row: {
   totalEpisodes: number | null;
   isComplete?: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
-}): { text: string; tone: 'complete' | 'partial' | 'announced' | 'available' } {
+}): {
+  text: string;
+  tone: 'complete' | 'partial' | 'ongoing' | 'discontinued' | 'announced' | 'available';
+} {
   const dubbed =
     typeof row.dubbedEpisodes === 'number' && row.dubbedEpisodes >= 0
       ? row.dubbedEpisodes
@@ -997,7 +1100,7 @@ export function formatSeasonDubEpisodeBadge(row: {
       };
     }
     if (row.availabilityStatus === 'partial') {
-      if (dubbed !== null && dubbed > 0 && total !== null) {
+      if (dubbed !== null && total !== null) {
         return {
           text: `${dubbed}/${total} eps · Partial`,
           tone: 'partial',
@@ -1012,6 +1115,42 @@ export function formatSeasonDubEpisodeBadge(row: {
       return {
         text: 'Partial',
         tone: 'partial',
+      };
+    }
+    if (row.availabilityStatus === 'ongoing') {
+      if (dubbed !== null && total !== null) {
+        return {
+          text: `${dubbed}/${total} eps · Ongoing`,
+          tone: 'ongoing',
+        };
+      }
+      if (dubbed !== null && dubbed > 0) {
+        return {
+          text: `${dubbed} eps · Ongoing`,
+          tone: 'ongoing',
+        };
+      }
+      return {
+        text: 'Ongoing',
+        tone: 'ongoing',
+      };
+    }
+    if (row.availabilityStatus === 'discontinued') {
+      if (dubbed !== null && total !== null) {
+        return {
+          text: `${dubbed}/${total} eps · Discontinued`,
+          tone: 'discontinued',
+        };
+      }
+      if (dubbed !== null && dubbed > 0) {
+        return {
+          text: `${dubbed} eps · Discontinued`,
+          tone: 'discontinued',
+        };
+      }
+      return {
+        text: 'Discontinued',
+        tone: 'discontinued',
       };
     }
     if (row.availabilityStatus === 'announced') {
@@ -1072,7 +1211,8 @@ export function normalizeDubSeasonBreakdowns(
       .map((l) => ({
         language: l.language,
         dubbedEpisodes:
-          typeof l.episodesDubbed === 'number' && l.episodesDubbed > 0
+          typeof l.episodesDubbed === 'number' &&
+          (l.episodesDubbed > 0 || (l.episodesDubbed === 0 && Boolean(l.availabilityStatus)))
             ? l.episodesDubbed
             : null,
         totalEpisodes: l.totalEpisodes,
@@ -1080,6 +1220,7 @@ export function normalizeDubSeasonBreakdowns(
         availabilityStatus: l.availabilityStatus,
         isVerified: Boolean(l.isVerified),
         platformName: l.platformName ?? null,
+        evidenceNote: l.evidenceNote ?? null,
       })),
   }));
 }

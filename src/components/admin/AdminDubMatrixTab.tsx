@@ -29,6 +29,8 @@ export interface AdminDubMatrixTabProps {
 const AVAILABILITY_OPTIONS: Array<{ value: DubAvailabilityStatus; label: string }> = [
   { value: 'complete', label: 'Complete' },
   { value: 'partial', label: 'Partial' },
+  { value: 'ongoing', label: 'Ongoing' },
+  { value: 'discontinued', label: 'Discontinued' },
   { value: 'announced', label: 'Announced' },
   { value: 'unavailable', label: 'Unavailable' },
   { value: 'unverified', label: 'Unverified' },

@@ -18,6 +18,8 @@
 import { getAdminAuth } from '../../utils/auth';
 import {
   DUB_MATRIX_LANGUAGES,
+  MANUAL_DUB_MATRIX_DEFAULT_NOTE,
+  isAutoSyncedEvidenceNote,
   languageCodeToName,
   normalizeAniListCandidate,
   normalizeJikanCandidate,
@@ -72,6 +74,86 @@ export function isMissingOpsProTableError(err: unknown): boolean {
     msg.includes('no such table: dub_reviews') ||
     msg.includes('no such table')
   );
+}
+
+function isDubMatrixCheckConstraintError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return msg.includes('check constraint failed') || msg.includes('constraint failed: availability_status');
+}
+
+/**
+ * Transparently widens the legacy SQLite CHECK constraint on `anime_dub_matrix`
+ * (from migration 004) so `'ongoing'` and `'discontinued'` statuses can be saved
+ * without manual D1 Console intervention.
+ */
+async function upgradeDubMatrixStatusConstraint(db: D1DatabaseLike): Promise<boolean> {
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS anime_dub_matrix_v2 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          anime_id TEXT NOT NULL,
+          season_number INTEGER NOT NULL DEFAULT 1,
+          language_code TEXT NOT NULL,
+          platform_name TEXT NOT NULL DEFAULT '',
+          region TEXT NOT NULL DEFAULT 'IN',
+          dubbed_episodes INTEGER DEFAULT NULL,
+          total_episodes INTEGER DEFAULT NULL,
+          availability_status TEXT NOT NULL DEFAULT 'unverified'
+            CHECK (availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced', 'unavailable', 'unverified')),
+          source_url TEXT DEFAULT NULL,
+          evidence_note TEXT DEFAULT NULL,
+          verified_at TEXT DEFAULT NULL,
+          verified_by TEXT DEFAULT NULL,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(anime_id, season_number, language_code, platform_name)
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO anime_dub_matrix_v2 (
+          id, anime_id, season_number, language_code, platform_name, region,
+          dubbed_episodes, total_episodes, availability_status,
+          source_url, evidence_note, verified_at, verified_by, updated_at
+        )
+        SELECT
+          id, anime_id, season_number, language_code, platform_name, region,
+          dubbed_episodes, total_episodes, availability_status,
+          source_url, evidence_note, verified_at, verified_by, updated_at
+        FROM anime_dub_matrix`
+      )
+      .run();
+    await db.prepare('DROP TABLE anime_dub_matrix').run();
+    await db.prepare('ALTER TABLE anime_dub_matrix_v2 RENAME TO anime_dub_matrix').run();
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_dub_matrix_anime ON anime_dub_matrix(anime_id, season_number)'
+      )
+      .run();
+    return true;
+  } catch (err) {
+    console.warn('[upgradeDubMatrixStatusConstraint failed]:', getErrorMessage(err));
+    return false;
+  }
+}
+
+async function runWithDubMatrixConstraintRetry<T>(
+  db: D1DatabaseLike,
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (err) {
+    if (!isDubMatrixCheckConstraintError(err)) {
+      throw err;
+    }
+    const upgraded = await upgradeDubMatrixStatusConstraint(db);
+    if (!upgraded) {
+      throw err;
+    }
+    return await operation();
+  }
 }
 
 /**
@@ -237,11 +319,13 @@ async function syncDubMatrixToPublicAnimeRow(
       .first<Record<string, any>>();
     if (!animeRow) return;
 
-    // Collect verified languages ('complete' or 'partial' or 'announced')
+    // Collect verified languages ('complete', 'partial', 'ongoing', 'discontinued', or 'announced')
     const verifiedMatrixRows = allAnimeMatrixRows.filter(
       (r) =>
         r.availability_status === 'complete' ||
         r.availability_status === 'partial' ||
+        r.availability_status === 'ongoing' ||
+        r.availability_status === 'discontinued' ||
         r.availability_status === 'announced'
     );
 
@@ -587,44 +671,53 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         const isVerifiedStatus =
           entry.availability_status === 'complete' ||
           entry.availability_status === 'partial' ||
+          entry.availability_status === 'ongoing' ||
+          entry.availability_status === 'discontinued' ||
           entry.availability_status === 'announced';
         const resolvedVerifiedAt =
           entry.verified_at || (isVerifiedStatus ? nowIso : null);
         const resolvedVerifiedBy =
           entry.verified_by || (isVerifiedStatus ? actorEmail : null);
+        const sanitizedEvidenceNote =
+          entry.evidence_note && !isAutoSyncedEvidenceNote(entry.evidence_note)
+            ? entry.evidence_note
+            : MANUAL_DUB_MATRIX_DEFAULT_NOTE;
 
-        await env.DB.prepare(
-          `INSERT INTO anime_dub_matrix (
-            anime_id, season_number, language_code, platform_name, region,
-            dubbed_episodes, total_episodes, availability_status,
-            source_url, evidence_note, verified_at, verified_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-          ON CONFLICT(anime_id, season_number, language_code, platform_name) DO UPDATE SET
-            region = excluded.region,
-            dubbed_episodes = excluded.dubbed_episodes,
-            total_episodes = excluded.total_episodes,
-            availability_status = excluded.availability_status,
-            source_url = excluded.source_url,
-            evidence_note = excluded.evidence_note,
-            verified_at = COALESCE(excluded.verified_at, anime_dub_matrix.verified_at),
-            verified_by = COALESCE(excluded.verified_by, anime_dub_matrix.verified_by),
-            updated_at = datetime('now')`
-        )
-          .bind(
-            entry.anime_id,
-            entry.season_number,
-            entry.language_code,
-            entry.platform_name || '',
-            entry.region,
-            entry.dubbed_episodes,
-            entry.total_episodes,
-            entry.availability_status,
-            entry.source_url,
-            entry.evidence_note,
-            resolvedVerifiedAt,
-            resolvedVerifiedBy
-          )
-          .run();
+        await runWithDubMatrixConstraintRetry(env.DB, () =>
+          env.DB!
+            .prepare(
+              `INSERT INTO anime_dub_matrix (
+                anime_id, season_number, language_code, platform_name, region,
+                dubbed_episodes, total_episodes, availability_status,
+                source_url, evidence_note, verified_at, verified_by, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+              ON CONFLICT(anime_id, season_number, language_code, platform_name) DO UPDATE SET
+                region = excluded.region,
+                dubbed_episodes = excluded.dubbed_episodes,
+                total_episodes = excluded.total_episodes,
+                availability_status = excluded.availability_status,
+                source_url = excluded.source_url,
+                evidence_note = excluded.evidence_note,
+                verified_at = COALESCE(excluded.verified_at, anime_dub_matrix.verified_at),
+                verified_by = COALESCE(excluded.verified_by, anime_dub_matrix.verified_by),
+                updated_at = datetime('now')`
+            )
+            .bind(
+              entry.anime_id,
+              entry.season_number,
+              entry.language_code,
+              entry.platform_name || '',
+              entry.region,
+              entry.dubbed_episodes,
+              entry.total_episodes,
+              entry.availability_status,
+              entry.source_url,
+              sanitizedEvidenceNote,
+              resolvedVerifiedAt,
+              resolvedVerifiedBy
+            )
+            .run()
+        );
       }
 
       // Sync verified dub updates back to public `anime` rows for full backward compatibility
@@ -680,6 +773,386 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           updatedCount: validatedEntries.length,
           affectedAnimeIds: Array.from(affectedAnimeIds),
           verifiedAt: nowIso,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse(
+        { success: false, error: getErrorMessage(err) },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  // ===========================================================================
+  // 2C. PER-ANIME DUB MATRIX EDITOR: GET & PUT /api/admin/anime/:id/dub-matrix
+  // ===========================================================================
+  const animeDubMatrixMatch = path.match(/^\/api\/admin\/anime\/([^/]+)\/dub-matrix\/?$/);
+  if (animeDubMatrixMatch && method === 'GET') {
+    const auth = await requireStrictAdmin(ctx);
+    if (!auth.ok) return auth.response;
+
+    let animeId = '';
+    try {
+      animeId = decodeURIComponent(animeDubMatrixMatch[1]).trim();
+    } catch {
+      animeId = animeDubMatrixMatch[1].trim();
+    }
+    if (!animeId) {
+      return jsonResponse(
+        { success: false, error: 'Invalid anime ID.', rows: [] },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (!env.DB) {
+      return jsonResponse(
+        {
+          success: true,
+          tableReady: false,
+          animeId,
+          rows: [],
+          languages: DUB_MATRIX_LANGUAGES,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    try {
+      let matrixRows: Array<Record<string, any>> = [];
+      let tableReady = true;
+
+      try {
+        const res = await env.DB.prepare(
+          `SELECT id, anime_id, season_number, language_code, platform_name, region,
+                  dubbed_episodes, total_episodes, availability_status,
+                  source_url, evidence_note, verified_at, verified_by, updated_at
+           FROM anime_dub_matrix
+           WHERE anime_id = ?
+           ORDER BY season_number ASC, language_code ASC, id ASC`
+        )
+          .bind(animeId)
+          .all<Record<string, any>>();
+        matrixRows = res.results || [];
+      } catch (tableErr) {
+        if (isMissingOpsProTableError(tableErr)) {
+          tableReady = false;
+          matrixRows = [];
+        } else {
+          throw tableErr;
+        }
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          tableReady,
+          animeId,
+          rows: matrixRows,
+          languages: DUB_MATRIX_LANGUAGES,
+        },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse(
+        { success: false, error: getErrorMessage(err), rows: [] },
+        500,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  if (animeDubMatrixMatch && method === 'PUT') {
+    const auth = await requireStrictAdmin(ctx);
+    if (!auth.ok) return auth.response;
+
+    let animeId = '';
+    try {
+      animeId = decodeURIComponent(animeDubMatrixMatch[1]).trim();
+    } catch {
+      animeId = animeDubMatrixMatch[1].trim();
+    }
+    if (!animeId) {
+      return jsonResponse(
+        { success: false, error: 'Invalid anime ID.' },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (!env.DB) {
+      return jsonResponse(
+        { success: false, error: 'Cloudflare D1 database binding is not configured.' },
+        503,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let body: Record<string, any>;
+    try {
+      body = (await request.json()) as Record<string, any>;
+    } catch {
+      return jsonResponse(
+        { success: false, error: 'Invalid JSON payload.' },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const rawEntries: DubMatrixRowInput[] = Array.isArray(body?.entries)
+      ? body.entries
+      : Array.isArray(body?.rows)
+        ? body.rows
+        : [];
+    const rawDeletedIds: unknown[] = Array.isArray(body?.deletedIds) ? body.deletedIds : [];
+    const deletedIds = Array.from(
+      new Set(
+        rawDeletedIds
+          .map((val) => Number(val))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      )
+    );
+
+    if (rawEntries.length === 0 && deletedIds.length === 0) {
+      return jsonResponse(
+        { success: false, error: 'No dub matrix changes provided.' },
+        400,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const validatedEntries: Array<{
+      id: number | null;
+      data: NormalizedDubMatrixRow;
+    }> = [];
+    const seenCompositeKeys = new Set<string>();
+
+    for (let i = 0; i < rawEntries.length; i++) {
+      const rawEntry = rawEntries[i] || ({} as DubMatrixRowInput);
+      const check = validateDubMatrixEntry({
+        ...rawEntry,
+        anime_id: animeId,
+      });
+      if (!check.ok) {
+        return jsonResponse(
+          {
+            success: false,
+            error: `Row #${i + 1} (${rawEntry.language_code || 'unknown'}): ${check.error}`,
+          },
+          400,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const compositeKey = `${check.data.season_number}::${check.data.language_code.toLowerCase()}::${check.data.platform_name.toLowerCase()}`;
+      if (seenCompositeKeys.has(compositeKey)) {
+        return jsonResponse(
+          {
+            success: false,
+            error: `Duplicate entry for Season ${check.data.season_number}, ${languageCodeToName(check.data.language_code)} (${check.data.platform_name || 'No platform'}).`,
+          },
+          400,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+      seenCompositeKeys.add(compositeKey);
+
+      const parsedId =
+        rawEntry.id !== undefined && rawEntry.id !== null && Number.isInteger(Number(rawEntry.id)) && Number(rawEntry.id) > 0
+          ? Number(rawEntry.id)
+          : null;
+
+      validatedEntries.push({
+        id: parsedId,
+        data: check.data,
+      });
+    }
+
+    const verifiedDate = new Date().toISOString().slice(0, 10);
+    const verifiedBy = 'admin';
+
+    try {
+      let deletedCount = 0;
+      for (const delId of deletedIds) {
+        const delRes = await env.DB.prepare(
+          'DELETE FROM anime_dub_matrix WHERE id = ? AND anime_id = ?'
+        )
+          .bind(delId, animeId)
+          .run();
+        deletedCount += Number(delRes?.meta?.changes || 0);
+      }
+
+      const upsertRow = async (entry: NormalizedDubMatrixRow, note: string) => {
+        await env.DB!
+          .prepare(
+            `INSERT INTO anime_dub_matrix (
+              anime_id, season_number, language_code, platform_name, region,
+              dubbed_episodes, total_episodes, availability_status,
+              source_url, evidence_note, verified_at, verified_by, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(anime_id, season_number, language_code, platform_name) DO UPDATE SET
+              region = excluded.region,
+              dubbed_episodes = excluded.dubbed_episodes,
+              total_episodes = excluded.total_episodes,
+              availability_status = excluded.availability_status,
+              source_url = excluded.source_url,
+              evidence_note = excluded.evidence_note,
+              verified_at = excluded.verified_at,
+              verified_by = excluded.verified_by,
+              updated_at = datetime('now')`
+          )
+          .bind(
+            animeId,
+            entry.season_number,
+            entry.language_code,
+            entry.platform_name || '',
+            entry.region,
+            entry.dubbed_episodes,
+            entry.total_episodes,
+            entry.availability_status,
+            entry.source_url,
+            note,
+            verifiedDate,
+            verifiedBy
+          )
+          .run();
+      };
+
+      for (const item of validatedEntries) {
+        const entry = item.data;
+        const cleanNote =
+          entry.evidence_note && !isAutoSyncedEvidenceNote(entry.evidence_note)
+            ? entry.evidence_note
+            : MANUAL_DUB_MATRIX_DEFAULT_NOTE;
+
+        await runWithDubMatrixConstraintRetry(env.DB, async () => {
+          if (item.id !== null) {
+            try {
+              const updateRes = await env.DB!
+                .prepare(
+                  `UPDATE anime_dub_matrix
+                   SET season_number = ?,
+                       language_code = ?,
+                       platform_name = ?,
+                       region = ?,
+                       dubbed_episodes = ?,
+                       total_episodes = ?,
+                       availability_status = ?,
+                       source_url = ?,
+                       evidence_note = ?,
+                       verified_at = ?,
+                       verified_by = ?,
+                       updated_at = datetime('now')
+                   WHERE id = ? AND anime_id = ?`
+                )
+                .bind(
+                  entry.season_number,
+                  entry.language_code,
+                  entry.platform_name || '',
+                  entry.region,
+                  entry.dubbed_episodes,
+                  entry.total_episodes,
+                  entry.availability_status,
+                  entry.source_url,
+                  cleanNote,
+                  verifiedDate,
+                  verifiedBy,
+                  item.id,
+                  animeId
+                )
+                .run();
+              if (Number(updateRes?.meta?.changes || 0) > 0) {
+                return;
+              }
+            } catch (updateErr) {
+              const errMsg = getErrorMessage(updateErr).toLowerCase();
+              if (errMsg.includes('unique')) {
+                await env.DB!
+                  .prepare('DELETE FROM anime_dub_matrix WHERE id = ? AND anime_id = ?')
+                  .bind(item.id, animeId)
+                  .run();
+              } else {
+                throw updateErr;
+              }
+            }
+          }
+          await upsertRow(entry, cleanNote);
+        });
+      }
+
+      const freshRes = await env.DB.prepare(
+        `SELECT id, anime_id, season_number, language_code, platform_name, region,
+                dubbed_episodes, total_episodes, availability_status,
+                source_url, evidence_note, verified_at, verified_by, updated_at
+         FROM anime_dub_matrix
+         WHERE anime_id = ?
+         ORDER BY season_number ASC, language_code ASC, id ASC`
+      )
+        .bind(animeId)
+        .all<Record<string, any>>();
+      const freshRows = freshRes.results || [];
+
+      const normalizedForSync: NormalizedDubMatrixRow[] = freshRows.map((r) => ({
+        anime_id: String(r.anime_id),
+        season_number: Number(r.season_number) || 1,
+        language_code: String(r.language_code),
+        platform_name: String(r.platform_name || ''),
+        region: String(r.region || 'IN'),
+        dubbed_episodes:
+          r.dubbed_episodes !== null && r.dubbed_episodes !== undefined
+            ? Number(r.dubbed_episodes)
+            : null,
+        total_episodes:
+          r.total_episodes !== null && r.total_episodes !== undefined
+            ? Number(r.total_episodes)
+            : null,
+        availability_status: (r.availability_status as any) || 'unverified',
+        source_url: r.source_url ? String(r.source_url) : null,
+        evidence_note: r.evidence_note ? String(r.evidence_note) : null,
+        verified_at: r.verified_at ? String(r.verified_at) : null,
+        verified_by: r.verified_by ? String(r.verified_by) : null,
+      }));
+      await syncDubMatrixToPublicAnimeRow(env.DB, animeId, normalizedForSync, verifiedDate);
+
+      await recordAdminActivityLog(env.DB, {
+        actor_id: auth.session.userId,
+        actor_email: auth.session.email,
+        action: 'UPDATE_ANIME_DUB_MATRIX',
+        entity_type: 'anime_dub_matrix',
+        entity_id: animeId,
+        summary: `Saved ${validatedEntries.length} dub matrix row(s)${deletedCount > 0 ? ` and removed ${deletedCount}` : ''} for anime #${animeId}.`,
+        diff_json: {
+          animeId,
+          savedCount: validatedEntries.length,
+          deletedCount,
+        },
+      });
+
+      return jsonResponse(
+        {
+          success: true,
+          animeId,
+          savedCount: validatedEntries.length,
+          deletedCount,
+          verifiedAt: verifiedDate,
+          rows: freshRows,
         },
         200,
         request,

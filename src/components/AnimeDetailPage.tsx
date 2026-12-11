@@ -217,14 +217,18 @@ export function deriveVerifiedFranchiseOrder(animeInput: any, catalogInput: any[
   });
 }
 
-function getDubStatusBadgeClasses(status: IndianDubStatus): string {
+function getDubStatusBadgeClasses(status: IndianDubStatus | 'Ongoing' | 'Discontinued'): string {
   switch (status) {
     case 'Complete':
       return 'bg-[#34D399]/15 text-[#059669] dark:text-[#34D399] border-[#34D399]/40';
     case 'Partial':
-      return 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/35';
+      return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40';
+    case 'Ongoing':
+      return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40';
+    case 'Discontinued':
+      return 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40';
     case 'Announced':
-      return 'bg-[#FBBF24]/15 text-[#B45309] dark:text-[#FBBF24] border-[#FBBF24]/40';
+      return 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/40';
     case 'Listed':
       return 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)]';
     default:
@@ -2692,6 +2696,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 seasonLangRow?.isVerified &&
                                   (seasonLangRow.availabilityStatus === 'complete' ||
                                     seasonLangRow.availabilityStatus === 'partial' ||
+                                    seasonLangRow.availabilityStatus === 'ongoing' ||
+                                    seasonLangRow.availabilityStatus === 'discontinued' ||
                                     seasonLangRow.availabilityStatus === 'announced')
                               );
                               const badgeInfo =
@@ -2713,14 +2719,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     ? verifiedPlatforms.join(', ')
                                     : 'OTT not verified';
                               const langKey = language.toLowerCase();
+                              const customEvidenceNote = seasonLangRow?.evidenceNote?.trim() || null;
 
                               return (
                                 <div
                                   key={language}
                                   data-testid={`dub-intel-card-${langKey}`}
-                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
                                 >
-                                  <div className="flex items-center gap-3 min-w-0">
+                                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                                     <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">
                                       {getLanguageScriptBadge(language)}
                                     </span>
@@ -2742,6 +2749,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           • {platformText}
                                         </span>
                                       </div>
+                                      {customEvidenceNote && (
+                                        <p
+                                          data-testid={`dub-note-${langKey}`}
+                                          className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug break-words"
+                                        >
+                                          {customEvidenceNote}
+                                        </p>
+                                      )}
                                     </div>
                                   </div>
 
@@ -2752,9 +2767,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         ? getDubStatusBadgeClasses('Complete')
                                         : badgeInfo.tone === 'partial'
                                           ? getDubStatusBadgeClasses('Partial')
-                                          : badgeInfo.tone === 'announced'
-                                            ? getDubStatusBadgeClasses('Announced')
-                                            : getDubStatusBadgeClasses(fallbackStatus)
+                                          : badgeInfo.tone === 'ongoing'
+                                            ? getDubStatusBadgeClasses('Ongoing')
+                                            : badgeInfo.tone === 'discontinued'
+                                              ? getDubStatusBadgeClasses('Discontinued')
+                                              : badgeInfo.tone === 'announced'
+                                                ? getDubStatusBadgeClasses('Announced')
+                                                : getDubStatusBadgeClasses(fallbackStatus)
                                     }`}
                                   >
                                     {badgeInfo.text}

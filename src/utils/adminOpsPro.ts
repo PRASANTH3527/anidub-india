@@ -9,6 +9,8 @@ import { isTvBroadcastPlatformName } from './ottHub';
 export type DubAvailabilityStatus =
   | 'complete'
   | 'partial'
+  | 'ongoing'
+  | 'discontinued'
   | 'announced'
   | 'unavailable'
   | 'unverified';
@@ -16,6 +18,8 @@ export type DubAvailabilityStatus =
 export const VALID_DUB_AVAILABILITY_STATUSES: readonly DubAvailabilityStatus[] = [
   'complete',
   'partial',
+  'ongoing',
+  'discontinued',
   'announced',
   'unavailable',
   'unverified',
@@ -2140,11 +2144,161 @@ export function buildAutoSyncDubMatrixRows(
 export interface AutoSyncD1StatementLike {
   bind(...values: unknown[]): AutoSyncD1StatementLike;
   run(): Promise<unknown>;
+  all?<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
 }
 
 export interface AutoSyncD1DatabaseLike {
   prepare(sql: string): AutoSyncD1StatementLike;
   batch?(statements: AutoSyncD1StatementLike[]): Promise<unknown[]>;
+}
+
+export interface ExistingDubMatrixRowForSync {
+  id: number;
+  anime_id: string;
+  season_number: number;
+  language_code: string;
+  platform_name?: string | null;
+  dubbed_episodes?: number | null;
+  total_episodes?: number | null;
+  availability_status?: string | null;
+  source_url?: string | null;
+  evidence_note?: string | null;
+}
+
+export const MANUAL_DUB_MATRIX_DEFAULT_NOTE = 'Manually verified in admin dub matrix';
+
+/**
+ * Returns true if the evidence note is an internal auto-sync marker (`'Auto-synced...'`).
+ */
+export function isAutoSyncedEvidenceNote(note: unknown): boolean {
+  return typeof note === 'string' && note.trim().toLowerCase().startsWith('auto-synced');
+}
+
+/**
+ * Returns true when an existing `anime_dub_matrix` row should be treated as
+ * manually curated and protected from destructive auto-sync overwrites:
+ * - `evidence_note` does NOT start with `'Auto-synced'` (e.g., manual note or empty note), OR
+ * - `dubbed_episodes < total_episodes` (partial dub count), OR
+ * - `availability_status` is not `'complete'` (e.g., `'partial'`, `'ongoing'`, `'discontinued'`, etc.).
+ */
+export function isManuallyCuratedDubMatrixRow(row: {
+  evidence_note?: string | null;
+  dubbed_episodes?: number | null;
+  total_episodes?: number | null;
+  availability_status?: string | null;
+}): boolean {
+  if (!isAutoSyncedEvidenceNote(row.evidence_note)) return true;
+
+  const status = String(row.availability_status || '')
+    .trim()
+    .toLowerCase();
+  if (status !== 'complete') return true;
+
+  const dubbed =
+    row.dubbed_episodes !== null && row.dubbed_episodes !== undefined
+      ? Number(row.dubbed_episodes)
+      : null;
+  const total =
+    row.total_episodes !== null && row.total_episodes !== undefined
+      ? Number(row.total_episodes)
+      : null;
+  if (
+    dubbed !== null &&
+    total !== null &&
+    Number.isFinite(dubbed) &&
+    Number.isFinite(total) &&
+    total > 0 &&
+    dubbed < total
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export type AutoSyncDubMatrixPlanAction =
+  | { type: 'insert'; row: AutoSyncDubMatrixRow }
+  | {
+      type: 'update_total_only';
+      id: number;
+      total_episodes: number;
+      dubbed_episodes: number | null;
+    }
+  | {
+      type: 'update_auto_synced';
+      id: number;
+      row: AutoSyncDubMatrixRow;
+    };
+
+/**
+ * Pure reconciliation planner that compares desired auto-sync rows against existing
+ * `anime_dub_matrix` rows by `(anime_id, season_number, language_code)`.
+ *
+ * - Missing `(anime_id, season_number, language_code)` -> inserts new auto-synced row.
+ * - Existing manually curated row -> NEVER overwrites `dubbed_episodes`, `availability_status`,
+ *   `platform_name`, `source_url`, or `evidence_note`. Only updates `total_episodes` if the
+ *   season's total episode count changed, capping `dubbed_episodes <= total_episodes`.
+ * - Existing untouched auto-synced row -> updates in place cleanly.
+ */
+export function planAutoSyncDubMatrixActions(
+  desiredRows: AutoSyncDubMatrixRow[],
+  existingRows: ExistingDubMatrixRowForSync[]
+): AutoSyncDubMatrixPlanAction[] {
+  const existingByKey = new Map<string, ExistingDubMatrixRowForSync[]>();
+  for (const existing of existingRows) {
+    const key = `${String(existing.anime_id).trim()}::${Number(existing.season_number) || 1}::${String(existing.language_code || '').trim().toLowerCase()}`;
+    const bucket = existingByKey.get(key) || [];
+    bucket.push(existing);
+    existingByKey.set(key, bucket);
+  }
+
+  const actions: AutoSyncDubMatrixPlanAction[] = [];
+  const handledSlotKeys = new Set<string>();
+
+  for (const desired of desiredRows) {
+    const key = `${desired.anime_id}::${desired.season_number}::${desired.language_code.toLowerCase()}`;
+    if (handledSlotKeys.has(key)) continue;
+    handledSlotKeys.add(key);
+
+    const matches = existingByKey.get(key);
+    if (!matches || matches.length === 0) {
+      actions.push({ type: 'insert', row: desired });
+      continue;
+    }
+
+    for (const existing of matches) {
+      if (isManuallyCuratedDubMatrixRow(existing)) {
+        const existingTotal =
+          existing.total_episodes !== null && existing.total_episodes !== undefined
+            ? Number(existing.total_episodes)
+            : null;
+        const existingDubbed =
+          existing.dubbed_episodes !== null && existing.dubbed_episodes !== undefined
+            ? Number(existing.dubbed_episodes)
+            : null;
+        if (desired.total_episodes > 0 && existingTotal !== desired.total_episodes) {
+          const cappedDubbed =
+            existingDubbed !== null && Number.isFinite(existingDubbed)
+              ? Math.min(Math.max(0, existingDubbed), desired.total_episodes)
+              : null;
+          actions.push({
+            type: 'update_total_only',
+            id: existing.id,
+            total_episodes: desired.total_episodes,
+            dubbed_episodes: cappedDubbed,
+          });
+        }
+      } else {
+        actions.push({
+          type: 'update_auto_synced',
+          id: existing.id,
+          row: desired,
+        });
+      }
+    }
+  }
+
+  return actions;
 }
 
 export const AUTO_SYNC_DUB_MATRIX_INSERT_SQL = `INSERT INTO "anime_dub_matrix" (
@@ -2164,9 +2318,100 @@ export const AUTO_SYNC_DUB_MATRIX_INSERT_SQL = `INSERT INTO "anime_dub_matrix" (
 ) VALUES (?, ?, ?, ?, 'IN', ?, ?, ?, ?, 'Auto-synced from admin catalog entry', ?, 'admin', datetime('now'))
 ON CONFLICT(anime_id, season_number, language_code, platform_name) DO NOTHING`;
 
+export const AUTO_SYNC_DUB_MATRIX_UPDATE_TOTAL_ONLY_SQL = `UPDATE "anime_dub_matrix"
+SET total_episodes = ?,
+    dubbed_episodes = ?,
+    updated_at = datetime('now')
+WHERE id = ?`;
+
+export const AUTO_SYNC_DUB_MATRIX_UPDATE_UNTOUCHED_SQL = `UPDATE "anime_dub_matrix"
+SET platform_name = ?,
+    dubbed_episodes = ?,
+    total_episodes = ?,
+    availability_status = ?,
+    source_url = ?,
+    verified_at = ?,
+    updated_at = datetime('now')
+WHERE id = ?`;
+
+async function fetchExistingDubMatrixRowsForAnimeIds(
+  db: AutoSyncD1DatabaseLike,
+  animeIds: string[]
+): Promise<{ supported: boolean; rows: ExistingDubMatrixRowForSync[] }> {
+  if (animeIds.length === 0) return { supported: true, rows: [] };
+  const allRows: ExistingDubMatrixRowForSync[] = [];
+  const CHUNK_SIZE = 70;
+
+  for (let i = 0; i < animeIds.length; i += CHUNK_SIZE) {
+    const chunk = animeIds.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const stmt = db
+      .prepare(
+        `SELECT id, anime_id, season_number, language_code, platform_name, dubbed_episodes, total_episodes, availability_status, source_url, evidence_note
+         FROM "anime_dub_matrix"
+         WHERE anime_id IN (${placeholders})`
+      )
+      .bind(...chunk);
+    if (typeof stmt.all !== 'function') {
+      return { supported: false, rows: [] };
+    }
+    const res = await stmt.all<ExistingDubMatrixRowForSync>();
+    if (Array.isArray(res?.results)) {
+      allRows.push(...res.results);
+    }
+  }
+
+  return { supported: true, rows: allRows };
+}
+
+function buildStatementsFromAutoSyncActions(
+  db: AutoSyncD1DatabaseLike,
+  actions: AutoSyncDubMatrixPlanAction[]
+): AutoSyncD1StatementLike[] {
+  const statements: AutoSyncD1StatementLike[] = [];
+  for (const action of actions) {
+    if (action.type === 'insert') {
+      const row = action.row;
+      statements.push(
+        db.prepare(AUTO_SYNC_DUB_MATRIX_INSERT_SQL).bind(
+          row.anime_id,
+          row.season_number,
+          row.language_code,
+          row.platform_name,
+          row.dubbed_episodes,
+          row.total_episodes,
+          row.availability_status,
+          row.source_url,
+          row.verified_at
+        )
+      );
+    } else if (action.type === 'update_total_only') {
+      statements.push(
+        db
+          .prepare(AUTO_SYNC_DUB_MATRIX_UPDATE_TOTAL_ONLY_SQL)
+          .bind(action.total_episodes, action.dubbed_episodes, action.id)
+      );
+    } else if (action.type === 'update_auto_synced') {
+      const row = action.row;
+      statements.push(
+        db.prepare(AUTO_SYNC_DUB_MATRIX_UPDATE_UNTOUCHED_SQL).bind(
+          row.platform_name,
+          row.dubbed_episodes,
+          row.total_episodes,
+          row.availability_status,
+          row.source_url,
+          row.verified_at,
+          action.id
+        )
+      );
+    }
+  }
+  return statements;
+}
+
 /**
- * Automatically and non-destructively inserts missing `anime_dub_matrix` rows
- * for a single anime record using `ON CONFLICT(...) DO NOTHING`.
+ * Automatically and non-destructively reconciles `anime_dub_matrix` rows for a single anime
+ * record by `(anime_id, season_number, language_code)`, strictly preserving manually curated rows.
  * Never throws—logs any unexpected database error safely.
  */
 export async function autoSyncAnimeDubMatrix(
@@ -2179,20 +2424,19 @@ export async function autoSyncAnimeDubMatrix(
     const rows = buildAutoSyncDubMatrixRows(animeRecord, options);
     if (rows.length === 0) return { attemptedRows: 0 };
 
-    const statements = rows.map((row) =>
-      db.prepare(AUTO_SYNC_DUB_MATRIX_INSERT_SQL).bind(
-        row.anime_id,
-        row.season_number,
-        row.language_code,
-        row.platform_name,
-        row.dubbed_episodes,
-        row.total_episodes,
-        row.availability_status,
-        row.source_url,
-        row.verified_at
-      )
-    );
+    const animeIds = Array.from(new Set(rows.map((r) => r.anime_id)));
+    const existingLookup = await fetchExistingDubMatrixRowsForAnimeIds(db, animeIds).catch(() => ({
+      supported: false,
+      rows: [] as ExistingDubMatrixRowForSync[],
+    }));
 
+    const actions: AutoSyncDubMatrixPlanAction[] = existingLookup.supported
+      ? planAutoSyncDubMatrixActions(rows, existingLookup.rows)
+      : rows.map((row) => ({ type: 'insert', row }));
+
+    if (actions.length === 0) return { attemptedRows: 0 };
+
+    const statements = buildStatementsFromAutoSyncActions(db, actions);
     const BATCH_CHUNK_SIZE = 40;
     if (typeof db.batch === 'function' && statements.length > 1) {
       for (let i = 0; i < statements.length; i += BATCH_CHUNK_SIZE) {
@@ -2204,7 +2448,7 @@ export async function autoSyncAnimeDubMatrix(
       }
     }
 
-    return { attemptedRows: rows.length };
+    return { attemptedRows: actions.length };
   } catch (err) {
     console.warn('[autoSyncAnimeDubMatrix non-fatal warning]:', err);
     return { attemptedRows: 0 };
@@ -2213,9 +2457,8 @@ export async function autoSyncAnimeDubMatrix(
 
 /**
  * Batch variant of `autoSyncAnimeDubMatrix` for bulk CSV imports.
- * Collects all generated `anime_dub_matrix` statements across multiple anime records
- * and executes them in chunked D1 batches (max 40 statements per batch) to respect
- * Cloudflare D1 query limits. Never throws.
+ * Checks existing rows first so manually curated dub matrix entries are never overwritten,
+ * and executes statements in chunked D1 batches (max 40 statements per batch). Never throws.
  */
 export async function autoSyncAnimeDubMatrixBatch(
   db: AutoSyncD1DatabaseLike | null | undefined,
@@ -2238,20 +2481,19 @@ export async function autoSyncAnimeDubMatrixBatch(
 
     if (allRows.length === 0) return { attemptedRows: 0 };
 
-    const statements = allRows.map((row) =>
-      db.prepare(AUTO_SYNC_DUB_MATRIX_INSERT_SQL).bind(
-        row.anime_id,
-        row.season_number,
-        row.language_code,
-        row.platform_name,
-        row.dubbed_episodes,
-        row.total_episodes,
-        row.availability_status,
-        row.source_url,
-        row.verified_at
-      )
-    );
+    const animeIds = Array.from(new Set(allRows.map((r) => r.anime_id)));
+    const existingLookup = await fetchExistingDubMatrixRowsForAnimeIds(db, animeIds).catch(() => ({
+      supported: false,
+      rows: [] as ExistingDubMatrixRowForSync[],
+    }));
 
+    const actions: AutoSyncDubMatrixPlanAction[] = existingLookup.supported
+      ? planAutoSyncDubMatrixActions(allRows, existingLookup.rows)
+      : allRows.map((row) => ({ type: 'insert', row }));
+
+    if (actions.length === 0) return { attemptedRows: 0 };
+
+    const statements = buildStatementsFromAutoSyncActions(db, actions);
     const chunkSize = Math.max(1, Math.min(50, options?.chunkSize ?? 40));
     if (typeof db.batch === 'function') {
       for (let i = 0; i < statements.length; i += chunkSize) {
@@ -2263,7 +2505,7 @@ export async function autoSyncAnimeDubMatrixBatch(
       }
     }
 
-    return { attemptedRows: allRows.length };
+    return { attemptedRows: actions.length };
   } catch (err) {
     console.warn('[autoSyncAnimeDubMatrixBatch non-fatal warning]:', err);
     return { attemptedRows: 0 };

@@ -763,12 +763,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (verifiedOnly) {
             if (selectedMatrixLangCode) {
               whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'announced') AND m.language_code = ?)"
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced') AND m.language_code = ?)"
               );
               params.push(selectedMatrixLangCode);
             } else {
               whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'announced'))"
+                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced'))"
               );
             }
           }

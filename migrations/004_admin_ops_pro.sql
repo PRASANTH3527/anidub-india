@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS anime_dub_matrix (
   region TEXT NOT NULL DEFAULT 'IN',
   dubbed_episodes INTEGER,
   total_episodes INTEGER,
-  availability_status TEXT NOT NULL DEFAULT 'unverified' CHECK (availability_status IN ('complete', 'partial', 'announced', 'unavailable', 'unverified')),
+  availability_status TEXT NOT NULL DEFAULT 'unverified' CHECK (availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced', 'unavailable', 'unverified')),
   source_url TEXT,
   evidence_note TEXT,
   verified_at TEXT,
