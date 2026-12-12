@@ -5,9 +5,14 @@
  */
 
 import {
+  type PlatformAiringStatus,
+  normalizePlatformAiringStatus,
   normalizeStreamingPartnerUrlKey,
   parsePlatformList,
   resolveAnimeStreamingPartners,
+  sanitizePlatformBroadcastDay,
+  sanitizePlatformBroadcastTime,
+  sanitizePlatformNote,
 } from './dataNormalization';
 import {
   readScopedJson,
@@ -422,6 +427,10 @@ export interface ResolvedPlatformWatchEntry {
   label?: string;
   languages?: string[];
   key?: string;
+  status?: PlatformAiringStatus;
+  broadcastDay?: string;
+  broadcastTime?: string;
+  note?: string;
 }
 
 const PLATFORM_DOMAIN_HINTS: Array<{ match: string; domains: string[] }> = [
@@ -567,6 +576,10 @@ export function resolveAllPlatformWatchEntries(
       hasValidUrl: boolean;
       label?: string;
       languages: string[];
+      status?: PlatformAiringStatus;
+      broadcastDay?: string;
+      broadcastTime?: string;
+      note?: string;
     }
   ) => {
     if (!target.isTvBroadcast && !target.hasValidUrl && incoming.hasValidUrl && incoming.directUrl) {
@@ -582,6 +595,20 @@ export function resolveAllPlatformWatchEntries(
         ...incoming.languages,
       ]);
     }
+    if (incoming.status === 'Airing') {
+      target.status = 'Airing';
+    } else if (!target.status && incoming.status) {
+      target.status = incoming.status;
+    }
+    if (!target.broadcastDay && incoming.broadcastDay) {
+      target.broadcastDay = incoming.broadcastDay;
+    }
+    if (!target.broadcastTime && incoming.broadcastTime) {
+      target.broadcastTime = incoming.broadcastTime;
+    }
+    if (!target.note && incoming.note) {
+      target.note = incoming.note;
+    }
   };
 
   const upsertWatchEntry = (candidate: {
@@ -593,6 +620,10 @@ export function resolveAllPlatformWatchEntries(
     hasValidUrl: boolean;
     label?: string;
     languages: string[];
+    status?: PlatformAiringStatus;
+    broadcastDay?: string;
+    broadcastTime?: string;
+    note?: string;
     idx: number;
   }) => {
     const urlKey = candidate.hasValidUrl
@@ -621,7 +652,7 @@ export function resolveAllPlatformWatchEntries(
       }
       // 1c. Otherwise distinct non-empty URL on the same platform (e.g. Hindi vs Tamil playlists) -> keep both!
     } else if (samePlatformEntries.length > 0) {
-      // Empty URL candidate for an already-represented platform -> merge languages/label into existing card
+      // Empty URL candidate for an already-represented platform -> merge languages/label/airing metadata into existing card
       const preferredTarget =
         samePlatformEntries.find((r) => r.hasValidUrl) || samePlatformEntries[0];
       mergeEntryInto(preferredTarget, candidate);
@@ -637,6 +668,10 @@ export function resolveAllPlatformWatchEntries(
       hasValidUrl: candidate.hasValidUrl,
       ...(candidate.label ? { label: candidate.label } : {}),
       ...(candidate.languages.length > 0 ? { languages: candidate.languages } : {}),
+      ...(candidate.status ? { status: candidate.status } : {}),
+      ...(candidate.broadcastDay ? { broadcastDay: candidate.broadcastDay } : {}),
+      ...(candidate.broadcastTime ? { broadcastTime: candidate.broadcastTime } : {}),
+      ...(candidate.note ? { note: candidate.note } : {}),
     });
   };
 
@@ -676,6 +711,10 @@ export function resolveAllPlatformWatchEntries(
       const isTvBroadcast = isExplicitTvChannel;
       const cleanLabel = String(partner.label || '').trim() || undefined;
       const cleanLangs = filterIndianDubLanguages(partner.languages);
+      const cleanStatus = normalizePlatformAiringStatus(partner.status);
+      const cleanBroadcastDay = sanitizePlatformBroadcastDay(partner.broadcastDay);
+      const cleanBroadcastTime = sanitizePlatformBroadcastTime(partner.broadcastTime);
+      const cleanNote = sanitizePlatformNote(partner.note);
 
       upsertWatchEntry({
         canonicalName,
@@ -686,6 +725,10 @@ export function resolveAllPlatformWatchEntries(
         hasValidUrl,
         label: cleanLabel,
         languages: cleanLangs,
+        status: cleanStatus,
+        broadcastDay: cleanBroadcastDay,
+        broadcastTime: cleanBroadcastTime,
+        note: cleanNote,
         idx,
       });
     });
@@ -714,6 +757,69 @@ export function resolveAllPlatformWatchEntries(
   }
 
   return results;
+}
+
+/**
+ * Formats a platform's optional broadcastDay and broadcastTime into a clean display label
+ * without duplicating "IST" when already included in broadcastTime.
+ */
+export function formatPlatformScheduleMeta(entry: {
+  broadcastDay?: string | null;
+  broadcastTime?: string | null;
+}): string {
+  const day = String(entry.broadcastDay || '').trim();
+  const time = String(entry.broadcastTime || '').trim();
+  if (day && time) return `${day} • ${time}`;
+  return day || time || '';
+}
+
+/**
+ * Returns all canonically resolved platform entries that have `status === 'Airing'`
+ * for a given anime record (supporting full records with `platforms_data` / `streaming_partners`
+ * as well as lightweight catalog index entries carrying `airing_platforms`).
+ */
+export function getAiringPlatformEntries(
+  anime: Record<string, any> | null | undefined
+): ResolvedPlatformWatchEntry[] {
+  if (!anime || typeof anime !== 'object') return [];
+
+  const resolved = resolveAllPlatformWatchEntries(anime);
+  const airing = resolved.filter((entry) => entry.status === 'Airing');
+  if (airing.length > 0) return airing;
+
+  // Lightweight index fallback (`airing_platforms` emitted by /api/anime/index)
+  const rawCompact = (anime as Record<string, any>).airing_platforms;
+  if (!Array.isArray(rawCompact) || rawCompact.length === 0) return [];
+
+  const fallbackEntries: ResolvedPlatformWatchEntry[] = [];
+  for (let i = 0; i < rawCompact.length; i++) {
+    const item = rawCompact[i];
+    if (!item || typeof item !== 'object') continue;
+    const name = normalizeCanonicalOttName(item.name || item.platform) || String(item.name || item.platform || '').trim();
+    if (!name) continue;
+    const status = normalizePlatformAiringStatus(item.status ?? 'Airing');
+    if (status !== 'Airing') continue;
+    const isExplicitTvChannel = isLinearTvBroadcastChannel(name);
+    const directUrl = !isExplicitTvChannel && hasValidExternalStreamUrl(item.url) ? String(item.url).trim() : null;
+    fallbackEntries.push({
+      key: `airing::${name.toLowerCase()}::${i}`,
+      name,
+      directUrl,
+      isTvBroadcast: isExplicitTvChannel,
+      isExplicitTvChannel,
+      hasValidUrl: Boolean(directUrl),
+      languages: filterIndianDubLanguages(item.languages),
+      status: 'Airing',
+      ...(sanitizePlatformBroadcastDay(item.broadcastDay)
+        ? { broadcastDay: sanitizePlatformBroadcastDay(item.broadcastDay) }
+        : {}),
+      ...(sanitizePlatformBroadcastTime(item.broadcastTime)
+        ? { broadcastTime: sanitizePlatformBroadcastTime(item.broadcastTime) }
+        : {}),
+      ...(sanitizePlatformNote(item.note) ? { note: sanitizePlatformNote(item.note) } : {}),
+    });
+  }
+  return fallbackEntries;
 }
 
 /**

@@ -26,10 +26,11 @@ import {
   parseOptionalEpisodesCount,
   parseOptionalSeason,
 } from '../../utils/dataNormalization';
-import { normalizeAnimeStatusFields, resolveCanonicalAnimeStatus } from '../../utils/animeStatus';
+import { isEffectivelyAiring, normalizeAnimeStatusFields, resolveCanonicalAnimeStatus } from '../../utils/animeStatus';
 import {
   FREE_LEGAL_PLATFORM_PATTERNS,
   TV_BROADCAST_PLATFORM_PATTERNS,
+  getAiringPlatformEntries,
   getPlatformSqlAliases,
 } from '../../utils/ottHub';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
@@ -68,6 +69,11 @@ export { BASE_PUBLISHED_CLAUSE };
 
 const SQL_IS_CANONICAL_AIRING =
   "((LOWER(COALESCE(airing_status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(airing_status, '')) LIKE '%airing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(airing_status, '')) LIKE '%simulcast%') OR (TRIM(COALESCE(airing_status, '')) = '' AND (LOWER(COALESCE(status, '')) IN ('airing', 'ongoing', 'simulcast') OR LOWER(COALESCE(status, '')) LIKE '%airing%' OR LOWER(COALESCE(status, '')) LIKE '%ongoing%' OR LOWER(COALESCE(status, '')) LIKE '%simulcast%')))";
+
+const SQL_HAS_PLATFORM_AIRING =
+  "(LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"airing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\": \"airing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"ongoing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"simulcast\"%')";
+
+const SQL_IS_EFFECTIVELY_AIRING = `(${SQL_IS_CANONICAL_AIRING} OR ${SQL_HAS_PLATFORM_AIRING})`;
 
 const SQL_IS_CANONICAL_UPCOMING =
   "(LOWER(COALESCE(airing_status, '')) LIKE '%upcoming%' OR (TRIM(COALESCE(airing_status, '')) = '' AND LOWER(COALESCE(status, '')) LIKE '%upcoming%'))";
@@ -230,18 +236,35 @@ export async function computeCatalogSummary(
       : includePending
         ? ''
         : `WHERE ${publicLiveClause}`;
-    const aggRes = await db
-      .prepare(
-        `SELECT
-          COUNT(*) as totalAnime,
-          COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
-          COALESCE(SUM(CASE
-            WHEN ${SQL_IS_CANONICAL_AIRING}
-              AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected')
-            THEN 1 ELSE 0 END), 0) as airingCount
-        FROM anime ${summaryWhere}`
-      )
-      .first();
+    let aggRes: Record<string, unknown> | null = null;
+    try {
+      aggRes = await db
+        .prepare(
+          `SELECT
+            COUNT(*) as totalAnime,
+            COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
+            COALESCE(SUM(CASE
+              WHEN ${SQL_IS_EFFECTIVELY_AIRING}
+                AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected')
+              THEN 1 ELSE 0 END), 0) as airingCount
+          FROM anime ${summaryWhere}`
+        )
+        .first();
+    } catch (aggErr) {
+      if (!isMissingColumnError(aggErr)) throw aggErr;
+      aggRes = await db
+        .prepare(
+          `SELECT
+            COUNT(*) as totalAnime,
+            COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
+            COALESCE(SUM(CASE
+              WHEN ${SQL_IS_CANONICAL_AIRING}
+                AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected')
+              THEN 1 ELSE 0 END), 0) as airingCount
+          FROM anime ${summaryWhere}`
+        )
+        .first();
+    }
 
     const langRows = await db
       .prepare(`SELECT languages FROM anime ${summaryWhere} LIMIT 500`)
@@ -352,26 +375,37 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       }
       const scheduleCaps = await getAnimeModerationCapabilities(env.DB);
       const scheduleLiveClause = buildPublicLiveSqlClause(scheduleCaps);
-      const res = await env.DB.prepare(
-        `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
-      ).all();
-      const rawRows = res.results || [];
-      const results = rawRows.map((row) => {
-        const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-        const canonicalRow = normalizeAnimeStatusFields(cleanRow);
-        const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
-          defaultWhenEmpty: false,
-          includePlatformNamesFallback: false,
-        });
-        return parsedPartners.length === 0
-          ? canonicalRow
-          : {
-              ...canonicalRow,
-              streaming_partners: parsedPartners,
-              platforms_data: parsedPartners,
-              watch_providers: parsedPartners,
-            };
-      });
+      let rawRows: Record<string, unknown>[] = [];
+      try {
+        const res = await env.DB.prepare(
+          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_EFFECTIVELY_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+        ).all();
+        rawRows = res.results || [];
+      } catch (schedErr) {
+        if (!isMissingColumnError(schedErr)) throw schedErr;
+        const fallbackRes = await env.DB.prepare(
+          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+        ).all();
+        rawRows = fallbackRes.results || [];
+      }
+      const results = rawRows
+        .map((row) => {
+          const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
+          const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+          const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
+            defaultWhenEmpty: false,
+            includePlatformNamesFallback: false,
+          });
+          return parsedPartners.length === 0
+            ? canonicalRow
+            : {
+                ...canonicalRow,
+                streaming_partners: parsedPartners,
+                platforms_data: parsedPartners,
+                watch_providers: parsedPartners,
+              };
+        })
+        .filter((row) => isEffectivelyAiring(row as Record<string, unknown>));
       return jsonResponse(
         {
           success: true,
@@ -426,7 +460,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         let rows: Record<string, unknown>[] = [];
         try {
           const res = await env.DB.prepare(
-            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, user_rating_avg, user_rating_count, type, year, platform, popularity, episodes_count, studio, mixed_entries
+            `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, user_rating_avg, user_rating_count, type, year, platform, platforms_data, popularity, episodes_count, studio, mixed_entries
              FROM anime
              WHERE ${indexLiveClause}
              ${indexOrderSql}`
@@ -436,21 +470,32 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (!isMissingColumnError(colErr)) throw colErr;
           try {
             const midRes = await env.DB.prepare(
-              `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
+              `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, user_rating_avg, user_rating_count, type, year, platform, popularity, episodes_count, studio, mixed_entries
                FROM anime
                WHERE ${indexLiveClause}
-               ORDER BY LOWER(title) ASC`
+               ${indexOrderSql}`
             ).all();
             rows = midRes.results || [];
           } catch (midErr) {
             if (!isMissingColumnError(midErr)) throw midErr;
-            const fallbackRes = await env.DB.prepare(
-              `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
-               FROM anime
-               WHERE ${indexLiveClause}
-               ORDER BY LOWER(title) ASC`
-            ).all();
-            rows = fallbackRes.results || [];
+            try {
+              const basicRes = await env.DB.prepare(
+                `SELECT id, slug, title, cover_image, genres, languages, status, airing_status, rating, type, year, platform, popularity, episodes_count
+                 FROM anime
+                 WHERE ${indexLiveClause}
+                 ORDER BY LOWER(title) ASC`
+              ).all();
+              rows = basicRes.results || [];
+            } catch (basicErr) {
+              if (!isMissingColumnError(basicErr)) throw basicErr;
+              const fallbackRes = await env.DB.prepare(
+                `SELECT id, slug, title, cover_image, genres, languages, status, rating, type, year, platform, popularity
+                 FROM anime
+                 WHERE ${indexLiveClause}
+                 ORDER BY LOWER(title) ASC`
+              ).all();
+              rows = fallbackRes.results || [];
+            }
           }
         }
 
@@ -464,6 +509,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             const fKey = franchiseKeyByAnimeId.get(String(row.id)) || null;
             const userRatingAvg = Number(row.user_rating_avg) || 0;
             const userRatingCount = Math.max(0, Math.floor(Number(row.user_rating_count) || 0));
+            const airingPlatforms = getAiringPlatformEntries(row as Record<string, unknown>).map((entry) => ({
+              name: entry.name,
+              status: 'Airing' as const,
+              ...(entry.languages && entry.languages.length > 0 ? { languages: entry.languages } : {}),
+              ...(entry.broadcastDay ? { broadcastDay: entry.broadcastDay } : {}),
+              ...(entry.broadcastTime ? { broadcastTime: entry.broadcastTime } : {}),
+              ...(entry.note ? { note: entry.note } : {}),
+            }));
             return {
               id: row.id,
               slug: row.slug || null,
@@ -486,6 +539,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               studio: typeof row.studio === 'string' ? row.studio : '',
               ...(fKey ? { franchise_key: fKey } : {}),
               ...(row.mixed_entries !== undefined ? { mixed_entries: row.mixed_entries } : {}),
+              ...(airingPlatforms.length > 0 ? { airing_platforms: airingPlatforms } : {}),
             };
           })
           .sort((a, b) => compareAnimeByExploreSort(a, b, 'default'));
@@ -732,7 +786,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (status && status !== 'All' && status !== 'All Status') {
             const normStatus = status.trim().toLowerCase();
             if (normStatus === 'airing' || normStatus === 'ongoing' || normStatus === 'simulcast') {
-              whereClauses.push(`${SQL_IS_CANONICAL_AIRING} AND LOWER(COALESCE(status, '')) != 'pending'`);
+              whereClauses.push(`${SQL_IS_EFFECTIVELY_AIRING} AND LOWER(COALESCE(status, '')) != 'pending'`);
             } else if (normStatus === 'upcoming') {
               whereClauses.push(`${SQL_IS_CANONICAL_UPCOMING} AND LOWER(COALESCE(status, '')) != 'pending'`);
             } else if (normStatus === 'completed' || normStatus === 'finished') {

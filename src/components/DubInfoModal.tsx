@@ -236,8 +236,30 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
   const parseStreamingPartners = (
     data: any
-  ): { name: string; url: string; languages: string[]; label?: string }[] => {
-    if (!data) return [{ name: 'Crunchyroll', url: '', languages: [], label: '' }];
+  ): {
+    name: string;
+    url: string;
+    languages: string[];
+    label?: string;
+    status?: '' | 'Airing' | 'Completed' | 'Partial';
+    broadcastDay?: string;
+    broadcastTime?: string;
+    note?: string;
+  }[] => {
+    if (!data) {
+      return [
+        {
+          name: 'Crunchyroll',
+          url: '',
+          languages: [],
+          label: '',
+          status: '',
+          broadcastDay: '',
+          broadcastTime: '',
+          note: '',
+        },
+      ];
+    }
     const resolved = resolveAnimeStreamingPartners(data, {
       fallbackLanguages: data.languages,
       defaultWhenEmpty: true,
@@ -248,6 +270,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       url: String(partner.url || '').trim(),
       languages: Array.isArray(partner.languages) ? partner.languages : [],
       label: String(partner.label || '').trim(),
+      status:
+        partner.status === 'Airing' || partner.status === 'Completed' || partner.status === 'Partial'
+          ? partner.status
+          : '',
+      broadcastDay: String(partner.broadcastDay || '').trim(),
+      broadcastTime: String(partner.broadcastTime || '').trim(),
+      note: String(partner.note || '').trim(),
     }));
   };
 
@@ -257,6 +286,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     url: string;
     languages: string[];
     label?: string;
+    status?: '' | 'Airing' | 'Completed' | 'Partial';
+    broadcastDay?: string;
+    broadcastTime?: string;
+    note?: string;
   }[]>(() => parseStreamingPartners(initialData));
 
   const resolveEditableStatus = (animeObj: any, resolvedType?: string): string => {
@@ -532,7 +565,19 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         }
         return partner;
       });
-      return [...updated, { name: 'Crunchyroll', url: '', languages: [], label: '' }];
+      return [
+        ...updated,
+        {
+          name: 'Crunchyroll',
+          url: '',
+          languages: [],
+          label: '',
+          status: '',
+          broadcastDay: '',
+          broadcastTime: '',
+          note: '',
+        },
+      ];
     });
   };
 
@@ -545,7 +590,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const updateStreamingPartner = (
     index: number,
-    field: 'name' | 'url' | 'languages' | 'label',
+    field: 'name' | 'url' | 'languages' | 'label' | 'status' | 'broadcastDay' | 'broadcastTime' | 'note',
     value: any
   ) => {
     setHasTouchedStreamingPartners(true);
@@ -1306,6 +1351,54 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                               maxLength={80}
                               placeholder="Optional label (e.g. S1, Tamil Playlist)"
                               aria-label={`Optional label for ${activePlatformLabel} link ${idx + 1}`}
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                            />
+                          </div>
+
+                          {/* Platform-Specific Airing Status, Broadcast Day/Time & Note */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              value={partner.status || ''}
+                              data-testid={`modal-partner-status-${idx}`}
+                              aria-label={`Airing status for ${activePlatformLabel} link ${idx + 1}`}
+                              onChange={(e) => updateStreamingPartner(idx, 'status', e.target.value)}
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
+                            >
+                              <option value="">Status: Default (Anime)</option>
+                              <option value="Completed">Status: Completed</option>
+                              <option value="Airing">Status: Airing</option>
+                              <option value="Partial">Status: Partial</option>
+                            </select>
+                            <select
+                              value={partner.broadcastDay || ''}
+                              data-testid={`modal-partner-day-${idx}`}
+                              aria-label={`Broadcast day for ${activePlatformLabel} link ${idx + 1}`}
+                              onChange={(e) => updateStreamingPartner(idx, 'broadcastDay', e.target.value)}
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
+                            >
+                              <option value="">Broadcast Day (Optional)</option>
+                              {['Daily', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((dayOpt) => (
+                                <option key={dayOpt} value={dayOpt}>{dayOpt}</option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={partner.broadcastTime || ''}
+                              data-testid={`modal-partner-time-${idx}`}
+                              onChange={(e) => updateStreamingPartner(idx, 'broadcastTime', e.target.value)}
+                              maxLength={40}
+                              placeholder="Broadcast Time (e.g. 05:30 PM IST)"
+                              aria-label={`Broadcast time for ${activePlatformLabel} link ${idx + 1}`}
+                              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                            />
+                            <input
+                              type="text"
+                              value={partner.note || ''}
+                              data-testid={`modal-partner-note-${idx}`}
+                              onChange={(e) => updateStreamingPartner(idx, 'note', e.target.value)}
+                              maxLength={160}
+                              placeholder="Note (e.g. Hindi only; S3 actively airing)"
+                              aria-label={`Airing note for ${activePlatformLabel} link ${idx + 1}`}
                               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                             />
                           </div>

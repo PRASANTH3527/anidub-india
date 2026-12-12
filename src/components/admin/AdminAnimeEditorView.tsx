@@ -56,7 +56,22 @@ interface PartnerDraft {
   languages: string[];
   episodeCount: string;
   isTvBroadcast?: boolean;
+  status: '' | 'Airing' | 'Completed' | 'Partial';
+  broadcastDay: string;
+  broadcastTime: string;
+  note: string;
 }
+
+const PLATFORM_BROADCAST_DAY_OPTIONS = [
+  'Daily',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
 
 interface SeasonEntryDraft {
   type: string;
@@ -420,38 +435,41 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setOfficialSourceUrl(String(src.official_source_url || '').trim());
     setLastVerifiedAt(String(src.last_verified_at || '').slice(0, 10));
 
+    const mapRawPartnerDraft = (p: any): PartnerDraft => {
+      const pName = String(p.name || p.platform || '').trim();
+      const rawStatus = String(p.status || p.airing_status || '').trim();
+      const normStatus: '' | 'Airing' | 'Completed' | 'Partial' =
+        rawStatus === 'Airing' || rawStatus === 'Completed' || rawStatus === 'Partial'
+          ? rawStatus
+          : '';
+      return {
+        name: pName,
+        url: String(p.url || '').trim(),
+        label: String(p.label || '').trim(),
+        languages: Array.isArray(p.languages) ? p.languages : [],
+        episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
+        isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
+        status: normStatus,
+        broadcastDay: String(p.broadcastDay || p.broadcast_day || '').trim(),
+        broadcastTime: String(p.broadcastTime || p.broadcast_time || '').trim(),
+        note: String(p.note || p.airing_note || '').trim(),
+      };
+    };
+
     const rawPartners =
       src.streaming_partners || src.platforms_data || src.streamingPartners || [];
     let parsedPartners: PartnerDraft[] = [];
     if (Array.isArray(rawPartners)) {
       parsedPartners = rawPartners
         .filter((p) => p && typeof p === 'object')
-        .map((p: any) => {
-          const pName = String(p.name || p.platform || '').trim();
-          return {
-            name: pName,
-            url: String(p.url || '').trim(),
-            label: String(p.label || '').trim(),
-            languages: Array.isArray(p.languages) ? p.languages : [],
-            episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
-            isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
-          };
-        });
+        .map(mapRawPartnerDraft);
     } else if (typeof rawPartners === 'string' && rawPartners.trim().startsWith('[')) {
       try {
         const arr = JSON.parse(rawPartners);
         if (Array.isArray(arr)) {
-          parsedPartners = arr.map((p: any) => {
-            const pName = String(p.name || p.platform || '').trim();
-            return {
-              name: pName,
-              url: String(p.url || '').trim(),
-              label: String(p.label || '').trim(),
-              languages: Array.isArray(p.languages) ? p.languages : [],
-              episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
-              isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
-            };
-          });
+          parsedPartners = arr
+            .filter((p) => p && typeof p === 'object')
+            .map(mapRawPartnerDraft);
         }
       } catch {
         parsedPartners = [];
@@ -779,6 +797,13 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const cleanName = p.name.trim();
           const cleanLabel = String(p.label || '').trim().slice(0, 80);
           const tvChannel = Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(cleanName));
+          const cleanStatus =
+            p.status === 'Airing' || p.status === 'Completed' || p.status === 'Partial'
+              ? p.status
+              : undefined;
+          const cleanBroadcastDay = String(p.broadcastDay || '').trim().slice(0, 40);
+          const cleanBroadcastTime = String(p.broadcastTime || '').trim().slice(0, 40);
+          const cleanNote = String(p.note || '').trim().slice(0, 160);
           return {
             name: cleanName,
             platform: cleanName,
@@ -787,6 +812,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             languages: p.languages,
             episodeCount: p.episodeCount.trim() ? Number(p.episodeCount) : null,
             ...(tvChannel ? { isTvBroadcast: true, deliveryType: 'tv' } : {}),
+            ...(cleanStatus ? { status: cleanStatus } : {}),
+            ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
+            ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
+            ...(cleanNote ? { note: cleanNote } : {}),
           };
         });
 
@@ -1611,7 +1640,18 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                     onClick={() => {
                       setPartners((prev) => [
                         ...prev,
-                        { name: '', url: '', label: '', languages: [], episodeCount: '', isTvBroadcast: false },
+                        {
+                          name: '',
+                          url: '',
+                          label: '',
+                          languages: [],
+                          episodeCount: '',
+                          isTvBroadcast: false,
+                          status: '',
+                          broadcastDay: '',
+                          broadcastTime: '',
+                          note: '',
+                        },
                       ]);
                       setIsDirty(true);
                     }}
@@ -1734,6 +1774,80 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                           <span>TV Broadcast (Watch URL optional)</span>
                         </label>
+                      </div>
+
+                      {/* Platform-Specific Airing Status, Schedule & Note */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1 border-t border-[var(--border-subtle)]/70">
+                        <select
+                          value={partner.status || ''}
+                          data-testid={`partner-status-select-${idx}`}
+                          aria-label={`Platform airing status for row ${idx + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value as '' | 'Airing' | 'Completed' | 'Partial';
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, status: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <option value="">Status: Default (Anime)</option>
+                          <option value="Completed">Status: Completed</option>
+                          <option value="Airing">Status: Airing</option>
+                          <option value="Partial">Status: Partial</option>
+                        </select>
+                        <select
+                          value={partner.broadcastDay || ''}
+                          data-testid={`partner-broadcast-day-${idx}`}
+                          aria-label={`Broadcast day for platform row ${idx + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, broadcastDay: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <option value="">Broadcast Day (Optional)</option>
+                          {PLATFORM_BROADCAST_DAY_OPTIONS.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={partner.broadcastTime || ''}
+                          maxLength={40}
+                          data-testid={`partner-broadcast-time-${idx}`}
+                          aria-label={`Broadcast time for platform row ${idx + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, broadcastTime: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder="Time (e.g. 05:30 PM IST)"
+                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                        />
+                        <input
+                          type="text"
+                          value={partner.note || ''}
+                          maxLength={160}
+                          data-testid={`partner-note-${idx}`}
+                          aria-label={`Platform airing note for row ${idx + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPartners((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, note: val } : item))
+                            );
+                            setIsDirty(true);
+                          }}
+                          placeholder="Note (e.g. Hindi only; S3 airing)"
+                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                        />
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]/70">

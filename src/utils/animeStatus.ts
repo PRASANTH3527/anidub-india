@@ -16,6 +16,10 @@ export interface AnimeStatusInput extends ModerationRecordLike {
   airing_status?: string | null;
   submissionStatus?: string | null;
   approval_status?: string | null;
+  platforms_data?: unknown;
+  streaming_partners?: unknown;
+  streamingPartners?: unknown;
+  airing_platforms?: unknown;
 }
 
 function classifyStatusToken(raw?: string | null): CanonicalAnimeStatus | null {
@@ -92,11 +96,71 @@ export function resolveCanonicalAnimeStatus(anime?: AnimeStatusInput | null): Ca
 }
 
 /**
- * Returns true if the anime is a published (non-pending) title currently Airing.
+ * Returns true if any platform entry inside `platforms_data` / `streaming_partners` / `airing_platforms`
+ * has an explicit platform-specific status of `'Airing'` (or `'Ongoing'` / `'Simulcast'`).
+ */
+export function hasAnyPlatformAiring(anime?: AnimeStatusInput | null): boolean {
+  if (!anime || typeof anime !== 'object') return false;
+
+  const inspectList = (raw: unknown): boolean => {
+    if (!raw) return false;
+    let parsed: unknown = raw;
+    if (typeof parsed === 'string') {
+      const trimmed = parsed.trim();
+      if (!trimmed || (!trimmed.startsWith('[') && !trimmed.startsWith('{'))) return false;
+      // Fast pre-check before JSON.parse on large catalogs
+      const lower = trimmed.toLowerCase();
+      if (!lower.includes('airing') && !lower.includes('ongoing') && !lower.includes('simulcast')) {
+        return false;
+      }
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return false;
+      }
+    }
+    const items = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+        ? Object.values(parsed as Record<string, unknown>)
+        : [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const token = String(rec.status ?? rec.airing_status ?? rec.airingStatus ?? rec.platformStatus ?? '')
+        .trim()
+        .toLowerCase();
+      if (token === 'airing' || token === 'ongoing' || token === 'simulcast') {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return (
+    inspectList(anime.airing_platforms) ||
+    inspectList(anime.platforms_data) ||
+    inspectList(anime.streaming_partners) ||
+    inspectList(anime.streamingPartners)
+  );
+}
+
+/**
+ * Returns true if the anime is a published (non-pending) title whose main canonical status is Airing.
  */
 export function isCanonicalAiring(anime?: AnimeStatusInput | null): boolean {
   if (!anime || isPendingSubmission(anime)) return false;
   return resolveCanonicalAnimeStatus(anime) === 'Airing';
+}
+
+/**
+ * Returns true if the anime should appear in the Airing filter and Schedule view:
+ * either its main canonical status is 'Airing' OR at least one platform inside
+ * `platforms_data` has `status === 'Airing'`.
+ */
+export function isEffectivelyAiring(anime?: AnimeStatusInput | null): boolean {
+  if (!anime || isPendingSubmission(anime)) return false;
+  return resolveCanonicalAnimeStatus(anime) === 'Airing' || hasAnyPlatformAiring(anime);
 }
 
 /**
@@ -139,6 +203,10 @@ export function filterCatalogByStatus<T extends AnimeStatusInput>(
       const canonical = resolveCanonicalAnimeStatus(item).toLowerCase();
       return canonical === rawFilter;
     });
+  }
+
+  if (targetCanonical === 'Airing') {
+    return publishedOnly.filter((item) => isEffectivelyAiring(item));
   }
 
   return publishedOnly.filter(

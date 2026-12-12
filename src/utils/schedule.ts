@@ -5,7 +5,8 @@ import {
   normalizeBroadcastTime,
   normalizePlatformString,
 } from './dataNormalization';
-import { isCanonicalAiring, resolveCanonicalAnimeStatus } from './animeStatus';
+import { isEffectivelyAiring, resolveCanonicalAnimeStatus } from './animeStatus';
+import { getAiringPlatformEntries, type ResolvedPlatformWatchEntry } from './ottHub';
 
 export { CANONICAL_BROADCAST_DAYS as SCHEDULE_DAYS, type CanonicalBroadcastDay as DayName };
 
@@ -15,6 +16,7 @@ export interface NormalizedScheduleItem {
   status: string;
   airing_status?: string;
   broadcastDay: CanonicalBroadcastDay | null;
+  isDaily?: boolean;
   airTime: string | null;
   displayAirTime: string;
   currentEpisode: number | null;
@@ -24,13 +26,14 @@ export interface NormalizedScheduleItem {
   genres: string;
   cover_image: string;
   rating?: number | string | null;
+  airingPlatforms?: ResolvedPlatformWatchEntry[];
   [key: string]: any;
 }
 
 /**
  * Normalizes catalog/D1 anime records into verified Weekly Schedule entries.
- * - Uses canonical lifecycle status so titles with `airing_status='Airing'` are never hidden.
- * - Preserves ONLY verified `broadcast_day`, `broadcast_time`, and episode numbers from D1/admin.
+ * - Includes anime whose main status is 'Airing' OR any platform inside `platforms_data` has `status === 'Airing'`.
+ * - Preserves ONLY verified `broadcast_day`, `broadcast_time`, platform-specific schedule fields, and episode numbers.
  * - Never fabricates modulo weekdays, fake air times, or invented Episode 1 numbers.
  */
 export function buildVerifiedScheduleData(rawItems: any[]): {
@@ -56,14 +59,24 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
   const unscheduledItems: NormalizedScheduleItem[] = [];
 
   for (const anime of dedupedById.values()) {
-    const isOngoing = isCanonicalAiring(anime);
-    const verifiedDay = normalizeBroadcastDay(anime);
+    const airingPlatforms = getAiringPlatformEntries(anime);
+    const isOngoing = isEffectivelyAiring(anime);
+    const primaryAiringPlatform =
+      airingPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) || airingPlatforms[0];
 
-    if (!isOngoing && !verifiedDay) {
+    const platformRawDay = primaryAiringPlatform?.broadcastDay?.trim() || '';
+    const isDaily = platformRawDay.toLowerCase() === 'daily';
+    const platformCanonicalDay = platformRawDay && !isDaily
+      ? normalizeBroadcastDay({ broadcast_day: platformRawDay })
+      : null;
+    const verifiedDay = platformCanonicalDay || normalizeBroadcastDay(anime);
+
+    if (!isOngoing && !verifiedDay && !isDaily) {
       continue;
     }
 
-    const verifiedTime = normalizeBroadcastTime(anime);
+    const platformRawTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
+    const verifiedTime = platformRawTime || normalizeBroadcastTime(anime);
     const totalEpsRaw = anime.episodes_count ?? anime.episodes ?? anime.totalEpisodes ?? null;
     const totalEps =
       totalEpsRaw !== null && totalEpsRaw !== undefined && Number(totalEpsRaw) > 0
@@ -77,6 +90,9 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
           : null;
 
     const cleanPlatform =
+      (airingPlatforms.length > 0 && resolveCanonicalAnimeStatus(anime) !== 'Airing'
+        ? airingPlatforms[0].name
+        : '') ||
       normalizePlatformString(anime.platform) ||
       (Array.isArray(anime.streaming_partners) && anime.streaming_partners.length > 0
         ? normalizePlatformString(anime.streaming_partners.map((p: any) => p?.name || p?.platform))
@@ -90,17 +106,19 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
       status: canonicalStatus,
       airing_status: canonicalStatus,
       broadcastDay: verifiedDay,
-      broadcast_day: verifiedDay,
+      broadcast_day: isDaily ? 'Daily' : verifiedDay,
+      isDaily,
       airTime: verifiedTime,
       broadcast_time: verifiedTime,
       displayAirTime: verifiedTime || 'Time TBA',
       currentEpisode: currentEp,
       totalEpisodes: totalEps,
       platform: cleanPlatform,
+      ...(airingPlatforms.length > 0 ? { airingPlatforms } : {}),
     };
 
     allSimulcasts.push(item);
-    if (verifiedDay) {
+    if (verifiedDay || isDaily) {
       scheduledItems.push(item);
     } else {
       unscheduledItems.push(item);
@@ -112,7 +130,8 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
 
 /**
  * Dynamically calculates the accurate count of currently Airing/Ongoing/Simulcast animes
- * across loaded catalog entries and/or authoritative backend summary metadata.
+ * (including titles with platform-specific Airing status) across loaded catalog entries
+ * and/or authoritative backend summary metadata.
  */
 export function countAiringSimulcasts(
   rawItems: any[],
@@ -130,7 +149,7 @@ export function countAiringSimulcasts(
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
-      if (isCanonicalAiring(item)) {
+      if (isEffectivelyAiring(item)) {
         localCount++;
       }
     }

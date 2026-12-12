@@ -16,6 +16,7 @@ import { ReportModal } from './ReportModal';
 import { cloudflareApi, type AnimeTranslationItem } from '../services/cloudflareApi';
 import { generateOttUrl } from '../utils/ottRedirect';
 import {
+  formatPlatformScheduleMeta,
   formatWhereToWatchCtaBadge,
   normalizeCanonicalOttName,
   resolveAllPlatformWatchEntries,
@@ -1314,6 +1315,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     resolvedWatchPlatforms.every((entry) => entry.isTvBroadcast);
   const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(resolvedWatchPlatforms);
 
+  const airingWatchPlatforms = useMemo(
+    () => resolvedWatchPlatforms.filter((entry) => entry.status === 'Airing'),
+    [resolvedWatchPlatforms]
+  );
+  const hasAnyAiringPlatform = airingWatchPlatforms.length > 0;
+  const airingPlatformNamesLabel = useMemo(
+    () => Array.from(new Set(airingWatchPlatforms.map((p) => p.name))).join(', '),
+    [airingWatchPlatforms]
+  );
+
   const getLanguagesForPlatform = (platformName: string): string[] => {
     const pCanonical = (normalizeCanonicalOttName(platformName) || platformName).toLowerCase();
     const matched = indianDubCards
@@ -1918,6 +1929,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </span>
                       )}
 
+                      {anime.status !== 'Airing' && hasAnyAiringPlatform && airingPlatformNamesLabel && (
+                        <span
+                          data-testid="hero-platform-airing-badge"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[11px] font-bold"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                          Airing on {airingPlatformNamesLabel}
+                        </span>
+                      )}
+
                       {heroRating && (
                         <span className="hidden lg:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] tabular-nums">
                           <Star className="w-3.5 h-3.5 fill-[#FBBF24] text-[#FBBF24]" />
@@ -2263,13 +2284,87 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             platform
                           );
                           const entryRenderKey = entry.key || `${platform}-${idx}`;
+                          const isPlatformAiring = entry.status === 'Airing';
+                          const isPlatformCompletedSubtle =
+                            entry.status === 'Completed' && hasAnyAiringPlatform;
+                          const isPlatformPartialSubtle =
+                            entry.status === 'Partial' && hasAnyAiringPlatform;
+                          const scheduleMeta = formatPlatformScheduleMeta(entry);
+                          const platformNote = entry.note?.trim() || '';
+
+                          const renderPlatformStatusBadge = () => {
+                            if (isPlatformAiring) {
+                              return (
+                                <span
+                                  data-testid="platform-airing-badge"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#34D399]/15 border border-[#34D399]/40 text-[#059669] dark:text-[#34D399] text-[10px] font-extrabold uppercase tracking-wider shrink-0"
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                                  Airing
+                                </span>
+                              );
+                            }
+                            if (isPlatformCompletedSubtle) {
+                              return (
+                                <span
+                                  data-testid="platform-completed-badge"
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] text-[10px] font-semibold shrink-0"
+                                >
+                                  Completed
+                                </span>
+                              );
+                            }
+                            if (isPlatformPartialSubtle) {
+                              return (
+                                <span
+                                  data-testid="platform-partial-badge"
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#FBBF24]/10 border border-[#FBBF24]/30 text-[#B45309] dark:text-[#FBBF24] text-[10px] font-semibold shrink-0"
+                                >
+                                  Partial
+                                </span>
+                              );
+                            }
+                            return null;
+                          };
+
+                          const renderPlatformAiringMeta = () => {
+                            if (!scheduleMeta && !platformNote) return null;
+                            return (
+                              <div
+                                data-testid="platform-airing-meta"
+                                className="pt-0.5 space-y-0.5 text-[11px] leading-snug"
+                              >
+                                {scheduleMeta && (
+                                  <div
+                                    className={`inline-flex items-center gap-1 font-semibold ${
+                                      isPlatformAiring
+                                        ? 'text-[#059669] dark:text-[#34D399]'
+                                        : 'text-[var(--text-secondary)]'
+                                    }`}
+                                  >
+                                    <Calendar className="w-3 h-3 shrink-0 opacity-85" />
+                                    <span>{scheduleMeta}</span>
+                                  </div>
+                                )}
+                                {platformNote && (
+                                  <p className="text-[var(--text-muted)] break-words">
+                                    {platformNote}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          };
+
+                          const cardBorderTone = isPlatformAiring
+                            ? 'border-[#34D399]/40 bg-[#34D399]/[0.04]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]';
 
                           if (entry.isTvBroadcast) {
                             return (
                               <div
                                 key={entryRenderKey}
                                 data-testid="platform-tv-broadcast-card"
-                                className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-start justify-between gap-3"
+                                className={`min-h-[58px] px-3.5 py-2.5 rounded-[12px] border flex items-start justify-between gap-3 ${cardBorderTone}`}
                               >
                                 <div className="flex items-start gap-3 min-w-0">
                                   <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
@@ -2288,6 +2383,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           </span>
                                         ) : null}
                                       </span>
+                                      {renderPlatformStatusBadge()}
                                       {isPlatformExplicitlyVerified && (
                                         <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
                                           Verified India
@@ -2306,6 +2402,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         ))}
                                       </div>
                                     )}
+                                    {renderPlatformAiringMeta()}
                                     <p
                                       data-testid="tv-broadcast-helper-note"
                                       className="text-[11px] text-[var(--text-muted)] leading-snug pt-0.5"
@@ -2330,10 +2427,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               <div
                                 key={entryRenderKey}
                                 data-testid="platform-ott-available-card"
-                                className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                                className={`min-h-[58px] px-3.5 py-2.5 rounded-[12px] border flex items-start justify-between gap-3 ${cardBorderTone}`}
                               >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
                                     <PlatformIcon
                                       platform={platform}
                                       className="w-4 h-4 text-[var(--text-primary)]"
@@ -2349,6 +2446,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           </span>
                                         ) : null}
                                       </span>
+                                      {renderPlatformStatusBadge()}
                                       {isPlatformExplicitlyVerified && (
                                         <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
                                           Verified India
@@ -2367,6 +2465,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         ))}
                                       </div>
                                     )}
+                                    {renderPlatformAiringMeta()}
                                   </div>
                                 </div>
                                 <span
@@ -2399,10 +2498,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   language_code: uiLocale,
                                 });
                               }}
-                              className="min-h-[58px] px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 flex items-center justify-between gap-3 transition-transform duration-150 active:scale-[0.97] group"
+                              className={`min-h-[58px] px-3.5 py-2.5 rounded-[12px] hover:bg-[var(--bg-hover)] border hover:border-[var(--accent-primary)]/50 flex items-start justify-between gap-3 transition-transform duration-150 active:scale-[0.97] group ${cardBorderTone}`}
                             >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                              <div className="flex items-start gap-3 min-w-0">
+                                <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
                                   <PlatformIcon
                                     platform={platform}
                                     className="w-4 h-4 text-[var(--text-primary)]"
@@ -2418,6 +2517,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         </span>
                                       ) : null}
                                     </span>
+                                    {renderPlatformStatusBadge()}
                                     {isPlatformExplicitlyVerified && (
                                       <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
                                         Verified India
@@ -2436,9 +2536,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                       ))}
                                     </div>
                                   )}
+                                  {renderPlatformAiringMeta()}
                                 </div>
                               </div>
-                              <span className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 inline-flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform shrink-0">
+                              <span className="min-h-[32px] px-2.5 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 inline-flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform shrink-0 mt-0.5">
                                 Watch
                                 <ExternalLink className="w-3 h-3" />
                               </span>
@@ -2786,18 +2887,29 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     : 'OTT not verified';
                               const langKey = language.toLowerCase();
                               const customEvidenceNote = seasonLangRow?.evidenceNote?.trim() || null;
+                              const matchingAiringPlatformsForLang = airingWatchPlatforms.filter((p) => {
+                                const langs = filterIndianDubLanguages(p.languages);
+                                if (langs.length === 0) return true;
+                                return langs.some((l) => l.toLowerCase() === langKey);
+                              });
+                              const matchingPartialPlatformsForLang = resolvedWatchPlatforms.filter((p) => {
+                                if (p.status !== 'Partial') return false;
+                                const langs = filterIndianDubLanguages(p.languages);
+                                if (langs.length === 0) return true;
+                                return langs.some((l) => l.toLowerCase() === langKey);
+                              });
 
                               return (
                                 <div
                                   key={language}
                                   data-testid={`dub-intel-card-${langKey}`}
-                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
+                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3"
                                 >
                                   <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                                     <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">
                                       {getLanguageScriptBadge(language)}
                                     </span>
-                                    <div className="min-w-0">
+                                    <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
                                           {language}
@@ -2826,12 +2938,60 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           {customEvidenceNote}
                                         </p>
                                       )}
+                                      {matchingAiringPlatformsForLang.length > 0 && (
+                                        <div
+                                          data-testid={`dub-platform-airing-note-${langKey}`}
+                                          className="mt-1 space-y-1"
+                                        >
+                                          {matchingAiringPlatformsForLang.map((airingPlat, pIdx) => {
+                                            const schedText = formatPlatformScheduleMeta(airingPlat);
+                                            const noteText = airingPlat.note?.trim() || '';
+                                            return (
+                                              <p
+                                                key={`${airingPlat.name}-${pIdx}`}
+                                                className="flex items-start gap-1.5 text-[11px] font-semibold text-[#059669] dark:text-[#34D399] leading-snug"
+                                              >
+                                                <span className="w-1.5 h-1.5 mt-1 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                                                <span className="min-w-0 break-words">
+                                                  Airing on {airingPlat.name}
+                                                  {schedText ? ` (${schedText})` : ''}
+                                                  {noteText ? ` — ${noteText}` : ''}
+                                                </span>
+                                              </p>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                      {matchingPartialPlatformsForLang.length > 0 && (
+                                        <div
+                                          data-testid={`dub-platform-partial-note-${langKey}`}
+                                          className="mt-1 space-y-1"
+                                        >
+                                          {matchingPartialPlatformsForLang.map((partialPlat, pIdx) => {
+                                            const schedText = formatPlatformScheduleMeta(partialPlat);
+                                            const noteText = partialPlat.note?.trim() || '';
+                                            return (
+                                              <p
+                                                key={`${partialPlat.name}-partial-${pIdx}`}
+                                                className="flex items-start gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-300 leading-snug"
+                                              >
+                                                <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-400 shrink-0" />
+                                                <span className="min-w-0 break-words">
+                                                  Partial on {partialPlat.name}
+                                                  {schedText ? ` (${schedText})` : ''}
+                                                  {noteText ? ` — ${noteText}` : ''}
+                                                </span>
+                                              </p>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
 
                                   <span
                                     data-testid={`dub-status-${langKey}`}
-                                    className={`px-2.5 py-1 rounded-[8px] text-[11px] font-bold border shrink-0 tabular-nums ${
+                                    className={`self-start sm:self-center ml-11 sm:ml-0 px-2.5 py-1 rounded-[8px] text-[11px] font-bold border shrink-0 tabular-nums ${
                                       badgeInfo.tone === 'complete'
                                         ? getDubStatusBadgeClasses('Complete')
                                         : badgeInfo.tone === 'partial'

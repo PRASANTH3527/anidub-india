@@ -5,6 +5,9 @@ import { PlatformIcon } from './PlatformIcons';
 import { OptimizedImage } from './OptimizedImage';
 import { SchedulePageSkeleton } from './ui/EclipseState';
 import { countAiringSimulcasts } from '../utils/schedule';
+import { isEffectivelyAiring } from '../utils/animeStatus';
+import { getAiringPlatformEntries, type ResolvedPlatformWatchEntry } from '../utils/ottHub';
+import { filterIndianDubLanguages } from '../utils/languages';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber } from '../i18n/languageRegistry';
@@ -47,6 +50,82 @@ function getLanguageAbbrev(lang: string): string {
     English: 'ENG',
   };
   return map[lang] || lang.slice(0, 3).toUpperCase();
+}
+
+function formatScheduleTimeWithIst(rawTime: string): string {
+  const trimmed = rawTime.trim();
+  if (!trimmed) return '';
+  return /\bist\b/i.test(trimmed) ? trimmed : `${trimmed} IST`;
+}
+
+interface ResolvedScheduleSlot {
+  anime: Anime;
+  airingPlatforms: ResolvedPlatformWatchEntry[];
+  primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
+  isPlatformOnlyAiring: boolean;
+  matchedDays: string[];
+  isDaily: boolean;
+  verifiedTime: string | null;
+  displayLanguages: string[];
+}
+
+function resolveScheduleSlot(anime: Anime): ResolvedScheduleSlot {
+  const airingPlatforms = getAiringPlatformEntries(anime as Record<string, unknown>);
+  const isPlatformOnlyAiring = anime.status !== 'Airing' && airingPlatforms.length > 0;
+  const primaryAiringPlatform =
+    airingPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+    airingPlatforms[0] ||
+    null;
+
+  const daySet = new Set<string>();
+  let isDaily = false;
+
+  const addDayToken = (rawDay?: string | null) => {
+    const clean = String(rawDay || '').trim();
+    if (!clean) return;
+    if (clean.toLowerCase() === 'daily') {
+      isDaily = true;
+      DAYS.forEach((d) => daySet.add(d.id));
+      return;
+    }
+    const matched = DAYS.find((d) => d.id.toLowerCase() === clean.toLowerCase());
+    if (matched) daySet.add(matched.id);
+  };
+
+  for (const p of airingPlatforms) {
+    addDayToken(p.broadcastDay);
+  }
+  if (anime.status === 'Airing') {
+    addDayToken(anime.broadcastDay);
+  }
+
+  const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
+  const animeTime = anime.status === 'Airing' ? (anime.broadcastTime?.trim() || '') : '';
+  const verifiedTime = platformTime || animeTime || null;
+
+  const airingPlatformLangs = filterIndianDubLanguages(
+    airingPlatforms.flatMap((p) => p.languages || [])
+  );
+  const animeIndianLangs = filterIndianDubLanguages(anime.languages);
+  const displayLanguages =
+    isPlatformOnlyAiring && airingPlatformLangs.length > 0
+      ? airingPlatformLangs
+      : animeIndianLangs.length > 0
+        ? animeIndianLangs
+        : Array.isArray(anime.languages)
+          ? anime.languages
+          : [];
+
+  return {
+    anime,
+    airingPlatforms,
+    primaryAiringPlatform,
+    isPlatformOnlyAiring,
+    matchedDays: Array.from(daySet),
+    isDaily,
+    verifiedTime,
+    displayLanguages,
+  };
 }
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
@@ -110,55 +189,48 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'day' | 'weekly'>('day');
 
-  // Strict Data Honesty: Only anime with status === 'Airing' AND an explicit verified broadcastDay
-  const verifiedScheduledAnime = useMemo(() => {
-    return animeList.filter((a) => {
-      if (a.status !== 'Airing') return false;
-      if (!a.broadcastDay || !DAYS.some((d) => d.id.toLowerCase() === a.broadcastDay?.toLowerCase())) {
-        return false;
-      }
-      if (selectedLang !== 'All' && (!Array.isArray(a.languages) || !a.languages.includes(selectedLang as any))) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        return (
-          a.title.toLowerCase().includes(q) ||
-          (a.japaneseTitle && a.japaneseTitle.toLowerCase().includes(q))
-        );
-      }
-      return true;
-    });
+  const resolvedAiringSlots = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return animeList
+      .filter((a) => isEffectivelyAiring(a as Record<string, unknown>))
+      .map((a) => resolveScheduleSlot(a))
+      .filter((slot) => {
+        if (selectedLang !== 'All') {
+          const langTarget = selectedLang.toLowerCase();
+          const hasMatch = slot.displayLanguages.some((l) => l.toLowerCase() === langTarget);
+          if (!hasMatch) return false;
+        }
+        if (q) {
+          return (
+            slot.anime.title.toLowerCase().includes(q) ||
+            Boolean(slot.anime.japaneseTitle && slot.anime.japaneseTitle.toLowerCase().includes(q)) ||
+            slot.airingPlatforms.some((p) => p.name.toLowerCase().includes(q))
+          );
+        }
+        return true;
+      });
   }, [animeList, selectedLang, searchQuery]);
+
+  // Strict Data Honesty: Only effectively airing anime with an explicit verified broadcastDay (anime-level or platform-level)
+  const verifiedScheduledAnime = useMemo(
+    () => resolvedAiringSlots.filter((slot) => slot.matchedDays.length > 0),
+    [resolvedAiringSlots]
+  );
 
   // Currently airing anime (even without a verified day/time) so users always get value
-  const currentlyAiringFallback = useMemo(() => {
-    return animeList.filter((a) => {
-      if (a.status !== 'Airing') return false;
-      if (selectedLang !== 'All' && (!Array.isArray(a.languages) || !a.languages.includes(selectedLang as any))) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        return (
-          a.title.toLowerCase().includes(q) ||
-          (a.japaneseTitle && a.japaneseTitle.toLowerCase().includes(q))
-        );
-      }
-      return true;
-    });
-  }, [animeList, selectedLang, searchQuery]);
+  const currentlyAiringFallback = resolvedAiringSlots;
 
   const scheduleByDay = useMemo(() => {
-    const grouped: Record<string, Anime[]> = {};
+    const grouped: Record<string, ResolvedScheduleSlot[]> = {};
     DAYS.forEach((d) => {
       grouped[d.id] = [];
     });
-    verifiedScheduledAnime.forEach((anime) => {
-      const matchedDay = DAYS.find((d) => d.id.toLowerCase() === anime.broadcastDay?.toLowerCase());
-      if (matchedDay) {
-        grouped[matchedDay.id].push(anime);
-      }
+    verifiedScheduledAnime.forEach((slot) => {
+      slot.matchedDays.forEach((dayId) => {
+        if (grouped[dayId]) {
+          grouped[dayId].push(slot);
+        }
+      });
     });
     return grouped;
   }, [verifiedScheduledAnime]);
@@ -173,14 +245,37 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   const currentDaySlots = scheduleByDay[selectedDay] || [];
 
-  const renderScheduleCard = (anime: Anime, isFallbackUnverified = false) => {
+  const renderScheduleCard = (slot: ResolvedScheduleSlot, isFallbackUnverified = false) => {
+    const {
+      anime,
+      airingPlatforms,
+      primaryAiringPlatform,
+      isPlatformOnlyAiring,
+      isDaily,
+      verifiedTime: slotVerifiedTime,
+      displayLanguages,
+    } = slot;
     const verifiedPlatforms = Array.isArray(anime.platforms)
       ? anime.platforms.filter((p) => Boolean(p && p.trim().length > 0))
       : [];
+    const primaryPlatformName =
+      primaryAiringPlatform?.name || verifiedPlatforms[0] || '';
     const verifiedTime =
-      !isFallbackUnverified && anime.broadcastTime && anime.broadcastTime.trim().length > 0
-        ? anime.broadcastTime.trim()
-        : null;
+      !isFallbackUnverified && slotVerifiedTime
+        ? formatScheduleTimeWithIst(slotVerifiedTime)
+        : slotVerifiedTime && isPlatformOnlyAiring
+          ? formatScheduleTimeWithIst(slotVerifiedTime)
+          : null;
+
+    const airingTagLangs = filterIndianDubLanguages(
+      primaryAiringPlatform?.languages || []
+    );
+    const airingPlatformTagText = primaryAiringPlatform
+      ? `Airing on ${primaryAiringPlatform.name}${
+          airingTagLangs.length > 0 ? ` • ${airingTagLangs.slice(0, 2).join(', ')}` : ''
+        }`
+      : '';
+    const platformNote = primaryAiringPlatform?.note?.trim() || '';
 
     return (
       <div
@@ -213,16 +308,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         {/* Details */}
         <div className="flex-1 min-w-0 space-y-1.5">
           {/* Verified Broadcast Time or Honest Unverified State */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {verifiedTime ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border border-[var(--accent-primary)]/30 text-[11px] font-bold">
                 <Clock className="w-3 h-3 text-[var(--accent-primary)]" />
-                {verifiedTime} IST
+                {verifiedTime}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-medium">
                 <Clock className="w-3 h-3 text-[var(--text-secondary)]" />
                 {t('schedule:timeNotVerified', 'Time not verified')}
+              </span>
+            )}
+
+            {isDaily && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10px] font-bold uppercase tracking-wider">
+                Daily
               </span>
             )}
 
@@ -237,11 +338,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             {anime.title}
           </h3>
 
+          {/* Platform-Specific Airing Tag when an anime is airing on a specific platform */}
+          {airingPlatforms.length > 0 && airingPlatformTagText && (
+            <div className="space-y-0.5">
+              <span
+                data-testid="schedule-platform-airing-tag"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10.5px] font-bold max-w-full"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                <span className="truncate">{airingPlatformTagText}</span>
+              </span>
+              {platformNote && (
+                <p className="text-[10.5px] text-[var(--text-muted)] line-clamp-1">
+                  {platformNote}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Regional Dub Badges & Verified OTT Badge */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1">
-              {Array.isArray(anime.languages) && anime.languages.length > 0 ? (
-                anime.languages.slice(0, 4).map((lang) => (
+              {displayLanguages.length > 0 ? (
+                displayLanguages.slice(0, 4).map((lang) => (
                   <span
                     key={lang}
                     className="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[10px] font-bold tracking-wider"
@@ -254,10 +373,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               )}
             </div>
 
-            {verifiedPlatforms.length > 0 ? (
+            {primaryPlatformName ? (
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)]">
-                <PlatformIcon platform={verifiedPlatforms[0]} className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span className="truncate max-w-[100px]">{verifiedPlatforms[0]}</span>
+                <PlatformIcon platform={primaryPlatformName} className="w-3 h-3 text-[var(--accent-primary)]" />
+                <span className="truncate max-w-[115px]">{primaryPlatformName}</span>
               </span>
             ) : (
               <span className="text-[11px] text-[var(--text-secondary)]">OTT not verified</span>

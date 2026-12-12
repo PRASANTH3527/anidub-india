@@ -21,8 +21,13 @@ import {
   removeAnimeFromOffline,
   subscribeOfflineChanges,
 } from '../utils/offlineStorage';
-import { normalizeCanonicalOttList } from '../utils/ottHub';
-import { normalizeLanguageName, isExcludedLanguage } from '../utils/languages';
+import { getAiringPlatformEntries, normalizeCanonicalOttList } from '../utils/ottHub';
+import {
+  normalizeLanguageName,
+  isExcludedLanguage,
+  filterIndianDubLanguages,
+} from '../utils/languages';
+import { resolveCanonicalAnimeStatus } from '../utils/animeStatus';
 import { useTranslation } from 'react-i18next';
 
 export const TRENDING_VOTE_THRESHOLD = 100;
@@ -51,6 +56,7 @@ export interface AnimeCardData {
   platform?: string | string[];
   platforms_data?: unknown;
   streaming_partners?: unknown;
+  airing_platforms?: unknown;
   type?: string;
   likesCount?: number;
 }
@@ -243,6 +249,18 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const animeType = anime.type || 'TV Series';
   const isMovie = animeType.toLowerCase() === 'movie';
   const displayTypeLabel = isMovie ? 'Movie' : animeType;
+
+  const airingPlatforms = getAiringPlatformEntries(anime);
+  const isMainStatusAiring = resolveCanonicalAnimeStatus(anime) === 'Airing';
+  const primaryAiringPlatform = !isMainStatusAiring && airingPlatforms.length > 0 ? airingPlatforms[0] : null;
+  const primaryAiringLangs = primaryAiringPlatform
+    ? filterIndianDubLanguages(primaryAiringPlatform.languages || []).slice(0, 2)
+    : [];
+  const platformAiringTagLabel = primaryAiringPlatform
+    ? `Airing on ${primaryAiringPlatform.name}${
+        primaryAiringLangs.length > 0 ? ` • ${primaryAiringLangs.join(', ')}` : ''
+      }${airingPlatforms.length > 1 ? ` +${airingPlatforms.length - 1}` : ''}`
+    : '';
 
   const handleShare = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -549,6 +567,20 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                   {extraLangCount > 0 ? ` +${extraLangCount}` : ''}
                 </span>
               </div>
+
+              {/* Platform-specific Airing Tag when main anime status is Completed/other */}
+              {platformAiringTagLabel && (
+                <div className="flex items-center">
+                  <span
+                    data-testid="card-platform-airing-tag"
+                    title={platformAiringTagLabel}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[10.5px] font-bold text-[#059669] dark:text-[#34D399] leading-tight truncate max-w-full"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                    <span className="truncate">{platformAiringTagLabel}</span>
+                  </span>
+                </div>
+              )}
             </button>
 
             {/* Footer Bar: Verified OTT Platform + 44x44px Overflow (...) Menu (rating shown once on poster top-left) */}

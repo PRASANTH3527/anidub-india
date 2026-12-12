@@ -231,6 +231,49 @@ export function parseCsvMixedEntriesAndEpisodesPerSeason(
   return { mixedEntries, episodesPerSeason };
 }
 
+export type PlatformAiringStatus = 'Airing' | 'Completed' | 'Partial';
+
+export function normalizePlatformAiringStatus(raw: unknown): PlatformAiringStatus | undefined {
+  const token = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .trim()
+    .toLowerCase();
+  if (!token || token === 'default' || token === 'inherit') return undefined;
+  if (token === 'airing' || token === 'ongoing' || token === 'simulcast') return 'Airing';
+  if (token === 'completed' || token === 'complete' || token === 'finished') return 'Completed';
+  if (token === 'partial' || token === 'incomplete') return 'Partial';
+  return undefined;
+}
+
+export function sanitizePlatformBroadcastDay(raw: unknown): string | undefined {
+  const cleaned = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (lower === 'daily' || lower === 'every day' || lower === 'everyday') return 'Daily';
+  const canonicalDay = normalizeBroadcastDay({ broadcast_day: cleaned });
+  if (canonicalDay) return canonicalDay;
+  return cleaned.slice(0, 40);
+}
+
+export function sanitizePlatformBroadcastTime(raw: unknown): string | undefined {
+  const cleaned = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 40) : undefined;
+}
+
+export function sanitizePlatformNote(raw: unknown): string | undefined {
+  const cleaned = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 160) : undefined;
+}
+
 export interface NormalizedStreamingPartner {
   name: string;
   platform: string;
@@ -240,6 +283,10 @@ export interface NormalizedStreamingPartner {
   episodeCount?: number | null;
   isTvBroadcast?: boolean;
   deliveryType?: string;
+  status?: PlatformAiringStatus;
+  broadcastDay?: string;
+  broadcastTime?: string;
+  note?: string;
 }
 
 /**
@@ -552,6 +599,12 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       String(rec.deliveryType ?? rec.delivery_type ?? '')
         .trim()
         .toLowerCase() === 'tv';
+    const platformStatus = normalizePlatformAiringStatus(
+      rec.status ?? rec.airing_status ?? rec.airingStatus ?? rec.platformStatus
+    );
+    const broadcastDay = sanitizePlatformBroadcastDay(rec.broadcastDay ?? rec.broadcast_day);
+    const broadcastTime = sanitizePlatformBroadcastTime(rec.broadcastTime ?? rec.broadcast_time);
+    const note = sanitizePlatformNote(rec.note ?? rec.airing_note ?? rec.airingNote);
     if (!rawName && !rawUrl && languages.length === 0) continue;
     const resolvedName = rawName || 'Crunchyroll';
     normalized.push({
@@ -562,6 +615,10 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       ...(rawLabel ? { label: rawLabel } : {}),
       ...(parsedEpCount !== null && Number.isFinite(parsedEpCount) ? { episodeCount: parsedEpCount } : {}),
       ...(isTvBroadcast ? { isTvBroadcast: true, deliveryType: 'tv' } : {}),
+      ...(platformStatus ? { status: platformStatus } : {}),
+      ...(broadcastDay ? { broadcastDay } : {}),
+      ...(broadcastTime ? { broadcastTime } : {}),
+      ...(note ? { note } : {}),
     });
   }
   return normalized;
@@ -741,6 +798,20 @@ export function resolveAnimeStreamingPartners(
       target.isTvBroadcast = true;
       target.deliveryType = source.deliveryType || 'tv';
     }
+    if (source.status === 'Airing') {
+      target.status = 'Airing';
+    } else if (!target.status && source.status) {
+      target.status = source.status;
+    }
+    if (!target.broadcastDay && source.broadcastDay) {
+      target.broadcastDay = source.broadcastDay;
+    }
+    if (!target.broadcastTime && source.broadcastTime) {
+      target.broadcastTime = source.broadcastTime;
+    }
+    if (!target.note && source.note) {
+      target.note = source.note;
+    }
   };
 
   for (let listIdx = 0; listIdx < orderedLists.length; listIdx++) {
@@ -805,6 +876,10 @@ export function resolveAnimeStreamingPartners(
           ...(item.isTvBroadcast
             ? { isTvBroadcast: true, deliveryType: item.deliveryType || 'tv' }
             : {}),
+          ...(item.status ? { status: item.status } : {}),
+          ...(item.broadcastDay ? { broadcastDay: item.broadcastDay } : {}),
+          ...(item.broadcastTime ? { broadcastTime: item.broadcastTime } : {}),
+          ...(item.note ? { note: item.note } : {}),
         });
       }
     }
@@ -928,6 +1003,10 @@ export interface StreamingPartnerInput {
   episodeCount?: number | null;
   isTvBroadcast?: boolean;
   deliveryType?: string;
+  status?: PlatformAiringStatus | string;
+  broadcastDay?: string;
+  broadcastTime?: string;
+  note?: string;
 }
 
 /**
@@ -935,7 +1014,7 @@ export interface StreamingPartnerInput {
  * - When there is only 1 platform, auto-syncs its `languages` array from the
  *   globally selected languages (Mixed Entries 'Available Languages').
  * - When there are 2+ platforms (including multiple links for the same platform),
- *   preserves each row's URL, optional label, and selected `languages` array,
+ *   preserves each row's URL, optional label, airing metadata, and selected `languages` array,
  *   deduplicating ONLY exact `(platform name + normalized URL)` duplicates.
  */
 export function buildStreamingPartnersPayload(
@@ -964,6 +1043,10 @@ export function buildStreamingPartnersPayload(
     const resolvedName =
       String(p.name || p.platform || defaultPlatform).trim() || defaultPlatform;
     const cleanLabel = String(p.label || '').trim().slice(0, 80);
+    const cleanStatus = normalizePlatformAiringStatus(p.status);
+    const cleanBroadcastDay = sanitizePlatformBroadcastDay(p.broadcastDay);
+    const cleanBroadcastTime = sanitizePlatformBroadcastTime(p.broadcastTime);
+    const cleanNote = sanitizePlatformNote(p.note);
     return {
       serializedPartners: [
         {
@@ -976,6 +1059,10 @@ export function buildStreamingPartnersPayload(
             ? { episodeCount: p.episodeCount }
             : {}),
           ...(p.isTvBroadcast ? { isTvBroadcast: true, deliveryType: p.deliveryType || 'tv' } : {}),
+          ...(cleanStatus ? { status: cleanStatus } : {}),
+          ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
+          ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
+          ...(cleanNote ? { note: cleanNote } : {}),
         },
       ],
       derivedGlobalDubs: resolvedGlobalOrFallback,
@@ -989,6 +1076,10 @@ export function buildStreamingPartnersPayload(
     const cleanUrl = String(p?.url || '').trim();
     const cleanLabel = String(p?.label || '').trim().slice(0, 80);
     const cleanLangs = normalizePartnerLanguages(p?.languages);
+    const cleanStatus = normalizePlatformAiringStatus(p?.status);
+    const cleanBroadcastDay = sanitizePlatformBroadcastDay(p?.broadcastDay);
+    const cleanBroadcastTime = sanitizePlatformBroadcastTime(p?.broadcastTime);
+    const cleanNote = sanitizePlatformNote(p?.note);
     const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
     const canonicalLower = matchCanonicalPlatformName(resolvedName).toLowerCase();
 
@@ -1011,6 +1102,20 @@ export function buildStreamingPartnersPayload(
           ...cleanLangs,
         ]);
       }
+      if (cleanStatus === 'Airing') {
+        existingExact.status = 'Airing';
+      } else if (!existingExact.status && cleanStatus) {
+        existingExact.status = cleanStatus;
+      }
+      if (!existingExact.broadcastDay && cleanBroadcastDay) {
+        existingExact.broadcastDay = cleanBroadcastDay;
+      }
+      if (!existingExact.broadcastTime && cleanBroadcastTime) {
+        existingExact.broadcastTime = cleanBroadcastTime;
+      }
+      if (!existingExact.note && cleanNote) {
+        existingExact.note = cleanNote;
+      }
       continue;
     }
 
@@ -1024,6 +1129,10 @@ export function buildStreamingPartnersPayload(
         ? { episodeCount: p.episodeCount }
         : {}),
       ...(p?.isTvBroadcast ? { isTvBroadcast: true, deliveryType: p.deliveryType || 'tv' } : {}),
+      ...(cleanStatus ? { status: cleanStatus } : {}),
+      ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
+      ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
+      ...(cleanNote ? { note: cleanNote } : {}),
     });
   }
 
