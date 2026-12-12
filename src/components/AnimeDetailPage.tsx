@@ -3,7 +3,7 @@ import {
   X, Star, Tv, Calendar, Heart, CheckCircle, Play, ExternalLink,
   Share2, Bell, BellOff, Edit, ThumbsUp, AlertTriangle, Plus,
   Minus, Flag, ArrowLeft, ShieldCheck, Globe, MessageSquare,
-  ChevronDown, ChevronUp, Languages, RotateCcw, RefreshCw, CheckCheck, Trash2, Compass
+  ChevronDown, ChevronUp, Languages, RotateCcw, RefreshCw, CheckCheck, Trash2, Compass, Lock
 } from 'lucide-react';
 import {
   Anime,
@@ -35,6 +35,7 @@ import {
   getEpisodeRanges,
   getLanguageScriptBadge,
   markAllEpisodesWatched,
+  normalizeWatchedEpisodeList,
   readPersonalWatchStatus,
   readStoredWatchedEpisodesBySeason,
   resolveSingleHeroRating,
@@ -44,6 +45,7 @@ import {
   writeStoredWatchedEpisodesBySeason,
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
+import { resolveSeasonReleasedEpisodes } from '../utils/schedule';
 import { DetailModalSkeleton } from './ui/EclipseState';
 import { buildAnimeBreadcrumbJsonLd, buildAnimeJsonLd } from '../utils/seo';
 import { useAuth, useClerk } from '../lib/clerk';
@@ -560,6 +562,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const [watchlistPopped, setWatchlistPopped] = useState(false);
   const [plusOnePopped, setPlusOnePopped] = useState(false);
   const [isShareSheetOpen, setIsShareSheetOpen] = useState(false);
+  const [istNowMs, setIstNowMs] = useState<number>(() => Date.now());
+
+  // Periodically refresh current timestamp while Watch Progress tab is open so episodes
+  // releasing today automatically unlock once their IST broadcast time passes.
+  useEffect(() => {
+    if (activeTab !== 'progress') return;
+    setIstNowMs(Date.now());
+    const intervalId = window.setInterval(() => {
+      setIstNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [activeTab]);
 
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const whereToWatchRef = useRef<HTMLElement>(null);
@@ -930,11 +944,72 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         ? anime.episodesCount
         : null;
 
-  const currentSeasonWatchedList = watchedEpisodesBySeason[selectedProgressSeason] || [];
+  const istNowDate = new Date(istNowMs);
+
+  const getSeasonReleaseCap = (seasonNum: number): number | null => {
+    const sObj =
+      seasonBreakdowns.find((s) => s.seasonNumber === seasonNum) ||
+      (seasonNum === 1 ? seasonBreakdowns[0] : undefined);
+    const sTotal =
+      sObj && sObj.totalEpisodes && sObj.totalEpisodes > 0
+        ? sObj.totalEpisodes
+        : seasonNum === 1 && anime.episodesCount && anime.episodesCount > 0
+          ? anime.episodesCount
+          : null;
+    const rel = resolveSeasonReleasedEpisodes({
+      anime: mergedAnimeRecord,
+      seasonNumber: seasonNum,
+      totalEpisodes: sTotal,
+      seasonBreakdown: sObj || null,
+      totalSeasons: Math.max(1, seasonBreakdowns.length),
+      now: istNowDate,
+    });
+    return rel.isRestricted ? rel.releasedEpisodes : sTotal;
+  };
+
+  const clampWatchedMapToReleased = (
+    bySeason: Record<number, number[]>
+  ): Record<number, number[]> => {
+    const clamped: Record<number, number[]> = {};
+    for (const [rawSeasonKey, epList] of Object.entries(bySeason)) {
+      const sNum = Number(rawSeasonKey);
+      if (!Number.isFinite(sNum) || sNum < 1) continue;
+      const cap = getSeasonReleaseCap(sNum);
+      clamped[sNum] = cap === 0 ? [] : normalizeWatchedEpisodeList(epList || [], cap);
+    }
+    return clamped;
+  };
+
+  const seasonReleaseInfo = resolveSeasonReleasedEpisodes({
+    anime: mergedAnimeRecord,
+    seasonNumber: selectedProgressSeason,
+    totalEpisodes: currentSeasonMaxEpisodes,
+    seasonBreakdown: currentSeasonObj || null,
+    totalSeasons: Math.max(1, seasonBreakdowns.length),
+    now: istNowDate,
+  });
+
+  const currentSeasonTrackableMax = seasonReleaseInfo.isRestricted
+    ? seasonReleaseInfo.releasedEpisodes
+    : currentSeasonMaxEpisodes;
+
+  const rawCurrentSeasonWatchedList = watchedEpisodesBySeason[selectedProgressSeason] || [];
+  const currentSeasonWatchedList =
+    currentSeasonTrackableMax === 0
+      ? []
+      : normalizeWatchedEpisodeList(rawCurrentSeasonWatchedList, currentSeasonTrackableMax);
+
   const episodeStats = computeEpisodeProgressStats(
     currentSeasonWatchedList,
-    currentSeasonMaxEpisodes
+    currentSeasonMaxEpisodes,
+    currentSeasonTrackableMax
   );
+  const allReleasedWatched =
+    seasonReleaseInfo.isRestricted &&
+    seasonReleaseInfo.releasedEpisodes !== null &&
+    (seasonReleaseInfo.releasedEpisodes === 0 ||
+      episodeStats.watchedCount >= seasonReleaseInfo.releasedEpisodes);
+
   const episodeRanges =
     currentSeasonMaxEpisodes && currentSeasonMaxEpisodes > 50
       ? getEpisodeRanges(currentSeasonMaxEpisodes, 50)
@@ -950,14 +1025,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     saveUndo = true,
     overrideStatus?: WatchlistStatus
   ) => {
+    const clampedBySeason = clampWatchedMapToReleased(nextBySeason);
     if (saveUndo) {
       setProgressUndoSnapshot(watchedEpisodesBySeason);
     }
-    setWatchedEpisodesBySeason(nextBySeason);
+    setWatchedEpisodesBySeason(clampedBySeason);
     const storage = typeof window !== 'undefined' ? window.localStorage : null;
     const totalWatchedAcrossSeasons = writeStoredWatchedEpisodesBySeason(
       anime.id,
-      nextBySeason,
+      clampedBySeason,
       storage
     );
 
@@ -976,23 +1052,34 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handleToggleEpisode = (episodeNumber: number) => {
+    if (currentSeasonTrackableMax !== null && episodeNumber > currentSeasonTrackableMax) {
+      return;
+    }
     const nextSeasonList = toggleEpisodeNumber(
       currentSeasonWatchedList,
       episodeNumber,
-      currentSeasonMaxEpisodes
+      currentSeasonTrackableMax
     );
     const nextBySeason = {
       ...watchedEpisodesBySeason,
       [selectedProgressSeason]: nextSeasonList,
     };
-    const nextStats = computeEpisodeProgressStats(nextSeasonList, currentSeasonMaxEpisodes);
+    const nextStats = computeEpisodeProgressStats(
+      nextSeasonList,
+      currentSeasonMaxEpisodes,
+      currentSeasonTrackableMax
+    );
     let nextStatus = personalWatchStatus;
-    if (nextStats.isCompleted && seasonBreakdowns.length <= 1) {
+    if (nextStats.isCompleted && !seasonReleaseInfo.isRestricted && seasonBreakdowns.length <= 1) {
       nextStatus = 'Completed';
       setPersonalWatchStatus('Completed');
       writePersonalWatchStatus(anime.id, 'Completed', typeof window !== 'undefined' ? window.localStorage : null);
       onUpdateStatus?.(anime.id, 'Completed');
-    } else if (nextStats.watchedCount > 0 && personalWatchStatus === 'Plan to Watch') {
+    } else if (
+      nextStats.watchedCount > 0 &&
+      (personalWatchStatus === 'Plan to Watch' ||
+        (seasonReleaseInfo.isRestricted && personalWatchStatus === 'Completed'))
+    ) {
       nextStatus = 'Watching';
       setPersonalWatchStatus('Watching');
       writePersonalWatchStatus(anime.id, 'Watching', typeof window !== 'undefined' ? window.localStorage : null);
@@ -1002,7 +1089,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handleStepEpisodeCount = (nextCount: number) => {
-    const nextList = createWatchedSetFromCount(nextCount, currentSeasonMaxEpisodes);
+    const nextList =
+      currentSeasonTrackableMax === 0
+        ? []
+        : createWatchedSetFromCount(nextCount, currentSeasonTrackableMax);
     const nextBySeason = {
       ...watchedEpisodesBySeason,
       [selectedProgressSeason]: nextList,
@@ -1014,27 +1104,44 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     if (episodeStats.nextEpisode) {
       handleToggleEpisode(episodeStats.nextEpisode);
       onShowToast?.(`Marked Episode ${episodeStats.nextEpisode} as watched`, 'success');
-    } else {
+    } else if (!seasonReleaseInfo.isRestricted) {
       handleStepEpisodeCount(episodeStats.watchedCount + 1);
     }
   };
 
   const handleMarkAllWatched = () => {
-    if (!currentSeasonMaxEpisodes || currentSeasonMaxEpisodes <= 0) return;
-    const nextList = markAllEpisodesWatched(currentSeasonMaxEpisodes);
+    const targetEpisodeCap = seasonReleaseInfo.isRestricted
+      ? seasonReleaseInfo.releasedEpisodes
+      : currentSeasonMaxEpisodes;
+    if (!targetEpisodeCap || targetEpisodeCap <= 0) return;
+
+    const nextList = markAllEpisodesWatched(targetEpisodeCap);
     const nextBySeason = {
       ...watchedEpisodesBySeason,
       [selectedProgressSeason]: nextList,
     };
     let nextStatus = personalWatchStatus;
-    if (seasonBreakdowns.length <= 1) {
+    if (!seasonReleaseInfo.isRestricted && seasonBreakdowns.length <= 1) {
       nextStatus = 'Completed';
       setPersonalWatchStatus('Completed');
       writePersonalWatchStatus(anime.id, 'Completed', typeof window !== 'undefined' ? window.localStorage : null);
       onUpdateStatus?.(anime.id, 'Completed');
+    } else if (
+      seasonReleaseInfo.isRestricted &&
+      (personalWatchStatus === 'Plan to Watch' || personalWatchStatus === 'Completed')
+    ) {
+      nextStatus = 'Watching';
+      setPersonalWatchStatus('Watching');
+      writePersonalWatchStatus(anime.id, 'Watching', typeof window !== 'undefined' ? window.localStorage : null);
+      onUpdateStatus?.(anime.id, 'Watching');
     }
     void persistWatchedBySeason(nextBySeason, true, nextStatus);
-    onShowToast?.(`Marked Season ${selectedProgressSeason} as watched`, 'success');
+    onShowToast?.(
+      seasonReleaseInfo.isRestricted
+        ? `Marked ${targetEpisodeCap} released episode${targetEpisodeCap === 1 ? '' : 's'} as watched`
+        : `Marked Season ${selectedProgressSeason} as watched`,
+      'success'
+    );
   };
 
   const handleResetSeasonProgress = () => {
@@ -3102,11 +3209,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               <span data-testid="continue-watching-indicator" className="truncate">
                                 {episodeStats.isCompleted
                                   ? `${currentSeasonObj?.displayTitle || currentSeasonObj?.title || `Season ${selectedProgressSeason}`} Completed`
-                                  : episodeStats.nextEpisode
-                                    ? `Next: Episode ${episodeStats.nextEpisode}`
-                                    : currentSeasonObj?.displayTitle ||
-                                      currentSeasonObj?.title ||
-                                      `Season ${selectedProgressSeason}`}
+                                  : seasonReleaseInfo.isRestricted && allReleasedWatched
+                                    ? seasonReleaseInfo.releasedEpisodes === 0
+                                      ? 'No episodes released yet'
+                                      : `Caught up (${seasonReleaseInfo.releasedEpisodes}/${currentSeasonMaxEpisodes} released)`
+                                    : episodeStats.nextEpisode
+                                      ? `Next: Episode ${episodeStats.nextEpisode}`
+                                      : currentSeasonObj?.displayTitle ||
+                                        currentSeasonObj?.title ||
+                                        `Season ${selectedProgressSeason}`}
                               </span>
                             </div>
                             <div
@@ -3156,40 +3267,48 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </div>
                         )}
 
-                        {/* Quick Action Buttons: +1 Watched (Ep N) + Mark Season Watched + Undo/Reset */}
+                        {/* Quick Action Buttons: +1 Watched (Ep N) + Mark Season/Released Watched + Undo/Reset */}
                         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          {!episodeStats.isCompleted && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPlusOnePopped(true);
-                                handleIncrementNextEpisode();
-                              }}
-                              onAnimationEnd={() => setPlusOnePopped(false)}
-                              data-testid="plus-one-watched-btn"
-                              className={`min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
-                                plusOnePopped ? 'animate-micro-pop' : ''
-                              }`}
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>
-                                {episodeStats.nextEpisode
-                                  ? `+1 Watched (Ep ${episodeStats.nextEpisode})`
-                                  : '+1 Watched'}
-                              </span>
-                            </button>
-                          )}
+                          {!episodeStats.isCompleted &&
+                            !(seasonReleaseInfo.isRestricted && allReleasedWatched) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPlusOnePopped(true);
+                                  handleIncrementNextEpisode();
+                                }}
+                                onAnimationEnd={() => setPlusOnePopped(false)}
+                                data-testid="plus-one-watched-btn"
+                                className={`min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                                  plusOnePopped ? 'animate-micro-pop' : ''
+                                }`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>
+                                  {episodeStats.nextEpisode
+                                    ? `+1 Watched (Ep ${episodeStats.nextEpisode})`
+                                    : '+1 Watched'}
+                                </span>
+                              </button>
+                            )}
 
                           {currentSeasonMaxEpisodes !== null && currentSeasonMaxEpisodes > 0 && (
                             <button
                               type="button"
                               onClick={handleMarkAllWatched}
                               data-testid="mark-all-watched-btn"
-                              disabled={episodeStats.isCompleted}
-                              className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-45 text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              disabled={
+                                episodeStats.isCompleted ||
+                                (seasonReleaseInfo.isRestricted && allReleasedWatched)
+                              }
+                              className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <CheckCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                              <span>Mark Season Watched</span>
+                              <span>
+                                {seasonReleaseInfo.isRestricted
+                                  ? 'Mark Released Watched'
+                                  : 'Mark Season Watched'}
+                              </span>
                             </button>
                           )}
 
@@ -3250,6 +3369,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       currentSeasonMaxEpisodes > 0 &&
                       activeEpisodeRange ? (
                         <div className="space-y-3">
+                          {seasonReleaseInfo.isRestricted && seasonReleaseInfo.helperText && (
+                            <div
+                              data-testid="released-episodes-helper"
+                              className="flex items-center gap-1.5 px-3 py-2 rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)]"
+                            >
+                              <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                              <span>{seasonReleaseInfo.helperText}</span>
+                            </div>
+                          )}
+
                           {episodeRanges.length > 1 && (
                             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                               {episodeRanges.map((chunk) => (
@@ -3277,25 +3406,55 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               { length: activeEpisodeRange.end - activeEpisodeRange.start + 1 },
                               (_, idx) => activeEpisodeRange.start + idx
                             ).map((epNum) => {
-                              const isWatched = currentSeasonWatchedList.includes(epNum);
-                              const isNext = !isWatched && episodeStats.nextEpisode === epNum;
+                              const isLocked =
+                                seasonReleaseInfo.isRestricted &&
+                                seasonReleaseInfo.releasedEpisodes !== null &&
+                                epNum > seasonReleaseInfo.releasedEpisodes;
+                              const isWatched = !isLocked && currentSeasonWatchedList.includes(epNum);
+                              const isNext = !isLocked && !isWatched && episodeStats.nextEpisode === epNum;
+                              const lockTitle =
+                                isLocked &&
+                                seasonReleaseInfo.nextUnlockEpisode === epNum &&
+                                seasonReleaseInfo.nextUnlockLabel
+                                  ? `Unlocks ${seasonReleaseInfo.nextUnlockLabel}`
+                                  : isLocked
+                                    ? 'Episode not released yet'
+                                    : undefined;
                               return (
                                 <button
                                   key={epNum}
                                   type="button"
+                                  disabled={isLocked}
                                   data-testid={`episode-cell-${epNum}`}
-                                  aria-pressed={isWatched}
-                                  aria-label={`Episode ${epNum}${isWatched ? ' watched' : ''}`}
-                                  onClick={() => handleToggleEpisode(epNum)}
-                                  className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
-                                    isWatched
-                                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs'
-                                      : isNext
-                                        ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/60'
-                                        : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+                                  data-locked={isLocked ? 'true' : 'false'}
+                                  aria-pressed={isLocked ? undefined : isWatched}
+                                  aria-label={
+                                    isLocked
+                                      ? `Episode ${epNum} locked (unreleased)`
+                                      : `Episode ${epNum}${isWatched ? ' watched' : ''}`
+                                  }
+                                  title={lockTitle}
+                                  onClick={() => {
+                                    if (!isLocked) handleToggleEpisode(epNum);
+                                  }}
+                                  className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-transform duration-150 tab-pill-transition ${
+                                    isLocked
+                                      ? 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)] opacity-45 cursor-not-allowed'
+                                      : isWatched
+                                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs active:scale-[0.97] cursor-pointer'
+                                        : isNext
+                                          ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/60 active:scale-[0.97] cursor-pointer'
+                                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 active:scale-[0.97] cursor-pointer'
                                   }`}
                                 >
-                                  {epNum}
+                                  {isLocked ? (
+                                    <span className="inline-flex items-center gap-0.5">
+                                      <span>{epNum}</span>
+                                      <Lock className="w-2.5 h-2.5 opacity-75 shrink-0" aria-hidden="true" />
+                                    </span>
+                                  ) : (
+                                    epNum
+                                  )}
                                 </button>
                               );
                             })}

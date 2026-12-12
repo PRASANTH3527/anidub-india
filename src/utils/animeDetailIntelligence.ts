@@ -443,19 +443,34 @@ export function markAllEpisodesWatched(maxEpisodes: number | null): number[] {
 
 /**
  * Computes watched count, percentage, next unwatched episode ("Continue Watching"), and completion flag.
+ * When `maxTrackableEpisodes` is provided (e.g. `releasedEpisodes` for an airing season), watched episodes
+ * beyond that cap are ignored, `nextEpisode` never points past `maxTrackableEpisodes`, and `isCompleted`
+ * remains `false` whenever `maxTrackableEpisodes < totalEpisodes`.
  */
 export function computeEpisodeProgressStats(
   watchedEpisodes: number[],
-  totalEpisodes: number | null
+  totalEpisodes: number | null,
+  maxTrackableEpisodes: number | null = null
 ): EpisodeProgressStats {
-  const normalized = normalizeWatchedEpisodeList(watchedEpisodes, totalEpisodes);
+  const effectiveCap =
+    maxTrackableEpisodes !== null && Number.isFinite(maxTrackableEpisodes) && maxTrackableEpisodes >= 0
+      ? totalEpisodes !== null && totalEpisodes > 0
+        ? Math.min(Math.floor(maxTrackableEpisodes), totalEpisodes)
+        : Math.floor(maxTrackableEpisodes)
+      : totalEpisodes;
+
+  const normalized =
+    effectiveCap === 0
+      ? []
+      : normalizeWatchedEpisodeList(watchedEpisodes, effectiveCap);
   const watchedCount = normalized.length;
   const watchedSet = new Set(normalized);
 
   if (totalEpisodes !== null && totalEpisodes > 0) {
     const percent = Math.min(100, Math.round((watchedCount / totalEpisodes) * 100));
+    const upperTrackable = effectiveCap !== null ? Math.min(effectiveCap, totalEpisodes) : totalEpisodes;
     let nextEpisode: number | null = null;
-    for (let ep = 1; ep <= totalEpisodes; ep++) {
+    for (let ep = 1; ep <= upperTrackable; ep++) {
       if (!watchedSet.has(ep)) {
         nextEpisode = ep;
         break;
@@ -466,7 +481,7 @@ export function computeEpisodeProgressStats(
       totalEpisodes,
       percent,
       nextEpisode,
-      isCompleted: watchedCount >= totalEpisodes,
+      isCompleted: watchedCount >= totalEpisodes && upperTrackable >= totalEpisodes,
     };
   }
 
@@ -475,7 +490,7 @@ export function computeEpisodeProgressStats(
     watchedCount,
     totalEpisodes: null,
     percent: 0,
-    nextEpisode: maxWatched + 1,
+    nextEpisode: effectiveCap !== null && maxWatched >= effectiveCap ? null : maxWatched + 1,
     isCompleted: false,
   };
 }

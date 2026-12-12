@@ -702,4 +702,419 @@ export function countAiringSimulcasts(
   return Math.max(localCount, normalizedApiCount);
 }
 
+export interface SeasonReleasedEpisodesInfo {
+  seasonNumber: number;
+  isAiringSeason: boolean;
+  releasedEpisodes: number | null;
+  totalEpisodes: number | null;
+  isRestricted: boolean;
+  nextUnlockEpisode: number | null;
+  nextUnlockLabel: string | null;
+  helperText: string | null;
+  source: 'completed' | 'airingStartDate' | 'dubMatrix' | 'currentEpisode' | 'unrestricted';
+}
+
+function getWeekdayNameFromIso(isoDate: string): CanonicalBroadcastDay | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return null;
+  const utcDay = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+  const idx = utcDay === 0 ? 6 : utcDay - 1;
+  return CANONICAL_BROADCAST_DAYS[idx] ?? null;
+}
+
+function formatUnlockWhenLabel(
+  daysUntil: number,
+  targetDayName: CanonicalBroadcastDay | null,
+  formattedTimeIst: string | null
+): string | null {
+  let dayLabel = '';
+  if (daysUntil === 0) {
+    dayLabel = 'Today';
+  } else if (daysUntil === 1) {
+    dayLabel = 'Tomorrow';
+  } else if (targetDayName) {
+    dayLabel = targetDayName;
+  }
+  if (!dayLabel && !formattedTimeIst) return null;
+  if (dayLabel && formattedTimeIst) return `${dayLabel} ${formattedTimeIst}`;
+  return dayLabel || formattedTimeIst;
+}
+
+function extractMatrixSeasonStats(
+  rawMatrix: unknown,
+  seasonNumber: number
+): {
+  hasRows: boolean;
+  hasOngoing: boolean;
+  allComplete: boolean;
+  anyComplete: boolean;
+  maxDubbed: number | null;
+} {
+  if (!Array.isArray(rawMatrix) || rawMatrix.length === 0) {
+    return { hasRows: false, hasOngoing: false, allComplete: false, anyComplete: false, maxDubbed: null };
+  }
+  const matching = rawMatrix.filter(
+    (r) => r && typeof r === 'object' && (Number((r as any).season_number ?? (r as any).season ?? 1) || 1) === seasonNumber
+  ) as DubMatrixEntryLike[];
+  if (matching.length === 0) {
+    return { hasRows: false, hasOngoing: false, allComplete: false, anyComplete: false, maxDubbed: null };
+  }
+  let hasOngoing = false;
+  let anyComplete = false;
+  let allComplete = true;
+  let maxDubbed: number | null = null;
+  for (const row of matching) {
+    const status = String(row.availability_status || '').trim().toLowerCase();
+    if (status === 'ongoing' || status === 'partial' || status === 'announced') {
+      hasOngoing = true;
+    }
+    if (status === 'complete') {
+      anyComplete = true;
+    } else {
+      allComplete = false;
+    }
+    if (row.dubbed_episodes !== undefined && row.dubbed_episodes !== null && String(row.dubbed_episodes).trim() !== '') {
+      const n = Math.floor(Number(row.dubbed_episodes));
+      if (Number.isFinite(n) && n >= 0) {
+        if (n > 0 || status === 'ongoing' || status === 'announced' || status === 'partial') {
+          maxDubbed = maxDubbed === null ? n : Math.max(maxDubbed, n);
+        }
+      }
+    }
+  }
+  return { hasRows: true, hasOngoing, allComplete, anyComplete, maxDubbed };
+}
+
+/**
+ * Calculates how many episodes of a specific season have ALREADY officially released
+ * as of the current IST (Asia/Kolkata) date and clock time.
+ *
+ * - Completed anime or completed seasons return `releasedEpisodes = totalEpisodes` (`isRestricted = false`).
+ * - Airing seasons reuse the exact schedule formula (`airingStartDate`, `startEpisode`, `episodeOffset`,
+ *   `broadcastDay`, `broadcastTime` in IST) so an episode releasing Today at 07:00 PM IST remains locked
+ *   at 04:58 PM IST and unlocks automatically once 07:00 PM IST passes.
+ * - Without `airingStartDate`, falls back to the highest `dubbed_episodes` in `anime_dub_matrix` for that
+ *   season (or `currentEpisode` from `platforms_data`).
+ */
+export function resolveSeasonReleasedEpisodes(params: {
+  anime: Record<string, any> | null | undefined;
+  seasonNumber: number;
+  totalEpisodes: number | null;
+  seasonBreakdown?: {
+    hasMatrixRows?: boolean;
+    languages?: Array<{
+      dubbedEpisodes: number | null;
+      totalEpisodes: number | null;
+      isComplete?: boolean;
+      availabilityStatus?: string;
+    }>;
+  } | null;
+  totalSeasons?: number;
+  now?: Date;
+}): SeasonReleasedEpisodesInfo {
+  const {
+    anime,
+    seasonNumber: rawSeasonNum,
+    totalEpisodes: rawTotalEps,
+    seasonBreakdown,
+    totalSeasons = 1,
+    now = new Date(),
+  } = params;
+
+  const seasonNumber = Math.max(1, Math.floor(Number(rawSeasonNum) || 1));
+  const totalEpisodes =
+    rawTotalEps !== null && rawTotalEps !== undefined && Number(rawTotalEps) > 0
+      ? Math.floor(Number(rawTotalEps))
+      : null;
+
+  const buildUnrestricted = (
+    source: 'completed' | 'unrestricted',
+    isAiringSeason = false
+  ): SeasonReleasedEpisodesInfo => ({
+    seasonNumber,
+    isAiringSeason,
+    releasedEpisodes: totalEpisodes,
+    totalEpisodes,
+    isRestricted: false,
+    nextUnlockEpisode: null,
+    nextUnlockLabel: null,
+    helperText: null,
+    source,
+  });
+
+  if (!anime || typeof anime !== 'object') {
+    return buildUnrestricted('unrestricted', false);
+  }
+
+  // 1. If the anime (and all its platforms) is NOT effectively airing, everything is released.
+  if (!isEffectivelyAiring(anime)) {
+    return buildUnrestricted('completed', false);
+  }
+
+  const airingPlatforms = getAiringPlatformEntries(anime);
+  const matrixStats = extractMatrixSeasonStats(anime.dub_matrix ?? anime.dubMatrix, seasonNumber);
+
+  // Extract breakdown-level language dub stats as well
+  let breakdownMaxDubbed: number | null = null;
+  let breakdownHasOngoing = false;
+  let breakdownAnyComplete = false;
+  if (seasonBreakdown?.languages && seasonBreakdown.languages.length > 0) {
+    for (const lang of seasonBreakdown.languages) {
+      const st = String(lang.availabilityStatus || '').toLowerCase();
+      if (st === 'ongoing' || st === 'partial' || st === 'announced') {
+        breakdownHasOngoing = true;
+      }
+      if (lang.isComplete || st === 'complete') {
+        breakdownAnyComplete = true;
+      }
+      if (typeof lang.dubbedEpisodes === 'number' && Number.isFinite(lang.dubbedEpisodes) && lang.dubbedEpisodes >= 0) {
+        if (lang.dubbedEpisodes > 0 || st === 'ongoing' || st === 'announced' || st === 'partial') {
+          breakdownMaxDubbed =
+            breakdownMaxDubbed === null
+              ? Math.floor(lang.dubbedEpisodes)
+              : Math.max(breakdownMaxDubbed, Math.floor(lang.dubbedEpisodes));
+        }
+      }
+    }
+  }
+
+  // 2. Match airing platforms to this specific season
+  const taggedAiringPlatforms = airingPlatforms.filter(
+    (p) => extractSeasonNumber(p.seasonLabel || p.label) !== null
+  );
+  const exactSeasonPlatforms = taggedAiringPlatforms.filter(
+    (p) => extractSeasonNumber(p.seasonLabel || p.label) === seasonNumber
+  );
+  const untaggedAiringPlatforms = airingPlatforms.filter(
+    (p) => extractSeasonNumber(p.seasonLabel || p.label) === null
+  );
+
+  const animeExplicitCurrentSeason = extractSeasonNumber(anime.current_season ?? anime.season);
+
+  let isThisSeasonAiring = false;
+  let matchedPlatforms: ResolvedPlatformWatchEntry[] = [];
+
+  if (exactSeasonPlatforms.length > 0) {
+    isThisSeasonAiring = true;
+    matchedPlatforms = exactSeasonPlatforms;
+  } else if (taggedAiringPlatforms.length > 0 && untaggedAiringPlatforms.length === 0) {
+    // Airing platforms explicitly point to OTHER season(s), so this season is Completed unless matrix says ongoing
+    isThisSeasonAiring = matrixStats.hasOngoing || breakdownHasOngoing;
+    matchedPlatforms = [];
+  } else if (totalSeasons > 1) {
+    // Multi-season airing anime with untagged airing platforms
+    if (animeExplicitCurrentSeason !== null) {
+      isThisSeasonAiring = seasonNumber === animeExplicitCurrentSeason;
+    } else if (matrixStats.hasOngoing || breakdownHasOngoing) {
+      isThisSeasonAiring = true;
+    } else if (matrixStats.anyComplete || breakdownAnyComplete) {
+      isThisSeasonAiring = false;
+    } else {
+      // Default to latest season as the actively airing season
+      isThisSeasonAiring = seasonNumber === totalSeasons;
+    }
+    matchedPlatforms = isThisSeasonAiring ? untaggedAiringPlatforms : [];
+  } else {
+    // Single-season airing anime
+    isThisSeasonAiring = true;
+    matchedPlatforms = airingPlatforms;
+  }
+
+  if (!isThisSeasonAiring) {
+    return buildUnrestricted('completed', false);
+  }
+
+  // Pick the richest airing platform (prefer one with airingStartDate, then broadcastDay/Time, then currentEpisode)
+  const primaryPlatform =
+    matchedPlatforms.find((p) => Boolean(p.airingStartDate)) ||
+    matchedPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+    matchedPlatforms.find((p) => p.currentEpisode !== undefined && p.currentEpisode > 0) ||
+    matchedPlatforms[0] ||
+    null;
+
+  const istNow = getIstDateParts(now);
+
+  const rawDay =
+    primaryPlatform?.broadcastDay?.trim() ||
+    String(anime.broadcast_day ?? anime.broadcastDay ?? '').trim();
+  const isDaily = rawDay.toLowerCase() === 'daily';
+  const canonicalDay =
+    rawDay && !isDaily ? normalizeBroadcastDay({ broadcast_day: rawDay }) : null;
+
+  const rawTime =
+    primaryPlatform?.broadcastTime?.trim() ||
+    normalizeBroadcastTime(anime) ||
+    '';
+  const broadcastMinutes = parseBroadcastTimeMinutes(rawTime);
+  const formattedTimeIst = formatBroadcastTimeIst(rawTime);
+  const hasVerifiedTime = broadcastMinutes !== null && Boolean(formattedTimeIst);
+
+  const airingStartDate =
+    primaryPlatform?.airingStartDate ||
+    (typeof anime.airing_start_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(anime.airing_start_date)
+      ? anime.airing_start_date
+      : undefined) ||
+    (typeof anime.airingStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(anime.airingStartDate)
+      ? anime.airingStartDate
+      : undefined);
+
+  const episodeOffset =
+    primaryPlatform?.episodeOffset !== undefined && Number.isFinite(primaryPlatform.episodeOffset)
+      ? primaryPlatform.episodeOffset
+      : 0;
+
+  const startEpisode =
+    primaryPlatform?.startEpisode !== undefined && primaryPlatform.startEpisode >= 1
+      ? Math.floor(primaryPlatform.startEpisode)
+      : 1;
+
+  let released: number | null = null;
+  let source: SeasonReleasedEpisodesInfo['source'] = 'unrestricted';
+  let nextUnlockLabel: string | null = null;
+
+  if (airingStartDate) {
+    const diffDays = daysBetweenIsoDates(airingStartDate, istNow.isoDate);
+    if (diffDays !== null) {
+      source = 'airingStartDate';
+      const startWeekday = canonicalDay || getWeekdayNameFromIso(airingStartDate);
+
+      if (diffDays < 0) {
+        // Premiere date has not arrived yet
+        released = Math.max(0, startEpisode - 1);
+        const daysUntilPremiere = Math.abs(diffDays);
+        nextUnlockLabel = formatUnlockWhenLabel(daysUntilPremiere, startWeekday, formattedTimeIst);
+      } else if (isDaily) {
+        const todayScheduledEp = startEpisode + diffDays - episodeOffset;
+        if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
+          released = Math.max(0, todayScheduledEp - 1);
+          nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
+        } else {
+          released = Math.max(0, todayScheduledEp);
+          const tomorrowIdx = (istNow.weekdayIndex + 1) % 7;
+          nextUnlockLabel = formatUnlockWhenLabel(1, CANONICAL_BROADCAST_DAYS[tomorrowIdx], formattedTimeIst);
+        }
+      } else {
+        // Weekly cadence anchored on airingStartDate
+        const weeksElapsed = Math.floor(diffDays / 7);
+        const dayRemainder = diffDays % 7;
+        const weekScheduledEp = startEpisode + weeksElapsed - episodeOffset;
+
+        if (dayRemainder === 0) {
+          // Today is release day in IST
+          if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
+            released = Math.max(0, weekScheduledEp - 1);
+            nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
+          } else {
+            released = Math.max(0, weekScheduledEp);
+            nextUnlockLabel = formatUnlockWhenLabel(7, startWeekday || istNow.dayName, formattedTimeIst);
+          }
+        } else {
+          // This week's episode already aired `dayRemainder` days ago
+          released = Math.max(0, weekScheduledEp);
+          const daysUntilNext = 7 - dayRemainder;
+          const nextDayIdx = (istNow.weekdayIndex + daysUntilNext) % 7;
+          nextUnlockLabel = formatUnlockWhenLabel(
+            daysUntilNext,
+            startWeekday || CANONICAL_BROADCAST_DAYS[nextDayIdx],
+            formattedTimeIst
+          );
+        }
+      }
+    }
+  }
+
+  // Fallback when no airingStartDate is set: highest dubbed_episodes in anime_dub_matrix (or currentEpisode from platforms_data)
+  if (released === null) {
+    const matrixCandidate =
+      matrixStats.maxDubbed !== null && breakdownMaxDubbed !== null
+        ? Math.max(matrixStats.maxDubbed, breakdownMaxDubbed)
+        : matrixStats.maxDubbed ?? breakdownMaxDubbed;
+
+    let platformCurrentEp: number | null = null;
+    for (const p of matchedPlatforms) {
+      if (p.currentEpisode !== undefined && p.currentEpisode !== null && p.currentEpisode > 0) {
+        const ep = Math.floor(p.currentEpisode);
+        platformCurrentEp = platformCurrentEp === null ? ep : Math.max(platformCurrentEp, ep);
+      }
+    }
+
+    const animeCurrentRaw = anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
+    const animeCurrentEp =
+      animeCurrentRaw !== null && animeCurrentRaw !== undefined && Number(animeCurrentRaw) > 0
+        ? Math.floor(Number(animeCurrentRaw))
+        : null;
+
+    if (matrixCandidate !== null || platformCurrentEp !== null) {
+      if (matrixCandidate !== null && platformCurrentEp !== null) {
+        released = Math.max(matrixCandidate, platformCurrentEp);
+        source = matrixCandidate >= platformCurrentEp ? 'dubMatrix' : 'currentEpisode';
+      } else if (matrixCandidate !== null) {
+        released = matrixCandidate;
+        source = 'dubMatrix';
+      } else {
+        released = platformCurrentEp as number;
+        source = 'currentEpisode';
+      }
+    } else if (animeCurrentEp !== null) {
+      released = animeCurrentEp;
+      source = 'currentEpisode';
+    }
+
+    // Compute helpful next-unlock label if broadcast schedule is verified
+    if (released !== null) {
+      if (isDaily) {
+        if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
+          nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
+        } else {
+          const tomorrowIdx = (istNow.weekdayIndex + 1) % 7;
+          nextUnlockLabel = formatUnlockWhenLabel(1, CANONICAL_BROADCAST_DAYS[tomorrowIdx], formattedTimeIst);
+        }
+      } else if (canonicalDay) {
+        const targetIdx = CANONICAL_BROADCAST_DAYS.indexOf(canonicalDay);
+        if (targetIdx >= 0) {
+          let daysUntil = (targetIdx - istNow.weekdayIndex + 7) % 7;
+          if (daysUntil === 0 && hasVerifiedTime && istNow.minutesSinceMidnight >= (broadcastMinutes as number)) {
+            daysUntil = 7;
+          }
+          nextUnlockLabel = formatUnlockWhenLabel(daysUntil, canonicalDay, formattedTimeIst);
+        }
+      }
+    }
+  }
+
+  // If no release data is available at all, avoid locking episodes arbitrarily
+  if (released === null) {
+    return buildUnrestricted('unrestricted', true);
+  }
+
+  const clampedReleased =
+    totalEpisodes !== null
+      ? Math.max(0, Math.min(Math.floor(released), totalEpisodes))
+      : Math.max(0, Math.floor(released));
+
+  const isRestricted = totalEpisodes !== null && clampedReleased < totalEpisodes;
+  const nextUnlockEpisode = isRestricted ? clampedReleased + 1 : null;
+
+  let helperText: string | null = null;
+  if (isRestricted && totalEpisodes !== null && nextUnlockEpisode !== null) {
+    const baseText = `${clampedReleased} of ${totalEpisodes} episodes released`;
+    helperText = nextUnlockLabel
+      ? `${baseText} • Ep ${nextUnlockEpisode} unlocks ${nextUnlockLabel}`
+      : baseText;
+  }
+
+  return {
+    seasonNumber,
+    isAiringSeason: true,
+    releasedEpisodes: clampedReleased,
+    totalEpisodes,
+    isRestricted,
+    nextUnlockEpisode,
+    nextUnlockLabel: isRestricted ? nextUnlockLabel : null,
+    helperText,
+    source,
+  };
+}
+
+
 
