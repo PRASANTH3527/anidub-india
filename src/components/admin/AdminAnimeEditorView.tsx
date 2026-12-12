@@ -37,6 +37,12 @@ import {
   normalizeSeasonEntryType,
 } from '../../utils/animeContentType';
 import { isTvBroadcastPlatformName } from '../../utils/ottHub';
+import {
+  sanitizePlatformAiringStartDate,
+  sanitizePlatformCurrentEpisode,
+  sanitizePlatformEpisodeOffset,
+  sanitizePlatformSeasonLabel,
+} from '../../utils/dataNormalization';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
@@ -60,6 +66,10 @@ interface PartnerDraft {
   broadcastDay: string;
   broadcastTime: string;
   note: string;
+  seasonLabel: string;
+  airingStartDate: string;
+  currentEpisode: string;
+  episodeOffset: string;
 }
 
 const PLATFORM_BROADCAST_DAY_OPTIONS = [
@@ -442,6 +452,12 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         rawStatus === 'Airing' || rawStatus === 'Completed' || rawStatus === 'Partial'
           ? rawStatus
           : '';
+      const rawCurrentEp = sanitizePlatformCurrentEpisode(
+        p.currentEpisode ?? p.current_episode
+      );
+      const rawOffset = sanitizePlatformEpisodeOffset(
+        p.episodeOffset ?? p.episode_offset
+      );
       return {
         name: pName,
         url: String(p.url || '').trim(),
@@ -453,6 +469,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         broadcastDay: String(p.broadcastDay || p.broadcast_day || '').trim(),
         broadcastTime: String(p.broadcastTime || p.broadcast_time || '').trim(),
         note: String(p.note || p.airing_note || '').trim(),
+        seasonLabel: sanitizePlatformSeasonLabel(p.seasonLabel ?? p.season_label) || '',
+        airingStartDate: sanitizePlatformAiringStartDate(p.airingStartDate ?? p.airing_start_date) || '',
+        currentEpisode: rawCurrentEp !== undefined ? String(rawCurrentEp) : '',
+        episodeOffset: rawOffset !== undefined && rawOffset !== 0 ? String(rawOffset) : '',
       };
     };
 
@@ -804,6 +824,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const cleanBroadcastDay = String(p.broadcastDay || '').trim().slice(0, 40);
           const cleanBroadcastTime = String(p.broadcastTime || '').trim().slice(0, 40);
           const cleanNote = String(p.note || '').trim().slice(0, 160);
+          const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
+          const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
+          const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
+          const cleanOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
           return {
             name: cleanName,
             platform: cleanName,
@@ -816,6 +840,12 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
             ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
             ...(cleanNote ? { note: cleanNote } : {}),
+            ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
+            ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
+            ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+            ...(cleanOffset !== undefined && cleanOffset !== 0
+              ? { episodeOffset: cleanOffset }
+              : {}),
           };
         });
 
@@ -1651,6 +1681,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           broadcastDay: '',
                           broadcastTime: '',
                           note: '',
+                          seasonLabel: '',
+                          airingStartDate: '',
+                          currentEpisode: '',
+                          episodeOffset: '',
                         },
                       ]);
                       setIsDirty(true);
@@ -1849,6 +1883,111 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                         />
                       </div>
+
+                      {/* Schedule Episode Tracking (Airing Platforms) */}
+                      {(partner.status === 'Airing' ||
+                        (!partner.status && airingStatus === 'Airing') ||
+                        Boolean(
+                          partner.seasonLabel ||
+                            partner.airingStartDate ||
+                            partner.currentEpisode ||
+                            partner.episodeOffset
+                        )) && (
+                        <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end pt-1.5 border-t border-[var(--border-subtle)]/50">
+                          <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                              Season Label
+                            </span>
+                            <input
+                              type="text"
+                              value={partner.seasonLabel || ''}
+                              maxLength={24}
+                              data-testid={`partner-season-label-${idx}`}
+                              aria-label={`Season label for platform row ${idx + 1}`}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPartners((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, seasonLabel: val } : item
+                                  )
+                                );
+                                setIsDirty(true);
+                              }}
+                              placeholder="e.g. S3"
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                            />
+                          </label>
+                          <label className="col-span-1 sm:col-span-4 flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                              Ep 1 Start Date
+                            </span>
+                            <input
+                              type="date"
+                              value={partner.airingStartDate || ''}
+                              data-testid={`partner-start-date-${idx}`}
+                              aria-label={`Episode 1 airing start date for platform row ${idx + 1}`}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPartners((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, airingStartDate: val } : item
+                                  )
+                                );
+                                setIsDirty(true);
+                              }}
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                            />
+                          </label>
+                          <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                              Current Ep #
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              value={partner.currentEpisode || ''}
+                              data-testid={`partner-current-ep-${idx}`}
+                              aria-label={`Current episode override for platform row ${idx + 1}`}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPartners((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, currentEpisode: val } : item
+                                  )
+                                );
+                                setIsDirty(true);
+                              }}
+                              placeholder="Auto / Override"
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                            />
+                          </label>
+                          <label className="col-span-1 sm:col-span-2 flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                              Delay Offset
+                            </span>
+                            <input
+                              type="number"
+                              min={-500}
+                              max={500}
+                              value={partner.episodeOffset || ''}
+                              data-testid={`partner-ep-offset-${idx}`}
+                              aria-label={`Episode hiatus delay offset for platform row ${idx + 1}`}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPartners((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, episodeOffset: val } : item
+                                  )
+                                );
+                                setIsDirty(true);
+                              }}
+                              placeholder="0"
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                            />
+                          </label>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]/70">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">

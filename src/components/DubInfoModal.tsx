@@ -245,6 +245,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     broadcastDay?: string;
     broadcastTime?: string;
     note?: string;
+    seasonLabel?: string;
+    airingStartDate?: string;
+    currentEpisode?: string;
+    episodeOffset?: string;
   }[] => {
     if (!data) {
       return [
@@ -257,6 +261,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           broadcastDay: '',
           broadcastTime: '',
           note: '',
+          seasonLabel: '',
+          airingStartDate: '',
+          currentEpisode: '',
+          episodeOffset: '',
         },
       ];
     }
@@ -277,6 +285,18 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       broadcastDay: String(partner.broadcastDay || '').trim(),
       broadcastTime: String(partner.broadcastTime || '').trim(),
       note: String(partner.note || '').trim(),
+      seasonLabel: String(partner.seasonLabel || '').trim(),
+      airingStartDate: String(partner.airingStartDate || '').trim(),
+      currentEpisode:
+        partner.currentEpisode !== undefined && partner.currentEpisode !== null
+          ? String(partner.currentEpisode)
+          : '',
+      episodeOffset:
+        partner.episodeOffset !== undefined &&
+        partner.episodeOffset !== null &&
+        Number(partner.episodeOffset) !== 0
+          ? String(partner.episodeOffset)
+          : '',
     }));
   };
 
@@ -290,6 +310,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     broadcastDay?: string;
     broadcastTime?: string;
     note?: string;
+    seasonLabel?: string;
+    airingStartDate?: string;
+    currentEpisode?: string;
+    episodeOffset?: string;
   }[]>(() => parseStreamingPartners(initialData));
 
   const resolveEditableStatus = (animeObj: any, resolvedType?: string): string => {
@@ -576,6 +600,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           broadcastDay: '',
           broadcastTime: '',
           note: '',
+          seasonLabel: '',
+          airingStartDate: '',
+          currentEpisode: '',
+          episodeOffset: '',
         },
       ];
     });
@@ -590,7 +618,19 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const updateStreamingPartner = (
     index: number,
-    field: 'name' | 'url' | 'languages' | 'label' | 'status' | 'broadcastDay' | 'broadcastTime' | 'note',
+    field:
+      | 'name'
+      | 'url'
+      | 'languages'
+      | 'label'
+      | 'status'
+      | 'broadcastDay'
+      | 'broadcastTime'
+      | 'note'
+      | 'seasonLabel'
+      | 'airingStartDate'
+      | 'currentEpisode'
+      | 'episodeOffset',
     value: any
   ) => {
     setHasTouchedStreamingPartners(true);
@@ -725,7 +765,16 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       const hasUrl = Boolean(p.url && p.url.trim());
       const hasLabel = Boolean(p.label && p.label.trim());
       const hasLangs = Array.isArray(p.languages) && p.languages.length > 0;
-      if (hasUrl || hasLabel || hasLangs) return true;
+      const hasScheduleMeta = Boolean(
+        p.status ||
+          p.broadcastDay?.trim() ||
+          p.broadcastTime?.trim() ||
+          p.note?.trim() ||
+          p.seasonLabel?.trim() ||
+          p.airingStartDate?.trim() ||
+          p.currentEpisode?.trim()
+      );
+      if (hasUrl || hasLabel || hasLangs || hasScheduleMeta) return true;
       // Preserve an explicitly selected platform only when user intentionally edited partners (e.g. TV channel or edit mode)
       if (!isPublicSubmitMode && hasTouchedStreamingPartners && p.name?.trim()) return true;
       return false;
@@ -1402,6 +1451,88 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                             />
                           </div>
+
+                          {/* Schedule Episode Tracking (Airing Platforms) */}
+                          {(partner.status === 'Airing' ||
+                            (!partner.status &&
+                              (statusState === 'Airing' || statusState === 'Ongoing')) ||
+                            Boolean(
+                              partner.seasonLabel ||
+                                partner.airingStartDate ||
+                                partner.currentEpisode ||
+                                partner.episodeOffset
+                            )) && (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-[var(--border-subtle)]/60">
+                              <label className="flex flex-col gap-0.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                  Season Label
+                                </span>
+                                <input
+                                  type="text"
+                                  value={partner.seasonLabel || ''}
+                                  maxLength={24}
+                                  data-testid={`modal-partner-season-label-${idx}`}
+                                  onChange={(e) =>
+                                    updateStreamingPartner(idx, 'seasonLabel', e.target.value)
+                                  }
+                                  placeholder="e.g. S3"
+                                  aria-label={`Season label for ${activePlatformLabel} link ${idx + 1}`}
+                                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-0.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                  Ep 1 Start Date
+                                </span>
+                                <input
+                                  type="date"
+                                  value={partner.airingStartDate || ''}
+                                  data-testid={`modal-partner-start-date-${idx}`}
+                                  onChange={(e) =>
+                                    updateStreamingPartner(idx, 'airingStartDate', e.target.value)
+                                  }
+                                  aria-label={`Episode 1 airing start date for ${activePlatformLabel} link ${idx + 1}`}
+                                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-0.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                  Current Ep #
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={5000}
+                                  value={partner.currentEpisode || ''}
+                                  data-testid={`modal-partner-current-ep-${idx}`}
+                                  onChange={(e) =>
+                                    updateStreamingPartner(idx, 'currentEpisode', e.target.value)
+                                  }
+                                  placeholder="Auto"
+                                  aria-label={`Current episode override for ${activePlatformLabel} link ${idx + 1}`}
+                                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-0.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                  Delay Offset
+                                </span>
+                                <input
+                                  type="number"
+                                  min={-500}
+                                  max={500}
+                                  value={partner.episodeOffset || ''}
+                                  data-testid={`modal-partner-ep-offset-${idx}`}
+                                  onChange={(e) =>
+                                    updateStreamingPartner(idx, 'episodeOffset', e.target.value)
+                                  }
+                                  placeholder="0"
+                                  aria-label={`Episode delay offset for ${activePlatformLabel} link ${idx + 1}`}
+                                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                />
+                              </label>
+                            </div>
+                          )}
 
                           {/* Per-Platform Language Selection Checkboxes */}
                           {streamingPartners.length > 1 && (

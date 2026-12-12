@@ -4,7 +4,12 @@ import { Anime, normalizeAnimeList } from '../types';
 import { PlatformIcon } from './PlatformIcons';
 import { OptimizedImage } from './OptimizedImage';
 import { SchedulePageSkeleton } from './ui/EclipseState';
-import { countAiringSimulcasts } from '../utils/schedule';
+import {
+  countAiringSimulcasts,
+  getIstDateParts,
+  resolveScheduleEpisodeRelease,
+  type DayName,
+} from '../utils/schedule';
 import { isEffectivelyAiring } from '../utils/animeStatus';
 import { getAiringPlatformEntries, type ResolvedPlatformWatchEntry } from '../utils/ottHub';
 import { filterIndianDubLanguages } from '../utils/languages';
@@ -50,12 +55,6 @@ function getLanguageAbbrev(lang: string): string {
     English: 'ENG',
   };
   return map[lang] || lang.slice(0, 3).toUpperCase();
-}
-
-function formatScheduleTimeWithIst(rawTime: string): string {
-  const trimmed = rawTime.trim();
-  if (!trimmed) return '';
-  return /\bist\b/i.test(trimmed) ? trimmed : `${trimmed} IST`;
 }
 
 interface ResolvedScheduleSlot {
@@ -179,11 +178,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   const airingSimulcastCount = useMemo(() => countAiringSimulcasts(animeList), [animeList]);
 
-  const todayIndex = new Date().getDay();
-  const adjustedTodayIndex = todayIndex === 0 ? 6 : todayIndex - 1;
-  const todayId = DAYS[adjustedTodayIndex].id;
+  const [istNowDate, setIstNowDate] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setIstNowDate(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  const [selectedDay, setSelectedDay] = useState<string>(todayId);
+  const todayIst = useMemo(() => getIstDateParts(istNowDate), [istNowDate]);
+  const todayId: DayName = todayIst.dayName;
+
+  const [selectedDay, setSelectedDay] = useState<DayName>(() => getIstDateParts(new Date()).dayName);
   const [selectedLang, setSelectedLang] = useState<string>('All');
   const [showMoreLangs, setShowMoreLangs] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -245,7 +249,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   const currentDaySlots = scheduleByDay[selectedDay] || [];
 
-  const renderScheduleCard = (slot: ResolvedScheduleSlot, isFallbackUnverified = false) => {
+  const renderScheduleCard = (
+    slot: ResolvedScheduleSlot,
+    targetDayName: DayName,
+    isFallbackUnverified = false
+  ) => {
     const {
       anime,
       airingPlatforms,
@@ -260,12 +268,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       : [];
     const primaryPlatformName =
       primaryAiringPlatform?.name || verifiedPlatforms[0] || '';
-    const verifiedTime =
+    const effectiveRawTime =
       !isFallbackUnverified && slotVerifiedTime
-        ? formatScheduleTimeWithIst(slotVerifiedTime)
+        ? slotVerifiedTime
         : slotVerifiedTime && isPlatformOnlyAiring
-          ? formatScheduleTimeWithIst(slotVerifiedTime)
+          ? slotVerifiedTime
           : null;
+
+    const release = resolveScheduleEpisodeRelease({
+      anime: anime as Record<string, any>,
+      primaryAiringPlatform,
+      isDaily,
+      verifiedTime: effectiveRawTime,
+      targetDayName,
+      now: istNowDate,
+    });
 
     const airingTagLangs = filterIndianDubLanguages(
       primaryAiringPlatform?.languages || []
@@ -277,9 +294,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       : '';
     const platformNote = primaryAiringPlatform?.note?.trim() || '';
 
+    const isLivePill = release.releaseState === 'live';
+    const isUpcomingTodayPill = release.releaseState === 'upcoming' && release.isToday && release.episodeNumber !== null;
+    const isFutureOrScheduledTimePill =
+      (release.releaseState === 'future' ||
+        release.releaseState === 'aired' ||
+        release.releaseState === 'upcoming') &&
+      Boolean(release.formattedTimeIst);
+
     return (
       <div
-        key={anime.id}
+        key={`${anime.id}-${targetDayName}`}
         onClick={() => onSelectAnime(anime)}
         role="button"
         tabIndex={0}
@@ -307,17 +332,41 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
         {/* Details */}
         <div className="flex-1 min-w-0 space-y-1.5">
-          {/* Verified Broadcast Time or Honest Unverified State */}
+          {/* IST Live / Upcoming Release Pill + Exact Episode Release Badge */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {verifiedTime ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border border-[var(--accent-primary)]/30 text-[11px] font-bold">
-                <Clock className="w-3 h-3 text-[var(--accent-primary)]" />
-                {verifiedTime}
+            {isLivePill ? (
+              <span
+                data-testid="schedule-ep-status-pill"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/15 text-[#059669] dark:text-[#34D399] border border-[#34D399]/40 text-[11px] font-bold tabular-nums"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
+                {release.statusPillText}
+              </span>
+            ) : isUpcomingTodayPill ? (
+              <span
+                data-testid="schedule-ep-status-pill"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[11px] font-bold tabular-nums"
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                {release.statusPillText}
+              </span>
+            ) : isFutureOrScheduledTimePill ? (
+              <span
+                data-testid="schedule-ep-status-pill"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border border-[var(--accent-primary)]/30 text-[11px] font-bold tabular-nums"
+              >
+                <Clock className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
+                {release.statusPillText}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-medium">
-                <Clock className="w-3 h-3 text-[var(--text-secondary)]" />
-                {t('schedule:timeNotVerified', 'Time not verified')}
+              <span
+                data-testid="schedule-ep-status-pill"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-medium tabular-nums"
+              >
+                <Clock className="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
+                {release.releaseState === 'tba' && release.isToday
+                  ? release.statusPillText
+                  : t('schedule:timeNotVerified', 'Time not verified')}
               </span>
             )}
 
@@ -327,9 +376,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </span>
             )}
 
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-medium">
-              <Tv className="w-3 h-3 text-[var(--accent-primary)]" />
-              {anime.episodesCount && anime.episodesCount > 0 ? `${anime.episodesCount} EPS` : 'Airing'}
+            <span
+              data-testid="schedule-ep-count-pill"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border text-[11px] tabular-nums ${
+                release.episodeBadgeText
+                  ? 'bg-[var(--accent-primary)]/10 text-[var(--text-primary)] border-[var(--accent-primary)]/25 font-bold'
+                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] font-medium'
+              }`}
+            >
+              <Tv className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
+              {release.episodeBadgeText || release.fallbackCountText}
             </span>
           </div>
 
@@ -602,7 +658,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       {viewMode === 'day' ? (
         currentDaySlots.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {currentDaySlots.map((anime) => renderScheduleCard(anime, false))}
+            {currentDaySlots.map((slot) => renderScheduleCard(slot, selectedDay, false))}
           </div>
         ) : (
           <div className="space-y-6">
@@ -645,7 +701,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {currentlyAiringFallback.map((anime) => renderScheduleCard(anime, true))}
+                  {currentlyAiringFallback.map((slot) => renderScheduleCard(slot, selectedDay, true))}
                 </div>
               </div>
             )}
@@ -664,7 +720,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </span>
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {scheduleByDay[day.id].map((anime) => renderScheduleCard(anime, false))}
+                  {scheduleByDay[day.id].map((slot) => renderScheduleCard(slot, day.id, false))}
                 </div>
               </div>
             ))
@@ -687,7 +743,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
               {currentlyAiringFallback.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {currentlyAiringFallback.map((anime) => renderScheduleCard(anime, true))}
+                  {currentlyAiringFallback.map((slot) => renderScheduleCard(slot, todayId, true))}
                 </div>
               )}
             </div>

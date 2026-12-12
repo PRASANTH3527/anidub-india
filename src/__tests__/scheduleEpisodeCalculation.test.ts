@@ -1,0 +1,372 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  buildStreamingPartnersPayload,
+  normalizeStreamingPartners,
+  resolveAnimeStreamingPartners,
+} from '../utils/dataNormalization';
+import { getAiringPlatformEntries, resolveAllPlatformWatchEntries } from '../utils/ottHub';
+import {
+  buildVerifiedScheduleData,
+  daysBetweenIsoDates,
+  getIstDateParts,
+  getScheduleDateForWeekday,
+  parseBroadcastTimeMinutes,
+  resolveScheduleEpisodeRelease,
+} from '../utils/schedule';
+import { normalizeAnimeRecord } from '../types';
+
+test('normalizeStreamingPartners and buildStreamingPartnersPayload round-trip schedule episode fields', () => {
+  const input = [
+    {
+      name: 'Crunchyroll',
+      url: 'https://www.crunchyroll.com/series/test',
+      languages: ['Hindi', 'Tamil'],
+      status: 'Airing' as const,
+      broadcastDay: 'Saturday',
+      broadcastTime: '07:00 PM IST',
+      note: 'Season 3 simulcast',
+      seasonLabel: 'S3',
+      airingStartDate: '2026-01-10',
+      currentEpisode: 11,
+      episodeOffset: 1,
+    },
+    {
+      name: 'Netflix',
+      url: 'https://www.netflix.com/title/123',
+      languages: ['Hindi'],
+      status: 'Completed' as const,
+      airingStartDate: 'invalid-date',
+      currentEpisode: -4,
+      episodeOffset: 0,
+    },
+  ];
+
+  const normalized = normalizeStreamingPartners(input);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].seasonLabel, 'S3');
+  assert.equal(normalized[0].airingStartDate, '2026-01-10');
+  assert.equal(normalized[0].currentEpisode, 11);
+  assert.equal(normalized[0].episodeOffset, 1);
+
+  assert.equal(normalized[1].airingStartDate, undefined);
+  assert.equal(normalized[1].currentEpisode, undefined);
+  assert.equal(normalized[1].episodeOffset, undefined);
+
+  const payload = buildStreamingPartnersPayload(input, ['Hindi', 'Tamil'], 'Crunchyroll', ['Hindi']);
+  assert.equal(payload.serializedPartners[0].seasonLabel, 'S3');
+  assert.equal(payload.serializedPartners[0].airingStartDate, '2026-01-10');
+  assert.equal(payload.serializedPartners[0].currentEpisode, 11);
+  assert.equal(payload.serializedPartners[0].episodeOffset, 1);
+
+  const resolvedFromRecord = resolveAnimeStreamingPartners({
+    platforms_data: JSON.stringify(payload.serializedPartners),
+  });
+  assert.equal(resolvedFromRecord[0].seasonLabel, 'S3');
+  assert.equal(resolvedFromRecord[0].airingStartDate, '2026-01-10');
+  assert.equal(resolvedFromRecord[0].currentEpisode, 11);
+  assert.equal(resolvedFromRecord[0].episodeOffset, 1);
+
+  const ottEntries = resolveAllPlatformWatchEntries({
+    platforms_data: JSON.stringify(payload.serializedPartners),
+  });
+  assert.equal(ottEntries[0].seasonLabel, 'S3');
+  assert.equal(ottEntries[0].airingStartDate, '2026-01-10');
+  assert.equal(ottEntries[0].currentEpisode, 11);
+  assert.equal(ottEntries[0].episodeOffset, 1);
+
+  const airingEntries = getAiringPlatformEntries({
+    platforms_data: JSON.stringify(payload.serializedPartners),
+  });
+  assert.equal(airingEntries.length, 1);
+  assert.equal(airingEntries[0].seasonLabel, 'S3');
+});
+
+test('IST date helpers and broadcast time parser work deterministically', () => {
+  // 2026-05-09 14:00:00 UTC === 2026-05-09 19:30:00 IST (Saturday, 1170 mins)
+  const satEveningIst = new Date('2026-05-09T14:00:00Z');
+  const ist = getIstDateParts(satEveningIst);
+  assert.equal(ist.isoDate, '2026-05-09');
+  assert.equal(ist.dayName, 'Saturday');
+  assert.equal(ist.minutesSinceMidnight, 19 * 60 + 30);
+
+  assert.equal(daysBetweenIsoDates('2026-05-01', '2026-05-09'), 8);
+  assert.equal(getScheduleDateForWeekday('Saturday', satEveningIst).isToday, true);
+  assert.equal(getScheduleDateForWeekday('Sunday', satEveningIst).isoDate, '2026-05-10');
+  assert.equal(getScheduleDateForWeekday('Sunday', satEveningIst).isFuture, true);
+
+  assert.equal(parseBroadcastTimeMinutes('07:00 PM IST'), 19 * 60);
+  assert.equal(parseBroadcastTimeMinutes('5:30 pm'), 17 * 60 + 30);
+  assert.equal(parseBroadcastTimeMinutes('12:00 AM IST'), 0);
+  assert.equal(parseBroadcastTimeMinutes('19:45 IST'), 19 * 60 + 45);
+  assert.equal(parseBroadcastTimeMinutes('Time TBA'), null);
+  assert.equal(parseBroadcastTimeMinutes('Time not verified'), null);
+});
+
+test('resolveScheduleEpisodeRelease computes Daily cadence from airingStartDate with delay offset and Live status', () => {
+  // Saturday 2026-05-09 at 18:00 IST (12:30 UTC) — after 05:30 PM IST broadcast
+  const now = new Date('2026-05-09T12:30:00Z');
+  const anime = {
+    id: 1,
+    title: 'Daily Hindi Dub',
+    status: 'Airing',
+    episodes_count: 24,
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Ani-One)',
+        url: 'https://youtube.com/@anione',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        broadcastTime: '05:30 PM IST',
+        airingStartDate: '2026-05-05', // 4 days before May 9 -> 4 + 1 = 5, minus offset 1 = EP 4
+        episodeOffset: 1,
+      },
+    ]),
+  };
+
+  const airingPlatform = getAiringPlatformEntries(anime)[0];
+  const release = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Saturday',
+    now,
+  });
+
+  assert.equal(release.episodeNumber, 4);
+  assert.equal(release.totalEpisodes, 24);
+  assert.equal(release.episodeBadgeText, 'EP 4 / 24');
+  assert.equal(release.releaseState, 'live');
+  assert.equal(release.isLiveNow, true);
+  assert.equal(release.statusPillText, 'EP 4 Live');
+
+  // Next day (Sunday 2026-05-10) -> EP 5 upcoming
+  const sundayRelease = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Sunday',
+    now,
+  });
+  assert.equal(sundayRelease.episodeNumber, 5);
+  assert.equal(sundayRelease.releaseState, 'future');
+  assert.equal(sundayRelease.isLiveNow, false);
+  assert.equal(sundayRelease.statusPillText, 'EP 5 • 05:30 PM IST');
+
+  // Day before airingStartDate (Monday 2026-05-04 < 2026-05-05) -> should NOT clamp to EP 1
+  const mondayBeforeStart = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Monday',
+    now,
+  });
+  assert.equal(mondayBeforeStart.episodeNumber, null);
+  assert.equal(mondayBeforeStart.fallbackCountText, '24 EPS');
+});
+
+test('resolveScheduleEpisodeRelease computes Weekly cadence with seasonLabel (S3 • EP 11 / 12) and clamps to total', () => {
+  // Saturday 2026-05-09 at 15:00 IST (09:30 UTC) — before 07:00 PM IST broadcast
+  const now = new Date('2026-05-09T09:30:00Z');
+  const anime = {
+    id: 2,
+    title: 'Seasonal Dub S3',
+    status: 'Airing',
+    episodes_count: 36,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        url: 'https://www.crunchyroll.com/series/s3',
+        languages: ['Hindi', 'Tamil'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '07:00 PM IST',
+        seasonLabel: 'S3',
+        episodeCount: 12,
+        airingStartDate: '2026-02-28', // 70 days earlier -> floor(70/7) + 1 = 11
+      },
+    ]),
+  };
+
+  const airingPlatform = getAiringPlatformEntries(anime)[0];
+  const release = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: false,
+    verifiedTime: '07:00 PM IST',
+    targetDayName: 'Saturday',
+    now,
+  });
+
+  assert.equal(release.episodeNumber, 11);
+  assert.equal(release.totalEpisodes, 12);
+  assert.equal(release.seasonLabel, 'S3');
+  assert.equal(release.episodeBadgeText, 'S3 • EP 11 / 12');
+  assert.equal(release.releaseState, 'upcoming');
+  assert.equal(release.isLiveNow, false);
+  assert.equal(release.statusPillText, 'S3 EP 11 • 07:00 PM IST');
+
+  // Verify clamping: far future date should clamp to 12
+  const farFuture = new Date('2026-08-01T09:30:00Z');
+  const clamped = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: false,
+    verifiedTime: '07:00 PM IST',
+    targetDayName: 'Saturday',
+    now: farFuture,
+  });
+  assert.equal(clamped.episodeNumber, 12);
+  assert.equal(clamped.episodeBadgeText, 'S3 • EP 12 / 12');
+});
+
+test('resolveScheduleEpisodeRelease uses anime_dub_matrix fallback (before vs after broadcast time and TBA safety)', () => {
+  const anime = {
+    id: 3,
+    title: 'Matrix Backed Simulcast',
+    status: 'Airing',
+    episodes_count: 12,
+    broadcast_day: 'Saturday',
+    broadcast_time: '08:00 PM IST',
+    dub_matrix: [
+      {
+        season_number: 2,
+        language_code: 'Hindi',
+        total_episodes: 12,
+        dubbed_episodes: 6,
+        availability_status: 'ongoing',
+        platform_name: 'Crunchyroll',
+      },
+    ],
+  };
+
+  // Saturday 05:00 PM IST (before 08:00 PM IST) -> nextEp = 6 + 1 = 7
+  const beforeBroadcast = new Date('2026-05-09T11:30:00Z');
+  const upcoming = resolveScheduleEpisodeRelease({
+    anime,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: beforeBroadcast,
+  });
+  assert.equal(upcoming.source, 'dubMatrix');
+  assert.equal(upcoming.episodeNumber, 7);
+  assert.equal(upcoming.episodeBadgeText, 'S2 • EP 7 / 12');
+  assert.equal(upcoming.releaseState, 'upcoming');
+  assert.equal(upcoming.isLiveNow, false);
+
+  // Saturday 09:00 PM IST (after 08:00 PM IST) -> baseEp = 6, Live now
+  const afterBroadcast = new Date('2026-05-09T15:30:00Z');
+  const live = resolveScheduleEpisodeRelease({
+    anime,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: afterBroadcast,
+  });
+  assert.equal(live.episodeNumber, 6);
+  assert.equal(live.releaseState, 'live');
+  assert.equal(live.isLiveNow, true);
+  assert.equal(live.statusPillText, 'S2 EP 6 Live');
+
+  // Time TBA on Today -> EP 7 • Today with NO fake Live status
+  const tba = resolveScheduleEpisodeRelease({
+    anime,
+    verifiedTime: null,
+    targetDayName: 'Saturday',
+    now: afterBroadcast,
+  });
+  assert.equal(tba.episodeNumber, 7);
+  assert.equal(tba.releaseState, 'tba');
+  assert.equal(tba.isLiveNow, false);
+  assert.equal(tba.statusPillText, 'S2 EP 7 • Today');
+});
+
+test('authoritative D1 episodes_count (170) overrides stale cached episodesCount (181) on My Hero Academia', () => {
+  const rawMha = {
+    id: 42,
+    title: 'My Hero Academia',
+    status: 'Airing',
+    episodes_count: 170,
+    episodesCount: 181, // stale cached count
+    broadcast_day: 'Saturday',
+    broadcast_time: '05:30 PM IST',
+    platform: 'Crunchyroll',
+    languages: 'Hindi, Tamil, Telugu',
+  };
+
+  const normalized = normalizeAnimeRecord(rawMha);
+  assert.equal(normalized.episodes_count, 170);
+  assert.equal(normalized.episodesCount, 170);
+
+  const schedule = buildVerifiedScheduleData([rawMha]);
+  assert.equal(schedule.scheduledItems[0].totalEpisodes, 170);
+
+  const release = resolveScheduleEpisodeRelease({
+    anime: rawMha,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Saturday',
+    now: new Date('2026-05-09T10:00:00Z'),
+  });
+  assert.equal(release.episodeNumber, null);
+  assert.equal(release.totalEpisodes, 170);
+  assert.equal(release.fallbackCountText, '170 EPS');
+});
+
+test('Daily cadence with currentEpisode projects exact offsets across past, today, and future days', () => {
+  // Wednesday 2026-05-06 at 20:00 IST (14:30 UTC) — after 05:30 PM IST broadcast
+  const wedAfterBroadcast = new Date('2026-05-06T14:30:00Z');
+  const anime = {
+    id: 55,
+    title: 'Daily Current Ep Override',
+    status: 'Airing',
+    episodes_count: 50,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        broadcastTime: '05:30 PM IST',
+        currentEpisode: 10,
+      },
+    ]),
+  };
+  const airingPlatform = getAiringPlatformEntries(anime)[0];
+
+  const todayRel = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Wednesday',
+    now: wedAfterBroadcast,
+  });
+  assert.equal(todayRel.episodeNumber, 10);
+  assert.equal(todayRel.isLiveNow, true);
+
+  const tomorrowRel = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Thursday',
+    now: wedAfterBroadcast,
+  });
+  assert.equal(tomorrowRel.episodeNumber, 11);
+  assert.equal(tomorrowRel.isLiveNow, false);
+
+  const yesterdayRel = resolveScheduleEpisodeRelease({
+    anime,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Tuesday',
+    now: wedAfterBroadcast,
+  });
+  assert.equal(yesterdayRel.episodeNumber, 9);
+});
+

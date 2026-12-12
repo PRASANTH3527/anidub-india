@@ -274,6 +274,50 @@ export function sanitizePlatformNote(raw: unknown): string | undefined {
   return cleaned ? cleaned.slice(0, 160) : undefined;
 }
 
+export function sanitizePlatformCurrentEpisode(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return undefined;
+  return Math.min(5000, Math.floor(num));
+}
+
+export function sanitizePlatformAiringStartDate(raw: unknown): string | undefined {
+  const cleaned = String(raw ?? '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return undefined;
+  const [yStr, mStr, dStr] = cleaned.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (!Number.isFinite(year) || year < 1970 || year > 2100) return undefined;
+  if (!Number.isFinite(month) || month < 1 || month > 12) return undefined;
+  if (!Number.isFinite(day) || day < 1 || day > 31) return undefined;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+export function sanitizePlatformEpisodeOffset(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return undefined;
+  const clamped = Math.max(-200, Math.min(500, Math.trunc(num)));
+  return clamped === 0 ? undefined : clamped;
+}
+
+export function sanitizePlatformSeasonLabel(raw: unknown): string | undefined {
+  const cleaned = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 24) : undefined;
+}
+
 export interface NormalizedStreamingPartner {
   name: string;
   platform: string;
@@ -287,6 +331,10 @@ export interface NormalizedStreamingPartner {
   broadcastDay?: string;
   broadcastTime?: string;
   note?: string;
+  currentEpisode?: number;
+  airingStartDate?: string;
+  episodeOffset?: number;
+  seasonLabel?: string;
 }
 
 /**
@@ -605,6 +653,18 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     const broadcastDay = sanitizePlatformBroadcastDay(rec.broadcastDay ?? rec.broadcast_day);
     const broadcastTime = sanitizePlatformBroadcastTime(rec.broadcastTime ?? rec.broadcast_time);
     const note = sanitizePlatformNote(rec.note ?? rec.airing_note ?? rec.airingNote);
+    const currentEpisode = sanitizePlatformCurrentEpisode(
+      rec.currentEpisode ?? rec.current_episode ?? rec.latestEpisode ?? rec.latest_episode
+    );
+    const airingStartDate = sanitizePlatformAiringStartDate(
+      rec.airingStartDate ?? rec.airing_start_date ?? rec.startDate ?? rec.start_date
+    );
+    const episodeOffset = sanitizePlatformEpisodeOffset(
+      rec.episodeOffset ?? rec.episode_offset
+    );
+    const seasonLabel = sanitizePlatformSeasonLabel(
+      rec.seasonLabel ?? rec.season_label
+    );
     if (!rawName && !rawUrl && languages.length === 0) continue;
     const resolvedName = rawName || 'Crunchyroll';
     normalized.push({
@@ -619,6 +679,10 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       ...(broadcastDay ? { broadcastDay } : {}),
       ...(broadcastTime ? { broadcastTime } : {}),
       ...(note ? { note } : {}),
+      ...(currentEpisode !== undefined ? { currentEpisode } : {}),
+      ...(airingStartDate ? { airingStartDate } : {}),
+      ...(episodeOffset !== undefined ? { episodeOffset } : {}),
+      ...(seasonLabel ? { seasonLabel } : {}),
     });
   }
   return normalized;
@@ -812,6 +876,18 @@ export function resolveAnimeStreamingPartners(
     if (!target.note && source.note) {
       target.note = source.note;
     }
+    if (target.currentEpisode === undefined && source.currentEpisode !== undefined) {
+      target.currentEpisode = source.currentEpisode;
+    }
+    if (!target.airingStartDate && source.airingStartDate) {
+      target.airingStartDate = source.airingStartDate;
+    }
+    if (target.episodeOffset === undefined && source.episodeOffset !== undefined) {
+      target.episodeOffset = source.episodeOffset;
+    }
+    if (!target.seasonLabel && source.seasonLabel) {
+      target.seasonLabel = source.seasonLabel;
+    }
   };
 
   for (let listIdx = 0; listIdx < orderedLists.length; listIdx++) {
@@ -880,6 +956,10 @@ export function resolveAnimeStreamingPartners(
           ...(item.broadcastDay ? { broadcastDay: item.broadcastDay } : {}),
           ...(item.broadcastTime ? { broadcastTime: item.broadcastTime } : {}),
           ...(item.note ? { note: item.note } : {}),
+          ...(item.currentEpisode !== undefined ? { currentEpisode: item.currentEpisode } : {}),
+          ...(item.airingStartDate ? { airingStartDate: item.airingStartDate } : {}),
+          ...(item.episodeOffset !== undefined ? { episodeOffset: item.episodeOffset } : {}),
+          ...(item.seasonLabel ? { seasonLabel: item.seasonLabel } : {}),
         });
       }
     }
@@ -1007,6 +1087,10 @@ export interface StreamingPartnerInput {
   broadcastDay?: string;
   broadcastTime?: string;
   note?: string;
+  currentEpisode?: number | string | null;
+  airingStartDate?: string;
+  episodeOffset?: number | string | null;
+  seasonLabel?: string;
 }
 
 /**
@@ -1047,6 +1131,10 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastDay = sanitizePlatformBroadcastDay(p.broadcastDay);
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p.broadcastTime);
     const cleanNote = sanitizePlatformNote(p.note);
+    const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
+    const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
+    const cleanEpOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
+    const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
     return {
       serializedPartners: [
         {
@@ -1063,6 +1151,10 @@ export function buildStreamingPartnersPayload(
           ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
           ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
           ...(cleanNote ? { note: cleanNote } : {}),
+          ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+          ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
+          ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
+          ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
         },
       ],
       derivedGlobalDubs: resolvedGlobalOrFallback,
@@ -1080,6 +1172,10 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastDay = sanitizePlatformBroadcastDay(p?.broadcastDay);
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p?.broadcastTime);
     const cleanNote = sanitizePlatformNote(p?.note);
+    const cleanCurrentEp = sanitizePlatformCurrentEpisode(p?.currentEpisode);
+    const cleanStartDate = sanitizePlatformAiringStartDate(p?.airingStartDate);
+    const cleanEpOffset = sanitizePlatformEpisodeOffset(p?.episodeOffset);
+    const cleanSeasonLabel = sanitizePlatformSeasonLabel(p?.seasonLabel);
     const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
     const canonicalLower = matchCanonicalPlatformName(resolvedName).toLowerCase();
 
@@ -1116,6 +1212,18 @@ export function buildStreamingPartnersPayload(
       if (!existingExact.note && cleanNote) {
         existingExact.note = cleanNote;
       }
+      if (existingExact.currentEpisode === undefined && cleanCurrentEp !== undefined) {
+        existingExact.currentEpisode = cleanCurrentEp;
+      }
+      if (!existingExact.airingStartDate && cleanStartDate) {
+        existingExact.airingStartDate = cleanStartDate;
+      }
+      if (existingExact.episodeOffset === undefined && cleanEpOffset !== undefined) {
+        existingExact.episodeOffset = cleanEpOffset;
+      }
+      if (!existingExact.seasonLabel && cleanSeasonLabel) {
+        existingExact.seasonLabel = cleanSeasonLabel;
+      }
       continue;
     }
 
@@ -1133,6 +1241,10 @@ export function buildStreamingPartnersPayload(
       ...(cleanBroadcastDay ? { broadcastDay: cleanBroadcastDay } : {}),
       ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
       ...(cleanNote ? { note: cleanNote } : {}),
+      ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+      ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
+      ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
+      ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
     });
   }
 

@@ -128,6 +128,523 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
   return { allSimulcasts, scheduledItems, unscheduledItems };
 }
 
+export interface IstDateParts {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  dayOfWeek: number; // 0=Sun..6=Sat
+  weekdayIndex: number; // 0=Mon..6=Sun
+  dayName: CanonicalBroadcastDay;
+  isoDate: string; // YYYY-MM-DD
+  minutesSinceMidnight: number;
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000; // Asia/Kolkata is fixed UTC+05:30 (no DST)
+const MS_PER_DAY = 86_400_000;
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+/**
+ * Returns deterministic calendar & clock components in IST (Asia/Kolkata, UTC+05:30).
+ */
+export function getIstDateParts(now: Date = new Date()): IstDateParts {
+  const shifted = new Date(now.getTime() + IST_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const day = shifted.getUTCDate();
+  const dayOfWeek = shifted.getUTCDay();
+  const weekdayIndex = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  const dayName = CANONICAL_BROADCAST_DAYS[weekdayIndex];
+  const hours = shifted.getUTCHours();
+  const minutes = shifted.getUTCMinutes();
+  return {
+    year,
+    month,
+    day,
+    dayOfWeek,
+    weekdayIndex,
+    dayName,
+    isoDate: `${year}-${pad2(month)}-${pad2(day)}`,
+    minutesSinceMidnight: hours * 60 + minutes,
+  };
+}
+
+/**
+ * Computes exact whole calendar days between two YYYY-MM-DD dates (target - start).
+ */
+export function daysBetweenIsoDates(startIso: string, targetIso: string): number | null {
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startIso || '').trim());
+  const tMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(targetIso || '').trim());
+  if (!sMatch || !tMatch) return null;
+  const startUtc = Date.UTC(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3]));
+  const targetUtc = Date.UTC(Number(tMatch[1]), Number(tMatch[2]) - 1, Number(tMatch[3]));
+  if (!Number.isFinite(startUtc) || !Number.isFinite(targetUtc)) return null;
+  return Math.round((targetUtc - startUtc) / MS_PER_DAY);
+}
+
+export interface ScheduleWeekdayDateInfo {
+  dayName: CanonicalBroadcastDay;
+  isoDate: string;
+  dayOffset: number; // relative to today in the active Mon-Sun IST week
+  isToday: boolean;
+  isFuture: boolean;
+  isPast: boolean;
+}
+
+/**
+ * Maps a schedule weekday (Monday..Sunday) to its calendar date in the active Mon-Sun IST week.
+ */
+export function getScheduleDateForWeekday(
+  dayName: CanonicalBroadcastDay,
+  now: Date = new Date()
+): ScheduleWeekdayDateInfo {
+  const today = getIstDateParts(now);
+  const targetIdx = CANONICAL_BROADCAST_DAYS.indexOf(dayName);
+  const safeTargetIdx = targetIdx >= 0 ? targetIdx : today.weekdayIndex;
+  const dayOffset = safeTargetIdx - today.weekdayIndex;
+  const targetDate = new Date(Date.UTC(today.year, today.month - 1, today.day + dayOffset));
+  const isoDate = `${targetDate.getUTCFullYear()}-${pad2(targetDate.getUTCMonth() + 1)}-${pad2(targetDate.getUTCDate())}`;
+  return {
+    dayName: CANONICAL_BROADCAST_DAYS[safeTargetIdx],
+    isoDate,
+    dayOffset,
+    isToday: dayOffset === 0,
+    isFuture: dayOffset > 0,
+    isPast: dayOffset < 0,
+  };
+}
+
+/**
+ * Parses a verified broadcast time string (e.g. "07:00 PM IST", "5:30 PM", "19:00 IST")
+ * into minutes since midnight (0..1439). Returns null for TBA/unverified/invalid values.
+ */
+export function parseBroadcastTimeMinutes(rawTime: string | null | undefined): number | null {
+  const cleaned = String(rawTime || '')
+    .replace(/\bist\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  if (/\b(tba|tbd|unverified|not verified|unknown|n\/a)\b/i.test(cleaned)) return null;
+
+  // 12-hour clock: "7:00 PM", "05:30pm", "9 PM"
+  const m12 = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(cleaned);
+  if (m12) {
+    let hours = Number(m12[1]);
+    const minutes = m12[2] !== undefined ? Number(m12[2]) : 0;
+    const meridiem = m12[3].toLowerCase();
+    if (!Number.isFinite(hours) || hours < 1 || hours > 12 || !Number.isFinite(minutes) || minutes < 0 || minutes > 59) {
+      return null;
+    }
+    if (meridiem === 'am') {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+    return hours * 60 + minutes;
+  }
+
+  // 24-hour clock: "19:00", "08:30"
+  const m24 = /^(\d{1,2}):(\d{2})$/.exec(cleaned);
+  if (m24) {
+    const hours = Number(m24[1]);
+    const minutes = Number(m24[2]);
+    if (!Number.isFinite(hours) || hours < 0 || hours > 23 || !Number.isFinite(minutes) || minutes < 0 || minutes > 59) {
+      return null;
+    }
+    return hours * 60 + minutes;
+  }
+
+  return null;
+}
+
+export function formatBroadcastTimeIst(rawTime: string | null | undefined): string | null {
+  const trimmed = String(rawTime || '').trim();
+  if (!trimmed) return null;
+  if (/\b(tba|tbd|unverified|not verified|unknown|n\/a)\b/i.test(trimmed)) return null;
+  return /\bist\b/i.test(trimmed) ? trimmed : `${trimmed} IST`;
+}
+
+function extractSeasonNumber(raw: unknown): number | null {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const match = /\b(?:s|season)\s*(\d{1,2})\b/i.exec(text);
+  if (match) {
+    const num = Number(match[1]);
+    if (Number.isFinite(num) && num >= 1) return num;
+  }
+  return null;
+}
+
+function normalizeSeasonDisplayPrefix(
+  rawSeasonLabel?: string | null,
+  seasonNumber?: number | null
+): string | null {
+  const cleanLabel = String(rawSeasonLabel || '').trim();
+  if (cleanLabel) {
+    const parsedNum = extractSeasonNumber(cleanLabel);
+    if (parsedNum !== null) {
+      return parsedNum > 1 ? `S${parsedNum}` : null;
+    }
+    return cleanLabel;
+  }
+  if (seasonNumber !== undefined && seasonNumber !== null && seasonNumber > 1) {
+    return `S${Math.floor(seasonNumber)}`;
+  }
+  return null;
+}
+
+interface DubMatrixEntryLike {
+  season_number?: number | string | null;
+  language_code?: string | null;
+  total_episodes?: number | string | null;
+  dubbed_episodes?: number | string | null;
+  availability_status?: string | null;
+  platform_name?: string | null;
+}
+
+function parseMixedEntriesSafe(raw: unknown): Array<{ type?: string; name?: string; number?: number; episodes?: number | null }> {
+  let list: unknown = raw;
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.filter((e) => e && typeof e === 'object') as Array<{
+    type?: string;
+    name?: string;
+    number?: number;
+    episodes?: number | null;
+  }>;
+}
+
+function pickBestDubMatrixRow(
+  rawMatrix: unknown,
+  preferredSeasonNumber: number | null,
+  platformName?: string | null,
+  platformLanguages?: string[]
+): DubMatrixEntryLike | null {
+  if (!Array.isArray(rawMatrix) || rawMatrix.length === 0) return null;
+  const rows = rawMatrix.filter((r) => r && typeof r === 'object') as DubMatrixEntryLike[];
+  if (rows.length === 0) return null;
+
+  const platLower = String(platformName || '').trim().toLowerCase();
+  const langSet = new Set(
+    (platformLanguages || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean)
+  );
+
+  const scoreRow = (row: DubMatrixEntryLike): number => {
+    let score = 0;
+    const seasonNum = Number(row.season_number) || 1;
+    const status = String(row.availability_status || '').trim().toLowerCase();
+    const rowPlat = String(row.platform_name || '').trim().toLowerCase();
+    const rowLang = String(row.language_code || '').trim().toLowerCase();
+    const dubbed = Number(row.dubbed_episodes) || 0;
+    const total = Number(row.total_episodes) || 0;
+
+    if (preferredSeasonNumber !== null && seasonNum === preferredSeasonNumber) score += 100;
+    if (status === 'ongoing') score += 50;
+    else if (status === 'partial') score += 40;
+    else if (status === 'complete') score += 10;
+
+    if (platLower && rowPlat && (rowPlat.includes(platLower) || platLower.includes(rowPlat))) {
+      score += 30;
+    }
+    if (langSet.size > 0 && rowLang && langSet.has(rowLang)) {
+      score += 25;
+    }
+    if (dubbed > 0) score += 15;
+    if (total > 0) score += 5;
+    score += Math.min(seasonNum, 20) * 0.5;
+    return score;
+  };
+
+  let best: DubMatrixEntryLike | null = null;
+  let bestScore = -Infinity;
+  for (const row of rows) {
+    const s = scoreRow(row);
+    if (s > bestScore) {
+      bestScore = s;
+      best = row;
+    }
+  }
+  return best;
+}
+
+export type ScheduleReleaseState = 'live' | 'upcoming' | 'future' | 'aired' | 'tba' | 'none';
+
+export interface ScheduleEpisodeReleaseInfo {
+  episodeNumber: number | null;
+  totalEpisodes: number | null;
+  seasonLabel: string | null;
+  episodeBadgeText: string | null;
+  fallbackCountText: string;
+  releaseState: ScheduleReleaseState;
+  statusPillText: string;
+  formattedTimeIst: string | null;
+  isToday: boolean;
+  isFuture: boolean;
+  isLiveNow: boolean;
+  source: 'airingStartDate' | 'currentEpisode' | 'dubMatrix' | 'none';
+}
+
+/**
+ * Calculates the exact episode releasing on a given schedule weekday in IST,
+ * along with its live/upcoming/TBA status pill and active season total.
+ * Always prefers authoritative `episodes_count` or active season totals over stale cached values.
+ */
+export function resolveScheduleEpisodeRelease(params: {
+  anime: Record<string, any>;
+  primaryAiringPlatform?: ResolvedPlatformWatchEntry | null;
+  isDaily?: boolean;
+  verifiedTime?: string | null;
+  targetDayName: CanonicalBroadcastDay;
+  now?: Date;
+}): ScheduleEpisodeReleaseInfo {
+  const { anime, primaryAiringPlatform, isDaily = false, verifiedTime, targetDayName, now = new Date() } = params;
+
+  const dayInfo = getScheduleDateForWeekday(targetDayName, now);
+  const istNow = getIstDateParts(now);
+  const formattedTimeIst = formatBroadcastTimeIst(verifiedTime);
+  const broadcastMinutes = parseBroadcastTimeMinutes(verifiedTime);
+  const hasVerifiedTime = broadcastMinutes !== null && Boolean(formattedTimeIst);
+  const hasTodayBroadcastPassed =
+    hasVerifiedTime && istNow.minutesSinceMidnight >= (broadcastMinutes as number);
+  const hasAiredToday = dayInfo.isToday && hasTodayBroadcastPassed;
+
+  // 1. Determine active season label / number
+  const rawSeasonLabel =
+    primaryAiringPlatform?.seasonLabel?.trim() ||
+    (primaryAiringPlatform?.label && extractSeasonNumber(primaryAiringPlatform.label) !== null
+      ? primaryAiringPlatform.label.trim()
+      : '') ||
+    (anime.current_season && extractSeasonNumber(anime.current_season) !== null
+      ? String(anime.current_season).trim()
+      : '') ||
+    (anime.season && extractSeasonNumber(anime.season) !== null
+      ? String(anime.season).trim()
+      : '') ||
+    '';
+  const explicitSeasonNumber = extractSeasonNumber(rawSeasonLabel);
+
+  // 2. Inspect anime_dub_matrix rows (from /api/schedule or anime detail)
+  const bestMatrixRow = pickBestDubMatrixRow(
+    anime.dub_matrix ?? anime.dubMatrix,
+    explicitSeasonNumber,
+    primaryAiringPlatform?.name,
+    primaryAiringPlatform?.languages
+  );
+  const matrixSeasonNum =
+    bestMatrixRow && Number(bestMatrixRow.season_number) > 0
+      ? Math.floor(Number(bestMatrixRow.season_number))
+      : null;
+  const activeSeasonNumber = explicitSeasonNumber ?? matrixSeasonNum;
+  const seasonLabel = normalizeSeasonDisplayPrefix(rawSeasonLabel || null, activeSeasonNumber);
+
+  // 3. Determine total episodes for active season (or authoritative episodes_count)
+  const mixedEntries = parseMixedEntriesSafe(anime.mixed_entries ?? anime.mixedEntries);
+  let matchedSeasonMixedEps: number | null = null;
+  if (activeSeasonNumber !== null && mixedEntries.length > 0) {
+    const seasonRows = mixedEntries.filter((entry) => {
+      const t = String(entry.type || 'Season').toLowerCase();
+      return !t.includes('movie') && !t.includes('ova') && !t.includes('special');
+    });
+    const matchedEntry =
+      seasonRows.find((e) => Number(e.number) === activeSeasonNumber) ||
+      seasonRows.find((e) => extractSeasonNumber(e.name) === activeSeasonNumber) ||
+      seasonRows[activeSeasonNumber - 1];
+    if (matchedEntry && Number(matchedEntry.episodes) > 0) {
+      matchedSeasonMixedEps = Math.floor(Number(matchedEntry.episodes));
+    }
+  }
+
+  const platformEpCount =
+    primaryAiringPlatform?.episodeCount !== undefined &&
+    primaryAiringPlatform?.episodeCount !== null &&
+    Number(primaryAiringPlatform.episodeCount) > 0
+      ? Math.floor(Number(primaryAiringPlatform.episodeCount))
+      : null;
+
+  const matrixTotalEps =
+    bestMatrixRow && Number(bestMatrixRow.total_episodes) > 0
+      ? Math.floor(Number(bestMatrixRow.total_episodes))
+      : null;
+
+  // Prefer authoritative D1 `episodes_count` before any potentially stale cached `episodesCount`
+  const authoritativeEpisodesCountRaw =
+    anime.episodes_count ?? anime.episodes ?? anime.episodesCount ?? anime.totalEpisodes ?? null;
+  const authoritativeEpisodesCount =
+    authoritativeEpisodesCountRaw !== null &&
+    authoritativeEpisodesCountRaw !== undefined &&
+    Number(authoritativeEpisodesCountRaw) > 0
+      ? Math.floor(Number(authoritativeEpisodesCountRaw))
+      : null;
+
+  const totalEpisodes: number | null =
+    platformEpCount ??
+    matrixTotalEps ??
+    matchedSeasonMixedEps ??
+    authoritativeEpisodesCount;
+
+  // Fallback count pill when no episode number is calculated yet:
+  // prefer active platform season count if explicitly set, else authoritative D1 `episodes_count`
+  const fallbackTotal =
+    platformEpCount ??
+    (explicitSeasonNumber !== null ? matrixTotalEps ?? matchedSeasonMixedEps : null) ??
+    authoritativeEpisodesCount;
+  const fallbackCountText = fallbackTotal ? `${fallbackTotal} EPS` : 'Airing';
+
+  // 4. Calculate episode number releasing on targetDayName in IST
+  const airingStartDate =
+    primaryAiringPlatform?.airingStartDate ||
+    (typeof anime.airing_start_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(anime.airing_start_date)
+      ? anime.airing_start_date
+      : undefined) ||
+    (typeof anime.airingStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(anime.airingStartDate)
+      ? anime.airingStartDate
+      : undefined);
+
+  const episodeOffset =
+    primaryAiringPlatform?.episodeOffset !== undefined && Number.isFinite(primaryAiringPlatform.episodeOffset)
+      ? primaryAiringPlatform.episodeOffset
+      : 0;
+
+  const platformCurrentEpisode =
+    primaryAiringPlatform?.currentEpisode !== undefined && primaryAiringPlatform.currentEpisode > 0
+      ? primaryAiringPlatform.currentEpisode
+      : null;
+
+  const matrixDubbedEpisodes =
+    bestMatrixRow &&
+    bestMatrixRow.dubbed_episodes !== undefined &&
+    bestMatrixRow.dubbed_episodes !== null &&
+    Number(bestMatrixRow.dubbed_episodes) > 0
+      ? Math.floor(Number(bestMatrixRow.dubbed_episodes))
+      : null;
+
+  const animeCurrentEpisodeRaw = anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
+  const animeCurrentEpisode =
+    animeCurrentEpisodeRaw !== null &&
+    animeCurrentEpisodeRaw !== undefined &&
+    Number(animeCurrentEpisodeRaw) > 0
+      ? Math.floor(Number(animeCurrentEpisodeRaw))
+      : null;
+
+  let calculatedEp: number | null = null;
+  let source: ScheduleEpisodeReleaseInfo['source'] = 'none';
+
+  if (airingStartDate) {
+    const diffDays = daysBetweenIsoDates(airingStartDate, dayInfo.isoDate);
+    if (diffDays !== null && diffDays >= 0) {
+      const rawEp = isDaily
+        ? diffDays + 1 - episodeOffset
+        : Math.floor(diffDays / 7) + 1 - episodeOffset;
+      calculatedEp = rawEp;
+      source = 'airingStartDate';
+    }
+  } else if (platformCurrentEpisode !== null || matrixDubbedEpisodes !== null || animeCurrentEpisode !== null) {
+    const baseEp = platformCurrentEpisode ?? matrixDubbedEpisodes ?? (animeCurrentEpisode as number);
+    source =
+      platformCurrentEpisode !== null
+        ? 'currentEpisode'
+        : matrixDubbedEpisodes !== null
+          ? 'dubMatrix'
+          : 'currentEpisode';
+
+    if (dayInfo.isToday) {
+      // Already aired today -> baseEp; before broadcast time today (or TBA) -> baseEp + 1
+      calculatedEp = hasAiredToday ? baseEp : baseEp + 1;
+    } else if (dayInfo.isFuture) {
+      // Future day in week: for Daily advance per day, for Weekly next episode (+1)
+      if (isDaily) {
+        calculatedEp =
+          baseEp + (hasTodayBroadcastPassed ? dayInfo.dayOffset : dayInfo.dayOffset + 1);
+      } else {
+        calculatedEp = baseEp + 1;
+      }
+    } else {
+      // Past day earlier in the same week
+      if (isDaily) {
+        calculatedEp =
+          baseEp + (hasTodayBroadcastPassed ? dayInfo.dayOffset : dayInfo.dayOffset + 1);
+      } else {
+        calculatedEp = baseEp;
+      }
+    }
+  }
+
+  // Clamp episode number between 1 and totalEpisodes (if known)
+  if (calculatedEp !== null) {
+    calculatedEp = Math.max(1, Math.floor(calculatedEp));
+    if (totalEpisodes !== null && totalEpisodes > 0) {
+      calculatedEp = Math.min(calculatedEp, totalEpisodes);
+    }
+  }
+
+  // 5. Build clean episode release badge and live/upcoming/TBA status pill
+  const episodeBadgeText =
+    calculatedEp !== null
+      ? seasonLabel
+        ? `${seasonLabel} • EP ${calculatedEp}${totalEpisodes ? ` / ${totalEpisodes}` : ''}`
+        : `EP ${calculatedEp}${totalEpisodes ? ` / ${totalEpisodes}` : ''}`
+      : null;
+
+  const compactEpPrefix =
+    calculatedEp !== null
+      ? seasonLabel
+        ? `${seasonLabel} EP ${calculatedEp}`
+        : `EP ${calculatedEp}`
+      : null;
+
+  let releaseState: ScheduleReleaseState = 'none';
+  let statusPillText = formattedTimeIst || 'Time not verified';
+  let isLiveNow = false;
+
+  if (calculatedEp !== null && compactEpPrefix) {
+    if (!hasVerifiedTime) {
+      releaseState = 'tba';
+      statusPillText = dayInfo.isToday ? `${compactEpPrefix} • Today` : 'Time not verified';
+    } else if (dayInfo.isToday) {
+      if (hasAiredToday) {
+        releaseState = 'live';
+        isLiveNow = true;
+        statusPillText = `${compactEpPrefix} Live`;
+      } else {
+        releaseState = 'upcoming';
+        statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+      }
+    } else if (dayInfo.isFuture) {
+      releaseState = 'future';
+      statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+    } else {
+      releaseState = 'aired';
+      statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+    }
+  } else {
+    releaseState = hasVerifiedTime ? (dayInfo.isFuture ? 'future' : 'upcoming') : 'none';
+    statusPillText = formattedTimeIst || 'Time not verified';
+  }
+
+  return {
+    episodeNumber: calculatedEp,
+    totalEpisodes,
+    seasonLabel,
+    episodeBadgeText,
+    fallbackCountText,
+    releaseState,
+    statusPillText,
+    formattedTimeIst,
+    isToday: dayInfo.isToday,
+    isFuture: dayInfo.isFuture,
+    isLiveNow,
+    source,
+  };
+}
+
 /**
  * Dynamically calculates the accurate count of currently Airing/Ongoing/Simulcast animes
  * (including titles with platform-specific Airing status) across loaded catalog entries
@@ -162,4 +679,5 @@ export function countAiringSimulcasts(
 
   return Math.max(localCount, normalizedApiCount);
 }
+
 

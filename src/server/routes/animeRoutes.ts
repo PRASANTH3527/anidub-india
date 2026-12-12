@@ -388,6 +388,41 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         ).all();
         rawRows = fallbackRes.results || [];
       }
+      const dubMatrixByAnimeId = new Map<string, Record<string, unknown>[]>();
+      const scheduleAnimeIds = Array.from(
+        new Set(
+          rawRows
+            .map((r) => (r.id !== undefined && r.id !== null ? String(r.id) : ''))
+            .filter(Boolean)
+        )
+      );
+      if (scheduleAnimeIds.length > 0) {
+        try {
+          const CHUNK_SIZE = 75;
+          for (let i = 0; i < scheduleAnimeIds.length; i += CHUNK_SIZE) {
+            const chunk = scheduleAnimeIds.slice(i, i + CHUNK_SIZE);
+            const placeholders = chunk.map(() => '?').join(', ');
+            const matrixRes = await env.DB.prepare(
+              `SELECT anime_id, season_number, language_code, total_episodes, dubbed_episodes, availability_status, platform_name
+               FROM anime_dub_matrix
+               WHERE anime_id IN (${placeholders})
+               ORDER BY season_number ASC, language_code ASC`
+            )
+              .bind(...chunk)
+              .all();
+            for (const mRow of matrixRes.results || []) {
+              const key = String((mRow as Record<string, unknown>).anime_id ?? '');
+              if (!key) continue;
+              const existing = dubMatrixByAnimeId.get(key) || [];
+              existing.push(mRow as Record<string, unknown>);
+              dubMatrixByAnimeId.set(key, existing);
+            }
+          }
+        } catch {
+          // Safe fallback when anime_dub_matrix table is not present
+        }
+      }
+
       const results = rawRows
         .map((row) => {
           const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
@@ -396,14 +431,17 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             defaultWhenEmpty: false,
             includePlatformNamesFallback: false,
           });
-          return parsedPartners.length === 0
-            ? canonicalRow
-            : {
-                ...canonicalRow,
-                streaming_partners: parsedPartners,
-                platforms_data: parsedPartners,
-                watch_providers: parsedPartners,
-              };
+          const rowMatrix = dubMatrixByAnimeId.get(String(row.id ?? '')) || [];
+          const baseRow =
+            parsedPartners.length === 0
+              ? canonicalRow
+              : {
+                  ...canonicalRow,
+                  streaming_partners: parsedPartners,
+                  platforms_data: parsedPartners,
+                  watch_providers: parsedPartners,
+                };
+          return rowMatrix.length > 0 ? { ...baseRow, dub_matrix: rowMatrix } : baseRow;
         })
         .filter((row) => isEffectivelyAiring(row as Record<string, unknown>));
       return jsonResponse(
@@ -516,6 +554,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               ...(entry.broadcastDay ? { broadcastDay: entry.broadcastDay } : {}),
               ...(entry.broadcastTime ? { broadcastTime: entry.broadcastTime } : {}),
               ...(entry.note ? { note: entry.note } : {}),
+              ...(entry.episodeCount !== undefined && entry.episodeCount !== null
+                ? { episodeCount: entry.episodeCount }
+                : {}),
+              ...(entry.currentEpisode !== undefined ? { currentEpisode: entry.currentEpisode } : {}),
+              ...(entry.airingStartDate ? { airingStartDate: entry.airingStartDate } : {}),
+              ...(entry.episodeOffset !== undefined ? { episodeOffset: entry.episodeOffset } : {}),
+              ...(entry.seasonLabel ? { seasonLabel: entry.seasonLabel } : {}),
             }));
             return {
               id: row.id,

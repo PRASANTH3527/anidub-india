@@ -210,7 +210,7 @@ export function normalizeAnimeRecord(raw: any): Anime {
   const streamingLinks = extractStreamingLinksMap(raw);
   const genres = parseGenreArray(raw.genres ?? raw.genre);
 
-  const rawEps = Number(raw.episodesCount ?? raw.episodes_count ?? raw.episodes ?? raw.episode_count);
+  const rawEps = Number(raw.episodes_count ?? raw.episodesCount ?? raw.episodes ?? raw.episode_count);
   const episodesCount = Number.isFinite(rawEps) && rawEps > 0 ? Math.round(rawEps) : undefined;
 
   const rawYear = Number(raw.releaseYear ?? raw.year ?? raw.release_year);
