@@ -28,6 +28,7 @@ import {
   extractPersistedCurrentSeason,
   extractPersistedLiveEpisode,
   stampAiringDetailsIntoJsonFields,
+  hasExplicitPlatformsData,
 } from '../../utils/dataNormalization';
 import {
   extractEffectiveAiringStartDate,
@@ -1811,9 +1812,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             anime = await env.DB.prepare(ciQuery).bind(cleanLookup).first();
           }
           if (anime) {
+            const hasAuthoritativePlatformsData = hasExplicitPlatformsData(anime);
             const streamingPartners = resolveAnimeStreamingPartners(anime, {
               defaultWhenEmpty: false,
               includePlatformNamesFallback: false,
+              authoritativeOnly: true,
             });
             let dubMatrixRows: Record<string, unknown>[] = [];
             try {
@@ -1829,6 +1832,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             }
 
             if (
+              !hasAuthoritativePlatformsData &&
               dubMatrixRows.length > 0 &&
               (streamingPartners.length === 0 || streamingPartners.some((p) => !p.url))
             ) {
@@ -1998,7 +2002,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               200,
               request,
               {
-                'Cache-Control': 'no-cache',
+                'Cache-Control': url.searchParams.get('fresh') ? 'no-store' : 'no-cache',
               }
             );
           }
@@ -2109,38 +2113,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             ? resolveAnimeStreamingPartners(existingRecordBeforeUpdate, {
                 defaultWhenEmpty: false,
                 includePlatformNamesFallback: false,
+                authoritativeOnly: true,
               })
             : [];
-          const resolvedIncomingPartners = hasPartnersUpdate
-            ? resolveAnimeStreamingPartners(body, {
-                defaultWhenEmpty: false,
-                includePlatformNamesFallback: false,
-              })
-            : [];
-          const incomingUrlKeys = new Set(
-            resolvedIncomingPartners
-              .map((p) => normalizeStreamingPartnerUrlKey(p.url))
-              .filter(Boolean)
-          );
+          // Full array replacement: when the client sends `platforms_data` (or an explicit partner list),
+          // normalize ONLY `rawPartners` directly—never merge with other body fields or backfill URLs
+          // from previously saved/deleted platforms.
           const baseNormalizedPartners = hasPartnersUpdate
-            ? resolvedIncomingPartners.map((p) => {
-                if (!p.url && existingSavedPartners.length > 0) {
-                  const canonical = matchCanonicalPlatformName(p.name).toLowerCase();
-                  const prevMatch = existingSavedPartners.find((ep) => {
-                    const epKey = normalizeStreamingPartnerUrlKey(ep.url);
-                    return (
-                      Boolean(epKey) &&
-                      !incomingUrlKeys.has(epKey) &&
-                      matchCanonicalPlatformName(ep.name).toLowerCase() === canonical
-                    );
-                  });
-                  if (prevMatch?.url) {
-                    incomingUrlKeys.add(normalizeStreamingPartnerUrlKey(prevMatch.url));
-                    return { ...p, url: prevMatch.url };
-                  }
-                }
-                return p;
-              })
+            ? normalizeStreamingPartners(rawPartners)
             : [];
 
           const rawMixed =
@@ -2264,17 +2244,16 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             (Array.isArray(body.languages) && body.languages.length > 0 ? body.languages.join(', ') : '') ||
             (derivedPartnerLangs || null);
 
-          let resolvedWatchUrl: string | null =
-            body.watch_url !== undefined && body.watch_url !== null && String(body.watch_url).trim() !== ''
-              ? String(body.watch_url).trim()
-              : null;
-          if (!resolvedWatchUrl && normalizedPartners.length > 0) {
+          let resolvedWatchUrl: string | null = null;
+          if (hasPartnersUpdate) {
+            // Recompute primary watch_url strictly from the remaining normalized partners.
+            // Use '' (not null) when no remaining partner has a URL so D1 overwrites any deleted primary URL.
             const candidatePartnerUrl = String(
               normalizedPartners.find((p) => p.url?.trim())?.url || normalizedPartners[0]?.url || ''
             ).trim();
-            if (candidatePartnerUrl) {
-              resolvedWatchUrl = candidatePartnerUrl;
-            }
+            resolvedWatchUrl = candidatePartnerUrl;
+          } else if (body.watch_url !== undefined) {
+            resolvedWatchUrl = body.watch_url !== null ? String(body.watch_url).trim() : '';
           }
 
           const shouldPersistMixed =
@@ -2296,11 +2275,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 ? (finalMixedOutput as MixedEntry[]).map((m) => m.episodes || m.episodeCount || 0).join('|')
                 : null;
 
-          const normalizedPlatformUpdate =
-            body.platform !== undefined || (Array.isArray(body.platforms) && body.platforms.every((p) => typeof p === 'string')) || typeof body.platforms === 'string'
-              ? normalizePlatformString(body.platform ?? body.platforms) || null
+          const normalizedPlatformUpdate: string | null = hasPartnersUpdate
+            ? normalizePlatformString(normalizedPartners.map((p) => p.name).filter(Boolean))
+            : body.platform !== undefined ||
+                (Array.isArray(body.platforms) && body.platforms.every((p) => typeof p === 'string')) ||
+                typeof body.platforms === 'string'
+              ? normalizePlatformString(body.platform ?? body.platforms)
               : normalizedPartners.length > 0
-                ? normalizePlatformString(normalizedPartners.map((p) => p.name).filter(Boolean)) || null
+                ? normalizePlatformString(normalizedPartners.map((p) => p.name).filter(Boolean))
                 : null;
           const updatedEpisodes =
             body.episodes_count !== undefined || body.episodes !== undefined
@@ -2329,13 +2311,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             if (!officialCheck.ok) {
               return jsonResponse({ error: officialCheck.error }, 400, request);
             }
-            updatedOfficialSourceUrl =
-              officialCheck.url ||
-              resolvedWatchUrl ||
-              (typeof existingRecordBeforeUpdate?.official_source_url === 'string'
-                ? existingRecordBeforeUpdate.official_source_url.trim()
-                : '') ||
-              '';
+            updatedOfficialSourceUrl = hasPartnersUpdate
+              ? officialCheck.url || resolvedWatchUrl || ''
+              : officialCheck.url ||
+                resolvedWatchUrl ||
+                (typeof existingRecordBeforeUpdate?.official_source_url === 'string'
+                  ? existingRecordBeforeUpdate.official_source_url.trim()
+                  : '') ||
+                '';
           }
           const updatedSeasonEpisodeCount = hasSeasonEpisodeCountUpdate
             ? normalizeSeasonEpisodeCount(body)
@@ -2380,7 +2363,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 year = COALESCE(?, year),
                 genres = COALESCE(?, genres),
                 languages = COALESCE(?, languages),
-                platform = COALESCE(?, platform),
+                platform = CASE WHEN ? IS NOT NULL THEN ? ELSE platform END,
                 type = COALESCE(?, type),
                 studio = COALESCE(?, studio),
                 platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
@@ -2411,6 +2394,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 body.genres || null,
                 resolvedUpdateLanguages,
                 normalizedPlatformUpdate,
+                normalizedPlatformUpdate,
                 resolvedType,
                 body.studio || null,
                 partnersJson,
@@ -2433,7 +2417,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 updatedOfficialSourceUrl,
                 body.last_verified_at !== undefined
                   ? String(body.last_verified_at || '').trim().slice(0, 40) || null
-                  : (resolvedUpdateLanguages || normalizedPlatformUpdate || updatedEpisodes !== null
+                  : (resolvedUpdateLanguages || normalizedPlatformUpdate !== null || updatedEpisodes !== null
                       ? new Date().toISOString().slice(0, 10)
                       : null),
                 incomingStatus || null,
@@ -2462,7 +2446,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   year = COALESCE(?, year),
                   genres = COALESCE(?, genres),
                   languages = COALESCE(?, languages),
-                  platform = COALESCE(?, platform),
+                  platform = CASE WHEN ? IS NOT NULL THEN ? ELSE platform END,
                   type = COALESCE(?, type),
                   studio = COALESCE(?, studio),
                   platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
@@ -2487,6 +2471,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
                   body.genres || null,
                   resolvedUpdateLanguages,
+                  normalizedPlatformUpdate,
                   normalizedPlatformUpdate,
                   resolvedType,
                   body.studio || null,
@@ -2526,7 +2511,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                     year = COALESCE(?, year),
                     genres = COALESCE(?, genres),
                     languages = COALESCE(?, languages),
-                    platform = COALESCE(?, platform),
+                    platform = CASE WHEN ? IS NOT NULL THEN ? ELSE platform END,
                     type = COALESCE(?, type),
                     studio = COALESCE(?, studio),
                     platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
@@ -2550,6 +2535,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                     parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
                     body.genres || null,
                     resolvedUpdateLanguages,
+                    normalizedPlatformUpdate,
                     normalizedPlatformUpdate,
                     resolvedType,
                     body.studio || null,
@@ -2587,7 +2573,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                     year = COALESCE(?, year),
                     genres = COALESCE(?, genres),
                     languages = COALESCE(?, languages),
-                    platform = COALESCE(?, platform),
+                    platform = CASE WHEN ? IS NOT NULL THEN ? ELSE platform END,
                     type = COALESCE(?, type),
                     studio = COALESCE(?, studio),
                     platforms_data = CASE WHEN ? IS NOT NULL THEN ? ELSE platforms_data END,
@@ -2610,6 +2596,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                     parsedUpdateYear !== null && Number.isFinite(parsedUpdateYear) ? parsedUpdateYear : null,
                     body.genres || null,
                     resolvedUpdateLanguages,
+                    normalizedPlatformUpdate,
                     normalizedPlatformUpdate,
                     resolvedType,
                     body.studio || null,

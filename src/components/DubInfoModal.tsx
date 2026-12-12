@@ -33,7 +33,6 @@ import {
   matchCanonicalPlatformName,
   normalizePlatformString,
   normalizePartnerLanguages,
-  normalizeStreamingPartnerUrlKey,
   resolveAnimeStreamingPartners,
   buildStreamingPartnersPayload,
   normalizeBroadcastDay,
@@ -43,6 +42,7 @@ import {
   extractPersistedCurrentSeason,
   extractPersistedLiveEpisode,
   stampAiringDetailsIntoJsonFields,
+  hasExplicitPlatformsData,
 } from '../utils/dataNormalization';
 import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
 import { isTvBroadcastPlatformName } from '../utils/ottHub';
@@ -250,6 +250,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   });
   const hasEditedCurrentSeasonRef = useRef<boolean>(false);
   const hasEditedLiveEpisodeRef = useRef<boolean>(false);
+  const hasEditedStreamingPartnersRef = useRef<boolean>(false);
   const touchedPartnerCurrentEpIndicesRef = useRef<Set<number>>(new Set());
 
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
@@ -289,10 +290,12 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         },
       ];
     }
+    const hasAuthoritative = hasExplicitPlatformsData(data);
     const resolved = resolveAnimeStreamingPartners(data, {
       fallbackLanguages: data.languages,
       defaultWhenEmpty: true,
-      includePlatformNamesFallback: true,
+      includePlatformNamesFallback: !hasAuthoritative,
+      authoritativeOnly: hasAuthoritative,
     });
     return resolved.map((partner) => ({
       name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
@@ -425,7 +428,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       // Reset edit trackers whenever a fresh record is loaded into the modal
       hasEditedCurrentSeasonRef.current = false;
       hasEditedLiveEpisodeRef.current = false;
+      hasEditedStreamingPartnersRef.current = false;
       touchedPartnerCurrentEpIndicesRef.current = new Set();
+      setExpandedPartnerDetails({});
 
       // Re-populate mixed entries / seasons from initialData
       const parsedMixed = parseMixedEntries(initialData);
@@ -489,79 +494,21 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
     let cancelled = false;
     cloudflareApi
-      .getAnimeById(lookupId)
+      .getAnimeById(lookupId, undefined, { fresh: true })
       .then((res) => {
         if (cancelled || !res) return;
         const fullRecord =
           (res as any).data && typeof (res as any).data === 'object' ? (res as any).data : res;
         if (!fullRecord || typeof fullRecord !== 'object') return;
 
-        const hydratedPartners = parseStreamingPartners(fullRecord);
-        if (hydratedPartners.some((p) => Boolean(p.url)) || hydratedPartners.length > 1) {
-          setStreamingPartners((prev) => {
-            const prevHasAnyUrl = prev.some((p) => Boolean(p.url?.trim()));
-            if (!prevHasAnyUrl) {
-              return hydratedPartners;
-            }
-            const usedHydratedIndices = new Set<number>();
-            const next = prev.map((item) => {
-              const canonical = matchCanonicalPlatformName(item.name).toLowerCase();
-              const itemUrlKey = normalizeStreamingPartnerUrlKey(item.url);
-              // Prefer exact (platform + URL) match; otherwise match an unused hydrated entry of same platform
-              let matchIdx = hydratedPartners.findIndex(
-                (hp, i) =>
-                  !usedHydratedIndices.has(i) &&
-                  matchCanonicalPlatformName(hp.name).toLowerCase() === canonical &&
-                  Boolean(itemUrlKey) &&
-                  normalizeStreamingPartnerUrlKey(hp.url) === itemUrlKey
-              );
-              if (matchIdx === -1 && !itemUrlKey) {
-                matchIdx = hydratedPartners.findIndex(
-                  (hp, i) =>
-                    !usedHydratedIndices.has(i) &&
-                    matchCanonicalPlatformName(hp.name).toLowerCase() === canonical
-                );
-              }
-              if (matchIdx === -1) return item;
-              usedHydratedIndices.add(matchIdx);
-              const match = hydratedPartners[matchIdx];
-              return {
-                ...item,
-                url: item.url?.trim() ? item.url : match.url,
-                label: item.label?.trim() ? item.label : match.label || '',
-                status: item.status || match.status || ('' as const),
-                broadcastDay: item.broadcastDay?.trim() ? item.broadcastDay : match.broadcastDay || '',
-                broadcastTime: item.broadcastTime?.trim() ? item.broadcastTime : match.broadcastTime || '',
-                note: item.note?.trim() ? item.note : match.note || '',
-                seasonLabel: item.seasonLabel?.trim() ? item.seasonLabel : match.seasonLabel || '',
-                airingStartDate: item.airingStartDate?.trim() ? item.airingStartDate : match.airingStartDate || '',
-                startEpisode: item.startEpisode?.trim() ? item.startEpisode : match.startEpisode || '',
-                currentEpisode: item.currentEpisode?.trim() ? item.currentEpisode : match.currentEpisode || '',
-                episodeOffset: item.episodeOffset?.trim() ? item.episodeOffset : match.episodeOffset || '',
-                languages:
-                  item.languages && item.languages.length > 0 ? item.languages : match.languages,
-              };
-            });
-            // Preserve every additional hydrated partner with a distinct (name + URL) or label
-            hydratedPartners.forEach((hp, i) => {
-              if (usedHydratedIndices.has(i)) return;
-              const canonical = matchCanonicalPlatformName(hp.name).toLowerCase();
-              const hpUrlKey = normalizeStreamingPartnerUrlKey(hp.url);
-              const existsExact = next.some((item) => {
-                const sameName = matchCanonicalPlatformName(item.name).toLowerCase() === canonical;
-                if (!sameName) return false;
-                const itemUrlKey = normalizeStreamingPartnerUrlKey(item.url);
-                if (hpUrlKey || itemUrlKey) {
-                  return hpUrlKey === itemUrlKey;
-                }
-                return String(item.label || '').trim().toLowerCase() === String(hp.label || '').trim().toLowerCase();
-              });
-              if (!existsExact && (hp.url || hp.label || (hp.languages && hp.languages.length > 0))) {
-                next.push(hp);
-              }
-            });
-            return next;
-          });
+        // Replace streaming partners from the fresh authoritative D1 record ONLY if the admin has
+        // not already edited/deleted platforms since opening the modal (never merge stale entries back).
+        if (!hasEditedStreamingPartnersRef.current) {
+          const hasAuthoritativeHydrated = hasExplicitPlatformsData(fullRecord);
+          const hydratedPartners = parseStreamingPartners(fullRecord);
+          if (hasAuthoritativeHydrated || hydratedPartners.some((p) => Boolean(p.url)) || hydratedPartners.length > 0) {
+            setStreamingPartners(hydratedPartners);
+          }
         }
 
         const hydratedStatus = resolveEditableStatus(fullRecord);
@@ -579,10 +526,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         setFormData((prev: any) => ({
           ...fullRecord,
           ...prev,
-          watch_url: prev?.watch_url || fullRecord.watch_url || '',
-          official_source_url: prev?.official_source_url || fullRecord.official_source_url || '',
-          platforms_data: fullRecord.platforms_data || prev?.platforms_data,
-          streaming_partners: fullRecord.streaming_partners || prev?.streaming_partners,
+          watch_url: fullRecord.watch_url ?? prev?.watch_url ?? '',
+          official_source_url: fullRecord.official_source_url ?? prev?.official_source_url ?? '',
+          platform: fullRecord.platform ?? prev?.platform ?? '',
+          platforms_data:
+            fullRecord.platforms_data !== undefined ? fullRecord.platforms_data : prev?.platforms_data,
+          streaming_partners:
+            fullRecord.streaming_partners !== undefined
+              ? fullRecord.streaming_partners
+              : prev?.streaming_partners,
         }));
 
         setSynopsis((prev: string) => (prev && prev.trim() ? prev : String(fullRecord.synopsis || '')));
@@ -654,6 +606,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const addStreamingPartner = () => {
     setHasTouchedStreamingPartners(true);
+    hasEditedStreamingPartnersRef.current = true;
     const globalSelectedLangs = Array.from(
       new Set(seasonDetails.flatMap((s) => s.languages || []))
     );
@@ -689,8 +642,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const removeStreamingPartner = (index: number) => {
     setHasTouchedStreamingPartners(true);
+    hasEditedStreamingPartnersRef.current = true;
     if (streamingPartners.length > 1) {
       setStreamingPartners(prev => prev.filter((_, i) => i !== index));
+      const nextTouched = new Set<number>();
+      touchedPartnerCurrentEpIndicesRef.current.forEach((idx) => {
+        if (idx < index) nextTouched.add(idx);
+        else if (idx > index) nextTouched.add(idx - 1);
+      });
+      touchedPartnerCurrentEpIndicesRef.current = nextTouched;
       setExpandedPartnerDetails(prev => {
         const next: Record<number, boolean> = {};
         Object.entries(prev).forEach(([k, v]) => {
@@ -722,6 +682,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     value: any
   ) => {
     setHasTouchedStreamingPartners(true);
+    hasEditedStreamingPartnersRef.current = true;
     if (field === 'currentEpisode') {
       touchedPartnerCurrentEpIndicesRef.current.add(index);
     }
@@ -736,6 +697,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const toggleLangForPartner = (partnerIndex: number, lang: string) => {
     setHasTouchedStreamingPartners(true);
+    hasEditedStreamingPartnersRef.current = true;
     setStreamingPartners(prev =>
       prev.map((partner, idx) => {
         if (idx !== partnerIndex) return partner;
@@ -923,13 +885,17 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     }
 
     const derivedOfficialSourceUrl = deriveOfficialSourceUrlFromPartners(serializedPartners);
-    const fallbackExistingSourceUrl = String(
-      formData?.official_source_url ||
-        formData?.watch_url ||
-        initialData?.official_source_url ||
-        initialData?.watch_url ||
-        ''
-    ).trim();
+    // In edit mode, always recompute watch_url/official_source_url strictly from the remaining
+    // streaming partners so deleting a primary platform never resurrects its old URL onto remaining rows.
+    const fallbackExistingSourceUrl = isEditMode
+      ? ''
+      : String(
+          formData?.official_source_url ||
+            formData?.watch_url ||
+            initialData?.official_source_url ||
+            initialData?.watch_url ||
+            ''
+        ).trim();
     const effectiveOfficialSourceUrl = derivedOfficialSourceUrl || fallbackExistingSourceUrl;
     const sourceUrlCheck = effectiveOfficialSourceUrl
       ? validateOfficialSourceUrl(effectiveOfficialSourceUrl, 'Streaming Partner URL')
@@ -945,11 +911,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     const resolvedPrimaryWatchUrl = (
       serializedPartners.find((p) => p.url?.trim())?.url ||
       serializedPartners[0]?.url ||
-      sourceUrlCheck.url ||
+      (!isEditMode ? sourceUrlCheck.url : '') ||
       ''
     ).trim();
     const baseSerializedPartners =
-      serializedPartners.length === 1 && !serializedPartners[0].url && resolvedPrimaryWatchUrl
+      !isEditMode && serializedPartners.length === 1 && !serializedPartners[0].url && resolvedPrimaryWatchUrl
         ? [{ ...serializedPartners[0], url: resolvedPrimaryWatchUrl }]
         : serializedPartners;
 
@@ -1109,17 +1075,38 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         throw new Error(savedResult.error || 'Server rejected the anime update.');
       }
 
+      const savedPartners = Array.isArray(savedResult?.platforms_data)
+        ? savedResult.platforms_data
+        : persistedPartners;
+      const savedPlatform =
+        typeof savedResult?.platform === 'string' ? savedResult.platform : payload.platform;
+      const savedWatchUrl =
+        typeof savedResult?.watch_url === 'string' ? savedResult.watch_url : payload.watch_url;
+      const savedPlatformNames = savedPartners
+        .map((p: any) => p?.name || p?.platform)
+        .filter(Boolean);
+
       const fullUpdatedItem = {
         ...payload,
         id: initialData?.id || savedResult?.animeId || savedResult?.id,
-        streaming_partners: persistedPartners,
-        platforms_data: persistedPartners,
-        watch_providers: persistedPartners,
+        streaming_partners: savedPartners,
+        streamingPartners: savedPartners,
+        platforms_data: savedPartners,
+        platformsData: savedPartners,
+        watch_providers: savedPartners,
+        watchProviders: savedPartners,
+        platforms: savedPlatformNames,
+        platform: savedPlatform,
+        watch_url: savedWatchUrl,
+        watchUrl: savedWatchUrl,
+        streaming_links: undefined,
+        streamingLinks: undefined,
+        platform_links: undefined,
+        platformLinks: undefined,
+        airing_platforms: undefined,
         mixed_entries: persistedMixedEntries,
         mixedEntries: persistedMixedEntries,
         episodes_per_season: episodesPerSeasonStr,
-        watch_url: payload.watch_url,
-        platform: payload.platform,
         synopsis: synopsis.trim(),
         status: statusState,
         airing_status: statusState,
@@ -1131,7 +1118,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         live_episode: resolvedLiveEpisode,
         liveEpisode: resolvedLiveEpisode,
         season_episode_count: payload.season_episode_count,
-        official_source_url: sourceUrlCheck.url || '',
+        official_source_url: sourceUrlCheck.url || savedWatchUrl || '',
         cover_image: safeCoverUrl,
         image: safeCoverUrl,
         poster: safeCoverUrl,

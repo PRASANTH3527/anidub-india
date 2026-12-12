@@ -767,16 +767,49 @@ export interface ResolveStreamingPartnersOptions {
   fallbackLanguages?: unknown;
   defaultWhenEmpty?: boolean;
   includePlatformNamesFallback?: boolean;
+  /**
+   * When true, if `platforms_data` (or `platformsData`) is explicitly present as an array
+   * (including an empty array `[]` / `'[]'`), treat it as the single authoritative source
+   * without merging legacy `streaming_partners`, `watch_providers`, `platform`, or `watch_url`.
+   */
+  authoritativeOnly?: boolean;
 }
 
 /**
- * Resolves all streaming partner entries and URLs from an anime record by inspecting
- * every D1 and frontend OTT link field (`platforms_data`, `streaming_partners`,
- * `watch_providers`, `platform_links`, `streaming_links`, `streamingLinks`, `platforms`,
- * `platform`, `watch_url`, `watchUrl`, `watchLink`, `streamUrl`, `official_source_url`, `source_url`).
+ * Checks whether an anime record carries an explicit `platforms_data` / `platformsData`
+ * JSON array (including `[]` / `'[]'`).
+ */
+export function hasExplicitPlatformsData(record: unknown): boolean {
+  if (!record || typeof record !== 'object') return false;
+  const rec = record as Record<string, unknown>;
+  const raw =
+    rec.platforms_data !== undefined && rec.platforms_data !== null && rec.platforms_data !== ''
+      ? rec.platforms_data
+      : rec.platformsData !== undefined && rec.platformsData !== null && rec.platformsData !== ''
+        ? rec.platformsData
+        : undefined;
+  if (raw === undefined) return false;
+  if (Array.isArray(raw)) return true;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('[')) return false;
+    try {
+      return Array.isArray(JSON.parse(trimmed));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves all streaming partner entries and URLs from an anime record.
  *
- * Never short-circuits when `streaming_partners` is `'[]'` or `[]` while `platforms_data`
- * or `watch_url` / `official_source_url` holds the real links.
+ * When `platforms_data` (or `platformsData`) is present as an explicit structured array,
+ * it is treated as the single authoritative source (so stale `streaming_partners`,
+ * `watch_providers`, `platform`, or `watch_url` values can never resurrect deleted platforms).
+ * When `platforms_data` is absent or empty (unless `authoritativeOnly: true`), falls back
+ * across legacy D1/frontend OTT fields.
  */
 export function resolveAnimeStreamingPartners(
   record: unknown,
@@ -784,6 +817,7 @@ export function resolveAnimeStreamingPartners(
 ): NormalizedStreamingPartner[] {
   const defaultWhenEmpty = options.defaultWhenEmpty === true;
   const includePlatformNamesFallback = options.includePlatformNamesFallback !== false;
+  const authoritativeOnly = options.authoritativeOnly === true;
 
   if (!record || typeof record !== 'object') {
     const fallbackLangs = normalizePartnerLanguages(options.fallbackLanguages);
@@ -797,7 +831,51 @@ export function resolveAnimeStreamingPartners(
     options.fallbackLanguages ?? rec.languages ?? rec.dubLanguages
   );
 
-  // 1. Collect all structured partner lists across all candidate fields (never short-circuiting on '[]')
+  // 0. Authoritative single-source check: when `platforms_data` is explicitly present as an array,
+  // use it exclusively so stale legacy fields (`streaming_partners`, `platform`, `watch_url`) never
+  // resurrect deleted platforms or copy deleted URLs onto remaining entries.
+  const rawAuthoritativePlatformsData =
+    rec.platforms_data !== undefined && rec.platforms_data !== null && rec.platforms_data !== ''
+      ? rec.platforms_data
+      : rec.platformsData !== undefined && rec.platformsData !== null && rec.platformsData !== ''
+        ? rec.platformsData
+        : undefined;
+  let hasAuthoritativeArray = false;
+  if (Array.isArray(rawAuthoritativePlatformsData)) {
+    hasAuthoritativeArray = true;
+  } else if (
+    typeof rawAuthoritativePlatformsData === 'string' &&
+    rawAuthoritativePlatformsData.trim().startsWith('[')
+  ) {
+    try {
+      hasAuthoritativeArray = Array.isArray(JSON.parse(rawAuthoritativePlatformsData.trim()));
+    } catch {
+      hasAuthoritativeArray = false;
+    }
+  }
+
+  if (hasAuthoritativeArray) {
+    const authoritativePartners = normalizeStreamingPartners(rawAuthoritativePlatformsData);
+    if (authoritativePartners.length > 0 || authoritativeOnly) {
+      if (fallbackLangs.length > 0) {
+        if (authoritativePartners.length === 1 && authoritativePartners[0].languages.length === 0) {
+          authoritativePartners[0].languages = [...fallbackLangs];
+        } else if (
+          authoritativePartners.length > 1 &&
+          defaultWhenEmpty &&
+          authoritativePartners.every((p) => p.languages.length === 0)
+        ) {
+          authoritativePartners[0].languages = [...fallbackLangs];
+        }
+      }
+      if (authoritativePartners.length === 0 && defaultWhenEmpty) {
+        return [{ name: 'Crunchyroll', platform: 'Crunchyroll', url: '', languages: fallbackLangs }];
+      }
+      return authoritativePartners;
+    }
+  }
+
+  // 1. Legacy fallback: collect structured partner lists across candidate fields (never short-circuiting on '[]')
   const candidateSources: unknown[] = [
     rec.platforms_data,
     rec.platformsData,

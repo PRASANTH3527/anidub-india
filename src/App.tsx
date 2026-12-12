@@ -1347,6 +1347,11 @@ export default function App() {
                 const targetId = updatedAnime.id;
                 const newCover = updatedAnime.posterUrl || updatedAnime.image || updatedAnime.cover_image || updatedAnime.poster;
                 const resolvedStatus = updatedAnime.status || updatedAnime.airing_status || (updatedAnime.type === 'Movie' ? 'Completed' : 'Airing');
+                const savedPartnersArr = Array.isArray(updatedAnime.platforms_data)
+                  ? updatedAnime.platforms_data
+                  : Array.isArray(updatedAnime.streaming_partners)
+                    ? updatedAnime.streaming_partners
+                    : undefined;
                 const normalizedItem = {
                   ...updatedAnime,
                   image: newCover,
@@ -1354,6 +1359,24 @@ export default function App() {
                   poster: newCover,
                   status: resolvedStatus,
                   airing_status: resolvedStatus,
+                  ...(savedPartnersArr !== undefined
+                    ? {
+                        platforms_data: savedPartnersArr,
+                        platformsData: savedPartnersArr,
+                        streaming_partners: savedPartnersArr,
+                        streamingPartners: savedPartnersArr,
+                        watch_providers: savedPartnersArr,
+                        watchProviders: savedPartnersArr,
+                        platforms: savedPartnersArr
+                          .map((p: any) => p?.name || p?.platform)
+                          .filter(Boolean),
+                        streaming_links: undefined,
+                        streamingLinks: undefined,
+                        platform_links: undefined,
+                        platformLinks: undefined,
+                        airing_platforms: undefined,
+                      }
+                    : {}),
                 };
 
                 setCatalogList(prev => {

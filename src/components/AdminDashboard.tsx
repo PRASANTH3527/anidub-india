@@ -1054,21 +1054,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         savedAnime = savedRes?.data || savedRes || newAnimeData;
       }
 
+      const savedPartnersArr = Array.isArray(savedAnime?.platforms_data)
+        ? savedAnime.platforms_data
+        : Array.isArray(savedAnime?.streaming_partners)
+          ? savedAnime.streaming_partners
+          : undefined;
+      const mergeUpdatedRecord = (item: any) => {
+        const next: any = { ...item, ...savedAnime, id: editingAnime.id };
+        if (savedPartnersArr !== undefined) {
+          next.platforms_data = savedPartnersArr;
+          next.platformsData = savedPartnersArr;
+          next.streaming_partners = savedPartnersArr;
+          next.streamingPartners = savedPartnersArr;
+          next.watch_providers = savedPartnersArr;
+          next.watchProviders = savedPartnersArr;
+          next.platforms = savedPartnersArr
+            .map((p: any) => p?.name || p?.platform)
+            .filter(Boolean);
+          next.streaming_links = undefined;
+          next.streamingLinks = undefined;
+          next.platform_links = undefined;
+          next.platformLinks = undefined;
+          next.airing_platforms = undefined;
+        }
+        return next;
+      };
+
+      cloudflareApi.clearCatalogIndexCache();
+
       if (isEditing && isPendingItem) {
         setPendingItems((prev) =>
           prev.map((item) =>
-            String(item.id) === String(editingAnime.id)
-              ? { ...item, ...savedAnime, id: editingAnime.id }
-              : item
+            String(item.id) === String(editingAnime.id) ? mergeUpdatedRecord(item) : item
           )
         );
       } else {
         if (isEditing) {
           setCatalogItems((prev) =>
             prev.map((item) =>
-              String(item.id) === String(editingAnime.id)
-                ? { ...item, ...savedAnime, id: editingAnime.id }
-                : item
+              String(item.id) === String(editingAnime.id) ? mergeUpdatedRecord(item) : item
             )
           );
         }
@@ -1388,7 +1412,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const richerMatch =
           catalogItems.find((item) => String(item.id) === String(anime.id)) ||
           pendingItems.find((item) => String(item.id) === String(anime.id));
-        setEditingAnime(richerMatch ? { ...anime, ...richerMatch } : anime);
+        if (richerMatch) {
+          const nextEditRecord: any = { ...anime, ...richerMatch };
+          if (richerMatch.platforms_data !== undefined) {
+            nextEditRecord.platforms_data = richerMatch.platforms_data;
+            nextEditRecord.platformsData = richerMatch.platforms_data;
+            nextEditRecord.streaming_partners = richerMatch.streaming_partners ?? richerMatch.platforms_data;
+            nextEditRecord.streamingPartners = richerMatch.streaming_partners ?? richerMatch.platforms_data;
+            nextEditRecord.watch_providers = richerMatch.watch_providers ?? richerMatch.platforms_data;
+            nextEditRecord.watchProviders = richerMatch.watch_providers ?? richerMatch.platforms_data;
+            nextEditRecord.streaming_links = undefined;
+            nextEditRecord.streamingLinks = undefined;
+            nextEditRecord.platform_links = undefined;
+            nextEditRecord.platformLinks = undefined;
+            nextEditRecord.airing_platforms = undefined;
+          }
+          setEditingAnime(nextEditRecord);
+        } else {
+          setEditingAnime(anime);
+        }
       } else {
         setEditingAnime(anime);
       }
