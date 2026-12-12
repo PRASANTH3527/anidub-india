@@ -17,6 +17,7 @@ import {
   sanitizePlatformEpisodeOffset,
   sanitizePlatformNote,
   sanitizePlatformSeasonLabel,
+  sanitizePlatformStartEpisode,
 } from './dataNormalization';
 import {
   readScopedJson,
@@ -437,6 +438,7 @@ export interface ResolvedPlatformWatchEntry {
   note?: string;
   episodeCount?: number | null;
   currentEpisode?: number;
+  startEpisode?: number;
   airingStartDate?: string;
   episodeOffset?: number;
   seasonLabel?: string;
@@ -591,6 +593,7 @@ export function resolveAllPlatformWatchEntries(
       note?: string;
       episodeCount?: number | null;
       currentEpisode?: number;
+      startEpisode?: number;
       airingStartDate?: string;
       episodeOffset?: number;
       seasonLabel?: string;
@@ -633,6 +636,9 @@ export function resolveAllPlatformWatchEntries(
     if (target.currentEpisode === undefined && incoming.currentEpisode !== undefined) {
       target.currentEpisode = incoming.currentEpisode;
     }
+    if (target.startEpisode === undefined && incoming.startEpisode !== undefined) {
+      target.startEpisode = incoming.startEpisode;
+    }
     if (!target.airingStartDate && incoming.airingStartDate) {
       target.airingStartDate = incoming.airingStartDate;
     }
@@ -659,6 +665,7 @@ export function resolveAllPlatformWatchEntries(
     note?: string;
     episodeCount?: number | null;
     currentEpisode?: number;
+    startEpisode?: number;
     airingStartDate?: string;
     episodeOffset?: number;
     seasonLabel?: string;
@@ -714,6 +721,7 @@ export function resolveAllPlatformWatchEntries(
         ? { episodeCount: candidate.episodeCount }
         : {}),
       ...(candidate.currentEpisode !== undefined ? { currentEpisode: candidate.currentEpisode } : {}),
+      ...(candidate.startEpisode !== undefined ? { startEpisode: candidate.startEpisode } : {}),
       ...(candidate.airingStartDate ? { airingStartDate: candidate.airingStartDate } : {}),
       ...(candidate.episodeOffset !== undefined ? { episodeOffset: candidate.episodeOffset } : {}),
       ...(candidate.seasonLabel ? { seasonLabel: candidate.seasonLabel } : {}),
@@ -761,6 +769,7 @@ export function resolveAllPlatformWatchEntries(
       const cleanBroadcastTime = sanitizePlatformBroadcastTime(partner.broadcastTime);
       const cleanNote = sanitizePlatformNote(partner.note);
       const cleanCurrentEpisode = sanitizePlatformCurrentEpisode(partner.currentEpisode);
+      const cleanStartEpisode = sanitizePlatformStartEpisode(partner.startEpisode);
       const cleanAiringStartDate = sanitizePlatformAiringStartDate(partner.airingStartDate);
       const cleanEpisodeOffset = sanitizePlatformEpisodeOffset(partner.episodeOffset);
       const cleanSeasonLabel = sanitizePlatformSeasonLabel(partner.seasonLabel);
@@ -787,6 +796,7 @@ export function resolveAllPlatformWatchEntries(
         note: cleanNote,
         episodeCount: cleanEpisodeCount,
         currentEpisode: cleanCurrentEpisode,
+        startEpisode: cleanStartEpisode,
         airingStartDate: cleanAiringStartDate,
         episodeOffset: cleanEpisodeOffset,
         seasonLabel: cleanSeasonLabel,
@@ -883,6 +893,9 @@ export function getAiringPlatformEntries(
         : {}),
       ...(sanitizePlatformCurrentEpisode(item.currentEpisode) !== undefined
         ? { currentEpisode: sanitizePlatformCurrentEpisode(item.currentEpisode) }
+        : {}),
+      ...(sanitizePlatformStartEpisode(item.startEpisode) !== undefined
+        ? { startEpisode: sanitizePlatformStartEpisode(item.startEpisode) }
         : {}),
       ...(sanitizePlatformAiringStartDate(item.airingStartDate)
         ? { airingStartDate: sanitizePlatformAiringStartDate(item.airingStartDate) }

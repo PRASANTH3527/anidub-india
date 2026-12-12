@@ -281,6 +281,13 @@ export function sanitizePlatformCurrentEpisode(raw: unknown): number | undefined
   return Math.min(5000, Math.floor(num));
 }
 
+export function sanitizePlatformStartEpisode(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return undefined;
+  return Math.min(5000, Math.floor(num));
+}
+
 export function sanitizePlatformAiringStartDate(raw: unknown): string | undefined {
   const cleaned = String(raw ?? '').trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return undefined;
@@ -332,6 +339,7 @@ export interface NormalizedStreamingPartner {
   broadcastTime?: string;
   note?: string;
   currentEpisode?: number;
+  startEpisode?: number;
   airingStartDate?: string;
   episodeOffset?: number;
   seasonLabel?: string;
@@ -656,6 +664,9 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     const currentEpisode = sanitizePlatformCurrentEpisode(
       rec.currentEpisode ?? rec.current_episode ?? rec.latestEpisode ?? rec.latest_episode
     );
+    const startEpisode = sanitizePlatformStartEpisode(
+      rec.startEpisode ?? rec.start_episode ?? rec.startingEpisode ?? rec.starting_episode
+    );
     const airingStartDate = sanitizePlatformAiringStartDate(
       rec.airingStartDate ?? rec.airing_start_date ?? rec.startDate ?? rec.start_date
     );
@@ -680,6 +691,7 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       ...(broadcastTime ? { broadcastTime } : {}),
       ...(note ? { note } : {}),
       ...(currentEpisode !== undefined ? { currentEpisode } : {}),
+      ...(startEpisode !== undefined ? { startEpisode } : {}),
       ...(airingStartDate ? { airingStartDate } : {}),
       ...(episodeOffset !== undefined ? { episodeOffset } : {}),
       ...(seasonLabel ? { seasonLabel } : {}),
@@ -879,6 +891,9 @@ export function resolveAnimeStreamingPartners(
     if (target.currentEpisode === undefined && source.currentEpisode !== undefined) {
       target.currentEpisode = source.currentEpisode;
     }
+    if (target.startEpisode === undefined && source.startEpisode !== undefined) {
+      target.startEpisode = source.startEpisode;
+    }
     if (!target.airingStartDate && source.airingStartDate) {
       target.airingStartDate = source.airingStartDate;
     }
@@ -957,6 +972,7 @@ export function resolveAnimeStreamingPartners(
           ...(item.broadcastTime ? { broadcastTime: item.broadcastTime } : {}),
           ...(item.note ? { note: item.note } : {}),
           ...(item.currentEpisode !== undefined ? { currentEpisode: item.currentEpisode } : {}),
+          ...(item.startEpisode !== undefined ? { startEpisode: item.startEpisode } : {}),
           ...(item.airingStartDate ? { airingStartDate: item.airingStartDate } : {}),
           ...(item.episodeOffset !== undefined ? { episodeOffset: item.episodeOffset } : {}),
           ...(item.seasonLabel ? { seasonLabel: item.seasonLabel } : {}),
@@ -1088,6 +1104,7 @@ export interface StreamingPartnerInput {
   broadcastTime?: string;
   note?: string;
   currentEpisode?: number | string | null;
+  startEpisode?: number | string | null;
   airingStartDate?: string;
   episodeOffset?: number | string | null;
   seasonLabel?: string;
@@ -1132,6 +1149,7 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p.broadcastTime);
     const cleanNote = sanitizePlatformNote(p.note);
     const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
+    const cleanStartEp = sanitizePlatformStartEpisode(p.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
@@ -1152,6 +1170,7 @@ export function buildStreamingPartnersPayload(
           ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
           ...(cleanNote ? { note: cleanNote } : {}),
           ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+          ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
           ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
           ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
           ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
@@ -1173,6 +1192,7 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p?.broadcastTime);
     const cleanNote = sanitizePlatformNote(p?.note);
     const cleanCurrentEp = sanitizePlatformCurrentEpisode(p?.currentEpisode);
+    const cleanStartEp = sanitizePlatformStartEpisode(p?.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p?.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p?.episodeOffset);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p?.seasonLabel);
@@ -1215,6 +1235,9 @@ export function buildStreamingPartnersPayload(
       if (existingExact.currentEpisode === undefined && cleanCurrentEp !== undefined) {
         existingExact.currentEpisode = cleanCurrentEp;
       }
+      if (existingExact.startEpisode === undefined && cleanStartEp !== undefined) {
+        existingExact.startEpisode = cleanStartEp;
+      }
       if (!existingExact.airingStartDate && cleanStartDate) {
         existingExact.airingStartDate = cleanStartDate;
       }
@@ -1242,6 +1265,7 @@ export function buildStreamingPartnersPayload(
       ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
       ...(cleanNote ? { note: cleanNote } : {}),
       ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+      ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
       ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
       ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
       ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),

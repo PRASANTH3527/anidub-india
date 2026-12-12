@@ -370,3 +370,120 @@ test('Daily cadence with currentEpisode projects exact offsets across past, toda
   assert.equal(yesterdayRel.episodeNumber, 9);
 });
 
+test('startEpisode round-trips and calculates Daily/Weekly schedule episodes with airingStartDate and baseline fallback', () => {
+  // 1. Round-trip through normalization & payload builder
+  const rawPartners = [
+    {
+      name: 'Sony YAY!',
+      url: '',
+      languages: ['Hindi', 'Tamil'],
+      status: 'Airing' as const,
+      broadcastDay: 'Daily',
+      broadcastTime: '05:30 PM IST',
+      startEpisode: 391,
+      airingStartDate: '2026-05-05',
+      episodeOffset: 1,
+    },
+  ];
+  const normalized = normalizeStreamingPartners(rawPartners);
+  assert.equal(normalized[0].startEpisode, 391);
+  const payload = buildStreamingPartnersPayload(rawPartners, ['Hindi', 'Tamil']);
+  assert.equal(payload.serializedPartners[0].startEpisode, 391);
+
+  // 2. Daily with startEpisode = 391, airingStartDate = May 5, today = May 9 (diff = 4), offset = 1 -> 391 + 4 - 1 = 394
+  const satEveningIst = new Date('2026-05-09T13:00:00Z'); // 18:30 IST (after 05:30 PM IST)
+  const shippuden = {
+    id: 500,
+    title: 'Naruto Shippuden',
+    status: 'Airing',
+    episodes_count: 500,
+    platforms_data: JSON.stringify(payload.serializedPartners),
+  };
+  const airingPlatform = getAiringPlatformEntries(shippuden)[0];
+  assert.equal(airingPlatform.startEpisode, 391);
+
+  const dailyRelease = resolveScheduleEpisodeRelease({
+    anime: shippuden,
+    primaryAiringPlatform: airingPlatform,
+    isDaily: true,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst,
+  });
+  assert.equal(dailyRelease.episodeNumber, 394);
+  assert.equal(dailyRelease.episodeBadgeText, 'EP 394 / 500');
+  assert.equal(dailyRelease.isLiveNow, true);
+  assert.equal(dailyRelease.statusPillText, 'EP 394 Live');
+
+  // 3. Weekly with startEpisode = 13 (S2), airingStartDate = 14 days earlier -> 13 + floor(14/7) = 15
+  const s2Weekly = {
+    id: 501,
+    title: 'Seasonal S2 Continuous',
+    status: 'Airing',
+    episodes_count: 24,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '08:00 PM IST',
+        seasonLabel: 'S2',
+        startEpisode: 13,
+        airingStartDate: '2026-04-25',
+      },
+    ]),
+  };
+  const weeklyRelease = resolveScheduleEpisodeRelease({
+    anime: s2Weekly,
+    primaryAiringPlatform: getAiringPlatformEntries(s2Weekly)[0],
+    isDaily: false,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst, // 18:30 IST < 20:00 IST -> upcoming
+  });
+  assert.equal(weeklyRelease.episodeNumber, 15);
+  assert.equal(weeklyRelease.episodeBadgeText, 'S2 • EP 15 / 24');
+  assert.equal(weeklyRelease.releaseState, 'upcoming');
+
+  // 4. Without airingStartDate and without currentEpisode -> startEpisode acts as baseline
+  const baselineOnly = {
+    id: 502,
+    title: 'Baseline Start Episode Anime',
+    status: 'Airing',
+    episodes_count: 24,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '05:30 PM IST',
+        startEpisode: 13,
+      },
+    ]),
+  };
+  const baselineLive = resolveScheduleEpisodeRelease({
+    anime: baselineOnly,
+    primaryAiringPlatform: getAiringPlatformEntries(baselineOnly)[0],
+    isDaily: false,
+    verifiedTime: '05:30 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst, // after 05:30 PM IST -> baseEp (13) Live
+  });
+  assert.equal(baselineLive.episodeNumber, 13);
+  assert.equal(baselineLive.isLiveNow, true);
+
+  const baselineUpcoming = resolveScheduleEpisodeRelease({
+    anime: baselineOnly,
+    primaryAiringPlatform: getAiringPlatformEntries(baselineOnly)[0],
+    isDaily: false,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst, // before 08:00 PM IST -> baseEp + 1 (14)
+  });
+  assert.equal(baselineUpcoming.episodeNumber, 14);
+  assert.equal(baselineUpcoming.releaseState, 'upcoming');
+});
+
+

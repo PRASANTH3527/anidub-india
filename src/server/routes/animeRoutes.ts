@@ -558,6 +558,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 ? { episodeCount: entry.episodeCount }
                 : {}),
               ...(entry.currentEpisode !== undefined ? { currentEpisode: entry.currentEpisode } : {}),
+              ...(entry.startEpisode !== undefined ? { startEpisode: entry.startEpisode } : {}),
               ...(entry.airingStartDate ? { airingStartDate: entry.airingStartDate } : {}),
               ...(entry.episodeOffset !== undefined ? { episodeOffset: entry.episodeOffset } : {}),
               ...(entry.seasonLabel ? { seasonLabel: entry.seasonLabel } : {}),

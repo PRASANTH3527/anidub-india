@@ -23,6 +23,8 @@ import {
   RotateCcw,
   RefreshCw,
   Tv,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { cloudflareApi, type AnimeRevisionRecord } from '../../services/cloudflareApi';
 import {
@@ -42,6 +44,7 @@ import {
   sanitizePlatformCurrentEpisode,
   sanitizePlatformEpisodeOffset,
   sanitizePlatformSeasonLabel,
+  sanitizePlatformStartEpisode,
 } from '../../utils/dataNormalization';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
@@ -68,6 +71,7 @@ interface PartnerDraft {
   note: string;
   seasonLabel: string;
   airingStartDate: string;
+  startEpisode: string;
   currentEpisode: string;
   episodeOffset: string;
 }
@@ -184,6 +188,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
   const [officialSourceUrl, setOfficialSourceUrl] = useState<string>('');
   const [lastVerifiedAt, setLastVerifiedAt] = useState<string>('');
   const [partners, setPartners] = useState<PartnerDraft[]>([]);
+  const [expandedPartnerDetails, setExpandedPartnerDetails] = useState<Record<number, boolean>>({});
   const [seasonEntries, setSeasonEntries] = useState<SeasonEntryDraft[]>([]);
 
   // 1-Click Auto-Fill Metadata Drawer State
@@ -455,6 +460,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       const rawCurrentEp = sanitizePlatformCurrentEpisode(
         p.currentEpisode ?? p.current_episode
       );
+      const rawStartEp = sanitizePlatformStartEpisode(
+        p.startEpisode ?? p.start_episode ?? p.startingEpisode ?? p.starting_episode
+      );
       const rawOffset = sanitizePlatformEpisodeOffset(
         p.episodeOffset ?? p.episode_offset
       );
@@ -471,6 +479,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         note: String(p.note || p.airing_note || '').trim(),
         seasonLabel: sanitizePlatformSeasonLabel(p.seasonLabel ?? p.season_label) || '',
         airingStartDate: sanitizePlatformAiringStartDate(p.airingStartDate ?? p.airing_start_date) || '',
+        startEpisode: rawStartEp !== undefined ? String(rawStartEp) : '',
         currentEpisode: rawCurrentEp !== undefined ? String(rawCurrentEp) : '',
         episodeOffset: rawOffset !== undefined && rawOffset !== 0 ? String(rawOffset) : '',
       };
@@ -826,6 +835,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const cleanNote = String(p.note || '').trim().slice(0, 160);
           const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
           const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
+          const cleanStartEp = sanitizePlatformStartEpisode(p.startEpisode);
           const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
           const cleanOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
           return {
@@ -842,6 +852,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             ...(cleanNote ? { note: cleanNote } : {}),
             ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
             ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
+            ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
             ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
             ...(cleanOffset !== undefined && cleanOffset !== 0
               ? { episodeOffset: cleanOffset }
@@ -1683,6 +1694,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           note: '',
                           seasonLabel: '',
                           airingStartDate: '',
+                          startEpisode: '',
                           currentEpisode: '',
                           episodeOffset: '',
                         },
@@ -1774,220 +1786,304 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                        <input
-                          type="text"
-                          value={partner.label || ''}
-                          maxLength={80}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPartners((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, label: val } : item))
-                            );
-                            setIsDirty(true);
-                          }}
-                          placeholder="Optional label (e.g. S1, Tamil Playlist)"
-                          aria-label={`Optional label for platform row ${idx + 1}`}
-                          className="sm:col-span-6 min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                        />
-                        <label className="sm:col-span-6 inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={isPartnerTv}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setPartners((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx ? { ...item, isTvBroadcast: checked } : item
-                                )
-                              );
-                              setIsDirty(true);
-                            }}
-                            className="rounded border-[var(--border-subtle)] accent-[var(--accent-primary)]"
-                          />
-                          <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                          <span>TV Broadcast (Watch URL optional)</span>
-                        </label>
-                      </div>
+                      {/* Collapsible Schedule & Status Details Toggle (collapsed by default) */}
+                      {(() => {
+                        const isDetailsExpanded = Boolean(expandedPartnerDetails[idx]);
+                        const summaryParts: string[] = [];
+                        if (partner.status) summaryParts.push(partner.status);
+                        if (partner.broadcastDay) summaryParts.push(partner.broadcastDay);
+                        if (partner.startEpisode?.trim()) {
+                          summaryParts.push(`From EP ${partner.startEpisode.trim()}`);
+                        }
+                        if (summaryParts.length === 0 && partner.label?.trim()) {
+                          summaryParts.push(partner.label.trim());
+                        }
+                        const summaryText = summaryParts.join(' • ');
+                        const isAiringPill = partner.status === 'Airing';
 
-                      {/* Platform-Specific Airing Status, Schedule & Note */}
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1 border-t border-[var(--border-subtle)]/70">
-                        <select
-                          value={partner.status || ''}
-                          data-testid={`partner-status-select-${idx}`}
-                          aria-label={`Platform airing status for row ${idx + 1}`}
-                          onChange={(e) => {
-                            const val = e.target.value as '' | 'Airing' | 'Completed' | 'Partial';
-                            setPartners((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, status: val } : item))
-                            );
-                            setIsDirty(true);
-                          }}
-                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <option value="">Status: Default (Anime)</option>
-                          <option value="Completed">Status: Completed</option>
-                          <option value="Airing">Status: Airing</option>
-                          <option value="Partial">Status: Partial</option>
-                        </select>
-                        <select
-                          value={partner.broadcastDay || ''}
-                          data-testid={`partner-broadcast-day-${idx}`}
-                          aria-label={`Broadcast day for platform row ${idx + 1}`}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPartners((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, broadcastDay: val } : item))
-                            );
-                            setIsDirty(true);
-                          }}
-                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <option value="">Broadcast Day (Optional)</option>
-                          {PLATFORM_BROADCAST_DAY_OPTIONS.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          value={partner.broadcastTime || ''}
-                          maxLength={40}
-                          data-testid={`partner-broadcast-time-${idx}`}
-                          aria-label={`Broadcast time for platform row ${idx + 1}`}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPartners((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, broadcastTime: val } : item))
-                            );
-                            setIsDirty(true);
-                          }}
-                          placeholder="Time (e.g. 05:30 PM IST)"
-                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                        />
-                        <input
-                          type="text"
-                          value={partner.note || ''}
-                          maxLength={160}
-                          data-testid={`partner-note-${idx}`}
-                          aria-label={`Platform airing note for row ${idx + 1}`}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPartners((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, note: val } : item))
-                            );
-                            setIsDirty(true);
-                          }}
-                          placeholder="Note (e.g. Hindi only; S3 airing)"
-                          className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                        />
-                      </div>
+                        return (
+                          <div className="space-y-2 pt-1 border-t border-[var(--border-subtle)]/70">
+                            <button
+                              type="button"
+                              data-testid={`partner-details-toggle-${idx}`}
+                              aria-expanded={isDetailsExpanded}
+                              onClick={() =>
+                                setExpandedPartnerDetails((prev) => ({
+                                  ...prev,
+                                  [idx]: !prev[idx],
+                                }))
+                              }
+                              className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                <span className="text-xs font-bold text-[var(--text-secondary)]">
+                                  Schedule &amp; Status Details
+                                </span>
+                                {!isDetailsExpanded && summaryText && (
+                                  <span
+                                    data-testid={`partner-details-summary-${idx}`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold truncate max-w-[240px] ${
+                                      isAiringPill
+                                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25'
+                                    }`}
+                                  >
+                                    {isAiringPill && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                    )}
+                                    <span className="truncate">{summaryText}</span>
+                                  </span>
+                                )}
+                              </div>
+                              {isDetailsExpanded ? (
+                                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                              )}
+                            </button>
 
-                      {/* Schedule Episode Tracking (Airing Platforms) */}
-                      {(partner.status === 'Airing' ||
-                        (!partner.status && airingStatus === 'Airing') ||
-                        Boolean(
-                          partner.seasonLabel ||
-                            partner.airingStartDate ||
-                            partner.currentEpisode ||
-                            partner.episodeOffset
-                        )) && (
-                        <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end pt-1.5 border-t border-[var(--border-subtle)]/50">
-                          <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                              Season Label
-                            </span>
-                            <input
-                              type="text"
-                              value={partner.seasonLabel || ''}
-                              maxLength={24}
-                              data-testid={`partner-season-label-${idx}`}
-                              aria-label={`Season label for platform row ${idx + 1}`}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPartners((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, seasonLabel: val } : item
-                                  )
-                                );
-                                setIsDirty(true);
-                              }}
-                              placeholder="e.g. S3"
-                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                            />
-                          </label>
-                          <label className="col-span-1 sm:col-span-4 flex flex-col gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                              Ep 1 Start Date
-                            </span>
-                            <input
-                              type="date"
-                              value={partner.airingStartDate || ''}
-                              data-testid={`partner-start-date-${idx}`}
-                              aria-label={`Episode 1 airing start date for platform row ${idx + 1}`}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPartners((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, airingStartDate: val } : item
-                                  )
-                                );
-                                setIsDirty(true);
-                              }}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                            />
-                          </label>
-                          <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                              Current Ep #
-                            </span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={5000}
-                              value={partner.currentEpisode || ''}
-                              data-testid={`partner-current-ep-${idx}`}
-                              aria-label={`Current episode override for platform row ${idx + 1}`}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPartners((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, currentEpisode: val } : item
-                                  )
-                                );
-                                setIsDirty(true);
-                              }}
-                              placeholder="Auto / Override"
-                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                            />
-                          </label>
-                          <label className="col-span-1 sm:col-span-2 flex flex-col gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                              Delay Offset
-                            </span>
-                            <input
-                              type="number"
-                              min={-500}
-                              max={500}
-                              value={partner.episodeOffset || ''}
-                              data-testid={`partner-ep-offset-${idx}`}
-                              aria-label={`Episode hiatus delay offset for platform row ${idx + 1}`}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPartners((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, episodeOffset: val } : item
-                                  )
-                                );
-                                setIsDirty(true);
-                              }}
-                              placeholder="0"
-                              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                            />
-                          </label>
-                        </div>
-                      )}
+                            {isDetailsExpanded && (
+                              <div
+                                data-testid={`partner-details-panel-${idx}`}
+                                className="space-y-2.5 p-2.5 rounded-lg bg-[var(--bg-surface)]/40 border border-[var(--border-subtle)]/70"
+                              >
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                                  <input
+                                    type="text"
+                                    value={partner.label || ''}
+                                    maxLength={80}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setPartners((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, label: val } : item))
+                                      );
+                                      setIsDirty(true);
+                                    }}
+                                    placeholder="Optional label (e.g. S1, Tamil Playlist)"
+                                    aria-label={`Optional label for platform row ${idx + 1}`}
+                                    className="sm:col-span-6 min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                  />
+                                  <label className="sm:col-span-6 inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={isPartnerTv}
+                                      onChange={(e) => {
+                                        const checked = e.target.checked;
+                                        setPartners((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx ? { ...item, isTvBroadcast: checked } : item
+                                          )
+                                        );
+                                        setIsDirty(true);
+                                      }}
+                                      className="rounded border-[var(--border-subtle)] accent-[var(--accent-primary)]"
+                                    />
+                                    <Tv className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                    <span>TV Broadcast (Watch URL optional)</span>
+                                  </label>
+                                </div>
+
+                                {/* Platform-Specific Airing Status, Schedule, Start Episode & Note */}
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                  <select
+                                    value={partner.status || ''}
+                                    data-testid={`partner-status-select-${idx}`}
+                                    aria-label={`Platform airing status for row ${idx + 1}`}
+                                    onChange={(e) => {
+                                      const val = e.target.value as '' | 'Airing' | 'Completed' | 'Partial';
+                                      setPartners((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, status: val } : item))
+                                      );
+                                      setIsDirty(true);
+                                    }}
+                                    className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
+                                  >
+                                    <option value="">Status: Default (Anime)</option>
+                                    <option value="Completed">Status: Completed</option>
+                                    <option value="Airing">Status: Airing</option>
+                                    <option value="Partial">Status: Partial</option>
+                                  </select>
+                                  <select
+                                    value={partner.broadcastDay || ''}
+                                    data-testid={`partner-broadcast-day-${idx}`}
+                                    aria-label={`Broadcast day for platform row ${idx + 1}`}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setPartners((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, broadcastDay: val } : item))
+                                      );
+                                      setIsDirty(true);
+                                    }}
+                                    className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
+                                  >
+                                    <option value="">Broadcast Day (Optional)</option>
+                                    {PLATFORM_BROADCAST_DAY_OPTIONS.map((d) => (
+                                      <option key={d} value={d}>
+                                        {d}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="text"
+                                    value={partner.broadcastTime || ''}
+                                    maxLength={40}
+                                    data-testid={`partner-broadcast-time-${idx}`}
+                                    aria-label={`Broadcast time for platform row ${idx + 1}`}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setPartners((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, broadcastTime: val } : item))
+                                      );
+                                      setIsDirty(true);
+                                    }}
+                                    placeholder="Time (e.g. 05:30 PM IST)"
+                                    className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={5000}
+                                    value={partner.startEpisode || ''}
+                                    data-testid={`partner-start-ep-${idx}`}
+                                    aria-label={`Starting episode number for platform row ${idx + 1}`}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setPartners((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, startEpisode: val } : item))
+                                      );
+                                      setIsDirty(true);
+                                    }}
+                                    placeholder="Start from Ep # (e.g. 13, 391)"
+                                    className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                  />
+                                </div>
+
+                                <input
+                                  type="text"
+                                  value={partner.note || ''}
+                                  maxLength={160}
+                                  data-testid={`partner-note-${idx}`}
+                                  aria-label={`Platform airing note for row ${idx + 1}`}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setPartners((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, note: val } : item))
+                                    );
+                                    setIsDirty(true);
+                                  }}
+                                  placeholder="Note (e.g. Hindi only; S3 airing)"
+                                  className="w-full min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                />
+
+                                {/* Schedule Episode Tracking (Airing Platforms) */}
+                                {(partner.status === 'Airing' ||
+                                  (!partner.status && airingStatus === 'Airing') ||
+                                  Boolean(
+                                    partner.seasonLabel ||
+                                      partner.airingStartDate ||
+                                      partner.currentEpisode ||
+                                      partner.episodeOffset
+                                  )) && (
+                                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end pt-1.5 border-t border-[var(--border-subtle)]/50">
+                                    <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        Season Label
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={partner.seasonLabel || ''}
+                                        maxLength={24}
+                                        data-testid={`partner-season-label-${idx}`}
+                                        aria-label={`Season label for platform row ${idx + 1}`}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPartners((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, seasonLabel: val } : item
+                                            )
+                                          );
+                                          setIsDirty(true);
+                                        }}
+                                        placeholder="e.g. S3"
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                      />
+                                    </label>
+                                    <label className="col-span-1 sm:col-span-4 flex flex-col gap-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        Start Date
+                                      </span>
+                                      <input
+                                        type="date"
+                                        value={partner.airingStartDate || ''}
+                                        data-testid={`partner-start-date-${idx}`}
+                                        aria-label={`Airing start date for platform row ${idx + 1}`}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPartners((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, airingStartDate: val } : item
+                                            )
+                                          );
+                                          setIsDirty(true);
+                                        }}
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                                      />
+                                    </label>
+                                    <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        Current Ep #
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={5000}
+                                        value={partner.currentEpisode || ''}
+                                        data-testid={`partner-current-ep-${idx}`}
+                                        aria-label={`Current episode override for platform row ${idx + 1}`}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPartners((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, currentEpisode: val } : item
+                                            )
+                                          );
+                                          setIsDirty(true);
+                                        }}
+                                        placeholder="Auto / Override"
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                      />
+                                    </label>
+                                    <label className="col-span-1 sm:col-span-2 flex flex-col gap-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        Delay Offset
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={-500}
+                                        max={500}
+                                        value={partner.episodeOffset || ''}
+                                        data-testid={`partner-ep-offset-${idx}`}
+                                        aria-label={`Episode hiatus delay offset for platform row ${idx + 1}`}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPartners((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, episodeOffset: val } : item
+                                            )
+                                          );
+                                          setIsDirty(true);
+                                        }}
+                                        placeholder="0"
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                                      />
+                                    </label>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]/70">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">

@@ -518,6 +518,11 @@ export function resolveScheduleEpisodeRelease(params: {
       ? primaryAiringPlatform.currentEpisode
       : null;
 
+  const platformStartEpisode =
+    primaryAiringPlatform?.startEpisode !== undefined && primaryAiringPlatform.startEpisode >= 1
+      ? Math.floor(primaryAiringPlatform.startEpisode)
+      : null;
+
   const matrixDubbedEpisodes =
     bestMatrixRow &&
     bestMatrixRow.dubbed_episodes !== undefined &&
@@ -540,16 +545,26 @@ export function resolveScheduleEpisodeRelease(params: {
   if (airingStartDate) {
     const diffDays = daysBetweenIsoDates(airingStartDate, dayInfo.isoDate);
     if (diffDays !== null && diffDays >= 0) {
+      const startEpBase = platformStartEpisode ?? 1;
       const rawEp = isDaily
-        ? diffDays + 1 - episodeOffset
-        : Math.floor(diffDays / 7) + 1 - episodeOffset;
+        ? startEpBase + diffDays - episodeOffset
+        : startEpBase + Math.floor(diffDays / 7) - episodeOffset;
       calculatedEp = rawEp;
       source = 'airingStartDate';
     }
-  } else if (platformCurrentEpisode !== null || matrixDubbedEpisodes !== null || animeCurrentEpisode !== null) {
-    const baseEp = platformCurrentEpisode ?? matrixDubbedEpisodes ?? (animeCurrentEpisode as number);
+  } else if (
+    platformCurrentEpisode !== null ||
+    platformStartEpisode !== null ||
+    matrixDubbedEpisodes !== null ||
+    animeCurrentEpisode !== null
+  ) {
+    const baseEp =
+      platformCurrentEpisode ??
+      platformStartEpisode ??
+      matrixDubbedEpisodes ??
+      (animeCurrentEpisode as number);
     source =
-      platformCurrentEpisode !== null
+      platformCurrentEpisode !== null || platformStartEpisode !== null
         ? 'currentEpisode'
         : matrixDubbedEpisodes !== null
           ? 'dubMatrix'
@@ -577,11 +592,18 @@ export function resolveScheduleEpisodeRelease(params: {
     }
   }
 
-  // Clamp episode number between 1 and totalEpisodes (if known)
+  const effectiveTotalEpisodes =
+    totalEpisodes !== null &&
+    totalEpisodes > 0 &&
+    (platformStartEpisode === null || totalEpisodes >= platformStartEpisode)
+      ? totalEpisodes
+      : null;
+
+  // Clamp episode number between 1 and effectiveTotalEpisodes (if known & consistent with startEpisode)
   if (calculatedEp !== null) {
     calculatedEp = Math.max(1, Math.floor(calculatedEp));
-    if (totalEpisodes !== null && totalEpisodes > 0) {
-      calculatedEp = Math.min(calculatedEp, totalEpisodes);
+    if (effectiveTotalEpisodes !== null) {
+      calculatedEp = Math.min(calculatedEp, effectiveTotalEpisodes);
     }
   }
 
@@ -589,8 +611,8 @@ export function resolveScheduleEpisodeRelease(params: {
   const episodeBadgeText =
     calculatedEp !== null
       ? seasonLabel
-        ? `${seasonLabel} • EP ${calculatedEp}${totalEpisodes ? ` / ${totalEpisodes}` : ''}`
-        : `EP ${calculatedEp}${totalEpisodes ? ` / ${totalEpisodes}` : ''}`
+        ? `${seasonLabel} • EP ${calculatedEp}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
+        : `EP ${calculatedEp}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
       : null;
 
   const compactEpPrefix =
