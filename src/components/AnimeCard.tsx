@@ -27,7 +27,11 @@ import {
   isExcludedLanguage,
   filterIndianDubLanguages,
 } from '../utils/languages';
-import { resolveCanonicalAnimeStatus } from '../utils/animeStatus';
+import {
+  extractEffectiveAiringStartDate,
+  formatUpcomingStartBadge,
+  getEffectiveStatus,
+} from '../utils/animeStatus';
 import { useTranslation } from 'react-i18next';
 
 export const TRENDING_VOTE_THRESHOLD = 100;
@@ -251,7 +255,17 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const displayTypeLabel = isMovie ? 'Movie' : animeType;
 
   const airingPlatforms = getAiringPlatformEntries(anime);
-  const isMainStatusAiring = resolveCanonicalAnimeStatus(anime) === 'Airing';
+  const animeRecord = anime as unknown as Record<string, unknown>;
+  const effectiveAnimeStatus = getEffectiveStatus(animeRecord);
+  const isMainStatusAiring = effectiveAnimeStatus === 'Airing';
+  const isMainStatusUpcoming = effectiveAnimeStatus === 'Upcoming';
+  const upcomingStartDate = isMainStatusUpcoming
+    ? extractEffectiveAiringStartDate(animeRecord)
+    : null;
+  const upcomingTagLabel =
+    isMainStatusUpcoming && upcomingStartDate
+      ? formatUpcomingStartBadge(upcomingStartDate)
+      : '';
   const primaryAiringPlatform = !isMainStatusAiring && airingPlatforms.length > 0 ? airingPlatforms[0] : null;
   const primaryAiringLangs = primaryAiringPlatform
     ? filterIndianDubLanguages(primaryAiringPlatform.languages || []).slice(0, 2)
@@ -569,7 +583,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
               </div>
 
               {/* Platform-specific Airing Tag when main anime status is Completed/other */}
-              {platformAiringTagLabel && (
+              {platformAiringTagLabel ? (
                 <div className="flex items-center">
                   <span
                     data-testid="card-platform-airing-tag"
@@ -580,7 +594,18 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                     <span className="truncate">{platformAiringTagLabel}</span>
                   </span>
                 </div>
-              )}
+              ) : upcomingTagLabel ? (
+                <div className="flex items-center">
+                  <span
+                    data-testid="card-upcoming-start-tag"
+                    title={upcomingTagLabel}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/12 border border-[#FBBF24]/35 text-[10.5px] font-bold text-[#B45309] dark:text-[#FBBF24] leading-tight truncate max-w-full"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FBBF24] shrink-0" />
+                    <span className="truncate">{upcomingTagLabel}</span>
+                  </span>
+                </div>
+              ) : null}
             </button>
 
             {/* Footer Bar: Verified OTT Platform + 44x44px Overflow (...) Menu (rating shown once on poster top-left) */}

@@ -43,6 +43,7 @@ import {
 } from '../utils/dataNormalization';
 import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
 import { isTvBroadcastPlatformName } from '../utils/ottHub';
+import { extractEffectiveAiringStartDate, formatShortMonthDay } from '../utils/animeStatus';
 import { SEASON_ENTRY_TYPE_OPTIONS, normalizeSeasonEntryType } from '../utils/animeContentType';
 import { AdminAnimeDubMatrixSection } from './admin/AdminAnimeDubMatrixSection';
 import { useTranslation } from 'react-i18next';
@@ -243,7 +244,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     url: string;
     languages: string[];
     label?: string;
-    status?: '' | 'Airing' | 'Completed' | 'Partial';
+    status?: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
     broadcastDay?: string;
     broadcastTime?: string;
     note?: string;
@@ -283,7 +284,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       languages: Array.isArray(partner.languages) ? partner.languages : [],
       label: String(partner.label || '').trim(),
       status:
-        partner.status === 'Airing' || partner.status === 'Completed' || partner.status === 'Partial'
+        partner.status === 'Upcoming' ||
+        partner.status === 'Airing' ||
+        partner.status === 'Completed' ||
+        partner.status === 'Partial'
           ? partner.status
           : '',
       broadcastDay: String(partner.broadcastDay || '').trim(),
@@ -314,7 +318,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     url: string;
     languages: string[];
     label?: string;
-    status?: '' | 'Airing' | 'Completed' | 'Partial';
+    status?: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
     broadcastDay?: string;
     broadcastTime?: string;
     note?: string;
@@ -339,11 +343,21 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const [statusState, setStatusState] = useState<string>(() => resolveEditableStatus(initialData));
   const [releaseDay, setReleaseDay] = useState<string>(() => {
     const st = resolveEditableStatus(initialData);
-    return st === 'Airing' || st === 'Ongoing' ? normalizeBroadcastDay(initialData) || '' : '';
+    return st === 'Airing' || st === 'Ongoing' || st === 'Upcoming'
+      ? normalizeBroadcastDay(initialData) || ''
+      : '';
   });
   const [broadcastTime, setBroadcastTime] = useState<string>(() => {
     const st = resolveEditableStatus(initialData);
-    return st === 'Airing' || st === 'Ongoing' ? normalizeBroadcastTime(initialData) || '' : '';
+    return st === 'Airing' || st === 'Ongoing' || st === 'Upcoming'
+      ? normalizeBroadcastTime(initialData) || ''
+      : '';
+  });
+  const [mainAiringStartDate, setMainAiringStartDate] = useState<string>(() => {
+    const st = resolveEditableStatus(initialData);
+    return st === 'Airing' || st === 'Ongoing' || st === 'Upcoming'
+      ? extractEffectiveAiringStartDate(initialData as any) || ''
+      : '';
   });
 
   useEffect(() => {
@@ -377,9 +391,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       const anime = initialData as any;
       const initialStatus = resolveEditableStatus(initDataAny, cleanType);
       const isAiringInitial = initialStatus === 'Airing' || initialStatus === 'Ongoing';
+      const isScheduledInitial = isAiringInitial || initialStatus === 'Upcoming';
       setStatusState(initialStatus);
-      setReleaseDay(isAiringInitial ? normalizeBroadcastDay(initDataAny) || '' : '');
-      setBroadcastTime(isAiringInitial ? normalizeBroadcastTime(initDataAny) || '' : '');
+      setReleaseDay(isScheduledInitial ? normalizeBroadcastDay(initDataAny) || '' : '');
+      setBroadcastTime(isScheduledInitial ? normalizeBroadcastTime(initDataAny) || '' : '');
+      setMainAiringStartDate(
+        isScheduledInitial ? extractEffectiveAiringStartDate(initDataAny) || '' : ''
+      );
 
       setFormData({ 
         ...anime, 
@@ -416,6 +434,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       setStatusState('Airing');
       setReleaseDay('');
       setBroadcastTime('');
+      setMainAiringStartDate('');
       setStudio('');
       setGenres([]);
       setHasTouchedStreamingPartners(false);
@@ -878,10 +897,32 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       sourceUrlCheck.url ||
       ''
     ).trim();
-    const finalSerializedPartners =
+    const baseSerializedPartners =
       serializedPartners.length === 1 && !serializedPartners[0].url && resolvedPrimaryWatchUrl
         ? [{ ...serializedPartners[0], url: resolvedPrimaryWatchUrl }]
         : serializedPartners;
+
+    const cleanMainStartDate = /^\d{4}-\d{2}-\d{2}$/.test(mainAiringStartDate.trim())
+      ? mainAiringStartDate.trim()
+      : '';
+    const isScheduledForStartDate =
+      statusState === 'Upcoming' || statusState === 'Airing' || statusState === 'Ongoing';
+    let stampedMainStartDate = false;
+    const finalSerializedPartners =
+      isScheduledForStartDate && cleanMainStartDate
+        ? baseSerializedPartners.map((partner) => {
+            if (
+              !stampedMainStartDate &&
+              !partner.airingStartDate &&
+              partner.status !== 'Completed' &&
+              partner.status !== 'Partial'
+            ) {
+              stampedMainStartDate = true;
+              return { ...partner, airingStartDate: cleanMainStartDate };
+            }
+            return partner;
+          })
+        : baseSerializedPartners;
 
     const normalizedSeasonEpCount = deriveSeasonEpisodeCountSummary(mixedEntries);
 
@@ -945,8 +986,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         formattedMixedEntries.length > 0 ? mixedEntries.map(e => e.episodes || 0).join('|') : '';
 
       const isAiringStatus = statusState === 'Airing' || statusState === 'Ongoing';
-      const resolvedBroadcastDay = isAiringStatus ? releaseDay.trim() || null : null;
-      const resolvedBroadcastTime = isAiringStatus ? broadcastTime.trim() || null : null;
+      const isScheduledStatus = isAiringStatus || statusState === 'Upcoming';
+      const resolvedBroadcastDay = isScheduledStatus ? releaseDay.trim() || null : null;
+      const resolvedBroadcastTime = isScheduledStatus ? broadcastTime.trim() || null : null;
       const resolvedCurrentSeason = isAiringStatus ? currentSeason.trim() || null : null;
       const resolvedLiveEpisode =
         isAiringStatus && currentlyAiringEpisode !== '' && Number.isFinite(Number(currentlyAiringEpisode))
@@ -1418,6 +1460,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                             const isDetailsExpanded = Boolean(expandedPartnerDetails[idx]);
                             const summaryParts: string[] = [];
                             if (partner.status) summaryParts.push(partner.status);
+                            if (partner.airingStartDate?.trim()) {
+                              const shortDt = formatShortMonthDay(partner.airingStartDate.trim());
+                              if (shortDt) summaryParts.push(`Starts ${shortDt}`);
+                            }
                             if (partner.broadcastDay) summaryParts.push(partner.broadcastDay);
                             if (partner.startEpisode?.trim()) {
                               summaryParts.push(`From EP ${partner.startEpisode.trim()}`);
@@ -1427,6 +1473,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                             }
                             const summaryText = summaryParts.join(' • ');
                             const isAiringPill = partner.status === 'Airing';
+                            const isUpcomingPill = partner.status === 'Upcoming';
 
                             return (
                               <div className="space-y-2">
@@ -1452,11 +1499,16 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold truncate max-w-[200px] ${
                                           isAiringPill
                                             ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                            : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25'
+                                            : isUpcomingPill
+                                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                              : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25'
                                         }`}
                                       >
                                         {isAiringPill && (
                                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                        )}
+                                        {isUpcomingPill && (
+                                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                                         )}
                                         <span className="truncate">{summaryText}</span>
                                       </span>
@@ -1496,8 +1548,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                         className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
                                       >
                                         <option value="">Status: Default (Anime)</option>
-                                        <option value="Completed">Status: Completed</option>
+                                        <option value="Upcoming">Status: Upcoming</option>
                                         <option value="Airing">Status: Airing</option>
+                                        <option value="Completed">Status: Completed</option>
                                         <option value="Partial">Status: Partial</option>
                                       </select>
                                       <select
@@ -1547,10 +1600,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                       className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                                     />
 
-                                    {/* Advanced Schedule Episode Tracking (Airing Platforms) */}
-                                    {(partner.status === 'Airing' ||
+                                    {/* Advanced Schedule Episode Tracking (Upcoming & Airing Platforms) */}
+                                    {(partner.status === 'Upcoming' ||
+                                      partner.status === 'Airing' ||
                                       (!partner.status &&
-                                        (statusState === 'Airing' || statusState === 'Ongoing')) ||
+                                        (statusState === 'Upcoming' ||
+                                          statusState === 'Airing' ||
+                                          statusState === 'Ongoing')) ||
                                       Boolean(
                                         partner.seasonLabel ||
                                           partner.airingStartDate ||
@@ -1689,89 +1745,123 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                   </div>
                 </div>
 
-                {/* Broadcast Metadata Grid (Type, Status, Broadcast Day, Broadcast Time) */}
+                {/* Broadcast Metadata Grid (Type, Status, Broadcast Day, Broadcast Time, Airing Start Date) */}
                 {(() => {
-                  const showScheduleFields = statusState === 'Airing' || statusState === 'Ongoing';
+                  const showScheduleFields =
+                    statusState === 'Airing' || statusState === 'Ongoing' || statusState === 'Upcoming';
                   return (
-                    <div className={`grid grid-cols-1 ${showScheduleFields ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'} gap-3`}>
-                      <div>
-                        <label className="block font-bold text-[var(--text-primary)] mb-1">Type</label>
-                        <select 
-                          value={formData.type || type || 'TV Series'} 
-                          onChange={(e) => {
-                            const newType = e.target.value;
-                            setFormData((prev: any) => ({ ...prev, type: newType }));
-                            setType(newType);
-                            if (newType === 'Movie') {
-                              setStatusState('Completed');
-                              setReleaseDay('');
-                              setBroadcastTime('');
-                              setCurrentSeason('');
-                              setCurrentlyAiringEpisode('');
-                              setFormData((prev: any) => ({ ...prev, status: 'Completed', airing_status: 'Completed' }));
-                            }
-                          }}
-                          className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
-                        >
-                          <option value="TV Series">TV Series</option>
-                          <option value="Movie">Movie</option>
-                          <option value="OVA/Special">OVA/Special</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block font-bold text-[var(--text-primary)] mb-1">Status</label>
-                        <select
-                          aria-label="Anime Status"
-                          value={statusState}
-                          onChange={(e) => {
-                            const newStatus = e.target.value;
-                            setStatusState(newStatus);
-                            if (newStatus !== 'Airing' && newStatus !== 'Ongoing') {
-                              setReleaseDay('');
-                              setBroadcastTime('');
-                              setCurrentSeason('');
-                              setCurrentlyAiringEpisode('');
-                            }
-                            setFormData((prev: any) => ({ ...prev, status: newStatus, airing_status: newStatus }));
-                          }}
-                          className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
-                        >
-                          <option value="Airing">Airing</option>
-                          <option value="Completed">Completed</option>
-                          <option value="Ongoing">Ongoing (Simulcast)</option>
-                          <option value="Upcoming">Upcoming</option>
-                        </select>
-                      </div>
-
-                      {showScheduleFields && (
+                    <div className="space-y-3">
+                      <div className={`grid grid-cols-1 ${showScheduleFields ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'} gap-3`}>
                         <div>
-                          <label className="block font-bold text-[var(--text-primary)] mb-1">Broadcast Day</label>
-                          <select
-                            value={releaseDay}
-                            onChange={(e) => setReleaseDay(e.target.value)}
-                            aria-label="Broadcast Day"
+                          <label className="block font-bold text-[var(--text-primary)] mb-1">Type</label>
+                          <select 
+                            value={formData.type || type || 'TV Series'} 
+                            onChange={(e) => {
+                              const newType = e.target.value;
+                              setFormData((prev: any) => ({ ...prev, type: newType }));
+                              setType(newType);
+                              if (newType === 'Movie') {
+                                setStatusState('Completed');
+                                setReleaseDay('');
+                                setBroadcastTime('');
+                                setMainAiringStartDate('');
+                                setCurrentSeason('');
+                                setCurrentlyAiringEpisode('');
+                                setFormData((prev: any) => ({ ...prev, status: 'Completed', airing_status: 'Completed' }));
+                              }
+                            }}
                             className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
                           >
-                            <option value="">TBA / Unscheduled</option>
-                            {ALL_DAYS.map((day) => (
-                              <option key={day} value={day}>{day}</option>
-                            ))}
+                            <option value="TV Series">TV Series</option>
+                            <option value="Movie">Movie</option>
+                            <option value="OVA/Special">OVA/Special</option>
                           </select>
                         </div>
-                      )}
+
+                        <div>
+                          <label className="block font-bold text-[var(--text-primary)] mb-1">Status</label>
+                          <select
+                            aria-label="Anime Status"
+                            data-testid="modal-main-status"
+                            value={statusState}
+                            onChange={(e) => {
+                              const newStatus = e.target.value;
+                              setStatusState(newStatus);
+                              if (newStatus !== 'Airing' && newStatus !== 'Ongoing' && newStatus !== 'Upcoming') {
+                                setReleaseDay('');
+                                setBroadcastTime('');
+                                setMainAiringStartDate('');
+                                setCurrentSeason('');
+                                setCurrentlyAiringEpisode('');
+                              } else if (newStatus === 'Upcoming') {
+                                setCurrentSeason('');
+                                setCurrentlyAiringEpisode('');
+                              }
+                              setFormData((prev: any) => ({ ...prev, status: newStatus, airing_status: newStatus }));
+                            }}
+                            className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
+                          >
+                            <option value="Airing">Airing</option>
+                            <option value="Completed">Completed</option>
+                            <option value="Ongoing">Ongoing (Simulcast)</option>
+                            <option value="Upcoming">Upcoming</option>
+                          </select>
+                        </div>
+
+                        {showScheduleFields && (
+                          <div>
+                            <label className="block font-bold text-[var(--text-primary)] mb-1">Broadcast Day</label>
+                            <select
+                              value={releaseDay}
+                              onChange={(e) => setReleaseDay(e.target.value)}
+                              aria-label="Broadcast Day"
+                              className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
+                            >
+                              <option value="">TBA / Unscheduled</option>
+                              {ALL_DAYS.map((day) => (
+                                <option key={day} value={day}>{day}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {showScheduleFields && (
+                          <div>
+                            <label className="block font-bold text-[var(--text-primary)] mb-1">Broadcast Time (IST)</label>
+                            <input
+                              type="text"
+                              value={broadcastTime}
+                              onChange={(e) => setBroadcastTime(e.target.value)}
+                              placeholder="e.g. 08:30 PM IST"
+                              aria-label="Broadcast Time"
+                              maxLength={40}
+                              className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] transition-colors duration-180"
+                            />
+                          </div>
+                        )}
+                      </div>
 
                       {showScheduleFields && (
-                        <div>
-                          <label className="block font-bold text-[var(--text-primary)] mb-1">Broadcast Time (IST)</label>
+                        <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <label
+                              htmlFor="modal-main-airing-start-date"
+                              className="block font-bold text-[var(--text-primary)] text-xs"
+                            >
+                              Airing Start Date (IST)
+                            </label>
+                            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                              Auto-flips from Upcoming to Airing on this date in IST and starts episode counting automatically.
+                            </p>
+                          </div>
                           <input
-                            type="text"
-                            value={broadcastTime}
-                            onChange={(e) => setBroadcastTime(e.target.value)}
-                            placeholder="e.g. 08:30 PM IST"
-                            aria-label="Broadcast Time"
-                            maxLength={40}
-                            className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] transition-colors duration-180"
+                            id="modal-main-airing-start-date"
+                            type="date"
+                            value={mainAiringStartDate}
+                            data-testid="modal-main-airing-start-date"
+                            aria-label="Airing Start Date (IST)"
+                            onChange={(e) => setMainAiringStartDate(e.target.value)}
+                            className="sm:w-48 min-h-[40px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[10px] px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)] shrink-0"
                           />
                         </div>
                       )}

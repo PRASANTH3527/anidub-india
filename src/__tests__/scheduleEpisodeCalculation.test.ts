@@ -141,7 +141,7 @@ test('resolveScheduleEpisodeRelease computes Daily cadence from airingStartDate 
   assert.equal(release.episodeBadgeText, 'EP 4 / 24');
   assert.equal(release.releaseState, 'live');
   assert.equal(release.isLiveNow, true);
-  assert.equal(release.statusPillText, 'EP 4 Live');
+  assert.equal(release.statusPillText, 'Live');
 
   // Next day (Sunday 2026-05-10) -> EP 5 upcoming
   const sundayRelease = resolveScheduleEpisodeRelease({
@@ -155,7 +155,7 @@ test('resolveScheduleEpisodeRelease computes Daily cadence from airingStartDate 
   assert.equal(sundayRelease.episodeNumber, 5);
   assert.equal(sundayRelease.releaseState, 'future');
   assert.equal(sundayRelease.isLiveNow, false);
-  assert.equal(sundayRelease.statusPillText, 'EP 5 • 05:30 PM IST');
+  assert.equal(sundayRelease.statusPillText, '05:30 PM IST');
 
   // Day before airingStartDate (Monday 2026-05-04 < 2026-05-05) -> should NOT clamp to EP 1
   const mondayBeforeStart = resolveScheduleEpisodeRelease({
@@ -209,7 +209,7 @@ test('resolveScheduleEpisodeRelease computes Weekly cadence with seasonLabel (S3
   assert.equal(release.episodeBadgeText, 'S3 • EP 11 / 12');
   assert.equal(release.releaseState, 'upcoming');
   assert.equal(release.isLiveNow, false);
-  assert.equal(release.statusPillText, 'S3 EP 11 • 07:00 PM IST');
+  assert.equal(release.statusPillText, '07:00 PM IST');
 
   // Verify clamping: far future date should clamp to 12
   const farFuture = new Date('2026-08-01T09:30:00Z');
@@ -270,9 +270,9 @@ test('resolveScheduleEpisodeRelease uses anime_dub_matrix fallback (before vs af
   assert.equal(live.episodeNumber, 6);
   assert.equal(live.releaseState, 'live');
   assert.equal(live.isLiveNow, true);
-  assert.equal(live.statusPillText, 'S2 EP 6 Live');
+  assert.equal(live.statusPillText, 'Live');
 
-  // Time TBA on Today -> EP 7 • Today with NO fake Live status
+  // Time TBA on Today -> Today with NO fake Live status and no duplicate EP prefix
   const tba = resolveScheduleEpisodeRelease({
     anime,
     verifiedTime: null,
@@ -282,7 +282,17 @@ test('resolveScheduleEpisodeRelease uses anime_dub_matrix fallback (before vs af
   assert.equal(tba.episodeNumber, 7);
   assert.equal(tba.releaseState, 'tba');
   assert.equal(tba.isLiveNow, false);
-  assert.equal(tba.statusPillText, 'S2 EP 7 • Today');
+  assert.equal(tba.statusPillText, 'Today');
+
+  // Time TBA on a non-today weekday -> TBA
+  const tbaOtherDay = resolveScheduleEpisodeRelease({
+    anime,
+    verifiedTime: null,
+    targetDayName: 'Sunday',
+    now: afterBroadcast,
+  });
+  assert.equal(tbaOtherDay.releaseState, 'tba');
+  assert.equal(tbaOtherDay.statusPillText, 'TBA');
 });
 
 test('authoritative D1 episodes_count (170) overrides stale cached episodesCount (181) on My Hero Academia', () => {
@@ -413,7 +423,7 @@ test('startEpisode round-trips and calculates Daily/Weekly schedule episodes wit
   assert.equal(dailyRelease.episodeNumber, 394);
   assert.equal(dailyRelease.episodeBadgeText, 'EP 394 / 500');
   assert.equal(dailyRelease.isLiveNow, true);
-  assert.equal(dailyRelease.statusPillText, 'EP 394 Live');
+  assert.equal(dailyRelease.statusPillText, 'Live');
 
   // 3. Weekly with startEpisode = 13 (S2), airingStartDate = 14 days earlier -> 13 + floor(14/7) = 15
   const s2Weekly = {

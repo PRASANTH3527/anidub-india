@@ -139,11 +139,54 @@ test('Airing daily season honors startEpisode, episodeOffset, and IST broadcast 
   assert.equal(after8Pm.helperText, '392 of 500 episodes released • Ep 393 unlocks Tomorrow 08:00 PM IST');
 });
 
-test('Multi-season anime unlocks Completed Seasons 1 & 2 while locking unreleased episodes in Airing Season 3', () => {
+test('Main airing_status="Completed" NEVER locks episodes even when a secondary platform is Airing (e.g. My Hero Academia on Ani-One India)', () => {
+  const mha = {
+    id: 40,
+    title: 'My Hero Academia',
+    airing_status: 'Completed',
+    status: 'Completed',
+    platforms_data: JSON.stringify([
+      { name: 'Crunchyroll', status: 'Completed', languages: ['Hindi', 'Tamil', 'Telugu'] },
+      { name: 'JioHotstar', status: 'Completed', languages: ['Hindi', 'Tamil'] },
+      {
+        name: 'Ani-One India',
+        status: 'Airing',
+        seasonLabel: 'S3',
+        broadcastDay: 'Daily',
+        broadcastTime: '07:00 PM IST',
+        airingStartDate: '2026-12-10',
+        languages: ['Hindi'],
+      },
+    ]),
+  };
+
+  for (const [seasonNumber, totalEpisodes] of [
+    [1, 13],
+    [2, 25],
+    [3, 25],
+  ] as const) {
+    const info = resolveSeasonReleasedEpisodes({
+      anime: mha,
+      seasonNumber,
+      totalEpisodes,
+      totalSeasons: 3,
+      now: istDate('2026-12-12', 16, 58),
+    });
+    assert.equal(info.isAiringSeason, false);
+    assert.equal(info.isRestricted, false);
+    assert.equal(info.releasedEpisodes, totalEpisodes);
+    assert.equal(info.nextUnlockEpisode, null);
+    assert.equal(info.helperText, null);
+    assert.equal(info.source, 'completed');
+  }
+});
+
+test('Multi-season anime with main airing_status="Airing" unlocks Completed Seasons 1 & 2 while locking unreleased episodes in Airing Season 3', () => {
   const anime = {
     id: 4,
     title: 'Demon Slayer',
-    status: 'Completed',
+    airing_status: 'Airing',
+    status: 'Airing',
     platforms_data: JSON.stringify([
       { name: 'Crunchyroll', status: 'Completed', languages: ['Hindi', 'Tamil'] },
       {

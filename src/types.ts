@@ -1,6 +1,6 @@
 import { normalizeLanguageName, isExcludedLanguage } from './utils/languages';
 import { normalizeCanonicalOttList } from './utils/ottHub';
-import { resolveCanonicalAnimeStatus } from './utils/animeStatus';
+import { extractEffectiveAiringStartDate, getEffectiveStatus } from './utils/animeStatus';
 
 export type DubLanguage =
   | 'Tamil'
@@ -67,6 +67,7 @@ export interface Anime {
   studio?: string;
   broadcastDay?: string;
   broadcastTime?: string;
+  airingStartDate?: string;
   lastUpdated?: string;
   localizedTitle?: string | null;
   localizedSynopsis?: string | null;
@@ -219,20 +220,19 @@ export function normalizeAnimeRecord(raw: any): Anime {
   const rawRating = Number(raw.rating);
   const rating = Number.isFinite(rawRating) && rawRating > 0 ? rawRating : undefined;
 
-  const canonicalStatus = resolveCanonicalAnimeStatus(raw);
+  const effectiveStatus = getEffectiveStatus(raw);
   const status =
-    canonicalStatus === 'Airing'
+    effectiveStatus === 'Airing'
       ? 'Airing'
-      : canonicalStatus === 'Upcoming'
+      : effectiveStatus === 'Upcoming'
         ? 'Upcoming'
-        : raw.status === 'Airing' || raw.status === 'Upcoming'
-          ? raw.status
-          : 'Completed';
+        : 'Completed';
 
   const broadcastDay =
     String(raw.broadcastDay ?? raw.broadcast_day ?? raw.releaseDay ?? '').trim() || undefined;
   const broadcastTime =
     String(raw.broadcastTime ?? raw.broadcast_time ?? raw.airTime ?? '').trim() || undefined;
+  const airingStartDate = extractEffectiveAiringStartDate(raw) || undefined;
 
   return {
     ...raw,
@@ -260,6 +260,7 @@ export function normalizeAnimeRecord(raw: any): Anime {
     studio: typeof raw.studio === 'string' ? raw.studio.trim() : undefined,
     broadcastDay,
     broadcastTime,
+    ...(airingStartDate ? { airingStartDate } : {}),
     lastUpdated: raw.lastUpdated || raw.last_verified_at || raw.updated_at || raw.created_at || undefined,
     localizedTitle:
       typeof (raw.localizedTitle ?? raw.localized_title) === 'string' &&

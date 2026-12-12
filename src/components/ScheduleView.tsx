@@ -7,11 +7,22 @@ import { SchedulePageSkeleton } from './ui/EclipseState';
 import {
   countAiringSimulcasts,
   getIstDateParts,
+  getScheduleDateForWeekday,
+  isSlotVisibleOnScheduleDate,
   resolveScheduleEpisodeRelease,
   type DayName,
 } from '../utils/schedule';
-import { isEffectivelyAiring } from '../utils/animeStatus';
-import { getAiringPlatformEntries, type ResolvedPlatformWatchEntry } from '../utils/ottHub';
+import {
+  extractEffectiveAiringStartDate,
+  getEffectiveStatus,
+  isEffectivelyAiring,
+} from '../utils/animeStatus';
+import {
+  getAiringPlatformEntries,
+  getUpcomingPlatformEntries,
+  resolveAllPlatformWatchEntries,
+  type ResolvedPlatformWatchEntry,
+} from '../utils/ottHub';
 import { filterIndianDubLanguages } from '../utils/languages';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
@@ -62,19 +73,42 @@ interface ResolvedScheduleSlot {
   airingPlatforms: ResolvedPlatformWatchEntry[];
   primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
   isPlatformOnlyAiring: boolean;
+  isCurrentlyAiringToday: boolean;
+  airingStartDate: string | null;
   matchedDays: string[];
   isDaily: boolean;
   verifiedTime: string | null;
   displayLanguages: string[];
 }
 
-function resolveScheduleSlot(anime: Anime): ResolvedScheduleSlot {
-  const airingPlatforms = getAiringPlatformEntries(anime as Record<string, unknown>);
-  const isPlatformOnlyAiring = anime.status !== 'Airing' && airingPlatforms.length > 0;
+function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
+  const animeRec = anime as Record<string, unknown>;
+  const effectiveMainStatus = getEffectiveStatus(animeRec, now);
+  const airingPlatforms = getAiringPlatformEntries(animeRec, now);
+  const upcomingPlatforms = getUpcomingPlatformEntries(animeRec, now);
+  const inheritedPlatforms =
+    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
+      ? resolveAllPlatformWatchEntries(animeRec).filter((p) => !p.status)
+      : [];
+
+  const schedulePlatforms =
+    airingPlatforms.length > 0
+      ? airingPlatforms
+      : upcomingPlatforms.length > 0
+        ? upcomingPlatforms
+        : inheritedPlatforms;
+
+  const isCurrentlyAiringToday = isEffectivelyAiring(animeRec, now);
+  const isPlatformOnlyAiring = effectiveMainStatus !== 'Airing' && airingPlatforms.length > 0;
   const primaryAiringPlatform =
-    airingPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
-    airingPlatforms[0] ||
+    schedulePlatforms.find((p) => Boolean(p.airingStartDate && (p.broadcastDay || p.broadcastTime))) ||
+    schedulePlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+    schedulePlatforms.find((p) => Boolean(p.airingStartDate)) ||
+    schedulePlatforms[0] ||
     null;
+
+  const airingStartDate =
+    primaryAiringPlatform?.airingStartDate || extractEffectiveAiringStartDate(animeRec);
 
   const daySet = new Set<string>();
   let isDaily = false;
@@ -91,19 +125,22 @@ function resolveScheduleSlot(anime: Anime): ResolvedScheduleSlot {
     if (matched) daySet.add(matched.id);
   };
 
-  for (const p of airingPlatforms) {
+  for (const p of schedulePlatforms) {
     addDayToken(p.broadcastDay);
   }
-  if (anime.status === 'Airing') {
+  if (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming') {
     addDayToken(anime.broadcastDay);
   }
 
   const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
-  const animeTime = anime.status === 'Airing' ? (anime.broadcastTime?.trim() || '') : '';
+  const animeTime =
+    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
+      ? (anime.broadcastTime?.trim() || '')
+      : '';
   const verifiedTime = platformTime || animeTime || null;
 
   const airingPlatformLangs = filterIndianDubLanguages(
-    airingPlatforms.flatMap((p) => p.languages || [])
+    schedulePlatforms.flatMap((p) => p.languages || [])
   );
   const animeIndianLangs = filterIndianDubLanguages(anime.languages);
   const displayLanguages =
@@ -117,9 +154,11 @@ function resolveScheduleSlot(anime: Anime): ResolvedScheduleSlot {
 
   return {
     anime,
-    airingPlatforms,
+    airingPlatforms: airingPlatforms.length > 0 ? airingPlatforms : schedulePlatforms,
     primaryAiringPlatform,
     isPlatformOnlyAiring,
+    isCurrentlyAiringToday,
+    airingStartDate,
     matchedDays: Array.from(daySet),
     isDaily,
     verifiedTime,
@@ -176,16 +215,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     [animeListProp, fetchedSchedule, catalogList]
   );
 
-  const airingSimulcastCount = useMemo(() => countAiringSimulcasts(animeList), [animeList]);
-
   const [istNowDate, setIstNowDate] = useState<Date>(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setIstNowDate(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
+  const airingSimulcastCount = useMemo(
+    () => countAiringSimulcasts(animeList, undefined, istNowDate),
+    [animeList, istNowDate]
+  );
+
   const todayIst = useMemo(() => getIstDateParts(istNowDate), [istNowDate]);
   const todayId: DayName = todayIst.dayName;
+  const weekEndIso = useMemo(
+    () => getScheduleDateForWeekday('Sunday', istNowDate).isoDate,
+    [istNowDate]
+  );
 
   const [selectedDay, setSelectedDay] = useState<DayName>(() => getIstDateParts(new Date()).dayName);
   const [selectedLang, setSelectedLang] = useState<string>('All');
@@ -196,8 +242,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const resolvedAiringSlots = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return animeList
-      .filter((a) => isEffectivelyAiring(a as Record<string, unknown>))
-      .map((a) => resolveScheduleSlot(a))
+      .filter((a) => {
+        const rec = a as Record<string, unknown>;
+        if (isEffectivelyAiring(rec, istNowDate)) return true;
+        // Also allow Upcoming anime/platforms premiering later in the active IST week
+        // so selecting a day >= airingStartDate reveals their premiere, while earlier days stay hidden.
+        const upcomingStart =
+          getUpcomingPlatformEntries(rec, istNowDate).find((p) => Boolean(p.airingStartDate))
+            ?.airingStartDate || extractEffectiveAiringStartDate(rec);
+        return Boolean(upcomingStart && upcomingStart <= weekEndIso);
+      })
+      .map((a) => resolveScheduleSlot(a, istNowDate))
       .filter((slot) => {
         if (selectedLang !== 'All') {
           const langTarget = selectedLang.toLowerCase();
@@ -213,31 +268,36 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         }
         return true;
       });
-  }, [animeList, selectedLang, searchQuery]);
+  }, [animeList, istNowDate, weekEndIso, selectedLang, searchQuery]);
 
-  // Strict Data Honesty: Only effectively airing anime with an explicit verified broadcastDay (anime-level or platform-level)
+  // Strict Data Honesty: Only effectively airing (or premiering this week) anime with an explicit verified broadcastDay
   const verifiedScheduledAnime = useMemo(
     () => resolvedAiringSlots.filter((slot) => slot.matchedDays.length > 0),
     [resolvedAiringSlots]
   );
 
-  // Currently airing anime (even without a verified day/time) so users always get value
-  const currentlyAiringFallback = resolvedAiringSlots;
+  // Currently airing anime (excluding pre-premiere Upcoming titles)
+  const currentlyAiringFallback = useMemo(
+    () => resolvedAiringSlots.filter((slot) => slot.isCurrentlyAiringToday),
+    [resolvedAiringSlots]
+  );
 
   const scheduleByDay = useMemo(() => {
     const grouped: Record<string, ResolvedScheduleSlot[]> = {};
+    const dayIsoMap: Record<string, string> = {};
     DAYS.forEach((d) => {
       grouped[d.id] = [];
+      dayIsoMap[d.id] = getScheduleDateForWeekday(d.id as DayName, istNowDate).isoDate;
     });
     verifiedScheduledAnime.forEach((slot) => {
       slot.matchedDays.forEach((dayId) => {
-        if (grouped[dayId]) {
+        if (grouped[dayId] && isSlotVisibleOnScheduleDate(slot, dayIsoMap[dayId])) {
           grouped[dayId].push(slot);
         }
       });
     });
     return grouped;
-  }, [verifiedScheduledAnime]);
+  }, [verifiedScheduledAnime, istNowDate]);
 
   if (isLoading || (isScheduleFetching && animeList.length === 0)) {
     return (
@@ -295,7 +355,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const platformNote = primaryAiringPlatform?.note?.trim() || '';
 
     const isLivePill = release.releaseState === 'live';
-    const isUpcomingTodayPill = release.releaseState === 'upcoming' && release.isToday && release.episodeNumber !== null;
+    const isUpcomingTodayPill =
+      release.releaseState === 'upcoming' && release.isToday && Boolean(release.formattedTimeIst);
     const isFutureOrScheduledTimePill =
       (release.releaseState === 'future' ||
         release.releaseState === 'aired' ||
@@ -364,9 +425,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] text-[11px] font-medium tabular-nums"
               >
                 <Clock className="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
-                {release.releaseState === 'tba' && release.isToday
-                  ? release.statusPillText
-                  : t('schedule:timeNotVerified', 'Time not verified')}
+                {release.isToday ? 'Today' : 'TBA'}
               </span>
             )}
 

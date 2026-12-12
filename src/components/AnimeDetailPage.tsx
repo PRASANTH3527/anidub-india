@@ -46,6 +46,12 @@ import {
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
 import { resolveSeasonReleasedEpisodes } from '../utils/schedule';
+import {
+  extractEffectiveAiringStartDate,
+  formatUpcomingStartBadge,
+  getEffectivePlatformStatus,
+  getEffectiveStatus,
+} from '../utils/animeStatus';
 import { DetailModalSkeleton } from './ui/EclipseState';
 import { buildAnimeBreadcrumbJsonLd, buildAnimeJsonLd } from '../utils/seo';
 import { useAuth, useClerk } from '../lib/clerk';
@@ -1422,9 +1428,21 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     resolvedWatchPlatforms.every((entry) => entry.isTvBroadcast);
   const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(resolvedWatchPlatforms);
 
+  const effectiveAnimeStatus = useMemo(
+    () => getEffectiveStatus(anime as Record<string, unknown>, istNowDate),
+    [anime, istNowMs]
+  );
+  const animeAiringStartDate = useMemo(
+    () => extractEffectiveAiringStartDate(anime as Record<string, unknown>),
+    [anime]
+  );
+
   const airingWatchPlatforms = useMemo(
-    () => resolvedWatchPlatforms.filter((entry) => entry.status === 'Airing'),
-    [resolvedWatchPlatforms]
+    () =>
+      resolvedWatchPlatforms.filter(
+        (entry) => getEffectivePlatformStatus(entry, undefined, istNowDate) === 'Airing'
+      ),
+    [resolvedWatchPlatforms, istNowMs]
   );
   const hasAnyAiringPlatform = airingWatchPlatforms.length > 0;
   const airingPlatformNamesLabel = useMemo(
@@ -1664,7 +1682,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const backdropUrl = anime.bannerImage || (!posterIsPlaceholderLogo ? anime.poster : '');
   const isFallbackBlurredBanner = !anime.bannerImage && Boolean(backdropUrl);
   const animeFormatLabel = isMovie ? 'Movie' : anime.type || 'TV Series';
-  const publicationStatusLabel = anime.status || null;
+  const publicationStatusLabel =
+    effectiveAnimeStatus === 'Upcoming'
+      ? formatUpcomingStartBadge(animeAiringStartDate)
+      : effectiveAnimeStatus || anime.status || null;
   const episodeMetaLabel = isMovie
     ? movieRuntimeLabel
     : anime.episodesCount && anime.episodesCount > 0 && !(isSpecialOrOva && anime.episodesCount === 1)
@@ -2016,18 +2037,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         <span
                           data-testid="publication-status-badge"
                           className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider ${
-                            anime.status === 'Airing'
+                            effectiveAnimeStatus === 'Airing'
                               ? 'bg-[#34D399]/12 border-[#34D399]/35 text-[#059669] dark:text-[#34D399]'
-                              : anime.status === 'Upcoming'
+                              : effectiveAnimeStatus === 'Upcoming'
                                 ? 'bg-[#FBBF24]/12 border-[#FBBF24]/35 text-[#B45309] dark:text-[#FBBF24]'
                                 : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              anime.status === 'Airing'
-                                ? 'bg-[#34D399]'
-                                : anime.status === 'Upcoming'
+                              effectiveAnimeStatus === 'Airing'
+                                ? 'bg-[#34D399] animate-pulse'
+                                : effectiveAnimeStatus === 'Upcoming'
                                   ? 'bg-[#FBBF24]'
                                   : 'bg-[var(--accent-primary)]'
                             }`}
@@ -2036,7 +2057,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </span>
                       )}
 
-                      {anime.status !== 'Airing' && hasAnyAiringPlatform && airingPlatformNamesLabel && (
+                      {effectiveAnimeStatus !== 'Airing' && hasAnyAiringPlatform && airingPlatformNamesLabel && (
                         <span
                           data-testid="hero-platform-airing-badge"
                           className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[11px] font-bold"
@@ -2391,11 +2412,20 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             platform
                           );
                           const entryRenderKey = entry.key || `${platform}-${idx}`;
-                          const isPlatformAiring = entry.status === 'Airing';
+                          const effectivePlatformStatus = getEffectivePlatformStatus(
+                            entry,
+                            effectiveAnimeStatus === 'Upcoming' ? 'Upcoming' : undefined,
+                            istNowDate
+                          );
+                          const isPlatformAiring = effectivePlatformStatus === 'Airing';
+                          const isPlatformUpcoming = effectivePlatformStatus === 'Upcoming';
+                          const platformUpcomingStartDate =
+                            entry.airingStartDate ||
+                            (effectiveAnimeStatus === 'Upcoming' ? animeAiringStartDate : null);
                           const isPlatformCompletedSubtle =
-                            entry.status === 'Completed' && hasAnyAiringPlatform;
+                            effectivePlatformStatus === 'Completed' && hasAnyAiringPlatform;
                           const isPlatformPartialSubtle =
-                            entry.status === 'Partial' && hasAnyAiringPlatform;
+                            effectivePlatformStatus === 'Partial' && hasAnyAiringPlatform;
                           const scheduleMeta = formatPlatformScheduleMeta(entry);
                           const platformNote = entry.note?.trim() || '';
 
@@ -2408,6 +2438,17 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 >
                                   <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
                                   Airing
+                                </span>
+                              );
+                            }
+                            if (isPlatformUpcoming) {
+                              return (
+                                <span
+                                  data-testid="platform-upcoming-badge"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FBBF24]/15 border border-[#FBBF24]/40 text-[#B45309] dark:text-[#FBBF24] text-[10px] font-extrabold uppercase tracking-wider shrink-0"
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#FBBF24] shrink-0" />
+                                  {formatUpcomingStartBadge(platformUpcomingStartDate)}
                                 </span>
                               );
                             }
@@ -2446,7 +2487,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     className={`inline-flex items-center gap-1 font-semibold ${
                                       isPlatformAiring
                                         ? 'text-[#059669] dark:text-[#34D399]'
-                                        : 'text-[var(--text-secondary)]'
+                                        : isPlatformUpcoming
+                                          ? 'text-[#B45309] dark:text-[#FBBF24]'
+                                          : 'text-[var(--text-secondary)]'
                                     }`}
                                   >
                                     <Calendar className="w-3 h-3 shrink-0 opacity-85" />
@@ -2464,7 +2507,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
                           const cardBorderTone = isPlatformAiring
                             ? 'border-[#34D399]/40 bg-[#34D399]/[0.04]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]';
+                            : isPlatformUpcoming
+                              ? 'border-[#FBBF24]/35 bg-[#FBBF24]/[0.04]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]';
 
                           if (entry.isTvBroadcast) {
                             return (

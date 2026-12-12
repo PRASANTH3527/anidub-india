@@ -47,6 +47,7 @@ import {
   sanitizePlatformStartEpisode,
 } from '../../utils/dataNormalization';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
+import { extractEffectiveAiringStartDate, formatShortMonthDay } from '../../utils/animeStatus';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
 export interface AdminAnimeEditorViewProps {
@@ -65,7 +66,7 @@ interface PartnerDraft {
   languages: string[];
   episodeCount: string;
   isTvBroadcast?: boolean;
-  status: '' | 'Airing' | 'Completed' | 'Partial';
+  status: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
   broadcastDay: string;
   broadcastTime: string;
   note: string;
@@ -174,6 +175,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
   const [seasonEpisodeCount, setSeasonEpisodeCount] = useState<string>('');
   const [broadcastDay, setBroadcastDay] = useState<string>('');
   const [broadcastTime, setBroadcastTime] = useState<string>('');
+  const [mainAiringStartDate, setMainAiringStartDate] = useState<string>('');
   const [franchiseId, setFranchiseId] = useState<string>('');
   const [relationType, setRelationType] = useState<string>('');
   const [sequenceNumber, setSequenceNumber] = useState<string>('');
@@ -355,6 +357,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       setSeasonEpisodeCount('');
       setBroadcastDay('');
       setBroadcastTime('');
+      setMainAiringStartDate('');
       setFranchiseId('');
       setRelationType('');
       setSequenceNumber('');
@@ -415,6 +418,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setSeasonEpisodeCount(String(src.season_episode_count || '').trim());
     setBroadcastDay(String(src.broadcast_day || src.releaseDay || '').trim());
     setBroadcastTime(String(src.broadcast_time || src.airTime || '').trim());
+    setMainAiringStartDate(extractEffectiveAiringStartDate(src) || '');
     setFranchiseId(String(src.franchise_id || '').trim());
     setRelationType(String(src.relation_type || '').trim());
     setSequenceNumber(
@@ -453,8 +457,11 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     const mapRawPartnerDraft = (p: any): PartnerDraft => {
       const pName = String(p.name || p.platform || '').trim();
       const rawStatus = String(p.status || p.airing_status || '').trim();
-      const normStatus: '' | 'Airing' | 'Completed' | 'Partial' =
-        rawStatus === 'Airing' || rawStatus === 'Completed' || rawStatus === 'Partial'
+      const normStatus: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial' =
+        rawStatus === 'Upcoming' ||
+        rawStatus === 'Airing' ||
+        rawStatus === 'Completed' ||
+        rawStatus === 'Partial'
           ? rawStatus
           : '';
       const rawCurrentEp = sanitizePlatformCurrentEpisode(
@@ -827,7 +834,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const cleanLabel = String(p.label || '').trim().slice(0, 80);
           const tvChannel = Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(cleanName));
           const cleanStatus =
-            p.status === 'Airing' || p.status === 'Completed' || p.status === 'Partial'
+            p.status === 'Upcoming' ||
+            p.status === 'Airing' ||
+            p.status === 'Completed' ||
+            p.status === 'Partial'
               ? p.status
               : undefined;
           const cleanBroadcastDay = String(p.broadcastDay || '').trim().slice(0, 40);
@@ -859,6 +869,20 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
               : {}),
           };
         });
+
+      const cleanMainStartDate = sanitizePlatformAiringStartDate(mainAiringStartDate);
+      const isMainScheduled = airingStatus === 'Upcoming' || airingStatus === 'Airing';
+      if (isMainScheduled && cleanMainStartDate) {
+        const hasAnyPlatformStartDate = normalizedPartners.some((p) => Boolean(p.airingStartDate));
+        if (!hasAnyPlatformStartDate) {
+          const targetPartner = normalizedPartners.find(
+            (p) => p.status !== 'Completed' && p.status !== 'Partial'
+          );
+          if (targetPartner) {
+            targetPartner.airingStartDate = cleanMainStartDate;
+          }
+        }
+      }
 
       const normalizedMixed = seasonEntries
         .filter((s) => s.displayTitle.trim() || s.name.trim() || s.episodes.trim())
@@ -898,8 +922,14 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         genres: genres.length > 0 ? genres.join(', ') : 'Action',
         episodes_count: episodesCount.trim() !== '' ? Number(episodesCount) : null,
         season_episode_count: seasonEpisodeCount.trim() || undefined,
-        broadcast_day: airingStatus === 'Airing' ? broadcastDay.trim() || null : null,
-        broadcast_time: airingStatus === 'Airing' ? broadcastTime.trim() || null : null,
+        broadcast_day:
+          airingStatus === 'Airing' || airingStatus === 'Upcoming'
+            ? broadcastDay.trim() || null
+            : null,
+        broadcast_time:
+          airingStatus === 'Airing' || airingStatus === 'Upcoming'
+            ? broadcastTime.trim() || null
+            : null,
         franchise_id: franchiseId.trim() || undefined,
         relation_type: relationType.trim() || undefined,
         sequence_number: sequenceNumber.trim() ? Number(sequenceNumber) : null,
@@ -1246,6 +1276,33 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                     <option value="Upcoming">Upcoming</option>
                   </select>
                 </div>
+
+                {(airingStatus === 'Upcoming' || airingStatus === 'Airing') && (
+                  <div className="sm:col-span-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="editor-main-airing-start-date"
+                        className="block text-xs font-bold text-[var(--text-primary)]"
+                      >
+                        Airing Start Date (IST)
+                      </label>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        Auto-flips from Upcoming to Airing on this date in IST and starts episode counting automatically.
+                      </p>
+                    </div>
+                    <input
+                      id="editor-main-airing-start-date"
+                      type="date"
+                      value={mainAiringStartDate}
+                      data-testid="editor-main-airing-start-date"
+                      onChange={(e) => {
+                        setMainAiringStartDate(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      className="sm:w-52 min-h-[42px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] shrink-0"
+                    />
+                  </div>
+                )}
               </div>
 
               {crossFieldWarnings.filter((w) => w.tab === 'identity').length > 0 && (
@@ -1791,6 +1848,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         const isDetailsExpanded = Boolean(expandedPartnerDetails[idx]);
                         const summaryParts: string[] = [];
                         if (partner.status) summaryParts.push(partner.status);
+                        if (partner.airingStartDate?.trim()) {
+                          const shortDt = formatShortMonthDay(partner.airingStartDate.trim());
+                          if (shortDt) summaryParts.push(`Starts ${shortDt}`);
+                        }
                         if (partner.broadcastDay) summaryParts.push(partner.broadcastDay);
                         if (partner.startEpisode?.trim()) {
                           summaryParts.push(`From EP ${partner.startEpisode.trim()}`);
@@ -1800,6 +1861,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         }
                         const summaryText = summaryParts.join(' • ');
                         const isAiringPill = partner.status === 'Airing';
+                        const isUpcomingPill = partner.status === 'Upcoming';
 
                         return (
                           <div className="space-y-2 pt-1 border-t border-[var(--border-subtle)]/70">
@@ -1825,11 +1887,16 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold truncate max-w-[240px] ${
                                       isAiringPill
                                         ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                        : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25'
+                                        : isUpcomingPill
+                                          ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                          : 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25'
                                     }`}
                                   >
                                     {isAiringPill && (
                                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                    )}
+                                    {isUpcomingPill && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                                     )}
                                     <span className="truncate">{summaryText}</span>
                                   </span>
@@ -1890,7 +1957,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                     data-testid={`partner-status-select-${idx}`}
                                     aria-label={`Platform airing status for row ${idx + 1}`}
                                     onChange={(e) => {
-                                      const val = e.target.value as '' | 'Airing' | 'Completed' | 'Partial';
+                                      const val = e.target.value as '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
                                       setPartners((prev) =>
                                         prev.map((item, i) => (i === idx ? { ...item, status: val } : item))
                                       );
@@ -1899,8 +1966,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                     className="sm:col-span-3 min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
                                   >
                                     <option value="">Status: Default (Anime)</option>
-                                    <option value="Completed">Status: Completed</option>
+                                    <option value="Upcoming">Status: Upcoming</option>
                                     <option value="Airing">Status: Airing</option>
+                                    <option value="Completed">Status: Completed</option>
                                     <option value="Partial">Status: Partial</option>
                                   </select>
                                   <select
@@ -1975,9 +2043,11 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                   className="w-full min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                                 />
 
-                                {/* Schedule Episode Tracking (Airing Platforms) */}
-                                {(partner.status === 'Airing' ||
-                                  (!partner.status && airingStatus === 'Airing') ||
+                                {/* Schedule Episode Tracking (Upcoming & Airing Platforms) */}
+                                {(partner.status === 'Upcoming' ||
+                                  partner.status === 'Airing' ||
+                                  (!partner.status &&
+                                    (airingStatus === 'Upcoming' || airingStatus === 'Airing')) ||
                                   Boolean(
                                     partner.seasonLabel ||
                                       partner.airingStartDate ||
@@ -2209,8 +2279,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                 </div>
               </div>
 
-              {airingStatus === 'Airing' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              {(airingStatus === 'Airing' || airingStatus === 'Upcoming') && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
                   <div>
                     <label className="block text-xs font-bold text-[var(--text-primary)] mb-1.5">
                       Weekly Broadcast Day (IST)
@@ -2224,6 +2294,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
                     >
                       <option value="">Select Day...</option>
+                      <option value="Daily">Daily</option>
                       <option value="Monday">Monday</option>
                       <option value="Tuesday">Tuesday</option>
                       <option value="Wednesday">Wednesday</option>
@@ -2246,6 +2317,21 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         setIsDirty(true);
                       }}
                       placeholder="e.g., 9:30 PM IST"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--text-primary)] mb-1.5">
+                      Airing Start Date (IST)
+                    </label>
+                    <input
+                      type="date"
+                      value={mainAiringStartDate}
+                      onChange={(e) => {
+                        setMainAiringStartDate(e.target.value);
+                        setIsDirty(true);
+                      }}
                       className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
                     />
                   </div>

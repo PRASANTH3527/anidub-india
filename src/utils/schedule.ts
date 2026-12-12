@@ -5,8 +5,18 @@ import {
   normalizeBroadcastTime,
   normalizePlatformString,
 } from './dataNormalization';
-import { isEffectivelyAiring, resolveCanonicalAnimeStatus } from './animeStatus';
-import { getAiringPlatformEntries, type ResolvedPlatformWatchEntry } from './ottHub';
+import {
+  extractEffectiveAiringStartDate,
+  formatShortMonthDay,
+  getEffectiveStatus,
+  isEffectivelyAiring,
+} from './animeStatus';
+import {
+  getAiringPlatformEntries,
+  getUpcomingPlatformEntries,
+  resolveAllPlatformWatchEntries,
+  type ResolvedPlatformWatchEntry,
+} from './ottHub';
 
 export { CANONICAL_BROADCAST_DAYS as SCHEDULE_DAYS, type CanonicalBroadcastDay as DayName };
 
@@ -36,7 +46,10 @@ export interface NormalizedScheduleItem {
  * - Preserves ONLY verified `broadcast_day`, `broadcast_time`, platform-specific schedule fields, and episode numbers.
  * - Never fabricates modulo weekdays, fake air times, or invented Episode 1 numbers.
  */
-export function buildVerifiedScheduleData(rawItems: any[]): {
+export function buildVerifiedScheduleData(
+  rawItems: any[],
+  now: Date = new Date()
+): {
   allSimulcasts: NormalizedScheduleItem[];
   scheduledItems: NormalizedScheduleItem[];
   unscheduledItems: NormalizedScheduleItem[];
@@ -59,8 +72,9 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
   const unscheduledItems: NormalizedScheduleItem[] = [];
 
   for (const anime of dedupedById.values()) {
-    const airingPlatforms = getAiringPlatformEntries(anime);
-    const isOngoing = isEffectivelyAiring(anime);
+    const airingPlatforms = getAiringPlatformEntries(anime, now);
+    const isOngoing = isEffectivelyAiring(anime, now);
+    const effectiveMainStatus = getEffectiveStatus(anime, now);
     const primaryAiringPlatform =
       airingPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) || airingPlatforms[0];
 
@@ -90,7 +104,7 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
           : null;
 
     const cleanPlatform =
-      (airingPlatforms.length > 0 && resolveCanonicalAnimeStatus(anime) !== 'Airing'
+      (airingPlatforms.length > 0 && effectiveMainStatus !== 'Airing'
         ? airingPlatforms[0].name
         : '') ||
       normalizePlatformString(anime.platform) ||
@@ -99,7 +113,10 @@ export function buildVerifiedScheduleData(rawItems: any[]): {
         : '') ||
       'OTT Simulcast';
 
-    const canonicalStatus = resolveCanonicalAnimeStatus(anime);
+    const canonicalStatus =
+      effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
+        ? effectiveMainStatus
+        : 'Completed';
 
     const item: NormalizedScheduleItem = {
       ...anime,
@@ -214,6 +231,21 @@ export function getScheduleDateForWeekday(
     isFuture: dayOffset > 0,
     isPast: dayOffset < 0,
   };
+}
+
+/**
+ * Returns true if a schedule slot is eligible to appear on the given IST calendar date (`YYYY-MM-DD`).
+ * Titles with an `airingStartDate` are excluded on days strictly before their premiere date
+ * and automatically appear once `targetIsoDate >= airingStartDate`.
+ */
+export function isSlotVisibleOnScheduleDate(
+  slot: { airingStartDate?: string | null },
+  targetIsoDate: string
+): boolean {
+  const startDate = String(slot.airingStartDate || '').trim();
+  if (!startDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return true;
+  if (!targetIsoDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetIsoDate)) return true;
+  return targetIsoDate >= startDate;
 }
 
 /**
@@ -615,40 +647,45 @@ export function resolveScheduleEpisodeRelease(params: {
         : `EP ${calculatedEp}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
       : null;
 
-  const compactEpPrefix =
-    calculatedEp !== null
-      ? seasonLabel
-        ? `${seasonLabel} EP ${calculatedEp}`
-        : `EP ${calculatedEp}`
-      : null;
-
   let releaseState: ScheduleReleaseState = 'none';
-  let statusPillText = formattedTimeIst || 'Time not verified';
+  let statusPillText = formattedTimeIst || (dayInfo.isToday ? 'Today' : 'TBA');
   let isLiveNow = false;
 
-  if (calculatedEp !== null && compactEpPrefix) {
+  if (calculatedEp !== null) {
     if (!hasVerifiedTime) {
       releaseState = 'tba';
-      statusPillText = dayInfo.isToday ? `${compactEpPrefix} • Today` : 'Time not verified';
+      statusPillText = dayInfo.isToday ? 'Today' : 'TBA';
     } else if (dayInfo.isToday) {
       if (hasAiredToday) {
         releaseState = 'live';
         isLiveNow = true;
-        statusPillText = `${compactEpPrefix} Live`;
+        statusPillText = 'Live';
       } else {
         releaseState = 'upcoming';
-        statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+        statusPillText = formattedTimeIst as string;
       }
     } else if (dayInfo.isFuture) {
       releaseState = 'future';
-      statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+      statusPillText = formattedTimeIst as string;
     } else {
       releaseState = 'aired';
-      statusPillText = `${compactEpPrefix} • ${formattedTimeIst}`;
+      statusPillText = formattedTimeIst as string;
+    }
+  } else if (!hasVerifiedTime) {
+    releaseState = 'tba';
+    statusPillText = dayInfo.isToday ? 'Today' : 'TBA';
+  } else if (dayInfo.isToday) {
+    if (hasAiredToday) {
+      releaseState = 'live';
+      isLiveNow = true;
+      statusPillText = 'Live';
+    } else {
+      releaseState = 'upcoming';
+      statusPillText = formattedTimeIst as string;
     }
   } else {
-    releaseState = hasVerifiedTime ? (dayInfo.isFuture ? 'future' : 'upcoming') : 'none';
-    statusPillText = formattedTimeIst || 'Time not verified';
+    releaseState = dayInfo.isFuture ? 'future' : 'aired';
+    statusPillText = formattedTimeIst as string;
   }
 
   return {
@@ -674,7 +711,8 @@ export function resolveScheduleEpisodeRelease(params: {
  */
 export function countAiringSimulcasts(
   rawItems: any[],
-  apiReportedCount?: number | null
+  apiReportedCount?: number | null,
+  now: Date = new Date()
 ): number {
   let localCount = 0;
   if (Array.isArray(rawItems) && rawItems.length > 0) {
@@ -688,7 +726,7 @@ export function countAiringSimulcasts(
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
-      if (isEffectivelyAiring(item)) {
+      if (isEffectivelyAiring(item, now)) {
         localCount++;
       }
     }
@@ -711,7 +749,7 @@ export interface SeasonReleasedEpisodesInfo {
   nextUnlockEpisode: number | null;
   nextUnlockLabel: string | null;
   helperText: string | null;
-  source: 'completed' | 'airingStartDate' | 'dubMatrix' | 'currentEpisode' | 'unrestricted';
+  source: 'completed' | 'upcoming' | 'airingStartDate' | 'dubMatrix' | 'currentEpisode' | 'unrestricted';
 }
 
 function getWeekdayNameFromIso(isoDate: string): CanonicalBroadcastDay | null {
@@ -789,7 +827,9 @@ function extractMatrixSeasonStats(
  * Calculates how many episodes of a specific season have ALREADY officially released
  * as of the current IST (Asia/Kolkata) date and clock time.
  *
- * - Completed anime or completed seasons return `releasedEpisodes = totalEpisodes` (`isRestricted = false`).
+ * - ONLY locks unreleased episodes when the anime's main lifecycle status (`airing_status` / `status`)
+ *   is `'Airing'`. If the main anime is `'Completed'` (even if a secondary platform in `platforms_data`
+ *   has `status === 'Airing'`), returns `releasedEpisodes = totalEpisodes` (`isRestricted = false`).
  * - Airing seasons reuse the exact schedule formula (`airingStartDate`, `startEpisode`, `episodeOffset`,
  *   `broadcastDay`, `broadcastTime` in IST) so an episode releasing Today at 07:00 PM IST remains locked
  *   at 04:58 PM IST and unlocks automatically once 07:00 PM IST passes.
@@ -846,12 +886,70 @@ export function resolveSeasonReleasedEpisodes(params: {
     return buildUnrestricted('unrestricted', false);
   }
 
-  // 1. If the anime (and all its platforms) is NOT effectively airing, everything is released.
-  if (!isEffectivelyAiring(anime)) {
+  // 1. Evaluate effective IST status:
+  //    - If main effective status is 'Upcoming', lock all episodes (releasedEpisodes = 0) with a premiere helper note.
+  //    - If main effective status is 'Completed' (even when a secondary platform in platforms_data is 'Airing'),
+  //      keep all episodes unlocked so users can mark the full season as watched normally.
+  //    - If main effective status is 'Airing' (including 'Upcoming' auto-flipped on/after airingStartDate),
+  //      apply IST release gating.
+  const effectiveMainStatus = getEffectiveStatus(anime, now);
+
+  if (effectiveMainStatus === 'Upcoming') {
+    const upcomingPlatforms = getUpcomingPlatformEntries(anime, now);
+    const fallbackPlatforms =
+      upcomingPlatforms.length > 0
+        ? upcomingPlatforms
+        : resolveAllPlatformWatchEntries(anime).filter(
+            (p) => p.status !== 'Completed' && p.status !== 'Partial'
+          );
+    const premierePlatform =
+      fallbackPlatforms.find((p) => Boolean(p.airingStartDate)) ||
+      fallbackPlatforms.find((p) => Boolean(p.broadcastTime || p.broadcastDay)) ||
+      fallbackPlatforms[0] ||
+      null;
+
+    const premiereStartDate =
+      premierePlatform?.airingStartDate || extractEffectiveAiringStartDate(anime);
+    const premiereRawTime =
+      premierePlatform?.broadcastTime?.trim() || normalizeBroadcastTime(anime) || '';
+    const premiereFormattedTime = formatBroadcastTimeIst(premiereRawTime);
+    const premiereShortDate = formatShortMonthDay(premiereStartDate);
+    const hasEpisodes = totalEpisodes !== null && totalEpisodes > 0;
+    const premiereLabel = premiereShortDate
+      ? premiereFormattedTime
+        ? `${premiereShortDate} at ${premiereFormattedTime}`
+        : premiereShortDate
+      : premiereFormattedTime;
+    const helperText = premiereShortDate
+      ? premiereFormattedTime
+        ? `Premieres ${premiereShortDate} at ${premiereFormattedTime}`
+        : `Premieres ${premiereShortDate}`
+      : 'Upcoming • Episodes unlock on premiere';
+
+    return {
+      seasonNumber,
+      isAiringSeason: false,
+      releasedEpisodes: 0,
+      totalEpisodes,
+      isRestricted: hasEpisodes,
+      nextUnlockEpisode: hasEpisodes ? 1 : null,
+      nextUnlockLabel: premiereLabel || null,
+      helperText,
+      source: premiereStartDate ? 'airingStartDate' : 'upcoming',
+    };
+  }
+
+  if (effectiveMainStatus !== 'Airing') {
     return buildUnrestricted('completed', false);
   }
 
-  const airingPlatforms = getAiringPlatformEntries(anime);
+  const explicitAiringPlatforms = getAiringPlatformEntries(anime, now);
+  const airingPlatforms =
+    explicitAiringPlatforms.length > 0
+      ? explicitAiringPlatforms
+      : resolveAllPlatformWatchEntries(anime).filter(
+          (p) => !p.status || p.status === 'Airing' || p.status === 'Upcoming'
+        );
   const matrixStats = extractMatrixSeasonStats(anime.dub_matrix ?? anime.dubMatrix, seasonNumber);
 
   // Extract breakdown-level language dub stats as well

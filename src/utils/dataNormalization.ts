@@ -231,7 +231,7 @@ export function parseCsvMixedEntriesAndEpisodesPerSeason(
   return { mixedEntries, episodesPerSeason };
 }
 
-export type PlatformAiringStatus = 'Airing' | 'Completed' | 'Partial';
+export type PlatformAiringStatus = 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
 
 export function normalizePlatformAiringStatus(raw: unknown): PlatformAiringStatus | undefined {
   const token = String(raw ?? '')
@@ -239,6 +239,9 @@ export function normalizePlatformAiringStatus(raw: unknown): PlatformAiringStatu
     .trim()
     .toLowerCase();
   if (!token || token === 'default' || token === 'inherit') return undefined;
+  if (token === 'upcoming' || token === 'announced' || token === 'not yet aired' || token === 'scheduled') {
+    return 'Upcoming';
+  }
   if (token === 'airing' || token === 'ongoing' || token === 'simulcast') return 'Airing';
   if (token === 'completed' || token === 'complete' || token === 'finished') return 'Completed';
   if (token === 'partial' || token === 'incomplete') return 'Partial';

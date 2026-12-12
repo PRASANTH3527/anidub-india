@@ -26,13 +26,20 @@ import {
   parseOptionalEpisodesCount,
   parseOptionalSeason,
 } from '../../utils/dataNormalization';
-import { isEffectivelyAiring, normalizeAnimeStatusFields, resolveCanonicalAnimeStatus } from '../../utils/animeStatus';
+import {
+  extractEffectiveAiringStartDate,
+  getEffectiveStatus,
+  isEffectivelyAiring,
+  normalizeAnimeStatusFields,
+} from '../../utils/animeStatus';
 import {
   FREE_LEGAL_PLATFORM_PATTERNS,
   TV_BROADCAST_PLATFORM_PATTERNS,
   getAiringPlatformEntries,
+  getUpcomingPlatformEntries,
   getPlatformSqlAliases,
 } from '../../utils/ottHub';
+import { getScheduleDateForWeekday } from '../../utils/schedule';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
 import { rankAnimeSearchResults, type SearchableAnimeRecord } from '../../utils/smartSearch';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
@@ -72,6 +79,9 @@ const SQL_IS_CANONICAL_AIRING =
 
 const SQL_HAS_PLATFORM_AIRING =
   "(LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"airing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\": \"airing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"ongoing\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"simulcast\"%')";
+
+const SQL_HAS_PLATFORM_UPCOMING =
+  "(LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\":\"upcoming\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"status\": \"upcoming\"%' OR LOWER(COALESCE(platforms_data, '') || ' ' || COALESCE(streaming_partners, '')) LIKE '%\"airingstartdate\"%')";
 
 const SQL_IS_EFFECTIVELY_AIRING = `(${SQL_IS_CANONICAL_AIRING} OR ${SQL_HAS_PLATFORM_AIRING})`;
 
@@ -378,13 +388,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       let rawRows: Record<string, unknown>[] = [];
       try {
         const res = await env.DB.prepare(
-          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_EFFECTIVELY_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND (${SQL_IS_EFFECTIVELY_AIRING} OR ${SQL_IS_CANONICAL_UPCOMING} OR ${SQL_HAS_PLATFORM_UPCOMING}) ORDER BY popularity DESC, id DESC LIMIT 160`
         ).all();
         rawRows = res.results || [];
       } catch (schedErr) {
         if (!isMissingColumnError(schedErr)) throw schedErr;
         const fallbackRes = await env.DB.prepare(
-          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND ${SQL_IS_CANONICAL_AIRING} ORDER BY popularity DESC, id DESC LIMIT 120`
+          `SELECT * FROM anime WHERE ${scheduleLiveClause} AND (${SQL_IS_CANONICAL_AIRING} OR ${SQL_IS_CANONICAL_UPCOMING}) ORDER BY popularity DESC, id DESC LIMIT 160`
         ).all();
         rawRows = fallbackRes.results || [];
       }
@@ -423,10 +433,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       }
 
+      const scheduleNow = new Date();
+      const weekEndIso = getScheduleDateForWeekday('Sunday', scheduleNow).isoDate;
       const results = rawRows
         .map((row) => {
           const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-          const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+          const canonicalRow = normalizeAnimeStatusFields(cleanRow, scheduleNow);
           const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
             defaultWhenEmpty: false,
             includePlatformNamesFallback: false,
@@ -443,7 +455,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 };
           return rowMatrix.length > 0 ? { ...baseRow, dub_matrix: rowMatrix } : baseRow;
         })
-        .filter((row) => isEffectivelyAiring(row as Record<string, unknown>));
+        .filter((row) => {
+          const rec = row as Record<string, unknown>;
+          if (isEffectivelyAiring(rec, scheduleNow)) return true;
+          const upcomingStart =
+            getUpcomingPlatformEntries(rec, scheduleNow).find((p) => Boolean(p.airingStartDate))
+              ?.airingStartDate || extractEffectiveAiringStartDate(rec);
+          return Boolean(upcomingStart && upcomingStart <= weekEndIso);
+        });
       return jsonResponse(
         {
           success: true,
@@ -539,17 +558,27 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
         const franchiseKeyByAnimeId = await getCachedFranchiseLinksMap(env.DB);
 
+        const indexNow = new Date();
         const lightweight = rows
           .map((row) => {
-            const canonicalStatus = resolveCanonicalAnimeStatus(row as Record<string, string | null | undefined>);
+            const rowRec = row as Record<string, unknown>;
+            const effectiveStatus = getEffectiveStatus(rowRec, indexNow);
+            const canonicalStatus =
+              effectiveStatus === 'Airing' || effectiveStatus === 'Upcoming'
+                ? effectiveStatus
+                : 'Completed';
+            const effectiveStartDate = extractEffectiveAiringStartDate(rowRec);
             const coverUrl = typeof row.cover_image === 'string' ? row.cover_image : '';
             const releaseYear = row.year ?? null;
             const fKey = franchiseKeyByAnimeId.get(String(row.id)) || null;
             const userRatingAvg = Number(row.user_rating_avg) || 0;
             const userRatingCount = Math.max(0, Math.floor(Number(row.user_rating_count) || 0));
-            const airingPlatforms = getAiringPlatformEntries(row as Record<string, unknown>).map((entry) => ({
+            const formatCompactPlatform = (
+              entry: ReturnType<typeof getAiringPlatformEntries>[number],
+              statusVal: 'Airing' | 'Upcoming'
+            ) => ({
               name: entry.name,
-              status: 'Airing' as const,
+              status: statusVal,
               ...(entry.languages && entry.languages.length > 0 ? { languages: entry.languages } : {}),
               ...(entry.broadcastDay ? { broadcastDay: entry.broadcastDay } : {}),
               ...(entry.broadcastTime ? { broadcastTime: entry.broadcastTime } : {}),
@@ -562,7 +591,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               ...(entry.airingStartDate ? { airingStartDate: entry.airingStartDate } : {}),
               ...(entry.episodeOffset !== undefined ? { episodeOffset: entry.episodeOffset } : {}),
               ...(entry.seasonLabel ? { seasonLabel: entry.seasonLabel } : {}),
-            }));
+            });
+            const airingPlatforms = [
+              ...getAiringPlatformEntries(rowRec, indexNow).map((e) => formatCompactPlatform(e, 'Airing')),
+              ...getUpcomingPlatformEntries(rowRec, indexNow).map((e) => formatCompactPlatform(e, 'Upcoming')),
+            ];
             return {
               id: row.id,
               slug: row.slug || null,
@@ -573,6 +606,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               languages: row.languages || '',
               status: canonicalStatus,
               airing_status: canonicalStatus,
+              ...(effectiveStartDate ? { airing_start_date: effectiveStartDate } : {}),
               rating: row.rating !== undefined && row.rating !== null ? Number(row.rating) : 0,
               user_rating_avg: userRatingAvg,
               user_rating_count: userRatingCount,

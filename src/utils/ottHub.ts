@@ -26,6 +26,7 @@ import {
   writeScopedString,
 } from './accountIsolation';
 import { filterIndianDubLanguages } from './languages';
+import { getEffectivePlatformStatus } from './animeStatus';
 
 export interface OttPlatformConfig {
   id: string;
@@ -845,17 +846,19 @@ export function formatPlatformScheduleMeta(entry: {
 }
 
 /**
- * Returns all canonically resolved platform entries that have `status === 'Airing'`
- * for a given anime record (supporting full records with `platforms_data` / `streaming_partners`
- * as well as lightweight catalog index entries carrying `airing_platforms`).
+ * Returns all canonically resolved platform entries whose effective IST status is `'Airing'`
+ * (including `'Upcoming'` entries whose `airingStartDate <= todayIST`) for a given anime record.
  */
 export function getAiringPlatformEntries(
-  anime: Record<string, any> | null | undefined
+  anime: Record<string, any> | null | undefined,
+  nowIST?: Date | string | null
 ): ResolvedPlatformWatchEntry[] {
   if (!anime || typeof anime !== 'object') return [];
 
   const resolved = resolveAllPlatformWatchEntries(anime);
-  const airing = resolved.filter((entry) => entry.status === 'Airing');
+  const airing = resolved
+    .filter((entry) => getEffectivePlatformStatus(entry, undefined, nowIST) === 'Airing')
+    .map((entry) => ({ ...entry, status: 'Airing' as const }));
   if (airing.length > 0) return airing;
 
   // Lightweight index fallback (`airing_platforms` emitted by /api/anime/index)
@@ -868,8 +871,13 @@ export function getAiringPlatformEntries(
     if (!item || typeof item !== 'object') continue;
     const name = normalizeCanonicalOttName(item.name || item.platform) || String(item.name || item.platform || '').trim();
     if (!name) continue;
-    const status = normalizePlatformAiringStatus(item.status ?? 'Airing');
-    if (status !== 'Airing') continue;
+    const cleanStartDate = sanitizePlatformAiringStartDate(item.airingStartDate);
+    const effectiveStatus = getEffectivePlatformStatus(
+      { status: item.status ?? 'Airing', airingStartDate: cleanStartDate },
+      undefined,
+      nowIST
+    );
+    if (effectiveStatus !== 'Airing') continue;
     const isExplicitTvChannel = isLinearTvBroadcastChannel(name);
     const directUrl = !isExplicitTvChannel && hasValidExternalStreamUrl(item.url) ? String(item.url).trim() : null;
     fallbackEntries.push({
@@ -897,9 +905,78 @@ export function getAiringPlatformEntries(
       ...(sanitizePlatformStartEpisode(item.startEpisode) !== undefined
         ? { startEpisode: sanitizePlatformStartEpisode(item.startEpisode) }
         : {}),
-      ...(sanitizePlatformAiringStartDate(item.airingStartDate)
-        ? { airingStartDate: sanitizePlatformAiringStartDate(item.airingStartDate) }
+      ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
+      ...(sanitizePlatformEpisodeOffset(item.episodeOffset) !== undefined
+        ? { episodeOffset: sanitizePlatformEpisodeOffset(item.episodeOffset) }
         : {}),
+      ...(sanitizePlatformSeasonLabel(item.seasonLabel)
+        ? { seasonLabel: sanitizePlatformSeasonLabel(item.seasonLabel) }
+        : {}),
+    });
+  }
+  return fallbackEntries;
+}
+
+/**
+ * Returns all canonically resolved platform entries whose effective IST status is `'Upcoming'`
+ * (either explicit `'Upcoming'` before/without start date, or `'Airing'` with a future `airingStartDate`).
+ */
+export function getUpcomingPlatformEntries(
+  anime: Record<string, any> | null | undefined,
+  nowIST?: Date | string | null
+): ResolvedPlatformWatchEntry[] {
+  if (!anime || typeof anime !== 'object') return [];
+
+  const resolved = resolveAllPlatformWatchEntries(anime);
+  const upcoming = resolved
+    .filter((entry) => getEffectivePlatformStatus(entry, undefined, nowIST) === 'Upcoming')
+    .map((entry) => ({ ...entry, status: 'Upcoming' as const }));
+  if (upcoming.length > 0) return upcoming;
+
+  const rawCompact = (anime as Record<string, any>).airing_platforms;
+  if (!Array.isArray(rawCompact) || rawCompact.length === 0) return [];
+
+  const fallbackEntries: ResolvedPlatformWatchEntry[] = [];
+  for (let i = 0; i < rawCompact.length; i++) {
+    const item = rawCompact[i];
+    if (!item || typeof item !== 'object') continue;
+    const name = normalizeCanonicalOttName(item.name || item.platform) || String(item.name || item.platform || '').trim();
+    if (!name) continue;
+    const cleanStartDate = sanitizePlatformAiringStartDate(item.airingStartDate);
+    const effectiveStatus = getEffectivePlatformStatus(
+      { status: item.status ?? 'Airing', airingStartDate: cleanStartDate },
+      undefined,
+      nowIST
+    );
+    if (effectiveStatus !== 'Upcoming') continue;
+    const isExplicitTvChannel = isLinearTvBroadcastChannel(name);
+    const directUrl = !isExplicitTvChannel && hasValidExternalStreamUrl(item.url) ? String(item.url).trim() : null;
+    fallbackEntries.push({
+      key: `upcoming::${name.toLowerCase()}::${i}`,
+      name,
+      directUrl,
+      isTvBroadcast: isExplicitTvChannel,
+      isExplicitTvChannel,
+      hasValidUrl: Boolean(directUrl),
+      languages: filterIndianDubLanguages(item.languages),
+      status: 'Upcoming',
+      ...(sanitizePlatformBroadcastDay(item.broadcastDay)
+        ? { broadcastDay: sanitizePlatformBroadcastDay(item.broadcastDay) }
+        : {}),
+      ...(sanitizePlatformBroadcastTime(item.broadcastTime)
+        ? { broadcastTime: sanitizePlatformBroadcastTime(item.broadcastTime) }
+        : {}),
+      ...(sanitizePlatformNote(item.note) ? { note: sanitizePlatformNote(item.note) } : {}),
+      ...(item.episodeCount !== undefined && item.episodeCount !== null && Number(item.episodeCount) > 0
+        ? { episodeCount: Math.floor(Number(item.episodeCount)) }
+        : {}),
+      ...(sanitizePlatformCurrentEpisode(item.currentEpisode) !== undefined
+        ? { currentEpisode: sanitizePlatformCurrentEpisode(item.currentEpisode) }
+        : {}),
+      ...(sanitizePlatformStartEpisode(item.startEpisode) !== undefined
+        ? { startEpisode: sanitizePlatformStartEpisode(item.startEpisode) }
+        : {}),
+      ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
       ...(sanitizePlatformEpisodeOffset(item.episodeOffset) !== undefined
         ? { episodeOffset: sanitizePlatformEpisodeOffset(item.episodeOffset) }
         : {}),
