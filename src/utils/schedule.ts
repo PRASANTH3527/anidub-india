@@ -1,6 +1,8 @@
 import {
   CANONICAL_BROADCAST_DAYS,
   type CanonicalBroadcastDay,
+  extractPersistedCurrentSeason,
+  extractPersistedLiveEpisode,
   normalizeBroadcastDay,
   normalizeBroadcastTime,
   normalizePlatformString,
@@ -10,6 +12,7 @@ import {
   formatShortMonthDay,
   getEffectiveStatus,
   isEffectivelyAiring,
+  isFinaleDayOnSchedule,
 } from './animeStatus';
 import {
   getAiringPlatformEntries,
@@ -74,9 +77,19 @@ export function buildVerifiedScheduleData(
   for (const anime of dedupedById.values()) {
     const airingPlatforms = getAiringPlatformEntries(anime, now);
     const isOngoing = isEffectivelyAiring(anime, now);
+    const isFinaleToday = isFinaleDayOnSchedule(anime, now);
     const effectiveMainStatus = getEffectiveStatus(anime, now);
+    const finaleFallbackPlatforms =
+      isFinaleToday && airingPlatforms.length === 0
+        ? resolveAllPlatformWatchEntries(anime).filter(
+            (p) => !p.status || p.status === 'Airing' || p.status === 'Upcoming'
+          )
+        : [];
+    const activeSchedulePlatforms =
+      airingPlatforms.length > 0 ? airingPlatforms : finaleFallbackPlatforms;
     const primaryAiringPlatform =
-      airingPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) || airingPlatforms[0];
+      activeSchedulePlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+      activeSchedulePlatforms[0];
 
     const platformRawDay = primaryAiringPlatform?.broadcastDay?.trim() || '';
     const isDaily = platformRawDay.toLowerCase() === 'daily';
@@ -85,7 +98,8 @@ export function buildVerifiedScheduleData(
       : null;
     const verifiedDay = platformCanonicalDay || normalizeBroadcastDay(anime);
 
-    if (!isOngoing && !verifiedDay && !isDaily) {
+    // Exclude auto-completed or completed titles once past Finale Day
+    if (!isOngoing && !isFinaleToday) {
       continue;
     }
 
@@ -239,13 +253,19 @@ export function getScheduleDateForWeekday(
  * and automatically appear once `targetIsoDate >= airingStartDate`.
  */
 export function isSlotVisibleOnScheduleDate(
-  slot: { airingStartDate?: string | null },
+  slot: { airingStartDate?: string | null; finaleDateIso?: string | null },
   targetIsoDate: string
 ): boolean {
-  const startDate = String(slot.airingStartDate || '').trim();
-  if (!startDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return true;
   if (!targetIsoDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetIsoDate)) return true;
-  return targetIsoDate >= startDate;
+  const startDate = String(slot.airingStartDate || '').trim();
+  if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && targetIsoDate < startDate) {
+    return false;
+  }
+  const finaleDate = String(slot.finaleDateIso || '').trim();
+  if (finaleDate && /^\d{4}-\d{2}-\d{2}$/.test(finaleDate) && targetIsoDate > finaleDate) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -421,6 +441,7 @@ export interface ScheduleEpisodeReleaseInfo {
   isToday: boolean;
   isFuture: boolean;
   isLiveNow: boolean;
+  isFinale: boolean;
   source: 'airingStartDate' | 'currentEpisode' | 'dubMatrix' | 'none';
 }
 
@@ -449,10 +470,15 @@ export function resolveScheduleEpisodeRelease(params: {
   const hasAiredToday = dayInfo.isToday && hasTodayBroadcastPassed;
 
   // 1. Determine active season label / number
+  const persistedCurrentSeason = extractPersistedCurrentSeason(anime);
   const rawSeasonLabel =
     primaryAiringPlatform?.seasonLabel?.trim() ||
+    primaryAiringPlatform?.currentSeason?.trim() ||
     (primaryAiringPlatform?.label && extractSeasonNumber(primaryAiringPlatform.label) !== null
       ? primaryAiringPlatform.label.trim()
+      : '') ||
+    (persistedCurrentSeason && extractSeasonNumber(persistedCurrentSeason) !== null
+      ? persistedCurrentSeason.trim()
       : '') ||
     (anime.current_season && extractSeasonNumber(anime.current_season) !== null
       ? String(anime.current_season).trim()
@@ -548,7 +574,9 @@ export function resolveScheduleEpisodeRelease(params: {
   const platformCurrentEpisode =
     primaryAiringPlatform?.currentEpisode !== undefined && primaryAiringPlatform.currentEpisode > 0
       ? primaryAiringPlatform.currentEpisode
-      : null;
+      : primaryAiringPlatform?.liveEpisode !== undefined && primaryAiringPlatform.liveEpisode > 0
+        ? primaryAiringPlatform.liveEpisode
+        : null;
 
   const platformStartEpisode =
     primaryAiringPlatform?.startEpisode !== undefined && primaryAiringPlatform.startEpisode >= 1
@@ -563,7 +591,9 @@ export function resolveScheduleEpisodeRelease(params: {
       ? Math.floor(Number(bestMatrixRow.dubbed_episodes))
       : null;
 
-  const animeCurrentEpisodeRaw = anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
+  const persistedAnimeLiveEp = extractPersistedLiveEpisode(anime, rawSeasonLabel || null);
+  const animeCurrentEpisodeRaw =
+    persistedAnimeLiveEp ?? anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
   const animeCurrentEpisode =
     animeCurrentEpisodeRaw !== null &&
     animeCurrentEpisodeRaw !== undefined &&
@@ -586,21 +616,21 @@ export function resolveScheduleEpisodeRelease(params: {
     }
   } else if (
     platformCurrentEpisode !== null ||
+    animeCurrentEpisode !== null ||
     platformStartEpisode !== null ||
-    matrixDubbedEpisodes !== null ||
-    animeCurrentEpisode !== null
+    matrixDubbedEpisodes !== null
   ) {
     const baseEp =
       platformCurrentEpisode ??
+      animeCurrentEpisode ??
       platformStartEpisode ??
-      matrixDubbedEpisodes ??
-      (animeCurrentEpisode as number);
+      (matrixDubbedEpisodes as number);
     source =
-      platformCurrentEpisode !== null || platformStartEpisode !== null
+      platformCurrentEpisode !== null ||
+      animeCurrentEpisode !== null ||
+      platformStartEpisode !== null
         ? 'currentEpisode'
-        : matrixDubbedEpisodes !== null
-          ? 'dubMatrix'
-          : 'currentEpisode';
+        : 'dubMatrix';
 
     if (dayInfo.isToday) {
       // Already aired today -> baseEp; before broadcast time today (or TBA) -> baseEp + 1
@@ -688,6 +718,12 @@ export function resolveScheduleEpisodeRelease(params: {
     statusPillText = formattedTimeIst as string;
   }
 
+  const isFinale =
+    calculatedEp !== null &&
+    effectiveTotalEpisodes !== null &&
+    effectiveTotalEpisodes > 0 &&
+    calculatedEp === effectiveTotalEpisodes;
+
   return {
     episodeNumber: calculatedEp,
     totalEpisodes,
@@ -700,6 +736,7 @@ export function resolveScheduleEpisodeRelease(params: {
     isToday: dayInfo.isToday,
     isFuture: dayInfo.isFuture,
     isLiveNow,
+    isFinale,
     source,
   };
 }
@@ -987,7 +1024,9 @@ export function resolveSeasonReleasedEpisodes(params: {
     (p) => extractSeasonNumber(p.seasonLabel || p.label) === null
   );
 
-  const animeExplicitCurrentSeason = extractSeasonNumber(anime.current_season ?? anime.season);
+  const animeExplicitCurrentSeason = extractSeasonNumber(
+    extractPersistedCurrentSeason(anime) ?? anime.current_season ?? anime.season
+  );
 
   let isThisSeasonAiring = false;
   let matchedPlatforms: ResolvedPlatformWatchEntry[] = [];
@@ -1121,7 +1160,7 @@ export function resolveSeasonReleasedEpisodes(params: {
     }
   }
 
-  // Fallback when no airingStartDate is set: highest dubbed_episodes in anime_dub_matrix (or currentEpisode from platforms_data)
+  // Fallback when no airingStartDate is set: prefer explicit admin liveEpisode/currentEpisode, else highest dubbed_episodes in anime_dub_matrix
   if (released === null) {
     const matrixCandidate =
       matrixStats.maxDubbed !== null && breakdownMaxDubbed !== null
@@ -1130,32 +1169,28 @@ export function resolveSeasonReleasedEpisodes(params: {
 
     let platformCurrentEp: number | null = null;
     for (const p of matchedPlatforms) {
-      if (p.currentEpisode !== undefined && p.currentEpisode !== null && p.currentEpisode > 0) {
-        const ep = Math.floor(p.currentEpisode);
+      const rawEp = p.currentEpisode ?? p.liveEpisode;
+      if (rawEp !== undefined && rawEp !== null && rawEp > 0) {
+        const ep = Math.floor(rawEp);
         platformCurrentEp = platformCurrentEp === null ? ep : Math.max(platformCurrentEp, ep);
       }
     }
 
-    const animeCurrentRaw = anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
+    const persistedAnimeLiveEp = extractPersistedLiveEpisode(anime, seasonNumber);
+    const animeCurrentRaw =
+      persistedAnimeLiveEp ?? anime.live_episode ?? anime.currentEpisode ?? anime.latestEpisode ?? null;
     const animeCurrentEp =
       animeCurrentRaw !== null && animeCurrentRaw !== undefined && Number(animeCurrentRaw) > 0
         ? Math.floor(Number(animeCurrentRaw))
         : null;
 
-    if (matrixCandidate !== null || platformCurrentEp !== null) {
-      if (matrixCandidate !== null && platformCurrentEp !== null) {
-        released = Math.max(matrixCandidate, platformCurrentEp);
-        source = matrixCandidate >= platformCurrentEp ? 'dubMatrix' : 'currentEpisode';
-      } else if (matrixCandidate !== null) {
-        released = matrixCandidate;
-        source = 'dubMatrix';
-      } else {
-        released = platformCurrentEp as number;
-        source = 'currentEpisode';
-      }
-    } else if (animeCurrentEp !== null) {
-      released = animeCurrentEp;
+    const explicitLiveEp = platformCurrentEp ?? animeCurrentEp;
+    if (explicitLiveEp !== null) {
+      released = explicitLiveEp;
       source = 'currentEpisode';
+    } else if (matrixCandidate !== null) {
+      released = matrixCandidate;
+      source = 'dubMatrix';
     }
 
     // Compute helpful next-unlock label if broadcast schedule is verified

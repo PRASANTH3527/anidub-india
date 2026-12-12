@@ -20,13 +20,45 @@ export interface AnimeStatusInput extends ModerationRecordLike {
   approval_status?: string | null;
   airingStartDate?: string | null;
   airing_start_date?: string | null;
+  broadcastDay?: string | null;
+  broadcast_day?: string | null;
+  broadcastTime?: string | null;
+  broadcast_time?: string | null;
+  airTime?: string | null;
+  title?: string | null;
+  slug?: string | null;
+  episodes_count?: unknown;
+  episodesCount?: unknown;
+  episodes?: unknown;
+  totalEpisodes?: unknown;
+  episode_count?: unknown;
+  current_season?: unknown;
+  currentSeason?: unknown;
+  season?: unknown;
+  live_episode?: unknown;
+  liveEpisode?: unknown;
+  currentEpisode?: unknown;
+  latestEpisode?: unknown;
+  mixed_entries?: unknown;
+  mixedEntries?: unknown;
   platforms_data?: unknown;
   streaming_partners?: unknown;
   streamingPartners?: unknown;
   airing_platforms?: unknown;
+  finale_date_ist?: string | null;
+}
+
+export interface FinaleCompletionStatus {
+  isAutoCompleted: boolean;
+  isFinaleDayToday: boolean;
+  isPastFinaleDay: boolean;
+  finaleDateIso: string | null;
+  releasedEpisodes: number | null;
+  totalEpisodes: number | null;
 }
 
 const IST_OFFSET_MS = 330 * 60 * 1000; // Asia/Kolkata fixed UTC+05:30 (no DST)
+const MS_PER_DAY = 86_400_000;
 const SHORT_MONTH_NAMES = [
   'Jan',
   'Feb',
@@ -41,6 +73,19 @@ const SHORT_MONTH_NAMES = [
   'Nov',
   'Dec',
 ] as const;
+
+const OPEN_ENDED_SERIES_PATTERNS: RegExp[] = [
+  /\bone\s*piece\b/i,
+  /\bdetective\s*conan\b/i,
+  /\bcase\s*closed\b/i,
+  /\bdoraemon\b/i,
+  /\bcrayon\s*shin[\s-]*chan\b/i,
+  /\bshin[\s-]*chan\b/i,
+  /\bsazae[\s-]*san\b/i,
+  /\bchibi\s*maruko[\s-]*chan\b/i,
+  /\bnintama\s*rantarou\b/i,
+  /\banpanman\b/i,
+];
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -70,18 +115,309 @@ export function normalizeIsoDateOnly(raw: unknown): string | null {
   return cleaned;
 }
 
+interface IstClockParts {
+  isoDate: string;
+  minutesSinceMidnight: number;
+  hasClockTime: boolean;
+}
+
+function getIstClockParts(nowIST?: Date | string | null): IstClockParts {
+  if (typeof nowIST === 'string') {
+    const trimmed = nowIST.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const valid = normalizeIsoDateOnly(trimmed);
+      if (valid) {
+        return { isoDate: valid, minutesSinceMidnight: 0, hasClockTime: false };
+      }
+    }
+    const parsedDate = new Date(trimmed);
+    if (Number.isFinite(parsedDate.getTime())) {
+      const shifted = new Date(parsedDate.getTime() + IST_OFFSET_MS);
+      return {
+        isoDate: `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`,
+        minutesSinceMidnight: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(),
+        hasClockTime: true,
+      };
+    }
+  }
+  const ref = nowIST instanceof Date && Number.isFinite(nowIST.getTime()) ? nowIST : new Date();
+  const shifted = new Date(ref.getTime() + IST_OFFSET_MS);
+  return {
+    isoDate: `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`,
+    minutesSinceMidnight: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(),
+    hasClockTime: true,
+  };
+}
+
 /**
  * Returns today's calendar date in IST (`Asia/Kolkata`) as `YYYY-MM-DD`.
  * Accepts either a `Date` object or an already-formatted `YYYY-MM-DD` string.
  */
 export function getTodayIstIso(nowIST?: Date | string | null): string {
-  if (typeof nowIST === 'string') {
-    const valid = normalizeIsoDateOnly(nowIST);
-    if (valid) return valid;
+  return getIstClockParts(nowIST).isoDate;
+}
+
+function daysBetweenIsoDatesLocal(startIso: string, targetIso: string): number | null {
+  const s = normalizeIsoDateOnly(startIso);
+  const t = normalizeIsoDateOnly(targetIso);
+  if (!s || !t) return null;
+  const [sy, sm, sd] = s.split('-').map(Number);
+  const [ty, tm, td] = t.split('-').map(Number);
+  const startUtc = Date.UTC(sy, sm - 1, sd);
+  const targetUtc = Date.UTC(ty, tm - 1, td);
+  if (!Number.isFinite(startUtc) || !Number.isFinite(targetUtc)) return null;
+  return Math.round((targetUtc - startUtc) / MS_PER_DAY);
+}
+
+function addDaysToIsoDate(isoDate: string, daysToAdd: number): string | null {
+  const valid = normalizeIsoDateOnly(isoDate);
+  if (!valid || !Number.isFinite(daysToAdd)) return null;
+  const [y, m, d] = valid.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.trunc(daysToAdd)));
+  if (!Number.isFinite(dt.getTime())) return null;
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function parseIstBroadcastTimeMinutes(rawTime: unknown): number | null {
+  const cleaned = String(rawTime ?? '')
+    .replace(/\bist\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  if (/\b(tba|tbd|unverified|not verified|unknown|n\/a)\b/i.test(cleaned)) return null;
+
+  const m12 = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(cleaned);
+  if (m12) {
+    let hours = Number(m12[1]);
+    const minutes = m12[2] !== undefined ? Number(m12[2]) : 0;
+    const meridiem = m12[3].toLowerCase();
+    if (
+      !Number.isFinite(hours) ||
+      hours < 1 ||
+      hours > 12 ||
+      !Number.isFinite(minutes) ||
+      minutes < 0 ||
+      minutes > 59
+    ) {
+      return null;
+    }
+    if (meridiem === 'am') {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+    return hours * 60 + minutes;
   }
-  const ref = nowIST instanceof Date && Number.isFinite(nowIST.getTime()) ? nowIST : new Date();
-  const shifted = new Date(ref.getTime() + IST_OFFSET_MS);
-  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+
+  const m24 = /^(\d{1,2}):(\d{2})$/.exec(cleaned);
+  if (m24) {
+    const hours = Number(m24[1]);
+    const minutes = Number(m24[2]);
+    if (
+      !Number.isFinite(hours) ||
+      hours < 0 ||
+      hours > 23 ||
+      !Number.isFinite(minutes) ||
+      minutes < 0 ||
+      minutes > 59
+    ) {
+      return null;
+    }
+    return hours * 60 + minutes;
+  }
+
+  return null;
+}
+
+function parsePositiveInt(val: unknown): number | null {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || /[?+]|\b(tba|tbd|ongoing|unknown)\b/i.test(trimmed)) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+  }
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+function parseSeasonNumLocal(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 1) {
+    return Math.floor(raw);
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const match = /(?:^|\b)(?:season\s*|s)(\d{1,2})(?:\b|$)/i.exec(str) || /^(\d{1,2})$/.exec(str);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+}
+
+function hasOpenEndedEpisodeToken(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  return /\?|\+|\b(tba|tbd|ongoing|unknown|infinite)\b/i.test(trimmed);
+}
+
+/**
+ * Safety guard: returns true if the anime is an open-ended / indefinite ongoing series
+ * (e.g. One Piece, Detective Conan, Doraemon, Crayon Shin-chan) or has an explicitly
+ * open-ended episode count token (`?`, `TBA`, `1000+`) so it is NEVER auto-completed.
+ */
+export function isOpenEndedOngoingSeries(item?: (AnimeStatusInput & Record<string, unknown>) | null): boolean {
+  if (!item || typeof item !== 'object') return false;
+
+  const title = String(item.title ?? '').trim();
+  const slug = String(item.slug ?? '').trim();
+  for (const rx of OPEN_ENDED_SERIES_PATTERNS) {
+    if ((title && rx.test(title)) || (slug && rx.test(slug))) {
+      return true;
+    }
+  }
+
+  if (
+    hasOpenEndedEpisodeToken(item.episodes_count) ||
+    hasOpenEndedEpisodeToken(item.episodesCount) ||
+    hasOpenEndedEpisodeToken(item.episodes) ||
+    hasOpenEndedEpisodeToken(item.totalEpisodes) ||
+    hasOpenEndedEpisodeToken(item.episode_count)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+interface ParsedMixedSeasonEntry {
+  seasonNum: number;
+  episodes: number | null;
+  hasOpenEndedEpisodes: boolean;
+  isCurrentSeason: boolean;
+  liveEpisode: number | null;
+}
+
+function parseMixedSeasonEntriesLocal(raw: unknown): ParsedMixedSeasonEntry[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('[')) return [];
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+
+  const seasons: ParsedMixedSeasonEntry[] = [];
+  let seq = 0;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const typeToken = String(rec.type ?? 'season').trim().toLowerCase();
+    if (typeToken === 'movie' || typeToken === 'film' || typeToken === 'ova' || typeToken === 'special') {
+      continue;
+    }
+    seq += 1;
+    const seasonNum =
+      parseSeasonNumLocal(rec.number ?? rec.season_number ?? rec.seasonNumber ?? rec.name ?? rec.title) ?? seq;
+    const rawEpVal = rec.episodes ?? rec.episodeCount ?? rec.total_episodes ?? rec.totalEpisodes;
+    const hasOpenEnded = hasOpenEndedEpisodeToken(rawEpVal);
+    const episodes = hasOpenEnded ? null : parsePositiveInt(rawEpVal);
+    const isCurrentSeason = Boolean(rec.isCurrentSeason ?? rec.is_current_season);
+    const liveEpisode = parsePositiveInt(rec.liveEpisode ?? rec.live_episode ?? rec.currentEpisode);
+    seasons.push({
+      seasonNum,
+      episodes,
+      hasOpenEndedEpisodes: hasOpenEnded,
+      isCurrentSeason,
+      liveEpisode,
+    });
+  }
+  return seasons;
+}
+
+/**
+ * Resolves the active season's finite `totalEpisodes` from `mixed_entries` (for multi-season
+ * titles) or top-level `episodes_count` / `episodes` / `totalEpisodes` (for single-season titles).
+ * Returns `null` when unknown, zero, or open-ended.
+ */
+export function resolveActiveSeasonTotalEpisodes(
+  anime?: (AnimeStatusInput & Record<string, unknown>) | null,
+  preferredSeasonNum?: number | null
+): number | null {
+  if (!anime || typeof anime !== 'object') return null;
+  if (isOpenEndedOngoingSeries(anime)) return null;
+
+  const mixedSeasons = parseMixedSeasonEntriesLocal(anime.mixed_entries ?? anime.mixedEntries);
+  if (mixedSeasons.length > 0) {
+    const explicitSeason =
+      preferredSeasonNum ??
+      parseSeasonNumLocal(anime.current_season ?? anime.currentSeason ?? anime.season);
+
+    let matched: ParsedMixedSeasonEntry | undefined;
+    if (explicitSeason !== null) {
+      matched = mixedSeasons.find((s) => s.seasonNum === explicitSeason);
+    }
+    if (!matched) {
+      matched = mixedSeasons.find((s) => s.isCurrentSeason);
+    }
+    if (!matched) {
+      matched = mixedSeasons[mixedSeasons.length - 1];
+    }
+
+    if (matched) {
+      if (matched.hasOpenEndedEpisodes) return null;
+      if (matched.episodes !== null && matched.episodes > 0) {
+        return matched.episodes;
+      }
+      // Multi-season title whose active season has 0 / missing episode count -> unknown total (do NOT use sum across all seasons)
+      if (mixedSeasons.length > 1) {
+        return null;
+      }
+    }
+  }
+
+  return (
+    parsePositiveInt(anime.episodes_count) ??
+    parsePositiveInt(anime.episodesCount) ??
+    parsePositiveInt(anime.totalEpisodes) ??
+    parsePositiveInt(anime.episodes) ??
+    parsePositiveInt(anime.episode_count) ??
+    null
+  );
+}
+
+function extractAnimeLiveEpisodeLocal(
+  anime?: (AnimeStatusInput & Record<string, unknown>) | null,
+  preferredSeasonNum?: number | null
+): number | null {
+  if (!anime || typeof anime !== 'object') return null;
+  const direct =
+    parsePositiveInt(anime.live_episode) ??
+    parsePositiveInt(anime.liveEpisode) ??
+    parsePositiveInt(anime.currentEpisode) ??
+    parsePositiveInt(anime.latestEpisode);
+  if (direct !== null) return direct;
+
+  const mixedSeasons = parseMixedSeasonEntriesLocal(anime.mixed_entries ?? anime.mixedEntries);
+  if (mixedSeasons.length > 0) {
+    const explicitSeason =
+      preferredSeasonNum ??
+      parseSeasonNumLocal(anime.current_season ?? anime.currentSeason ?? anime.season);
+    if (explicitSeason !== null) {
+      const matched = mixedSeasons.find((s) => s.seasonNum === explicitSeason);
+      if (matched?.liveEpisode) return matched.liveEpisode;
+    }
+    const flagged = mixedSeasons.find((s) => s.isCurrentSeason && s.liveEpisode);
+    if (flagged?.liveEpisode) return flagged.liveEpisode;
+    for (let i = mixedSeasons.length - 1; i >= 0; i--) {
+      if (mixedSeasons[i].liveEpisode) return mixedSeasons[i].liveEpisode;
+    }
+  }
+  return null;
 }
 
 /**
@@ -155,6 +491,61 @@ function classifyPlatformStatusToken(raw?: string | null): EffectiveStatus | nul
 interface RawPlatformStatusEntry {
   rawStatus: EffectiveStatus | null;
   airingStartDate: string | null;
+  startEpisode: number | null;
+  episodeOffset: number;
+  broadcastDay: string | null;
+  broadcastTime: string | null;
+  episodeCount: number | null;
+  seasonLabel: string | null;
+  label: string | null;
+  currentSeason: number | string | null;
+  currentEpisode: number | null;
+  liveEpisode: number | null;
+}
+
+function parseRawPlatformObject(rec: Record<string, unknown>): RawPlatformStatusEntry {
+  const rawStatus = classifyPlatformStatusToken(
+    (rec.status ?? rec.airing_status ?? rec.airingStatus ?? rec.platformStatus) as
+      | string
+      | null
+      | undefined
+  );
+  const airingStartDate = normalizeIsoDateOnly(
+    rec.airingStartDate ?? rec.airing_start_date ?? rec.startDate
+  );
+  const startEpisode = parsePositiveInt(
+    rec.startEpisode ?? rec.start_episode ?? rec.startingEpisode ?? rec.starting_episode
+  );
+  const rawOffset = rec.episodeOffset ?? rec.episode_offset;
+  const parsedOffset =
+    rawOffset !== null && rawOffset !== undefined && rawOffset !== '' && Number.isFinite(Number(rawOffset))
+      ? Math.trunc(Number(rawOffset))
+      : 0;
+  const broadcastDay = String(rec.broadcastDay ?? rec.broadcast_day ?? '').trim() || null;
+  const broadcastTime = String(rec.broadcastTime ?? rec.broadcast_time ?? '').trim() || null;
+  const rawEpCount = rec.episodeCount ?? rec.episode_count ?? rec.totalEpisodes ?? rec.total_episodes;
+  const episodeCount = hasOpenEndedEpisodeToken(rawEpCount) ? null : parsePositiveInt(rawEpCount);
+  const seasonLabel = String(rec.seasonLabel ?? rec.season_label ?? '').trim() || null;
+  const label = String(rec.label ?? '').trim() || null;
+  const currentSeason =
+    (rec.currentSeason ?? rec.current_season ?? null) as number | string | null;
+  const currentEpisode = parsePositiveInt(rec.currentEpisode ?? rec.current_episode);
+  const liveEpisode = parsePositiveInt(rec.liveEpisode ?? rec.live_episode);
+
+  return {
+    rawStatus,
+    airingStartDate,
+    startEpisode,
+    episodeOffset: parsedOffset,
+    broadcastDay,
+    broadcastTime,
+    episodeCount,
+    seasonLabel,
+    label,
+    currentSeason,
+    currentEpisode,
+    liveEpisode,
+  };
 }
 
 function extractRawPlatformEntries(anime?: AnimeStatusInput | null): RawPlatformStatusEntry[] {
@@ -167,19 +558,6 @@ function extractRawPlatformEntries(anime?: AnimeStatusInput | null): RawPlatform
     if (typeof parsed === 'string') {
       const trimmed = parsed.trim();
       if (!trimmed || (!trimmed.startsWith('[') && !trimmed.startsWith('{'))) return;
-      const lower = trimmed.toLowerCase();
-      if (
-        !lower.includes('airing') &&
-        !lower.includes('ongoing') &&
-        !lower.includes('simulcast') &&
-        !lower.includes('upcoming') &&
-        !lower.includes('announced') &&
-        !lower.includes('scheduled') &&
-        !lower.includes('airingstartdate') &&
-        !lower.includes('airing_start_date')
-      ) {
-        return;
-      }
       try {
         parsed = JSON.parse(trimmed);
       } catch {
@@ -193,17 +571,7 @@ function extractRawPlatformEntries(anime?: AnimeStatusInput | null): RawPlatform
         : [];
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const rawStatus = classifyPlatformStatusToken(
-        (rec.status ?? rec.airing_status ?? rec.airingStatus ?? rec.platformStatus) as
-          | string
-          | null
-          | undefined
-      );
-      const airingStartDate = normalizeIsoDateOnly(
-        rec.airingStartDate ?? rec.airing_start_date ?? rec.startDate
-      );
-      results.push({ rawStatus, airingStartDate });
+      results.push(parseRawPlatformObject(item as Record<string, unknown>));
     }
   };
 
@@ -214,6 +582,341 @@ function extractRawPlatformEntries(anime?: AnimeStatusInput | null): RawPlatform
   if (results.length === 0) inspectList(anime.airing_platforms);
 
   return results;
+}
+
+const EMPTY_FINALE_STATUS: FinaleCompletionStatus = {
+  isAutoCompleted: false,
+  isFinaleDayToday: false,
+  isPastFinaleDay: false,
+  finaleDateIso: null,
+  releasedEpisodes: null,
+  totalEpisodes: null,
+};
+
+function evaluateEntryFinaleCompletion(
+  entry: RawPlatformStatusEntry | null,
+  animeContext: (AnimeStatusInput & Record<string, unknown>) | null,
+  nowIST: Date | string | null | undefined,
+  useAnimeScheduleFallback: boolean
+): FinaleCompletionStatus {
+  if (animeContext && isOpenEndedOngoingSeries(animeContext)) {
+    return EMPTY_FINALE_STATUS;
+  }
+
+  const entrySeasonNum =
+    parseSeasonNumLocal(entry?.seasonLabel ?? entry?.label ?? entry?.currentSeason) ?? null;
+
+  const totalEpisodes =
+    entry?.episodeCount ??
+    (animeContext ? resolveActiveSeasonTotalEpisodes(animeContext, entrySeasonNum) : null);
+
+  if (!totalEpisodes || totalEpisodes <= 0) {
+    return EMPTY_FINALE_STATUS;
+  }
+
+  const startEpisode = entry?.startEpisode && entry.startEpisode >= 1 ? entry.startEpisode : 1;
+  if (totalEpisodes < startEpisode) {
+    // Mismatched / absolute episode numbering where totalEpisodes is smaller than startEpisode -> never prematurely complete
+    return EMPTY_FINALE_STATUS;
+  }
+
+  const episodeOffset = entry?.episodeOffset ?? 0;
+
+  const animeBroadcastDay =
+    String(animeContext?.broadcastDay ?? animeContext?.broadcast_day ?? '').trim() || null;
+  const animeBroadcastTime =
+    String(animeContext?.broadcastTime ?? animeContext?.broadcast_time ?? animeContext?.airTime ?? '').trim() || null;
+  const animeDirectStartDate = normalizeIsoDateOnly(
+    animeContext?.airingStartDate ?? animeContext?.airing_start_date
+  );
+
+  const broadcastDay = entry?.broadcastDay || (useAnimeScheduleFallback ? animeBroadcastDay : null);
+  const broadcastTime = entry?.broadcastTime || (useAnimeScheduleFallback ? animeBroadcastTime : null);
+  const airingStartDate = entry?.airingStartDate || (useAnimeScheduleFallback ? animeDirectStartDate : null);
+
+  const isDaily = String(broadcastDay || '').trim().toLowerCase() === 'daily';
+  const broadcastMinutes = parseIstBroadcastTimeMinutes(broadcastTime);
+  const clock = getIstClockParts(nowIST);
+
+  if (airingStartDate) {
+    const stepsToFinale = Math.max(0, totalEpisodes - startEpisode + episodeOffset);
+    const finaleDateIso = addDaysToIsoDate(
+      airingStartDate,
+      isDaily ? stepsToFinale : stepsToFinale * 7
+    );
+    if (!finaleDateIso) return EMPTY_FINALE_STATUS;
+
+    const diffDays = daysBetweenIsoDatesLocal(airingStartDate, clock.isoDate);
+    let releasedEpisodes = Math.max(0, startEpisode - 1);
+
+    if (diffDays !== null && diffDays >= 0) {
+      if (isDaily) {
+        const todayEp = startEpisode + diffDays - episodeOffset;
+        if (broadcastMinutes !== null && clock.hasClockTime && clock.minutesSinceMidnight < broadcastMinutes) {
+          releasedEpisodes = Math.max(0, todayEp - 1);
+        } else if (broadcastMinutes === null && clock.isoDate === finaleDateIso) {
+          releasedEpisodes = Math.max(0, todayEp - 1);
+        } else {
+          releasedEpisodes = Math.max(0, todayEp);
+        }
+      } else {
+        const weeksElapsed = Math.floor(diffDays / 7);
+        const dayRemainder = diffDays % 7;
+        const weekEp = startEpisode + weeksElapsed - episodeOffset;
+        if (dayRemainder === 0) {
+          if (
+            (broadcastMinutes !== null && clock.hasClockTime && clock.minutesSinceMidnight < broadcastMinutes) ||
+            (broadcastMinutes === null && clock.isoDate === finaleDateIso)
+          ) {
+            releasedEpisodes = Math.max(0, weekEp - 1);
+          } else {
+            releasedEpisodes = Math.max(0, weekEp);
+          }
+        } else {
+          releasedEpisodes = Math.max(0, weekEp);
+        }
+      }
+    }
+
+    if (clock.isoDate < finaleDateIso) {
+      return {
+        isAutoCompleted: false,
+        isFinaleDayToday: false,
+        isPastFinaleDay: false,
+        finaleDateIso,
+        releasedEpisodes: Math.min(releasedEpisodes, totalEpisodes),
+        totalEpisodes,
+      };
+    }
+
+    if (clock.isoDate > finaleDateIso) {
+      return {
+        isAutoCompleted: true,
+        isFinaleDayToday: false,
+        isPastFinaleDay: true,
+        finaleDateIso,
+        releasedEpisodes: totalEpisodes,
+        totalEpisodes,
+      };
+    }
+
+    // Exact Finale Day (`clock.isoDate === finaleDateIso`)
+    const passedBroadcastTime =
+      broadcastMinutes !== null &&
+      clock.hasClockTime &&
+      clock.minutesSinceMidnight >= broadcastMinutes;
+
+    return {
+      isAutoCompleted: passedBroadcastTime,
+      isFinaleDayToday: true,
+      isPastFinaleDay: false,
+      finaleDateIso,
+      releasedEpisodes: passedBroadcastTime
+        ? totalEpisodes
+        : Math.min(releasedEpisodes, Math.max(0, totalEpisodes - 1)),
+      totalEpisodes,
+    };
+  }
+
+  // Fallback without `airingStartDate`: check persisted liveEpisode / currentEpisode
+  const liveEp =
+    entry?.liveEpisode ??
+    entry?.currentEpisode ??
+    (useAnimeScheduleFallback ? extractAnimeLiveEpisodeLocal(animeContext, entrySeasonNum) : null);
+
+  if (liveEp !== null && liveEp >= totalEpisodes) {
+    return {
+      isAutoCompleted: true,
+      isFinaleDayToday: false,
+      isPastFinaleDay: true,
+      finaleDateIso: null,
+      releasedEpisodes: totalEpisodes,
+      totalEpisodes,
+    };
+  }
+
+  return {
+    isAutoCompleted: false,
+    isFinaleDayToday: false,
+    isPastFinaleDay: false,
+    finaleDateIso: null,
+    releasedEpisodes: liveEp,
+    totalEpisodes,
+  };
+}
+
+/**
+ * Evaluates IST finale completion status for an anime record (or single platform entry).
+ * Used both by `getEffectiveStatus` (auto-completing finished seasons) and by Release Schedule
+ * (keeping a Finale Day show visible for the rest of its Finale Day in IST, then hiding it the next day).
+ */
+export function getFinaleAirStatus(
+  item?: (AnimeStatusInput & Record<string, unknown>) | null,
+  nowIST?: Date | string | null
+): FinaleCompletionStatus {
+  if (!item || typeof item !== 'object') return EMPTY_FINALE_STATUS;
+  if (isOpenEndedOngoingSeries(item)) return EMPTY_FINALE_STATUS;
+
+  const todayIST = getTodayIstIso(nowIST);
+
+  // Check if a normalized API payload preserved `finale_date_ist` for Finale Day rendering
+  const stampedFinaleDate = normalizeIsoDateOnly(item.finale_date_ist);
+
+  const rawCanonical = resolveCanonicalAnimeStatus(item);
+  const platformEntries = extractRawPlatformEntries(item);
+
+  // 1. Evaluate platforms explicitly marked Airing or started Upcoming
+  const activeExplicitPlatforms = platformEntries.filter((e) => {
+    if (e.rawStatus === 'Airing') {
+      return !e.airingStartDate || todayIST >= e.airingStartDate;
+    }
+    if (e.rawStatus === 'Upcoming') {
+      return Boolean(e.airingStartDate && todayIST >= e.airingStartDate);
+    }
+    return false;
+  });
+
+  if (activeExplicitPlatforms.length > 0) {
+    const evals = activeExplicitPlatforms.map((e) =>
+      evaluateEntryFinaleCompletion(e, item, nowIST, rawCanonical === 'Airing')
+    );
+    const allCompleted = evals.every((ev) => ev.isAutoCompleted);
+    const finaleTodayEval = evals.find((ev) => ev.isFinaleDayToday);
+    const anyPastFinale = evals.some((ev) => ev.isPastFinaleDay);
+
+    if (allCompleted) {
+      const ref = finaleTodayEval || evals.find((ev) => Boolean(ev.finaleDateIso)) || evals[0];
+      return {
+        isAutoCompleted: true,
+        isFinaleDayToday: Boolean(finaleTodayEval),
+        isPastFinaleDay: !finaleTodayEval && anyPastFinale,
+        finaleDateIso: ref?.finaleDateIso ?? null,
+        releasedEpisodes: ref?.releasedEpisodes ?? null,
+        totalEpisodes: ref?.totalEpisodes ?? null,
+      };
+    }
+
+    if (finaleTodayEval) {
+      return {
+        isAutoCompleted: false,
+        isFinaleDayToday: true,
+        isPastFinaleDay: false,
+        finaleDateIso: finaleTodayEval.finaleDateIso,
+        releasedEpisodes: finaleTodayEval.releasedEpisodes,
+        totalEpisodes: finaleTodayEval.totalEpisodes,
+      };
+    }
+
+    // Even when still airing, expose the furthest known finaleDateIso so Weekly Overview hides days after finale
+    const knownDates = evals
+      .map((ev) => ev.finaleDateIso)
+      .filter((d): d is string => Boolean(d))
+      .sort();
+    const latestFinaleDate =
+      knownDates.length === evals.length && knownDates.length > 0
+        ? knownDates[knownDates.length - 1]
+        : null;
+    return {
+      isAutoCompleted: false,
+      isFinaleDayToday: false,
+      isPastFinaleDay: false,
+      finaleDateIso: latestFinaleDate,
+      releasedEpisodes: evals[0]?.releasedEpisodes ?? null,
+      totalEpisodes: evals[0]?.totalEpisodes ?? null,
+    };
+  }
+
+  // 2. If anime raw status is Airing/Upcoming (or has a stamped Finale Day marker), inspect inherited platforms or top-level fields
+  const canEvaluateMain =
+    rawCanonical === 'Airing' ||
+    rawCanonical === 'Upcoming' ||
+    Boolean(stampedFinaleDate && stampedFinaleDate === todayIST);
+
+  if (!canEvaluateMain) {
+    return EMPTY_FINALE_STATUS;
+  }
+
+  const inheritedScheduledPlatforms = platformEntries.filter(
+    (e) =>
+      e.rawStatus === null &&
+      Boolean(e.airingStartDate || e.liveEpisode !== null || e.currentEpisode !== null || e.episodeCount !== null)
+  );
+
+  if (inheritedScheduledPlatforms.length > 0) {
+    const evals = inheritedScheduledPlatforms.map((e) =>
+      evaluateEntryFinaleCompletion(e, item, nowIST, true)
+    );
+    const allCompleted = evals.every((ev) => ev.isAutoCompleted);
+    const finaleTodayEval = evals.find((ev) => ev.isFinaleDayToday);
+    const anyPastFinale = evals.some((ev) => ev.isPastFinaleDay);
+
+    if (allCompleted) {
+      const ref = finaleTodayEval || evals.find((ev) => Boolean(ev.finaleDateIso)) || evals[0];
+      return {
+        isAutoCompleted: true,
+        isFinaleDayToday: Boolean(finaleTodayEval),
+        isPastFinaleDay: !finaleTodayEval && anyPastFinale,
+        finaleDateIso: ref?.finaleDateIso ?? null,
+        releasedEpisodes: ref?.releasedEpisodes ?? null,
+        totalEpisodes: ref?.totalEpisodes ?? null,
+      };
+    }
+
+    if (finaleTodayEval) {
+      return {
+        isAutoCompleted: false,
+        isFinaleDayToday: true,
+        isPastFinaleDay: false,
+        finaleDateIso: finaleTodayEval.finaleDateIso,
+        releasedEpisodes: finaleTodayEval.releasedEpisodes,
+        totalEpisodes: finaleTodayEval.totalEpisodes,
+      };
+    }
+
+    const knownDates = evals
+      .map((ev) => ev.finaleDateIso)
+      .filter((d): d is string => Boolean(d))
+      .sort();
+    const latestFinaleDate =
+      knownDates.length === evals.length && knownDates.length > 0
+        ? knownDates[knownDates.length - 1]
+        : null;
+    return {
+      isAutoCompleted: false,
+      isFinaleDayToday: false,
+      isPastFinaleDay: false,
+      finaleDateIso: latestFinaleDate,
+      releasedEpisodes: evals[0]?.releasedEpisodes ?? null,
+      totalEpisodes: evals[0]?.totalEpisodes ?? null,
+    };
+  }
+
+  const topLevelEval = evaluateEntryFinaleCompletion(null, item, nowIST, true);
+  if (stampedFinaleDate && stampedFinaleDate === todayIST && !topLevelEval.isFinaleDayToday) {
+    return {
+      ...topLevelEval,
+      isAutoCompleted: true,
+      isFinaleDayToday: true,
+      isPastFinaleDay: false,
+      finaleDateIso: stampedFinaleDate,
+    };
+  }
+  return topLevelEval;
+}
+
+/**
+ * Returns true if the anime is on its IST Finale Day today and should remain visible
+ * in Release Schedule (`Day View` on Today and on its Finale Day in `Weekly Overview`)
+ * even after its final episode's broadcast time has passed and its effective status flipped to `'Completed'`.
+ * Starting the next IST day (`todayIST > finaleDateIso`), this returns `false`.
+ */
+export function isFinaleDayOnSchedule(
+  anime?: AnimeStatusInput | null,
+  nowIST?: Date | string | null
+): boolean {
+  if (!anime || isPendingSubmission(anime)) return false;
+  const finale = getFinaleAirStatus(anime as AnimeStatusInput & Record<string, unknown>, nowIST);
+  return finale.isFinaleDayToday;
 }
 
 export function isPendingSubmission(anime?: AnimeStatusInput | null): boolean {
@@ -312,6 +1015,10 @@ export function extractEffectiveAiringStartDate(
  *   - Compare `todayIST` (`YYYY-MM-DD` in `Asia/Kolkata`) with `airingStartDate`:
  *   - If `todayIST < airingStartDate` -> `'Upcoming'`
  *   - If `todayIST >= airingStartDate` -> `'Airing'` (auto-flipped!)
+ * - Once effectively `'Airing'`, evaluates finite season completion in IST:
+ *   - If `totalEpisodes > 0` (and not an open-ended ongoing series like One Piece) and `releasedEpisodes >= totalEpisodes`
+ *     (final episode's air date & `broadcastTime` in IST has passed — or strictly after finale date when `broadcastTime` is TBA),
+ *     automatically flips to `'Completed'`.
  * - Otherwise returns the normalized raw status (`'Airing' | 'Completed' | 'Upcoming' | 'Partial'`).
  */
 export function getEffectiveStatus(
@@ -329,13 +1036,12 @@ export function getEffectiveStatus(
     !('streaming_partners' in item) &&
     !('streamingPartners' in item) &&
     !('airing_platforms' in item) &&
+    !('mixed_entries' in item) &&
+    !('mixedEntries' in item) &&
     ('fallbackStatus' in item ||
       'platform' in item ||
       'url' in item ||
-      'directUrl' in item ||
-      'broadcastDay' in item ||
-      'broadcastTime' in item ||
-      'airingStartDate' in item);
+      'directUrl' in item);
 
   let rawStatus: EffectiveStatus;
   if (isPlatformEntry) {
@@ -355,16 +1061,37 @@ export function getEffectiveStatus(
     ? normalizeIsoDateOnly(item.airingStartDate ?? item.airing_start_date)
     : extractEffectiveAiringStartDate(item as AnimeStatusInput & Record<string, unknown>);
 
-  if (!startDate) {
-    return rawStatus;
+  let resolvedStatus: EffectiveStatus = rawStatus;
+  if (startDate) {
+    const todayIST = getTodayIstIso(nowIST);
+    resolvedStatus = todayIST < startDate ? 'Upcoming' : 'Airing';
   }
 
-  const todayIST = getTodayIstIso(nowIST);
-  return todayIST < startDate ? 'Upcoming' : 'Airing';
+  if (resolvedStatus !== 'Airing') {
+    return resolvedStatus;
+  }
+
+  // Auto-complete check once the final episode has finished airing in IST
+  if (isPlatformEntry) {
+    const parsedEntry = parseRawPlatformObject(item as Record<string, unknown>);
+    const finale = evaluateEntryFinaleCompletion(parsedEntry, null, nowIST, false);
+    if (finale.isAutoCompleted) {
+      return 'Completed';
+    }
+    return 'Airing';
+  }
+
+  const finale = getFinaleAirStatus(item as AnimeStatusInput & Record<string, unknown>, nowIST);
+  if (finale.isAutoCompleted) {
+    return 'Completed';
+  }
+
+  return 'Airing';
 }
 
 /**
- * Resolves the effective IST status for a single platform entry inside `platforms_data`.
+ * Resolves the effective IST status for a single platform entry inside `platforms_data`,
+ * supporting both Scheduled Airing Start (`Upcoming` -> `Airing`) and Auto-Complete (`Airing` -> `Completed`).
  */
 export function getEffectivePlatformStatus(
   entry?: {
@@ -372,24 +1099,57 @@ export function getEffectivePlatformStatus(
     airing_status?: string | null;
     airingStartDate?: string | null;
     airing_start_date?: string | null;
+    startEpisode?: number | null;
+    episodeOffset?: number | null;
+    broadcastDay?: string | null;
+    broadcastTime?: string | null;
+    episodeCount?: number | null;
+    seasonLabel?: string | null;
+    label?: string | null;
+    currentSeason?: number | string | null;
+    currentEpisode?: number | null;
+    liveEpisode?: number | null;
   } | null,
   animeFallbackStatus?: CanonicalAnimeStatus | null,
-  nowIST?: Date | string | null
+  nowIST?: Date | string | null,
+  animeContext?: (AnimeStatusInput & Record<string, unknown>) | null
 ): EffectiveStatus | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
   const explicit = classifyPlatformStatusToken(entry.status ?? entry.airing_status);
   const rawStatus = explicit ?? animeFallbackStatus;
   if (!rawStatus) return undefined;
   if (rawStatus !== 'Upcoming' && rawStatus !== 'Airing') return rawStatus;
+
   const startDate = normalizeIsoDateOnly(entry.airingStartDate ?? entry.airing_start_date);
-  if (!startDate) return rawStatus;
-  const todayIST = getTodayIstIso(nowIST);
-  return todayIST < startDate ? 'Upcoming' : 'Airing';
+  let resolvedStatus: EffectiveStatus = rawStatus;
+  if (startDate) {
+    const todayIST = getTodayIstIso(nowIST);
+    resolvedStatus = todayIST < startDate ? 'Upcoming' : 'Airing';
+  }
+
+  if (resolvedStatus !== 'Airing') {
+    return resolvedStatus;
+  }
+
+  const parsedEntry = parseRawPlatformObject(entry as unknown as Record<string, unknown>);
+  const useAnimeFallback = !explicit && Boolean(animeContext);
+  const finale = evaluateEntryFinaleCompletion(
+    parsedEntry,
+    animeContext ?? null,
+    nowIST,
+    useAnimeFallback
+  );
+  if (finale.isAutoCompleted) {
+    return 'Completed';
+  }
+
+  return 'Airing';
 }
 
 /**
  * Returns true if any platform entry inside `platforms_data` / `streaming_partners` / `airing_platforms`
- * has an effective IST status of `'Airing'` (including `'Upcoming'` entries whose `airingStartDate <= todayIST`).
+ * has an effective IST status of `'Airing'` (including `'Upcoming'` entries whose `airingStartDate <= todayIST`,
+ * and excluding platforms whose final episode has already finished airing in IST).
  */
 export function hasAnyPlatformAiring(
   anime?: AnimeStatusInput | null,
@@ -397,18 +1157,31 @@ export function hasAnyPlatformAiring(
 ): boolean {
   if (!anime || typeof anime !== 'object') return false;
   const entries = extractRawPlatformEntries(anime);
-  const todayIST = getTodayIstIso(nowIST);
+  const animeRec = anime as AnimeStatusInput & Record<string, unknown>;
 
   for (const entry of entries) {
     if (!entry.rawStatus) continue;
-    if (entry.rawStatus === 'Airing') {
-      if (!entry.airingStartDate || todayIST >= entry.airingStartDate) {
-        return true;
-      }
-    } else if (entry.rawStatus === 'Upcoming') {
-      if (entry.airingStartDate && todayIST >= entry.airingStartDate) {
-        return true;
-      }
+    const effective = getEffectivePlatformStatus(
+      {
+        status: entry.rawStatus,
+        airingStartDate: entry.airingStartDate,
+        startEpisode: entry.startEpisode,
+        episodeOffset: entry.episodeOffset,
+        broadcastDay: entry.broadcastDay,
+        broadcastTime: entry.broadcastTime,
+        episodeCount: entry.episodeCount,
+        seasonLabel: entry.seasonLabel,
+        label: entry.label,
+        currentSeason: entry.currentSeason,
+        currentEpisode: entry.currentEpisode,
+        liveEpisode: entry.liveEpisode,
+      },
+      undefined,
+      nowIST,
+      animeRec
+    );
+    if (effective === 'Airing') {
+      return true;
     }
   }
   return false;
@@ -469,6 +1242,8 @@ export function isEffectivelyAiring(
 /**
  * Returns a shallow copy of the anime record with `status` and `airing_status`
  * reconciled to the effective lifecycle status (preserving pending submissions).
+ * When an anime auto-completes on its IST Finale Day, attaches `finale_date_ist`
+ * so Release Schedule can continue displaying the Finale Day card until midnight IST.
  */
 export function normalizeAnimeStatusFields<T extends Record<string, unknown>>(
   anime: T,
@@ -478,6 +1253,7 @@ export function normalizeAnimeStatusFields<T extends Record<string, unknown>>(
   if (isPendingSubmission(anime as AnimeStatusInput)) {
     return anime;
   }
+  const finale = getFinaleAirStatus(anime as AnimeStatusInput & Record<string, unknown>, nowIST);
   const effective = getEffectiveStatus(anime as AnimeStatusInput, nowIST);
   const canonical: CanonicalAnimeStatus =
     effective === 'Airing' || effective === 'Upcoming' ? effective : 'Completed';
@@ -485,12 +1261,16 @@ export function normalizeAnimeStatusFields<T extends Record<string, unknown>>(
     ...anime,
     status: canonical,
     airing_status: canonical,
+    ...(finale.isFinaleDayToday && finale.finaleDateIso
+      ? { finale_date_ist: finale.finaleDateIso }
+      : {}),
   };
 }
 
 /**
  * Filters a catalog array by effective IST status ('Airing', 'Completed', 'Upcoming', or 'All'),
- * automatically transitioning `Upcoming` titles to `Airing` on/after `airingStartDate`.
+ * automatically transitioning `Upcoming` titles to `Airing` on/after `airingStartDate`
+ * and `Airing` titles to `Completed` once their final episode has aired in IST.
  */
 export function filterCatalogByStatus<T extends AnimeStatusInput>(
   catalog: T[],

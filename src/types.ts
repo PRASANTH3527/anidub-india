@@ -1,6 +1,14 @@
 import { normalizeLanguageName, isExcludedLanguage } from './utils/languages';
 import { normalizeCanonicalOttList } from './utils/ottHub';
-import { extractEffectiveAiringStartDate, getEffectiveStatus } from './utils/animeStatus';
+import {
+  extractEffectiveAiringStartDate,
+  getEffectiveStatus,
+  getFinaleAirStatus,
+} from './utils/animeStatus';
+import {
+  extractPersistedCurrentSeason,
+  extractPersistedLiveEpisode,
+} from './utils/dataNormalization';
 
 export type DubLanguage =
   | 'Tamil'
@@ -220,6 +228,7 @@ export function normalizeAnimeRecord(raw: any): Anime {
   const rawRating = Number(raw.rating);
   const rating = Number.isFinite(rawRating) && rawRating > 0 ? rawRating : undefined;
 
+  const finaleStatus = getFinaleAirStatus(raw);
   const effectiveStatus = getEffectiveStatus(raw);
   const status =
     effectiveStatus === 'Airing'
@@ -233,6 +242,8 @@ export function normalizeAnimeRecord(raw: any): Anime {
   const broadcastTime =
     String(raw.broadcastTime ?? raw.broadcast_time ?? raw.airTime ?? '').trim() || undefined;
   const airingStartDate = extractEffectiveAiringStartDate(raw) || undefined;
+  const persistedCurrentSeason = extractPersistedCurrentSeason(raw) || undefined;
+  const persistedLiveEpisode = extractPersistedLiveEpisode(raw, persistedCurrentSeason);
 
   return {
     ...raw,
@@ -246,6 +257,8 @@ export function normalizeAnimeRecord(raw: any): Anime {
     releaseYear,
     status,
     episodesCount,
+    ...(persistedCurrentSeason ? { current_season: persistedCurrentSeason, season: raw.season || persistedCurrentSeason } : {}),
+    ...(persistedLiveEpisode !== null ? { live_episode: persistedLiveEpisode, liveEpisode: persistedLiveEpisode } : {}),
     rating,
     userRatingsCount: Number(raw.userRatingsCount ?? raw.community_votes ?? raw.communityVotes) || undefined,
     userRatingsSum:
@@ -261,6 +274,9 @@ export function normalizeAnimeRecord(raw: any): Anime {
     broadcastDay,
     broadcastTime,
     ...(airingStartDate ? { airingStartDate } : {}),
+    ...(finaleStatus.isFinaleDayToday && finaleStatus.finaleDateIso
+      ? { finale_date_ist: finaleStatus.finaleDateIso }
+      : {}),
     lastUpdated: raw.lastUpdated || raw.last_verified_at || raw.updated_at || raw.created_at || undefined,
     localizedTitle:
       typeof (raw.localizedTitle ?? raw.localized_title) === 'string' &&

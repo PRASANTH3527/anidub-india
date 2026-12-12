@@ -126,7 +126,7 @@ test('resolveScheduleEpisodeRelease computes Daily cadence from airingStartDate 
     ]),
   };
 
-  const airingPlatform = getAiringPlatformEntries(anime)[0];
+  const airingPlatform = getAiringPlatformEntries(anime, now)[0];
   const release = resolveScheduleEpisodeRelease({
     anime,
     primaryAiringPlatform: airingPlatform,
@@ -193,7 +193,7 @@ test('resolveScheduleEpisodeRelease computes Weekly cadence with seasonLabel (S3
     ]),
   };
 
-  const airingPlatform = getAiringPlatformEntries(anime)[0];
+  const airingPlatform = getAiringPlatformEntries(anime, now)[0];
   const release = resolveScheduleEpisodeRelease({
     anime,
     primaryAiringPlatform: airingPlatform,
@@ -409,7 +409,7 @@ test('startEpisode round-trips and calculates Daily/Weekly schedule episodes wit
     episodes_count: 500,
     platforms_data: JSON.stringify(payload.serializedPartners),
   };
-  const airingPlatform = getAiringPlatformEntries(shippuden)[0];
+  const airingPlatform = getAiringPlatformEntries(shippuden, satEveningIst)[0];
   assert.equal(airingPlatform.startEpisode, 391);
 
   const dailyRelease = resolveScheduleEpisodeRelease({
@@ -446,7 +446,7 @@ test('startEpisode round-trips and calculates Daily/Weekly schedule episodes wit
   };
   const weeklyRelease = resolveScheduleEpisodeRelease({
     anime: s2Weekly,
-    primaryAiringPlatform: getAiringPlatformEntries(s2Weekly)[0],
+    primaryAiringPlatform: getAiringPlatformEntries(s2Weekly, satEveningIst)[0],
     isDaily: false,
     verifiedTime: '08:00 PM IST',
     targetDayName: 'Saturday',

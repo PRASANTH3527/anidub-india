@@ -102,7 +102,9 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
  */
 export function parseOptionalSeason(input: unknown, maxLen = 50): string | null {
   const rawCandidate = isPlainRecord(input)
-    ? input.season ??
+    ? input.current_season ??
+      input.currentSeason ??
+      input.season ??
       input.Season ??
       input.release_season ??
       input['Release Season'] ??
@@ -342,10 +344,12 @@ export interface NormalizedStreamingPartner {
   broadcastTime?: string;
   note?: string;
   currentEpisode?: number;
+  liveEpisode?: number;
   startEpisode?: number;
   airingStartDate?: string;
   episodeOffset?: number;
   seasonLabel?: string;
+  currentSeason?: string;
 }
 
 /**
@@ -665,7 +669,10 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     const broadcastTime = sanitizePlatformBroadcastTime(rec.broadcastTime ?? rec.broadcast_time);
     const note = sanitizePlatformNote(rec.note ?? rec.airing_note ?? rec.airingNote);
     const currentEpisode = sanitizePlatformCurrentEpisode(
-      rec.currentEpisode ?? rec.current_episode ?? rec.latestEpisode ?? rec.latest_episode
+      rec.currentEpisode ?? rec.current_episode ?? rec.liveEpisode ?? rec.live_episode ?? rec.latestEpisode ?? rec.latest_episode
+    );
+    const liveEpisode = sanitizePlatformCurrentEpisode(
+      rec.liveEpisode ?? rec.live_episode
     );
     const startEpisode = sanitizePlatformStartEpisode(
       rec.startEpisode ?? rec.start_episode ?? rec.startingEpisode ?? rec.starting_episode
@@ -678,6 +685,9 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     );
     const seasonLabel = sanitizePlatformSeasonLabel(
       rec.seasonLabel ?? rec.season_label
+    );
+    const currentSeason = sanitizePlatformSeasonLabel(
+      rec.currentSeason ?? rec.current_season
     );
     if (!rawName && !rawUrl && languages.length === 0) continue;
     const resolvedName = rawName || 'Crunchyroll';
@@ -694,10 +704,12 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       ...(broadcastTime ? { broadcastTime } : {}),
       ...(note ? { note } : {}),
       ...(currentEpisode !== undefined ? { currentEpisode } : {}),
+      ...(liveEpisode !== undefined ? { liveEpisode } : {}),
       ...(startEpisode !== undefined ? { startEpisode } : {}),
       ...(airingStartDate ? { airingStartDate } : {}),
       ...(episodeOffset !== undefined ? { episodeOffset } : {}),
       ...(seasonLabel ? { seasonLabel } : {}),
+      ...(currentSeason ? { currentSeason } : {}),
     });
   }
   return normalized;
@@ -894,6 +906,9 @@ export function resolveAnimeStreamingPartners(
     if (target.currentEpisode === undefined && source.currentEpisode !== undefined) {
       target.currentEpisode = source.currentEpisode;
     }
+    if (target.liveEpisode === undefined && source.liveEpisode !== undefined) {
+      target.liveEpisode = source.liveEpisode;
+    }
     if (target.startEpisode === undefined && source.startEpisode !== undefined) {
       target.startEpisode = source.startEpisode;
     }
@@ -905,6 +920,9 @@ export function resolveAnimeStreamingPartners(
     }
     if (!target.seasonLabel && source.seasonLabel) {
       target.seasonLabel = source.seasonLabel;
+    }
+    if (!target.currentSeason && source.currentSeason) {
+      target.currentSeason = source.currentSeason;
     }
   };
 
@@ -975,10 +993,12 @@ export function resolveAnimeStreamingPartners(
           ...(item.broadcastTime ? { broadcastTime: item.broadcastTime } : {}),
           ...(item.note ? { note: item.note } : {}),
           ...(item.currentEpisode !== undefined ? { currentEpisode: item.currentEpisode } : {}),
+          ...(item.liveEpisode !== undefined ? { liveEpisode: item.liveEpisode } : {}),
           ...(item.startEpisode !== undefined ? { startEpisode: item.startEpisode } : {}),
           ...(item.airingStartDate ? { airingStartDate: item.airingStartDate } : {}),
           ...(item.episodeOffset !== undefined ? { episodeOffset: item.episodeOffset } : {}),
           ...(item.seasonLabel ? { seasonLabel: item.seasonLabel } : {}),
+          ...(item.currentSeason ? { currentSeason: item.currentSeason } : {}),
         });
       }
     }
@@ -1107,10 +1127,12 @@ export interface StreamingPartnerInput {
   broadcastTime?: string;
   note?: string;
   currentEpisode?: number | string | null;
+  liveEpisode?: number | string | null;
   startEpisode?: number | string | null;
   airingStartDate?: string;
   episodeOffset?: number | string | null;
   seasonLabel?: string;
+  currentSeason?: string;
 }
 
 /**
@@ -1152,10 +1174,12 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p.broadcastTime);
     const cleanNote = sanitizePlatformNote(p.note);
     const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
+    const cleanLiveEp = sanitizePlatformCurrentEpisode(p.liveEpisode);
     const cleanStartEp = sanitizePlatformStartEpisode(p.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
+    const cleanCurrentSeason = sanitizePlatformSeasonLabel(p.currentSeason);
     return {
       serializedPartners: [
         {
@@ -1173,10 +1197,12 @@ export function buildStreamingPartnersPayload(
           ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
           ...(cleanNote ? { note: cleanNote } : {}),
           ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+          ...(cleanLiveEp !== undefined ? { liveEpisode: cleanLiveEp } : {}),
           ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
           ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
           ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
           ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
+          ...(cleanCurrentSeason ? { currentSeason: cleanCurrentSeason } : {}),
         },
       ],
       derivedGlobalDubs: resolvedGlobalOrFallback,
@@ -1195,10 +1221,12 @@ export function buildStreamingPartnersPayload(
     const cleanBroadcastTime = sanitizePlatformBroadcastTime(p?.broadcastTime);
     const cleanNote = sanitizePlatformNote(p?.note);
     const cleanCurrentEp = sanitizePlatformCurrentEpisode(p?.currentEpisode);
+    const cleanLiveEp = sanitizePlatformCurrentEpisode(p?.liveEpisode);
     const cleanStartEp = sanitizePlatformStartEpisode(p?.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p?.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p?.episodeOffset);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p?.seasonLabel);
+    const cleanCurrentSeason = sanitizePlatformSeasonLabel(p?.currentSeason);
     const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
     const canonicalLower = matchCanonicalPlatformName(resolvedName).toLowerCase();
 
@@ -1238,6 +1266,9 @@ export function buildStreamingPartnersPayload(
       if (existingExact.currentEpisode === undefined && cleanCurrentEp !== undefined) {
         existingExact.currentEpisode = cleanCurrentEp;
       }
+      if (existingExact.liveEpisode === undefined && cleanLiveEp !== undefined) {
+        existingExact.liveEpisode = cleanLiveEp;
+      }
       if (existingExact.startEpisode === undefined && cleanStartEp !== undefined) {
         existingExact.startEpisode = cleanStartEp;
       }
@@ -1249,6 +1280,9 @@ export function buildStreamingPartnersPayload(
       }
       if (!existingExact.seasonLabel && cleanSeasonLabel) {
         existingExact.seasonLabel = cleanSeasonLabel;
+      }
+      if (!existingExact.currentSeason && cleanCurrentSeason) {
+        existingExact.currentSeason = cleanCurrentSeason;
       }
       continue;
     }
@@ -1268,10 +1302,12 @@ export function buildStreamingPartnersPayload(
       ...(cleanBroadcastTime ? { broadcastTime: cleanBroadcastTime } : {}),
       ...(cleanNote ? { note: cleanNote } : {}),
       ...(cleanCurrentEp !== undefined ? { currentEpisode: cleanCurrentEp } : {}),
+      ...(cleanLiveEp !== undefined ? { liveEpisode: cleanLiveEp } : {}),
       ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
       ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
       ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
       ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
+      ...(cleanCurrentSeason ? { currentSeason: cleanCurrentSeason } : {}),
     });
   }
 
@@ -1473,5 +1509,313 @@ export function deriveOfficialSourceUrlFromPartners(partners: StreamingPartnerIn
   }
   return '';
 }
+
+function parseSeasonNumToken(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (/^\d{1,3}$/.test(text)) {
+    const n = Number(text);
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  }
+  const match = /\b(?:s|season)\s*(\d{1,3})\b/i.exec(text);
+  if (match) {
+    const n = Number(match[1]);
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  }
+  return null;
+}
+
+function parseRawMixedEntriesList(record: Record<string, unknown>): Record<string, unknown>[] {
+  const raw = record.mixed_entries ?? record.mixedEntries;
+  let parsed: unknown = raw;
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+}
+
+/**
+ * Extracts the persisted `currentSeason` label for an anime without requiring a dedicated
+ * `current_season` D1 column. Inspects top-level fields first, then active airing platforms
+ * inside `platforms_data` / `streaming_partners`, then tagged entries in `mixed_entries`,
+ * and finally the `season` column.
+ */
+export function extractPersistedCurrentSeason(anime: unknown): string | null {
+  if (!anime || typeof anime !== 'object') return null;
+  const rec = anime as Record<string, unknown>;
+
+  const direct = sanitizePlatformSeasonLabel(rec.current_season ?? rec.currentSeason);
+  if (direct) return direct;
+
+  const partners = resolveAnimeStreamingPartners(rec, {
+    defaultWhenEmpty: false,
+    includePlatformNamesFallback: false,
+  });
+  const orderedPartners = [
+    ...partners.filter((p) => p.status === 'Airing'),
+    ...partners.filter((p) => p.status !== 'Airing' && p.status !== 'Completed' && p.status !== 'Partial'),
+    ...partners.filter((p) => p.status === 'Completed' || p.status === 'Partial'),
+  ];
+  for (const partner of orderedPartners) {
+    const candidate = sanitizePlatformSeasonLabel(partner.currentSeason ?? partner.seasonLabel);
+    if (candidate) return candidate;
+  }
+
+  const mixed = parseRawMixedEntriesList(rec);
+  for (const entry of mixed) {
+    const tagged = sanitizePlatformSeasonLabel(entry.currentSeason ?? entry.current_season);
+    if (tagged) return tagged;
+    if (entry.isCurrentSeason === true || entry.is_current_season === true || sanitizePlatformCurrentEpisode(entry.liveEpisode ?? entry.live_episode) !== undefined) {
+      const label = sanitizePlatformSeasonLabel(entry.seasonNumber ?? entry.label ?? entry.name);
+      if (label) return label;
+    }
+  }
+
+  return parseOptionalSeason(rec.season ?? rec.release_season);
+}
+
+/**
+ * Extracts the persisted `liveEpisode` / `currentEpisode` value for an anime without
+ * requiring a dedicated `live_episode` D1 column.
+ *
+ * Priority:
+ * 1. Top-level `anime.live_episode` / `anime.liveEpisode`
+ * 2. Active airing platform(s) in `platforms_data` (`currentEpisode` / `liveEpisode`)
+ * 3. Matching season object in `mixed_entries` (`liveEpisode` / `currentEpisode`)
+ *
+ * NEVER falls back to total episode counts — returns `null` when no saved value exists.
+ */
+export function extractPersistedLiveEpisode(
+  anime: unknown,
+  preferredSeason?: string | number | null
+): number | null {
+  if (!anime || typeof anime !== 'object') return null;
+  const rec = anime as Record<string, unknown>;
+
+  const preferredSeasonNum = parseSeasonNumToken(preferredSeason);
+  const preferredSeasonText =
+    preferredSeason !== undefined && preferredSeason !== null
+      ? String(preferredSeason).trim().toLowerCase()
+      : '';
+
+  const directTop = sanitizePlatformCurrentEpisode(rec.live_episode ?? rec.liveEpisode);
+  if (directTop !== undefined) return directTop;
+
+  const partners = resolveAnimeStreamingPartners(rec, {
+    defaultWhenEmpty: false,
+    includePlatformNamesFallback: false,
+  });
+
+  if (partners.length > 0) {
+    const matchesPreferredSeason = (p: NormalizedStreamingPartner): boolean => {
+      if (preferredSeasonNum === null && !preferredSeasonText) return false;
+      const pSeasonStr = String(p.currentSeason || p.seasonLabel || p.label || '').trim();
+      if (!pSeasonStr) return false;
+      if (preferredSeasonNum !== null && parseSeasonNumToken(pSeasonStr) === preferredSeasonNum) {
+        return true;
+      }
+      return Boolean(preferredSeasonText && pSeasonStr.toLowerCase() === preferredSeasonText);
+    };
+
+    const buckets: NormalizedStreamingPartner[][] = [
+      partners.filter((p) => p.status === 'Airing' && matchesPreferredSeason(p)),
+      partners.filter((p) => p.status !== 'Completed' && p.status !== 'Partial' && matchesPreferredSeason(p)),
+      partners.filter((p) => p.status === 'Airing'),
+      partners.filter((p) => p.status !== 'Completed' && p.status !== 'Partial'),
+      partners,
+    ];
+
+    for (const bucket of buckets) {
+      for (const p of bucket) {
+        const ep = sanitizePlatformCurrentEpisode(p.liveEpisode ?? p.currentEpisode);
+        if (ep !== undefined) return ep;
+      }
+    }
+  }
+
+  const mixed = parseRawMixedEntriesList(rec);
+  if (mixed.length > 0) {
+    const entryMatchesPreferred = (entry: Record<string, unknown>, idx: number): boolean => {
+      if (preferredSeasonNum === null && !preferredSeasonText) return false;
+      const entryNum =
+        parseSeasonNumToken(entry.seasonNumber ?? entry.label ?? entry.number ?? entry.name) ??
+        idx + 1;
+      if (preferredSeasonNum !== null && entryNum === preferredSeasonNum) return true;
+      const entryText = String(entry.seasonNumber ?? entry.label ?? entry.name ?? '')
+        .trim()
+        .toLowerCase();
+      return Boolean(preferredSeasonText && entryText === preferredSeasonText);
+    };
+
+    if (preferredSeasonNum !== null || preferredSeasonText) {
+      for (let i = 0; i < mixed.length; i++) {
+        if (!entryMatchesPreferred(mixed[i], i)) continue;
+        const ep = sanitizePlatformCurrentEpisode(
+          mixed[i].liveEpisode ?? mixed[i].live_episode ?? mixed[i].currentEpisode ?? mixed[i].current_episode
+        );
+        if (ep !== undefined) return ep;
+      }
+    }
+
+    for (const entry of mixed) {
+      if (entry.isCurrentSeason === true || entry.is_current_season === true) {
+        const ep = sanitizePlatformCurrentEpisode(
+          entry.liveEpisode ?? entry.live_episode ?? entry.currentEpisode ?? entry.current_episode
+        );
+        if (ep !== undefined) return ep;
+      }
+    }
+
+    for (const entry of mixed) {
+      const ep = sanitizePlatformCurrentEpisode(
+        entry.liveEpisode ?? entry.live_episode ?? entry.currentEpisode ?? entry.current_episode
+      );
+      if (ep !== undefined) return ep;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Stamps `currentSeason` and `liveEpisode` reliably into existing JSON columns (`platforms_data`
+ * and `mixed_entries`) so values persist across Cloudflare D1 saves without requiring new D1 columns.
+ */
+export function stampAiringDetailsIntoJsonFields<T extends Record<string, unknown>>(params: {
+  partners: NormalizedStreamingPartner[];
+  mixedEntries: T[];
+  currentSeason: string | null | undefined;
+  liveEpisode: number | null | undefined;
+  isAiring: boolean;
+  preserveCurrentEpisodeIndices?: Set<number>;
+}): {
+  partners: NormalizedStreamingPartner[];
+  mixedEntries: T[];
+} {
+  const cleanSeason = sanitizePlatformSeasonLabel(params.currentSeason) || undefined;
+  const cleanLiveEp = sanitizePlatformCurrentEpisode(params.liveEpisode);
+
+  // 1. Update platforms_data entries
+  const partners = Array.isArray(params.partners) ? params.partners.map((p) => ({ ...p })) : [];
+  if (partners.length > 0) {
+    if (params.isAiring) {
+      const explicitAiringIndices = partners
+        .map((p, idx) => (p.status === 'Airing' ? idx : -1))
+        .filter((idx) => idx >= 0);
+      const nonCompletedIndices = partners
+        .map((p, idx) => (p.status !== 'Completed' && p.status !== 'Partial' ? idx : -1))
+        .filter((idx) => idx >= 0);
+      const targetIndices =
+        explicitAiringIndices.length > 0
+          ? explicitAiringIndices
+          : nonCompletedIndices.length > 0
+            ? nonCompletedIndices
+            : [0];
+      const targetSet = new Set(targetIndices);
+
+      for (let i = 0; i < partners.length; i++) {
+        const partner = partners[i];
+        if (!targetSet.has(i)) continue;
+        if (cleanSeason) {
+          partner.currentSeason = cleanSeason;
+        } else {
+          delete partner.currentSeason;
+        }
+        if (cleanLiveEp !== undefined) {
+          partner.liveEpisode = cleanLiveEp;
+          if (!params.preserveCurrentEpisodeIndices?.has(i)) {
+            partner.currentEpisode = cleanLiveEp;
+          }
+        } else {
+          delete partner.liveEpisode;
+        }
+      }
+    } else {
+      for (const partner of partners) {
+        if (partner.status !== 'Airing') {
+          delete partner.liveEpisode;
+          delete partner.currentSeason;
+        }
+      }
+    }
+  }
+
+  // 2. Update matching season object inside mixed_entries
+  const mixedEntries = Array.isArray(params.mixedEntries)
+    ? params.mixedEntries.map((entry) => ({ ...entry }))
+    : [];
+
+  if (mixedEntries.length > 0) {
+    const cleanStrip = (entry: Record<string, unknown>) => {
+      delete entry.liveEpisode;
+      delete entry.live_episode;
+      delete entry.currentSeason;
+      delete entry.current_season;
+      delete entry.isCurrentSeason;
+      delete entry.is_current_season;
+    };
+
+    if (!params.isAiring) {
+      mixedEntries.forEach((entry) => cleanStrip(entry));
+    } else {
+      const targetSeasonNum = parseSeasonNumToken(cleanSeason);
+      const targetSeasonLower = cleanSeason ? cleanSeason.toLowerCase() : '';
+      let matchIdx = -1;
+
+      if (targetSeasonNum !== null || targetSeasonLower) {
+        matchIdx = mixedEntries.findIndex((entry, idx) => {
+          const entryType = String(entry.type ?? entry.entryType ?? 'TV Season').toLowerCase();
+          if (entryType.includes('movie') || entryType.includes('ova') || entryType.includes('special')) {
+            return false;
+          }
+          const num =
+            parseSeasonNumToken(entry.seasonNumber ?? entry.label ?? entry.number ?? entry.name) ??
+            idx + 1;
+          if (targetSeasonNum !== null && num === targetSeasonNum) return true;
+          const labelStr = String(entry.seasonNumber ?? entry.label ?? entry.name ?? '')
+            .trim()
+            .toLowerCase();
+          return Boolean(targetSeasonLower && labelStr === targetSeasonLower);
+        });
+      }
+
+      if (matchIdx === -1) {
+        // Default to the last TV Season entry (or last entry overall)
+        for (let i = mixedEntries.length - 1; i >= 0; i--) {
+          const entryType = String(mixedEntries[i].type ?? mixedEntries[i].entryType ?? 'TV Season').toLowerCase();
+          if (!entryType.includes('movie') && !entryType.includes('ova') && !entryType.includes('special')) {
+            matchIdx = i;
+            break;
+          }
+        }
+        if (matchIdx === -1) {
+          matchIdx = mixedEntries.length - 1;
+        }
+      }
+
+      for (let i = 0; i < mixedEntries.length; i++) {
+        cleanStrip(mixedEntries[i]);
+        if (i === matchIdx && (cleanSeason || cleanLiveEp !== undefined)) {
+          (mixedEntries[i] as Record<string, unknown>).isCurrentSeason = true;
+          if (cleanSeason) {
+            (mixedEntries[i] as Record<string, unknown>).currentSeason = cleanSeason;
+          }
+          if (cleanLiveEp !== undefined) {
+            (mixedEntries[i] as Record<string, unknown>).liveEpisode = cleanLiveEp;
+          }
+        }
+      }
+    }
+  }
+
+  return { partners, mixedEntries };
+}
+
 
 

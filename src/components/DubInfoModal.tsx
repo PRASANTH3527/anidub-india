@@ -40,6 +40,9 @@ import {
   normalizeBroadcastTime,
   deriveSeasonEpisodeCountSummary,
   deriveOfficialSourceUrlFromPartners,
+  extractPersistedCurrentSeason,
+  extractPersistedLiveEpisode,
+  stampAiringDetailsIntoJsonFields,
 } from '../utils/dataNormalization';
 import { runAdminEditorCrossFieldChecks } from '../utils/adminOpsPro';
 import { isTvBroadcastPlatformName } from '../utils/ottHub';
@@ -233,8 +236,21 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     languages: entry.languages || []
   }));
 
-  const [currentSeason, setCurrentSeason] = useState<string>(initialData?.release_season || initDataAny?.season || '');
-  const [currentlyAiringEpisode, setCurrentlyAiringEpisode] = useState<number | ''>(initialData?.episodes_count || '');
+  const [currentSeason, setCurrentSeason] = useState<string>(() => {
+    const persistedSeason = extractPersistedCurrentSeason(initDataAny);
+    return persistedSeason || initialData?.release_season || initDataAny?.season || '';
+  });
+  const [currentlyAiringEpisode, setCurrentlyAiringEpisode] = useState<number | ''>(() => {
+    const persistedSeason = extractPersistedCurrentSeason(initDataAny);
+    const persistedLiveEp = extractPersistedLiveEpisode(initDataAny, persistedSeason);
+    if (persistedLiveEp !== null) return persistedLiveEp;
+    const last = mixedEntries[mixedEntries.length - 1];
+    if (last && last.episodes) return Number(last.episodes) || '';
+    return initialData?.episodes_count || '';
+  });
+  const hasEditedCurrentSeasonRef = useRef<boolean>(false);
+  const hasEditedLiveEpisodeRef = useRef<boolean>(false);
+  const touchedPartnerCurrentEpIndicesRef = useRef<Set<number>>(new Set());
 
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
   const parseStreamingPartners = (
@@ -406,16 +422,27 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         airing_status: initialStatus
       });
 
+      // Reset edit trackers whenever a fresh record is loaded into the modal
+      hasEditedCurrentSeasonRef.current = false;
+      hasEditedLiveEpisodeRef.current = false;
+      touchedPartnerCurrentEpIndicesRef.current = new Set();
+
       // Re-populate mixed entries / seasons from initialData
       const parsedMixed = parseMixedEntries(initialData);
       setMixedEntries(parsedMixed);
       if (isAiringInitial) {
-        setCurrentSeason(
-          String(initDataAny?.current_season || initDataAny?.season || parsedMixed.length || '')
-        );
+        const persistedSeason = extractPersistedCurrentSeason(initDataAny);
+        const resolvedInitSeason =
+          persistedSeason ||
+          String(initDataAny?.current_season || initDataAny?.season || parsedMixed.length || '');
+        setCurrentSeason(resolvedInitSeason);
+        const persistedLiveEp = extractPersistedLiveEpisode(initDataAny, resolvedInitSeason);
         const last = parsedMixed[parsedMixed.length - 1];
-        const liveEp = initDataAny?.live_episode ?? (last && last.episodes ? Number(last.episodes) : '');
-        setCurrentlyAiringEpisode(liveEp !== '' && liveEp !== null && liveEp !== undefined ? Number(liveEp) || '' : '');
+        const fallbackTotalEp = last && last.episodes ? Number(last.episodes) : '';
+        const liveEp = persistedLiveEp !== null ? persistedLiveEp : fallbackTotalEp;
+        setCurrentlyAiringEpisode(
+          liveEp !== '' && liveEp !== null && liveEp !== undefined ? Number(liveEp) || '' : ''
+        );
       } else {
         setCurrentSeason('');
         setCurrentlyAiringEpisode('');
@@ -502,6 +529,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                 ...item,
                 url: item.url?.trim() ? item.url : match.url,
                 label: item.label?.trim() ? item.label : match.label || '',
+                status: item.status || match.status || ('' as const),
+                broadcastDay: item.broadcastDay?.trim() ? item.broadcastDay : match.broadcastDay || '',
+                broadcastTime: item.broadcastTime?.trim() ? item.broadcastTime : match.broadcastTime || '',
+                note: item.note?.trim() ? item.note : match.note || '',
+                seasonLabel: item.seasonLabel?.trim() ? item.seasonLabel : match.seasonLabel || '',
+                airingStartDate: item.airingStartDate?.trim() ? item.airingStartDate : match.airingStartDate || '',
+                startEpisode: item.startEpisode?.trim() ? item.startEpisode : match.startEpisode || '',
+                currentEpisode: item.currentEpisode?.trim() ? item.currentEpisode : match.currentEpisode || '',
+                episodeOffset: item.episodeOffset?.trim() ? item.episodeOffset : match.episodeOffset || '',
                 languages:
                   item.languages && item.languages.length > 0 ? item.languages : match.languages,
               };
@@ -526,6 +562,18 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
             });
             return next;
           });
+        }
+
+        const hydratedStatus = resolveEditableStatus(fullRecord);
+        if (hydratedStatus === 'Airing' || hydratedStatus === 'Ongoing') {
+          const hydratedSeason = extractPersistedCurrentSeason(fullRecord);
+          if (!hasEditedCurrentSeasonRef.current && hydratedSeason) {
+            setCurrentSeason(hydratedSeason);
+          }
+          const hydratedLiveEp = extractPersistedLiveEpisode(fullRecord, hydratedSeason);
+          if (!hasEditedLiveEpisodeRef.current && hydratedLiveEp !== null) {
+            setCurrentlyAiringEpisode(hydratedLiveEp);
+          }
         }
 
         setFormData((prev: any) => ({
@@ -674,6 +722,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     value: any
   ) => {
     setHasTouchedStreamingPartners(true);
+    if (field === 'currentEpisode') {
+      touchedPartnerCurrentEpIndicesRef.current.add(index);
+    }
     setStreamingPartners(prev => {
       const updated = [...prev];
       if (updated[index]) {
@@ -992,8 +1043,19 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       const resolvedCurrentSeason = isAiringStatus ? currentSeason.trim() || null : null;
       const resolvedLiveEpisode =
         isAiringStatus && currentlyAiringEpisode !== '' && Number.isFinite(Number(currentlyAiringEpisode))
-          ? Number(currentlyAiringEpisode)
+          ? Math.floor(Number(currentlyAiringEpisode))
           : null;
+
+      const stampedAiringData = stampAiringDetailsIntoJsonFields({
+        partners: finalSerializedPartners,
+        mixedEntries: formattedMixedEntries,
+        currentSeason: resolvedCurrentSeason,
+        liveEpisode: resolvedLiveEpisode,
+        isAiring: isAiringStatus,
+        preserveCurrentEpisodeIndices: touchedPartnerCurrentEpIndicesRef.current,
+      });
+      const persistedPartners = stampedAiringData.partners;
+      const persistedMixedEntries = stampedAiringData.mixedEntries;
 
       const payload = {
         title: title.trim(),
@@ -1007,18 +1069,20 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         airing_status: statusState,
         submissionStatus: resolvedSubmissionStatus,
         languages: derivedGlobalDubs.join(', '),
-        platform: normalizePlatformString(finalSerializedPartners.map((p) => p.name).filter(Boolean)),
+        platform: normalizePlatformString(persistedPartners.map((p) => p.name).filter(Boolean)),
         watch_url: resolvedPrimaryWatchUrl,
-        streaming_partners: finalSerializedPartners,
-        platforms_data: finalSerializedPartners,
-        watch_providers: finalSerializedPartners,
-        mixed_entries: formattedMixedEntries,
-        mixedEntries: formattedMixedEntries,
+        streaming_partners: persistedPartners,
+        platforms_data: persistedPartners,
+        watch_providers: persistedPartners,
+        mixed_entries: persistedMixedEntries,
+        mixedEntries: persistedMixedEntries,
         episodes_per_season: episodesPerSeasonStr,
         type: formData.type || type || (isPublicSubmitMode ? '' : 'TV Series'),
         season: resolvedCurrentSeason,
         current_season: resolvedCurrentSeason,
+        currentSeason: resolvedCurrentSeason,
         live_episode: resolvedLiveEpisode,
+        liveEpisode: resolvedLiveEpisode,
         year: parsedYear,
         genres: Array.isArray(genres) ? genres.filter(Boolean).join(',') : genres,
         popularity: 0,
@@ -1028,7 +1092,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         broadcast_time: resolvedBroadcastTime,
         releaseDay: resolvedBroadcastDay || '',
         airTime: resolvedBroadcastTime || '',
-        season_episode_count: formattedMixedEntries.length > 0 ? normalizedSeasonEpCount : '',
+        season_episode_count: persistedMixedEntries.length > 0 ? normalizedSeasonEpCount : '',
         official_source_url: sourceUrlCheck.url || resolvedPrimaryWatchUrl || '',
       };
 
@@ -1048,11 +1112,11 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       const fullUpdatedItem = {
         ...payload,
         id: initialData?.id || savedResult?.animeId || savedResult?.id,
-        streaming_partners: payload.streaming_partners,
-        platforms_data: payload.platforms_data,
-        watch_providers: payload.watch_providers,
-        mixed_entries: formattedMixedEntries,
-        mixedEntries: formattedMixedEntries,
+        streaming_partners: persistedPartners,
+        platforms_data: persistedPartners,
+        watch_providers: persistedPartners,
+        mixed_entries: persistedMixedEntries,
+        mixedEntries: persistedMixedEntries,
         episodes_per_season: episodesPerSeasonStr,
         watch_url: payload.watch_url,
         platform: payload.platform,
@@ -1063,7 +1127,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         broadcast_time: resolvedBroadcastTime,
         season: resolvedCurrentSeason,
         current_season: resolvedCurrentSeason,
+        currentSeason: resolvedCurrentSeason,
         live_episode: resolvedLiveEpisode,
+        liveEpisode: resolvedLiveEpisode,
         season_episode_count: payload.season_episode_count,
         official_source_url: sourceUrlCheck.url || '',
         cover_image: safeCoverUrl,
@@ -1885,7 +1951,12 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                         <input
                           type="text"
                           value={currentSeason}
-                          onChange={(e) => setCurrentSeason(e.target.value)}
+                          data-testid="modal-current-season"
+                          aria-label="Current Season"
+                          onChange={(e) => {
+                            hasEditedCurrentSeasonRef.current = true;
+                            setCurrentSeason(e.target.value);
+                          }}
                           placeholder="e.g. Season 2"
                           className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[#F9C876] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
                         />
@@ -1894,8 +1965,15 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                         <label className="block text-[11px] font-bold text-[var(--text-primary)] mb-1">Live Episode</label>
                         <input
                           type="number"
+                          min={1}
+                          max={5000}
                           value={currentlyAiringEpisode}
-                          onChange={(e) => setCurrentlyAiringEpisode(e.target.value === '' ? '' : parseInt(e.target.value) || '')}
+                          data-testid="modal-live-episode"
+                          aria-label="Live Episode"
+                          onChange={(e) => {
+                            hasEditedLiveEpisodeRef.current = true;
+                            setCurrentlyAiringEpisode(e.target.value === '' ? '' : parseInt(e.target.value, 10) || '');
+                          }}
                           placeholder="e.g. 5"
                           className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[#F9C876] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
                         />

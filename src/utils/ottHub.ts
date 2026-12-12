@@ -439,10 +439,12 @@ export interface ResolvedPlatformWatchEntry {
   note?: string;
   episodeCount?: number | null;
   currentEpisode?: number;
+  liveEpisode?: number;
   startEpisode?: number;
   airingStartDate?: string;
   episodeOffset?: number;
   seasonLabel?: string;
+  currentSeason?: string;
 }
 
 const PLATFORM_DOMAIN_HINTS: Array<{ match: string; domains: string[] }> = [
@@ -594,10 +596,12 @@ export function resolveAllPlatformWatchEntries(
       note?: string;
       episodeCount?: number | null;
       currentEpisode?: number;
+      liveEpisode?: number;
       startEpisode?: number;
       airingStartDate?: string;
       episodeOffset?: number;
       seasonLabel?: string;
+      currentSeason?: string;
     }
   ) => {
     if (!target.isTvBroadcast && !target.hasValidUrl && incoming.hasValidUrl && incoming.directUrl) {
@@ -637,6 +641,9 @@ export function resolveAllPlatformWatchEntries(
     if (target.currentEpisode === undefined && incoming.currentEpisode !== undefined) {
       target.currentEpisode = incoming.currentEpisode;
     }
+    if (target.liveEpisode === undefined && incoming.liveEpisode !== undefined) {
+      target.liveEpisode = incoming.liveEpisode;
+    }
     if (target.startEpisode === undefined && incoming.startEpisode !== undefined) {
       target.startEpisode = incoming.startEpisode;
     }
@@ -648,6 +655,9 @@ export function resolveAllPlatformWatchEntries(
     }
     if (!target.seasonLabel && incoming.seasonLabel) {
       target.seasonLabel = incoming.seasonLabel;
+    }
+    if (!target.currentSeason && incoming.currentSeason) {
+      target.currentSeason = incoming.currentSeason;
     }
   };
 
@@ -666,10 +676,12 @@ export function resolveAllPlatformWatchEntries(
     note?: string;
     episodeCount?: number | null;
     currentEpisode?: number;
+    liveEpisode?: number;
     startEpisode?: number;
     airingStartDate?: string;
     episodeOffset?: number;
     seasonLabel?: string;
+    currentSeason?: string;
     idx: number;
   }) => {
     const urlKey = candidate.hasValidUrl
@@ -722,10 +734,12 @@ export function resolveAllPlatformWatchEntries(
         ? { episodeCount: candidate.episodeCount }
         : {}),
       ...(candidate.currentEpisode !== undefined ? { currentEpisode: candidate.currentEpisode } : {}),
+      ...(candidate.liveEpisode !== undefined ? { liveEpisode: candidate.liveEpisode } : {}),
       ...(candidate.startEpisode !== undefined ? { startEpisode: candidate.startEpisode } : {}),
       ...(candidate.airingStartDate ? { airingStartDate: candidate.airingStartDate } : {}),
       ...(candidate.episodeOffset !== undefined ? { episodeOffset: candidate.episodeOffset } : {}),
       ...(candidate.seasonLabel ? { seasonLabel: candidate.seasonLabel } : {}),
+      ...(candidate.currentSeason ? { currentSeason: candidate.currentSeason } : {}),
     });
   };
 
@@ -769,11 +783,13 @@ export function resolveAllPlatformWatchEntries(
       const cleanBroadcastDay = sanitizePlatformBroadcastDay(partner.broadcastDay);
       const cleanBroadcastTime = sanitizePlatformBroadcastTime(partner.broadcastTime);
       const cleanNote = sanitizePlatformNote(partner.note);
-      const cleanCurrentEpisode = sanitizePlatformCurrentEpisode(partner.currentEpisode);
+      const cleanCurrentEpisode = sanitizePlatformCurrentEpisode(partner.currentEpisode ?? partner.liveEpisode);
+      const cleanLiveEpisode = sanitizePlatformCurrentEpisode(partner.liveEpisode);
       const cleanStartEpisode = sanitizePlatformStartEpisode(partner.startEpisode);
       const cleanAiringStartDate = sanitizePlatformAiringStartDate(partner.airingStartDate);
       const cleanEpisodeOffset = sanitizePlatformEpisodeOffset(partner.episodeOffset);
       const cleanSeasonLabel = sanitizePlatformSeasonLabel(partner.seasonLabel);
+      const cleanCurrentSeason = sanitizePlatformSeasonLabel(partner.currentSeason);
       const cleanEpisodeCount =
         partner.episodeCount !== undefined &&
         partner.episodeCount !== null &&
@@ -797,10 +813,12 @@ export function resolveAllPlatformWatchEntries(
         note: cleanNote,
         episodeCount: cleanEpisodeCount,
         currentEpisode: cleanCurrentEpisode,
+        liveEpisode: cleanLiveEpisode,
         startEpisode: cleanStartEpisode,
         airingStartDate: cleanAiringStartDate,
         episodeOffset: cleanEpisodeOffset,
         seasonLabel: cleanSeasonLabel,
+        currentSeason: cleanCurrentSeason,
         idx,
       });
     });
@@ -857,7 +875,7 @@ export function getAiringPlatformEntries(
 
   const resolved = resolveAllPlatformWatchEntries(anime);
   const airing = resolved
-    .filter((entry) => getEffectivePlatformStatus(entry, undefined, nowIST) === 'Airing')
+    .filter((entry) => getEffectivePlatformStatus(entry, undefined, nowIST, anime) === 'Airing')
     .map((entry) => ({ ...entry, status: 'Airing' as const }));
   if (airing.length > 0) return airing;
 
@@ -873,9 +891,23 @@ export function getAiringPlatformEntries(
     if (!name) continue;
     const cleanStartDate = sanitizePlatformAiringStartDate(item.airingStartDate);
     const effectiveStatus = getEffectivePlatformStatus(
-      { status: item.status ?? 'Airing', airingStartDate: cleanStartDate },
+      {
+        status: item.status ?? 'Airing',
+        airingStartDate: cleanStartDate,
+        broadcastDay: sanitizePlatformBroadcastDay(item.broadcastDay),
+        broadcastTime: sanitizePlatformBroadcastTime(item.broadcastTime),
+        startEpisode: sanitizePlatformStartEpisode(item.startEpisode),
+        episodeOffset: sanitizePlatformEpisodeOffset(item.episodeOffset),
+        episodeCount:
+          item.episodeCount !== undefined && item.episodeCount !== null && Number(item.episodeCount) > 0
+            ? Math.floor(Number(item.episodeCount))
+            : undefined,
+        currentEpisode: sanitizePlatformCurrentEpisode(item.currentEpisode),
+        seasonLabel: sanitizePlatformSeasonLabel(item.seasonLabel),
+      },
       undefined,
-      nowIST
+      nowIST,
+      anime
     );
     if (effectiveStatus !== 'Airing') continue;
     const isExplicitTvChannel = isLinearTvBroadcastChannel(name);

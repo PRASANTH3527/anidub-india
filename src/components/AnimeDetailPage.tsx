@@ -1440,9 +1440,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const airingWatchPlatforms = useMemo(
     () =>
       resolvedWatchPlatforms.filter(
-        (entry) => getEffectivePlatformStatus(entry, undefined, istNowDate) === 'Airing'
+        (entry) =>
+          getEffectivePlatformStatus(
+            entry,
+            undefined,
+            istNowDate,
+            anime as Record<string, unknown>
+          ) === 'Airing'
       ),
-    [resolvedWatchPlatforms, istNowMs]
+    [resolvedWatchPlatforms, istNowMs, anime]
   );
   const hasAnyAiringPlatform = airingWatchPlatforms.length > 0;
   const airingPlatformNamesLabel = useMemo(
@@ -2415,7 +2421,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           const effectivePlatformStatus = getEffectivePlatformStatus(
                             entry,
                             effectiveAnimeStatus === 'Upcoming' ? 'Upcoming' : undefined,
-                            istNowDate
+                            istNowDate,
+                            anime as Record<string, unknown>
                           );
                           const isPlatformAiring = effectivePlatformStatus === 'Airing';
                           const isPlatformUpcoming = effectivePlatformStatus === 'Upcoming';

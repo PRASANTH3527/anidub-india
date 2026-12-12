@@ -25,11 +25,15 @@ import {
   deriveAggregateLanguagesFromPartners,
   parseOptionalEpisodesCount,
   parseOptionalSeason,
+  extractPersistedCurrentSeason,
+  extractPersistedLiveEpisode,
+  stampAiringDetailsIntoJsonFields,
 } from '../../utils/dataNormalization';
 import {
   extractEffectiveAiringStartDate,
   getEffectiveStatus,
   isEffectivelyAiring,
+  isFinaleDayOnSchedule,
   normalizeAnimeStatusFields,
 } from '../../utils/animeStatus';
 import {
@@ -90,6 +94,45 @@ const SQL_IS_CANONICAL_UPCOMING =
 
 const SQL_IS_CANONICAL_COMPLETED =
   `(NOT ${SQL_IS_CANONICAL_AIRING} AND NOT ${SQL_IS_CANONICAL_UPCOMING} AND LOWER(COALESCE(status, '')) NOT IN ('pending', 'rejected'))`;
+
+function hydratePersistedAiringFields<T extends Record<string, unknown>>(row: T): T {
+  const persistedSeason = extractPersistedCurrentSeason(row);
+  const persistedLiveEp = extractPersistedLiveEpisode(row, persistedSeason);
+  if (!persistedSeason && persistedLiveEp === null) {
+    return row;
+  }
+  return {
+    ...row,
+    ...(persistedSeason ? { current_season: persistedSeason } : {}),
+    ...(persistedLiveEp !== null
+      ? { live_episode: persistedLiveEp, liveEpisode: persistedLiveEp }
+      : {}),
+  };
+}
+
+function parseMixedEntriesArray(raw: unknown): Record<string, unknown>[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function parsePositiveLiveEpisodeInput(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.min(5000, Math.floor(num));
+}
 
 /**
  * Keeps normalized facet tables (`anime_languages` and `anime_platforms`) in sync
@@ -453,11 +496,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   platforms_data: parsedPartners,
                   watch_providers: parsedPartners,
                 };
-          return rowMatrix.length > 0 ? { ...baseRow, dub_matrix: rowMatrix } : baseRow;
+          const hydratedRow = hydratePersistedAiringFields(baseRow);
+          return rowMatrix.length > 0 ? { ...hydratedRow, dub_matrix: rowMatrix } : hydratedRow;
         })
         .filter((row) => {
           const rec = row as Record<string, unknown>;
           if (isEffectivelyAiring(rec, scheduleNow)) return true;
+          if (isFinaleDayOnSchedule(rec, scheduleNow)) return true;
           const upcomingStart =
             getUpcomingPlatformEntries(rec, scheduleNow).find((p) => Boolean(p.airingStartDate))
               ?.airingStartDate || extractEffectiveAiringStartDate(rec);
@@ -770,7 +815,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                       platforms_data: parsedPartners,
                       watch_providers: parsedPartners,
                     };
-              rowMap.set(Number(row.id), normalizedRow);
+              rowMap.set(Number(row.id), hydratePersistedAiringFields(normalizedRow));
             }
             const orderedResults = requestedIds
               .map((idNum) => rowMap.get(idNum))
@@ -1047,8 +1092,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                       platforms_data: parsedPartners,
                       watch_providers: parsedPartners,
                     };
-              if (!localeParam || localeParam === 'en') return baseRow;
-              return mergePublishedTranslation(baseRow, translationsByAnimeId.get(String(row.id)), localeParam);
+              const hydratedRow = hydratePersistedAiringFields(baseRow);
+              if (!localeParam || localeParam === 'en') return hydratedRow;
+              return mergePublishedTranslation(hydratedRow, translationsByAnimeId.get(String(row.id)), localeParam);
             });
 
             const ranked = rankAnimeSearchResults(
@@ -1116,8 +1162,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                         platforms_data: parsedPartners,
                         watch_providers: parsedPartners,
                       };
-                if (!localeParam || localeParam === 'en') return baseRow;
-                return mergePublishedTranslation(baseRow, translationsByAnimeId.get(String(row.id)), localeParam);
+                const hydratedRow = hydratePersistedAiringFields(baseRow);
+                if (!localeParam || localeParam === 'en') return hydratedRow;
+                return mergePublishedTranslation(hydratedRow, translationsByAnimeId.get(String(row.id)), localeParam);
               });
             }
           }
@@ -1250,12 +1297,33 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         body.platform_links !== undefined ||
         body.streaming_links !== undefined ||
         (Array.isArray(body.platforms) && body.platforms.some((p) => p && typeof p === 'object'));
-      const normalizedPartners = hasExplicitPartnersInBody
+      const rawPartnersList = hasExplicitPartnersInBody
         ? resolveAnimeStreamingPartners(body, {
             defaultWhenEmpty: false,
             includePlatformNamesFallback: false,
           })
         : [];
+      const rawMixed =
+        body.mixed_entries !== undefined
+          ? body.mixed_entries
+          : body.mixedEntries !== undefined
+            ? body.mixedEntries
+            : null;
+      const parsedCreateMixed = parseMixedEntriesArray(rawMixed);
+      const parsedSeason = parseOptionalSeason(body);
+      const parsedCreateLiveEp = parsePositiveLiveEpisodeInput(body.live_episode ?? body.liveEpisode);
+      const isCreateAiring = /airing|ongoing|simulcast/i.test(finalStatus);
+      const stampedCreate =
+        isCreateAiring && (parsedSeason || parsedCreateLiveEp !== null)
+          ? stampAiringDetailsIntoJsonFields({
+              partners: rawPartnersList,
+              mixedEntries: parsedCreateMixed,
+              currentSeason: parsedSeason,
+              liveEpisode: parsedCreateLiveEp,
+              isAiring: true,
+            })
+          : { partners: rawPartnersList, mixedEntries: parsedCreateMixed };
+      const normalizedPartners = stampedCreate.partners;
       const partnersJson = normalizedPartners.length > 0 ? JSON.stringify(normalizedPartners) : '';
       const resolvedWatchUrl = String(
         body.watch_url || normalizedPartners.find((p) => p.url)?.url || ''
@@ -1267,23 +1335,19 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         derivedPartnerLanguages ||
         '';
 
-      const rawMixed =
-        body.mixed_entries !== undefined
-          ? body.mixed_entries
-          : body.mixedEntries !== undefined
-            ? body.mixedEntries
-            : null;
       const mixedJson =
-        rawMixed !== undefined && rawMixed !== null
-          ? typeof rawMixed === 'string'
-            ? rawMixed
-            : JSON.stringify(rawMixed)
-          : '';
+        stampedCreate.mixedEntries.length > 0
+          ? JSON.stringify(stampedCreate.mixedEntries)
+          : rawMixed !== undefined && rawMixed !== null
+            ? typeof rawMixed === 'string'
+              ? rawMixed
+              : JSON.stringify(rawMixed)
+            : '';
       const episodesPerSeasonStr =
         body.episodes_per_season !== undefined
           ? String(body.episodes_per_season)
-          : Array.isArray(rawMixed)
-            ? (rawMixed as MixedEntry[]).map((m) => m.episodes || m.episodeCount || 0).join('|')
+          : stampedCreate.mixedEntries.length > 0
+            ? (stampedCreate.mixedEntries as MixedEntry[]).map((m) => m.episodes || m.episodeCount || 0).join('|')
             : '';
 
       const officialSourceCheck = validateOfficialSourceUrl(
@@ -1297,7 +1361,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const officialSourceUrl = officialSourceCheck.url || '';
 
       const parsedEpisodes = parseOptionalEpisodesCount(body);
-      const parsedSeason = parseOptionalSeason(body);
       const broadcastDay = normalizeBroadcastDay(body);
       const broadcastTime = normalizeBroadcastTime(body);
       const partnerNamesFromBody = normalizedPartners.map((p) => p.name).filter(Boolean);
@@ -1900,7 +1963,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               publishedTranslation = trMap.get(String(anime.id)) || null;
             }
 
-            const basePayload = {
+            const basePayload = hydratePersistedAiringFields({
               ...cleanAnime,
               last_verified_at: resolvedLastVerified,
               franchise_id: rawFranchiseId || '',
@@ -1923,7 +1986,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               totalVotes: communityVotes,
               community_votes: communityVotes,
               communityVotes,
-            };
+            });
 
             const finalPayload =
               localeParam && localeParam !== 'en'
@@ -2059,7 +2122,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               .map((p) => normalizeStreamingPartnerUrlKey(p.url))
               .filter(Boolean)
           );
-          const normalizedPartners = hasPartnersUpdate
+          const baseNormalizedPartners = hasPartnersUpdate
             ? resolvedIncomingPartners.map((p) => {
                 if (!p.url && existingSavedPartners.length > 0) {
                   const canonical = matchCanonicalPlatformName(p.name).toLowerCase();
@@ -2079,10 +2142,121 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 return p;
               })
             : [];
-          const partnersJson = hasPartnersUpdate
+
+          const rawMixed =
+            body.mixed_entries !== undefined
+              ? body.mixed_entries
+              : body.mixedEntries !== undefined
+                ? body.mixedEntries
+                : null;
+          const existingMixedArray = existingRecordBeforeUpdate
+            ? parseMixedEntriesArray(
+                existingRecordBeforeUpdate.mixed_entries ?? existingRecordBeforeUpdate.mixedEntries
+              )
+            : [];
+          const incomingMixedArray = rawMixed !== null ? parseMixedEntriesArray(rawMixed) : null;
+
+          const hasCurrentSeasonUpdate =
+            body.current_season !== undefined ||
+            body.currentSeason !== undefined ||
+            body.season !== undefined ||
+            body.release_season !== undefined;
+          const hasLiveEpisodeUpdate =
+            body.live_episode !== undefined || body.liveEpisode !== undefined;
+          const updatedSeason = hasCurrentSeasonUpdate ? parseOptionalSeason(body) : null;
+          const parsedIncomingLiveEp = hasLiveEpisodeUpdate
+            ? parsePositiveLiveEpisodeInput(body.live_episode ?? body.liveEpisode)
+            : null;
+
+          const lowerIncomingStatus = incomingStatus.toLowerCase();
+          const isNonAiringStatus =
+            lowerIncomingStatus.includes('complete') ||
+            lowerIncomingStatus === 'finished' ||
+            lowerIncomingStatus === 'ended' ||
+            lowerIncomingStatus.includes('upcoming');
+          const effectiveStatusForStamp =
+            incomingStatus ||
+            String(
+              existingRecordBeforeUpdate?.airing_status ||
+                existingRecordBeforeUpdate?.status ||
+                ''
+            );
+          const isEffectivelyAiringForStamp =
+            !isNonAiringStatus && /airing|ongoing|simulcast/i.test(effectiveStatusForStamp);
+
+          const explicitSeasonClear =
+            body.season === null ||
+            body.season === '' ||
+            body.current_season === null ||
+            body.current_season === '' ||
+            body.currentSeason === null ||
+            body.currentSeason === '';
+          const seasonBindValue =
+            isNonAiringStatus && (explicitSeasonClear || !hasCurrentSeasonUpdate)
+              ? ''
+              : explicitSeasonClear
+                ? ''
+                : updatedSeason;
+
+          const effectiveCurrentSeasonForStamp = isNonAiringStatus || explicitSeasonClear
+            ? null
+            : updatedSeason ??
+              (existingRecordBeforeUpdate
+                ? extractPersistedCurrentSeason(existingRecordBeforeUpdate)
+                : null);
+          const effectiveLiveEpisodeForStamp = isNonAiringStatus
+            ? null
+            : hasLiveEpisodeUpdate
+              ? parsedIncomingLiveEp
+              : existingRecordBeforeUpdate
+                ? extractPersistedLiveEpisode(
+                    existingRecordBeforeUpdate,
+                    effectiveCurrentSeasonForStamp
+                  )
+                : null;
+
+          const shouldStampAiringJson =
+            hasLiveEpisodeUpdate || hasCurrentSeasonUpdate || isNonAiringStatus;
+          const partnersForStamp = hasPartnersUpdate
+            ? baseNormalizedPartners
+            : existingSavedPartners;
+          const mixedForStamp =
+            incomingMixedArray !== null ? incomingMixedArray : existingMixedArray;
+
+          // Preserve explicit per-partner currentEpisode overrides when the client sent a distinct value
+          const preservePartnerEpIndices = new Set<number>();
+          if (hasPartnersUpdate && effectiveLiveEpisodeForStamp !== null) {
+            baseNormalizedPartners.forEach((p, idx) => {
+              if (
+                p.currentEpisode !== undefined &&
+                p.currentEpisode !== effectiveLiveEpisodeForStamp &&
+                p.liveEpisode === effectiveLiveEpisodeForStamp
+              ) {
+                preservePartnerEpIndices.add(idx);
+              }
+            });
+          }
+
+          const stampedAiringJson = shouldStampAiringJson
+            ? stampAiringDetailsIntoJsonFields({
+                partners: partnersForStamp,
+                mixedEntries: mixedForStamp,
+                currentSeason: effectiveCurrentSeasonForStamp,
+                liveEpisode: effectiveLiveEpisodeForStamp,
+                isAiring: isEffectivelyAiringForStamp,
+                preserveCurrentEpisodeIndices: preservePartnerEpIndices,
+              })
+            : { partners: baseNormalizedPartners, mixedEntries: incomingMixedArray ?? [] };
+
+          const shouldPersistPartners =
+            hasPartnersUpdate || (shouldStampAiringJson && stampedAiringJson.partners.length > 0);
+          const normalizedPartners = shouldPersistPartners
+            ? stampedAiringJson.partners
+            : baseNormalizedPartners;
+          const partnersJson = shouldPersistPartners
             ? JSON.stringify(normalizedPartners)
             : null;
-          const derivedPartnerLangs = hasPartnersUpdate
+          const derivedPartnerLangs = shouldPersistPartners
             ? deriveAggregateLanguagesFromPartners(normalizedPartners)
             : '';
           const resolvedUpdateLanguages =
@@ -2103,23 +2277,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             }
           }
 
-          const rawMixed =
-            body.mixed_entries !== undefined
-              ? body.mixed_entries
-              : body.mixedEntries !== undefined
-                ? body.mixedEntries
-                : null;
-          const mixedJson =
-            rawMixed !== undefined && rawMixed !== null
-              ? typeof rawMixed === 'string'
-                ? rawMixed
-                : JSON.stringify(rawMixed)
-              : null;
+          const shouldPersistMixed =
+            rawMixed !== null || (shouldStampAiringJson && stampedAiringJson.mixedEntries.length > 0);
+          const finalMixedOutput = shouldPersistMixed
+            ? stampedAiringJson.mixedEntries.length > 0 || incomingMixedArray !== null
+              ? stampedAiringJson.mixedEntries
+              : rawMixed
+            : rawMixed;
+          const mixedJson = shouldPersistMixed
+            ? typeof finalMixedOutput === 'string'
+              ? finalMixedOutput
+              : JSON.stringify(finalMixedOutput)
+            : null;
           const episodesPerSeasonStr =
             body.episodes_per_season !== undefined
               ? String(body.episodes_per_season)
-              : Array.isArray(rawMixed)
-                ? (rawMixed as MixedEntry[]).map((m) => m.episodes || m.episodeCount || 0).join('|')
+              : Array.isArray(finalMixedOutput)
+                ? (finalMixedOutput as MixedEntry[]).map((m) => m.episodes || m.episodeCount || 0).join('|')
                 : null;
 
           const normalizedPlatformUpdate =
@@ -2131,10 +2305,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const updatedEpisodes =
             body.episodes_count !== undefined || body.episodes !== undefined
               ? parseOptionalEpisodesCount(body)
-              : null;
-          const updatedSeason =
-            body.season !== undefined || body.release_season !== undefined
-              ? parseOptionalSeason(body)
               : null;
           const parsedUpdateYear =
             body.year !== undefined && body.year !== null && String(body.year).trim() !== ''
@@ -2170,25 +2340,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const updatedSeasonEpisodeCount = hasSeasonEpisodeCountUpdate
             ? normalizeSeasonEpisodeCount(body)
             : '';
-
-          const lowerIncomingStatus = incomingStatus.toLowerCase();
-          const isNonAiringStatus =
-            lowerIncomingStatus.includes('complete') ||
-            lowerIncomingStatus === 'finished' ||
-            lowerIncomingStatus === 'ended' ||
-            lowerIncomingStatus.includes('upcoming');
-
-          const explicitSeasonClear =
-            body.season === null ||
-            body.season === '' ||
-            body.current_season === null ||
-            body.current_season === '';
-          const seasonBindValue =
-            isNonAiringStatus && (explicitSeasonClear || body.season === undefined)
-              ? ''
-              : explicitSeasonClear
-                ? ''
-                : updatedSeason;
 
           const hasBroadcastDayUpdate =
             isNonAiringStatus ||
@@ -2675,18 +2826,21 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               broadcast_day: updatedBroadcastDay,
               broadcast_time: updatedBroadcastTime,
               season: seasonBindValue === '' ? null : seasonBindValue,
+              current_season: effectiveCurrentSeasonForStamp,
+              live_episode: effectiveLiveEpisodeForStamp,
+              liveEpisode: effectiveLiveEpisodeForStamp,
               ...(hasSeasonEpisodeCountUpdate ? { season_episode_count: updatedSeasonEpisodeCount } : {}),
               ...(hasOfficialSourceUpdate ? { official_source_url: updatedOfficialSourceUrl } : {}),
               ...(body.franchise_id !== undefined ? { franchise_id: cleanFranchiseId } : {}),
               ...(body.relation_type !== undefined ? { relation_type: cleanRelationType } : {}),
               ...(body.sequence_number !== undefined ? { sequence_number: cleanSequenceNumber } : {}),
               last_verified_at: cleanLastVerifiedAt,
-              platforms_data: hasPartnersUpdate ? normalizedPartners : partnersJson,
-              streaming_partners: hasPartnersUpdate ? normalizedPartners : rawPartners,
-              watch_providers: hasPartnersUpdate ? normalizedPartners : undefined,
+              platforms_data: shouldPersistPartners ? normalizedPartners : partnersJson,
+              streaming_partners: shouldPersistPartners ? normalizedPartners : rawPartners,
+              watch_providers: shouldPersistPartners ? normalizedPartners : undefined,
               watch_url: resolvedWatchUrl,
-              mixed_entries: rawMixed,
-              mixedEntries: rawMixed,
+              mixed_entries: finalMixedOutput,
+              mixedEntries: finalMixedOutput,
               episodes_per_season: episodesPerSeasonStr,
             },
             200,

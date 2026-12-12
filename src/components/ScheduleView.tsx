@@ -15,7 +15,9 @@ import {
 import {
   extractEffectiveAiringStartDate,
   getEffectiveStatus,
+  getFinaleAirStatus,
   isEffectivelyAiring,
+  isFinaleDayOnSchedule,
 } from '../utils/animeStatus';
 import {
   getAiringPlatformEntries,
@@ -74,7 +76,9 @@ interface ResolvedScheduleSlot {
   primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
   isPlatformOnlyAiring: boolean;
   isCurrentlyAiringToday: boolean;
+  isFinaleDayToday: boolean;
   airingStartDate: string | null;
+  finaleDateIso: string | null;
   matchedDays: string[];
   isDaily: boolean;
   verifiedTime: string | null;
@@ -84,11 +88,15 @@ interface ResolvedScheduleSlot {
 function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
   const animeRec = anime as Record<string, unknown>;
   const effectiveMainStatus = getEffectiveStatus(animeRec, now);
+  const finaleStatus = getFinaleAirStatus(animeRec, now);
+  const isFinaleDayToday = finaleStatus.isFinaleDayToday;
   const airingPlatforms = getAiringPlatformEntries(animeRec, now);
   const upcomingPlatforms = getUpcomingPlatformEntries(animeRec, now);
   const inheritedPlatforms =
-    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
-      ? resolveAllPlatformWatchEntries(animeRec).filter((p) => !p.status)
+    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday
+      ? resolveAllPlatformWatchEntries(animeRec).filter(
+          (p) => !p.status || (isFinaleDayToday && (p.status === 'Airing' || p.status === 'Upcoming'))
+        )
       : [];
 
   const schedulePlatforms =
@@ -98,8 +106,9 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
         ? upcomingPlatforms
         : inheritedPlatforms;
 
-  const isCurrentlyAiringToday = isEffectivelyAiring(animeRec, now);
-  const isPlatformOnlyAiring = effectiveMainStatus !== 'Airing' && airingPlatforms.length > 0;
+  const isCurrentlyAiringToday = isEffectivelyAiring(animeRec, now) || isFinaleDayToday;
+  const isPlatformOnlyAiring =
+    effectiveMainStatus !== 'Airing' && !isFinaleDayToday && airingPlatforms.length > 0;
   const primaryAiringPlatform =
     schedulePlatforms.find((p) => Boolean(p.airingStartDate && (p.broadcastDay || p.broadcastTime))) ||
     schedulePlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
@@ -128,13 +137,21 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
   for (const p of schedulePlatforms) {
     addDayToken(p.broadcastDay);
   }
-  if (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming') {
+  if (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday) {
     addDayToken(anime.broadcastDay);
+  }
+
+  // On Finale Day once the finale has already aired (auto-completed), show ONLY on Finale Day (Today)
+  // in both Day View and Weekly Overview.
+  if (isFinaleDayToday && finaleStatus.isAutoCompleted) {
+    const todayDayName = getIstDateParts(now).dayName;
+    daySet.clear();
+    daySet.add(todayDayName);
   }
 
   const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
   const animeTime =
-    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
+    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday
       ? (anime.broadcastTime?.trim() || '')
       : '';
   const verifiedTime = platformTime || animeTime || null;
@@ -158,7 +175,9 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
     primaryAiringPlatform,
     isPlatformOnlyAiring,
     isCurrentlyAiringToday,
+    isFinaleDayToday,
     airingStartDate,
+    finaleDateIso: finaleStatus.finaleDateIso,
     matchedDays: Array.from(daySet),
     isDaily,
     verifiedTime,
@@ -245,6 +264,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       .filter((a) => {
         const rec = a as Record<string, unknown>;
         if (isEffectivelyAiring(rec, istNowDate)) return true;
+        if (isFinaleDayOnSchedule(rec, istNowDate)) return true;
         // Also allow Upcoming anime/platforms premiering later in the active IST week
         // so selecting a day >= airingStartDate reveals their premiere, while earlier days stay hidden.
         const upcomingStart =
@@ -428,6 +448,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 {release.isToday ? 'Today' : 'TBA'}
               </span>
             )}
+
+            {release.isFinale || (slot.isFinaleDayToday && release.isToday) ? (
+              <span
+                data-testid="schedule-finale-pill"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold uppercase tracking-wider"
+              >
+                Finale
+              </span>
+            ) : null}
 
             {isDaily && (
               <span className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10px] font-bold uppercase tracking-wider">

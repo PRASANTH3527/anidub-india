@@ -1063,6 +1063,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )
         );
       } else {
+        if (isEditing) {
+          setCatalogItems((prev) =>
+            prev.map((item) =>
+              String(item.id) === String(editingAnime.id)
+                ? { ...item, ...savedAnime, id: editingAnime.id }
+                : item
+            )
+          );
+        }
         onAnimeCreated?.(savedAnime);
       }
 
