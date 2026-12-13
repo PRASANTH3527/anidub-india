@@ -24,10 +24,39 @@ interface HeroBannerProps {
   onPlayAnime: (anime: Anime) => void;
 }
 
+export function formatHeroSeasonYear(
+  season?: string | null,
+  year?: number | string | null
+): string {
+  const cleanSeason = String(season ?? '').trim();
+  const cleanYear =
+    year !== null && year !== undefined && String(year).trim() !== '' && Number(year) !== 0
+      ? String(year).trim()
+      : '';
+
+  if (!cleanSeason) {
+    return cleanYear;
+  }
+
+  const numericSeasonMatch = /^(?:s|season)?\s*(\d{1,2})$/i.exec(cleanSeason);
+  if (numericSeasonMatch) {
+    const seasonNum = Number(numericSeasonMatch[1]);
+    if (Number.isFinite(seasonNum) && seasonNum >= 1) {
+      const formattedSeason = `Season ${seasonNum}`;
+      return cleanYear ? `${formattedSeason} - ${cleanYear}` : formattedSeason;
+    }
+    return cleanYear;
+  }
+
+  if (!cleanYear) return cleanSeason;
+  return cleanSeason.includes(cleanYear) ? cleanSeason : `${cleanSeason} ${cleanYear}`;
+}
+
 export const HeroBanner: React.FC<HeroBannerProps> = ({ anime, onSelectAnime, onPlayAnime }) => {
   if (!anime) return null;
 
   const genresList = anime.genres ? anime.genres.split(',') : [];
+  const seasonYearLabel = formatHeroSeasonYear(anime.season, anime.year);
 
   return (
     <div className="relative w-full h-[460px] md:h-[540px] rounded-2xl overflow-hidden shadow-2xl border border-slate-800/80 mb-10 group">
@@ -66,10 +95,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ anime, onSelectAnime, on
             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 mr-1" />
             {anime.rating}
           </span>
-          <span className="flex items-center space-x-1 px-2.5 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-xs font-medium">
-            <Calendar className="w-3.5 h-3.5 mr-1" />
-            {anime.season} {anime.year}
-          </span>
+          {seasonYearLabel && (
+            <span className="flex items-center space-x-1 px-2.5 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-xs font-medium">
+              <Calendar className="w-3.5 h-3.5 mr-1" />
+              {seasonYearLabel}
+            </span>
+          )}
           <span className="flex items-center space-x-1 px-2.5 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-xs font-medium">
             <Tv className="w-3.5 h-3.5 mr-1" />
             {anime.episodes_count} Episodes

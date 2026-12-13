@@ -10,9 +10,12 @@ import {
 import {
   extractEffectiveAiringStartDate,
   formatShortMonthDay,
+  getEffectivePlatformStatus,
   getEffectiveStatus,
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
+  isOpenEndedOngoingSeries,
+  type EffectiveStatus,
 } from './animeStatus';
 import {
   getAiringPlatformEntries,
@@ -96,9 +99,9 @@ export function buildVerifiedScheduleData(
     const platformCanonicalDay = platformRawDay && !isDaily
       ? normalizeBroadcastDay({ broadcast_day: platformRawDay })
       : null;
-    const verifiedDay = platformCanonicalDay || normalizeBroadcastDay(anime);
+    const verifiedDay = platformCanonicalDay || (isDaily ? null : normalizeBroadcastDay(anime));
 
-    // Exclude auto-completed or completed titles once past Finale Day
+    // Exclude auto-completed or completed titles once finished
     if (!isOngoing && !isFinaleToday) {
       continue;
     }
@@ -118,8 +121,8 @@ export function buildVerifiedScheduleData(
           : null;
 
     const cleanPlatform =
-      (airingPlatforms.length > 0 && effectiveMainStatus !== 'Airing'
-        ? airingPlatforms[0].name
+      (airingPlatforms.length > 0
+        ? primaryAiringPlatform?.name || airingPlatforms[0].name
         : '') ||
       normalizePlatformString(anime.platform) ||
       (Array.isArray(anime.streaming_partners) && anime.streaming_partners.length > 0
@@ -318,10 +321,10 @@ export function formatBroadcastTimeIst(rawTime: string | null | undefined): stri
   return /\bist\b/i.test(trimmed) ? trimmed : `${trimmed} IST`;
 }
 
-function extractSeasonNumber(raw: unknown): number | null {
+export function extractSeasonNumber(raw: unknown): number | null {
   const text = String(raw || '').trim();
   if (!text) return null;
-  const match = /\b(?:s|season)\s*(\d{1,2})\b/i.exec(text);
+  const match = /\b(?:s|season)\s*(\d{1,2})\b/i.exec(text) || /^\s*(\d{1,2})\s*$/.exec(text);
   if (match) {
     const num = Number(match[1]);
     if (Number.isFinite(num) && num >= 1) return num;
@@ -1247,6 +1250,84 @@ export function resolveSeasonReleasedEpisodes(params: {
     helperText,
     source,
   };
+}
+
+function isDateOrIsoArg(value: unknown): value is Date | string {
+  return value instanceof Date || typeof value === 'string';
+}
+
+function looksLikeAnimeRecord(obj: Record<string, unknown>): boolean {
+  return (
+    'platforms_data' in obj ||
+    'streaming_partners' in obj ||
+    'streamingPartners' in obj ||
+    'airing_platforms' in obj ||
+    'mixed_entries' in obj ||
+    'mixedEntries' in obj ||
+    'airing_status' in obj ||
+    'episodes_count' in obj ||
+    'title' in obj
+  );
+}
+
+/**
+ * Pure IST helper that computes whether an airing platform entry or anime-level airing
+ * schedule has finished its final episode (respecting open-ended/unknown-total safety guards,
+ * multi-season active season episode totals, broadcastTime / TBA Finale Day rules, and
+ * manual liveEpisode / currentEpisode same-day broadcast rules).
+ */
+export function isAiringEntryFinished(
+  entryOrAnime: Record<string, unknown> | null | undefined,
+  nowOrAnimeContext?: Date | string | Record<string, unknown> | null,
+  maybeNowOrContext?: Date | string | Record<string, unknown> | null
+): boolean {
+  if (!entryOrAnime || typeof entryOrAnime !== 'object') return false;
+
+  const now: Date | string = isDateOrIsoArg(nowOrAnimeContext)
+    ? nowOrAnimeContext
+    : isDateOrIsoArg(maybeNowOrContext)
+      ? maybeNowOrContext
+      : new Date();
+
+  const animeContext: Record<string, unknown> | null = !isDateOrIsoArg(nowOrAnimeContext)
+    ? (nowOrAnimeContext ?? null)
+    : !isDateOrIsoArg(maybeNowOrContext)
+      ? (maybeNowOrContext ?? null)
+      : null;
+
+  if (animeContext === null && looksLikeAnimeRecord(entryOrAnime)) {
+    if (isOpenEndedOngoingSeries(entryOrAnime)) return false;
+    const effective = getEffectiveStatus(entryOrAnime, now);
+    if (effective === 'Upcoming') return false;
+    return !isEffectivelyAiring(entryOrAnime, now) && effective === 'Completed';
+  }
+
+  if (animeContext && isOpenEndedOngoingSeries(animeContext)) {
+    return false;
+  }
+
+  const effectivePlatStatus = getEffectivePlatformStatus(
+    {
+      ...entryOrAnime,
+      status: (entryOrAnime.status as string | null | undefined) ?? 'Airing',
+    },
+    undefined,
+    now,
+    animeContext
+  );
+  return effectivePlatStatus === 'Completed';
+}
+
+/**
+ * Pure IST helper returning the effective lifecycle status of an anime record
+ * (`'Airing' | 'Completed' | 'Upcoming' | 'Partial'`), accounting for scheduled
+ * `airingStartDate` start and automatic `Airing` -> `Completed` finale transitions.
+ */
+export function resolveEffectiveAnimeStatus(
+  anime: Record<string, unknown> | null | undefined,
+  now: Date | string = new Date()
+): EffectiveStatus {
+  return getEffectiveStatus(anime, now);
 }
 
 

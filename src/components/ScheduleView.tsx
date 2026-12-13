@@ -137,16 +137,11 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
   for (const p of schedulePlatforms) {
     addDayToken(p.broadcastDay);
   }
-  if (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday) {
+  if (
+    daySet.size === 0 &&
+    (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday)
+  ) {
     addDayToken(anime.broadcastDay);
-  }
-
-  // On Finale Day once the finale has already aired (auto-completed), show ONLY on Finale Day (Today)
-  // in both Day View and Weekly Overview.
-  if (isFinaleDayToday && finaleStatus.isAutoCompleted) {
-    const todayDayName = getIstDateParts(now).dayName;
-    daySet.clear();
-    daySet.add(todayDayName);
   }
 
   const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
@@ -269,7 +264,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         // so selecting a day >= airingStartDate reveals their premiere, while earlier days stay hidden.
         const upcomingStart =
           getUpcomingPlatformEntries(rec, istNowDate).find((p) => Boolean(p.airingStartDate))
-            ?.airingStartDate || extractEffectiveAiringStartDate(rec);
+            ?.airingStartDate ||
+          (getEffectiveStatus(rec, istNowDate) === 'Upcoming'
+            ? extractEffectiveAiringStartDate(rec)
+            : null);
         return Boolean(upcomingStart && upcomingStart <= weekEndIso);
       })
       .map((a) => resolveScheduleSlot(a, istNowDate))

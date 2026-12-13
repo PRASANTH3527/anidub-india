@@ -118,6 +118,14 @@ export function parseOptionalSeason(input: unknown, maxLen = 50): string | null 
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return null;
+  const bareNumberMatch = /^(\d{1,2})$/.exec(cleaned);
+  if (bareNumberMatch) {
+    const num = Number(bareNumberMatch[1]);
+    if (Number.isFinite(num) && num >= 1) {
+      return `Season ${num}`.slice(0, maxLen);
+    }
+    return null;
+  }
   return cleaned.slice(0, maxLen);
 }
 

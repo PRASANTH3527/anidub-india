@@ -169,6 +169,25 @@ function daysBetweenIsoDatesLocal(startIso: string, targetIso: string): number |
   return Math.round((targetUtc - startUtc) / MS_PER_DAY);
 }
 
+const IST_WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+function getIstWeekdayName(isoDate: string): string | null {
+  const valid = normalizeIsoDateOnly(isoDate);
+  if (!valid) return null;
+  const [y, m, d] = valid.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (!Number.isFinite(dt.getTime())) return null;
+  return IST_WEEKDAY_NAMES[dt.getUTCDay()] ?? null;
+}
+
 function addDaysToIsoDate(isoDate: string, daysToAdd: number): string | null {
   const valid = normalizeIsoDateOnly(isoDate);
   if (!valid || !Number.isFinite(daysToAdd)) return null;
@@ -351,12 +370,12 @@ export function resolveActiveSeasonTotalEpisodes(
   if (!anime || typeof anime !== 'object') return null;
   if (isOpenEndedOngoingSeries(anime)) return null;
 
+  const explicitSeason =
+    preferredSeasonNum ??
+    parseSeasonNumLocal(anime.current_season ?? anime.currentSeason ?? anime.season);
+
   const mixedSeasons = parseMixedSeasonEntriesLocal(anime.mixed_entries ?? anime.mixedEntries);
   if (mixedSeasons.length > 0) {
-    const explicitSeason =
-      preferredSeasonNum ??
-      parseSeasonNumLocal(anime.current_season ?? anime.currentSeason ?? anime.season);
-
     let matched: ParsedMixedSeasonEntry | undefined;
     if (explicitSeason !== null) {
       matched = mixedSeasons.find((s) => s.seasonNum === explicitSeason);
@@ -376,6 +395,27 @@ export function resolveActiveSeasonTotalEpisodes(
       // Multi-season title whose active season has 0 / missing episode count -> unknown total (do NOT use sum across all seasons)
       if (mixedSeasons.length > 1) {
         return null;
+      }
+    }
+  }
+
+  // Also check dub_matrix / dubMatrix for season-level total_episodes before cumulative episodes_count
+  const rawMatrix = anime.dub_matrix ?? anime.dubMatrix;
+  if (Array.isArray(rawMatrix) && rawMatrix.length > 0) {
+    const matrixRows = rawMatrix.filter(
+      (r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object'
+    );
+    const matchingSeasonRows =
+      explicitSeason !== null
+        ? matrixRows.filter((r) => (parseSeasonNumLocal(r.season_number ?? r.season) ?? 1) === explicitSeason)
+        : matrixRows.filter(
+            (r) => String(r.availability_status || '').trim().toLowerCase() === 'ongoing'
+          );
+    const candidateRows = matchingSeasonRows.length > 0 ? matchingSeasonRows : matrixRows;
+    for (const row of candidateRows) {
+      const matrixTotal = parsePositiveInt(row.total_episodes ?? row.totalEpisodes);
+      if (matrixTotal !== null) {
+        return matrixTotal;
       }
     }
   }
@@ -708,7 +748,9 @@ function evaluateEntryFinaleCompletion(
 
     return {
       isAutoCompleted: passedBroadcastTime,
-      isFinaleDayToday: true,
+      // Once broadcastTime passes on Finale Day, immediately remove from Schedule;
+      // only keep on Today's schedule if broadcastTime is TBA/empty or hasn't passed yet.
+      isFinaleDayToday: !passedBroadcastTime,
       isPastFinaleDay: false,
       finaleDateIso,
       releasedEpisodes: passedBroadcastTime
@@ -725,6 +767,32 @@ function evaluateEntryFinaleCompletion(
     (useAnimeScheduleFallback ? extractAnimeLiveEpisodeLocal(animeContext, entrySeasonNum) : null);
 
   if (liveEp !== null && liveEp >= totalEpisodes) {
+    // Keep as Airing/on-Schedule if liveEp === totalEpisodes AND today in IST is its broadcastDay
+    // (including 'Daily') AND a parseable broadcastTime in IST hasn't passed yet.
+    const istTodayName = getIstWeekdayName(clock.isoDate);
+    const isScheduledToday =
+      isDaily ||
+      (Boolean(broadcastDay) &&
+        Boolean(istTodayName) &&
+        broadcastDay!.trim().toLowerCase() === istTodayName!.toLowerCase());
+    const waitingForTodayBroadcast =
+      liveEp === totalEpisodes &&
+      isScheduledToday &&
+      broadcastMinutes !== null &&
+      clock.hasClockTime &&
+      clock.minutesSinceMidnight < broadcastMinutes;
+
+    if (waitingForTodayBroadcast) {
+      return {
+        isAutoCompleted: false,
+        isFinaleDayToday: true,
+        isPastFinaleDay: false,
+        finaleDateIso: clock.isoDate,
+        releasedEpisodes: Math.max(0, totalEpisodes - 1),
+        totalEpisodes,
+      };
+    }
+
     return {
       isAutoCompleted: true,
       isFinaleDayToday: false,
@@ -892,10 +960,16 @@ export function getFinaleAirStatus(
   }
 
   const topLevelEval = evaluateEntryFinaleCompletion(null, item, nowIST, true);
-  if (stampedFinaleDate && stampedFinaleDate === todayIST && !topLevelEval.isFinaleDayToday) {
+  if (
+    stampedFinaleDate &&
+    stampedFinaleDate === todayIST &&
+    !topLevelEval.isFinaleDayToday &&
+    !topLevelEval.isAutoCompleted &&
+    (rawCanonical === 'Airing' || rawCanonical === 'Upcoming')
+  ) {
     return {
       ...topLevelEval,
-      isAutoCompleted: true,
+      isAutoCompleted: false,
       isFinaleDayToday: true,
       isPastFinaleDay: false,
       finaleDateIso: stampedFinaleDate,
@@ -905,10 +979,10 @@ export function getFinaleAirStatus(
 }
 
 /**
- * Returns true if the anime is on its IST Finale Day today and should remain visible
- * in Release Schedule (`Day View` on Today and on its Finale Day in `Weekly Overview`)
- * even after its final episode's broadcast time has passed and its effective status flipped to `'Completed'`.
- * Starting the next IST day (`todayIST > finaleDateIso`), this returns `false`.
+ * Returns true if the anime is on its IST Finale Day today and still awaiting release
+ * (either before its parseable IST `broadcastTime` or with a `TBA`/empty `broadcastTime`).
+ * Once its `broadcastTime` passes in IST (or starting the next IST day when TBA), this returns `false`
+ * so the anime is removed from Release Schedule immediately upon completion.
  */
 export function isFinaleDayOnSchedule(
   anime?: AnimeStatusInput | null,
@@ -916,7 +990,7 @@ export function isFinaleDayOnSchedule(
 ): boolean {
   if (!anime || isPendingSubmission(anime)) return false;
   const finale = getFinaleAirStatus(anime as AnimeStatusInput & Record<string, unknown>, nowIST);
-  return finale.isFinaleDayToday;
+  return finale.isFinaleDayToday && !finale.isAutoCompleted;
 }
 
 export function isPendingSubmission(anime?: AnimeStatusInput | null): boolean {
@@ -1132,7 +1206,9 @@ export function getEffectivePlatformStatus(
   }
 
   const parsedEntry = parseRawPlatformObject(entry as unknown as Record<string, unknown>);
-  const useAnimeFallback = !explicit && Boolean(animeContext);
+  const useAnimeFallback =
+    Boolean(animeContext) &&
+    (!explicit || resolveCanonicalAnimeStatus(animeContext) === 'Airing');
   const finale = evaluateEntryFinaleCompletion(
     parsedEntry,
     animeContext ?? null,

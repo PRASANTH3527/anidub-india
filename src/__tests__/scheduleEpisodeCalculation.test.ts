@@ -10,12 +10,15 @@ import { getAiringPlatformEntries, resolveAllPlatformWatchEntries } from '../uti
 import {
   buildVerifiedScheduleData,
   daysBetweenIsoDates,
+  extractSeasonNumber,
   getIstDateParts,
   getScheduleDateForWeekday,
   parseBroadcastTimeMinutes,
   resolveScheduleEpisodeRelease,
 } from '../utils/schedule';
 import { normalizeAnimeRecord } from '../types';
+import { formatHeroSeasonYear } from '../components/HeroBanner';
+import { normalizeBareSeasonNumber } from '../components/DubInfoModal';
 
 test('normalizeStreamingPartners and buildStreamingPartnersPayload round-trip schedule episode fields', () => {
   const input = [
@@ -496,4 +499,140 @@ test('startEpisode round-trips and calculates Daily/Weekly schedule episodes wit
   assert.equal(baselineUpcoming.releaseState, 'upcoming');
 });
 
+test('extractSeasonNumber parses bare 1-2 digit season numbers alongside S/Season prefixes', () => {
+  assert.equal(extractSeasonNumber('3'), 3);
+  assert.equal(extractSeasonNumber(' 5 '), 5);
+  assert.equal(extractSeasonNumber('12'), 12);
+  assert.equal(extractSeasonNumber('S3'), 3);
+  assert.equal(extractSeasonNumber('Season 4'), 4);
+  assert.equal(extractSeasonNumber('0'), null);
+  assert.equal(extractSeasonNumber('Winter 2025'), null);
+  assert.equal(extractSeasonNumber(''), null);
+});
+
+test('resolveScheduleEpisodeRelease treats bare "3" in anime.season, anime.current_season, and platform seasonLabel as Season 3', () => {
+  const satEveningIst = new Date('2026-05-09T13:00:00Z'); // 18:30 IST
+  const mixedEntries = JSON.stringify([
+    { type: 'TV Season', name: 'Season 1', number: 1, episodes: 12 },
+    { type: 'TV Season', name: 'Season 2', number: 2, episodes: 12 },
+    { type: 'TV Season', name: 'Season 3', number: 3, episodes: 24 },
+  ]);
+
+  // 1. Bare "3" in anime.season
+  const withBareAnimeSeason = {
+    id: 601,
+    title: 'Bare Anime Season',
+    status: 'Airing',
+    season: '3',
+    episodes_count: 48,
+    mixed_entries: mixedEntries,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '08:00 PM IST',
+        currentEpisode: 5,
+      },
+    ]),
+  };
+  const fromAnimeSeason = resolveScheduleEpisodeRelease({
+    anime: withBareAnimeSeason,
+    primaryAiringPlatform: getAiringPlatformEntries(withBareAnimeSeason, satEveningIst)[0],
+    isDaily: false,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst,
+  });
+  assert.equal(fromAnimeSeason.seasonLabel, 'S3');
+  assert.equal(fromAnimeSeason.totalEpisodes, 24);
+  assert.equal(fromAnimeSeason.episodeBadgeText, 'S3 • EP 6 / 24');
+
+  // 2. Bare "3" in anime.current_season
+  const withBareCurrentSeason = {
+    id: 602,
+    title: 'Bare Current Season',
+    status: 'Airing',
+    current_season: '3',
+    episodes_count: 48,
+    mixed_entries: mixedEntries,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '08:00 PM IST',
+        currentEpisode: 7,
+      },
+    ]),
+  };
+  const fromCurrentSeason = resolveScheduleEpisodeRelease({
+    anime: withBareCurrentSeason,
+    primaryAiringPlatform: getAiringPlatformEntries(withBareCurrentSeason, satEveningIst)[0],
+    isDaily: false,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst,
+  });
+  assert.equal(fromCurrentSeason.seasonLabel, 'S3');
+  assert.equal(fromCurrentSeason.totalEpisodes, 24);
+  assert.equal(fromCurrentSeason.episodeBadgeText, 'S3 • EP 8 / 24');
+
+  // 3. Bare "3" in platform seasonLabel
+  const withBarePlatformSeasonLabel = {
+    id: 603,
+    title: 'Bare Platform Season Label',
+    status: 'Airing',
+    episodes_count: 48,
+    mixed_entries: mixedEntries,
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '08:00 PM IST',
+        seasonLabel: '3',
+        currentEpisode: 9,
+      },
+    ]),
+  };
+  const fromPlatformLabel = resolveScheduleEpisodeRelease({
+    anime: withBarePlatformSeasonLabel,
+    primaryAiringPlatform: getAiringPlatformEntries(withBarePlatformSeasonLabel, satEveningIst)[0],
+    isDaily: false,
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: satEveningIst,
+  });
+  assert.equal(fromPlatformLabel.seasonLabel, 'S3');
+  assert.equal(fromPlatformLabel.totalEpisodes, 24);
+  assert.equal(fromPlatformLabel.episodeBadgeText, 'S3 • EP 10 / 24');
+});
+
+test('formatHeroSeasonYear formats Season N - YEAR, named seasons, and year-only without bare numbers', () => {
+  assert.equal(formatHeroSeasonYear('3', 2023), 'Season 3 - 2023');
+  assert.equal(formatHeroSeasonYear('S3', 2023), 'Season 3 - 2023');
+  assert.equal(formatHeroSeasonYear('Season 3', 2023), 'Season 3 - 2023');
+  assert.equal(formatHeroSeasonYear('Winter', 2025), 'Winter 2025');
+  assert.equal(formatHeroSeasonYear('Spring', 2024), 'Spring 2024');
+  assert.equal(formatHeroSeasonYear('Summer', 2024), 'Summer 2024');
+  assert.equal(formatHeroSeasonYear('Fall', 2024), 'Fall 2024');
+  assert.equal(formatHeroSeasonYear('', 2024), '2024');
+  assert.equal(formatHeroSeasonYear(null, 2024), '2024');
+  assert.equal(formatHeroSeasonYear('0', 2024), '2024');
+});
+
+test('normalizeBareSeasonNumber converts bare 1-2 digit strings to Season N and preserves named labels', () => {
+  assert.equal(normalizeBareSeasonNumber('3'), 'Season 3');
+  assert.equal(normalizeBareSeasonNumber(' 5 '), 'Season 5');
+  assert.equal(normalizeBareSeasonNumber('12'), 'Season 12');
+  assert.equal(normalizeBareSeasonNumber('Season 2'), 'Season 2');
+  assert.equal(normalizeBareSeasonNumber('S3'), 'S3');
+  assert.equal(normalizeBareSeasonNumber('Winter 2025'), 'Winter 2025');
+  assert.equal(normalizeBareSeasonNumber('0'), '');
+  assert.equal(normalizeBareSeasonNumber(''), '');
+});
 

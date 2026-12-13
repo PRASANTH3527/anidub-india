@@ -16,6 +16,7 @@ import {
   Info
 } from 'lucide-react';
 import { Anime } from './CatalogView';
+import { getEffectiveStatus, isEffectivelyAiring } from '../utils/animeStatus';
 
 interface PublicHomeViewProps {
   catalogList: Anime[];
@@ -93,11 +94,10 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const featuredAnime = featuredList[featuredIndex] || catalogList[0];
 
-  // 2. Airing Now (status === 'Ongoing' or 'Airing')
-  const ongoingAnime = catalogList.filter(a => {
-    const s = (a.status || '').toLowerCase();
-    return s === 'ongoing' || s === 'airing';
-  });
+  // 2. Airing Now (effective IST Airing status)
+  const ongoingAnime = catalogList.filter((a) =>
+    isEffectivelyAiring(a as unknown as Record<string, unknown>)
+  );
 
   // If none explicitly marked, fallback to top titles
   const airingNowList = ongoingAnime.length > 0 ? ongoingAnime : catalogList.slice(0, 4);
@@ -206,7 +206,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
               {featuredAnime.status && (
                 <span className="ml-auto text-[10.5px] font-bold uppercase tracking-wider text-purple-400">
-                  {featuredAnime.status}
+                  {getEffectiveStatus(featuredAnime as unknown as Record<string, unknown>)}
                 </span>
               )}
             </div>

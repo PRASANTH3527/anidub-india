@@ -32,10 +32,14 @@ import {
 } from '../../utils/dataNormalization';
 import {
   extractEffectiveAiringStartDate,
+  getEffectivePlatformStatus,
   getEffectiveStatus,
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
+  isOpenEndedOngoingSeries,
+  isPendingSubmission,
   normalizeAnimeStatusFields,
+  resolveCanonicalAnimeStatus,
 } from '../../utils/animeStatus';
 import {
   FREE_LEGAL_PLATFORM_PATTERNS,
@@ -44,7 +48,7 @@ import {
   getUpcomingPlatformEntries,
   getPlatformSqlAliases,
 } from '../../utils/ottHub';
-import { getScheduleDateForWeekday } from '../../utils/schedule';
+import { extractSeasonNumber, getScheduleDateForWeekday } from '../../utils/schedule';
 import { expandSearchQueryVariants } from '../../utils/searchFilterState';
 import { rankAnimeSearchResults, type SearchableAnimeRecord } from '../../utils/smartSearch';
 import { mergePublishedTranslation, normalizeTranslationLocale } from '../../utils/animeTranslations';
@@ -231,6 +235,473 @@ export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
     franchiseLinksCacheByDb.delete(db);
     catalogIndexCacheByDb.delete(db);
   }
+}
+
+const AUTO_COMPLETE_DB_SYNC_INTERVAL_MS = 15 * 60 * 1000; // Max once per 15 minutes per worker isolate
+const autoCompleteSyncLastRunAtByDb = new WeakMap<object, number>();
+
+function parseRawPlatformJsonArray(raw: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('[')) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function classifyRawPlatformStatusForDbSync(raw: unknown): 'Airing' | 'Upcoming' | 'Completed' | 'Partial' | null {
+  const token = String(raw ?? '').trim().toLowerCase();
+  if (!token || token === 'default' || token === 'inherit') return null;
+  if (token === 'partial' || token === 'incomplete') return 'Partial';
+  if (
+    token === 'airing' ||
+    token === 'ongoing' ||
+    token === 'simulcast' ||
+    token.includes('airing') ||
+    token.includes('ongoing') ||
+    token.includes('simulcast') ||
+    token.includes('releasing')
+  ) {
+    return 'Airing';
+  }
+  if (
+    token === 'upcoming' ||
+    token.includes('upcoming') ||
+    token.includes('not yet aired') ||
+    token.includes('announced') ||
+    token === 'scheduled'
+  ) {
+    return 'Upcoming';
+  }
+  if (token === 'completed' || token === 'finished' || token.includes('complete') || token.includes('finished')) {
+    return 'Completed';
+  }
+  return null;
+}
+
+function resolveFinishedSeasonNumberForDbSync(
+  row: Record<string, unknown>,
+  finishedPlatforms: Array<{ platformName: string; seasonNumber: number | null }>
+): number | null {
+  const fromAnimeTop = extractSeasonNumber(
+    extractPersistedCurrentSeason(row) ?? row.current_season ?? row.currentSeason ?? row.season
+  );
+  if (fromAnimeTop !== null) return fromAnimeTop;
+
+  for (const fp of finishedPlatforms) {
+    if (fp.seasonNumber !== null) return fp.seasonNumber;
+  }
+
+  const mixed = parseMixedEntriesArray(row.mixed_entries ?? row.mixedEntries).filter((e) => {
+    const t = String(e.type ?? 'season').trim().toLowerCase();
+    return t !== 'movie' && t !== 'film' && t !== 'ova' && t !== 'special';
+  });
+  if (mixed.length > 0) {
+    const current = mixed.find((e) => Boolean(e.isCurrentSeason ?? e.is_current_season));
+    const target = current ?? mixed[mixed.length - 1];
+    const num = extractSeasonNumber(target.number ?? target.season_number ?? target.seasonNumber ?? target.name);
+    if (num !== null) return num;
+    return mixed.length;
+  }
+
+  return null;
+}
+
+interface PendingAutoCompleteTransition {
+  animeId: unknown;
+  animeCompleted: boolean;
+  platformsChanged: boolean;
+  updatedPlatformsJson: string | null;
+  targetSeasonNumber: number | null;
+  hasMultiSeasonMixed: boolean;
+  finishedPlatforms: Array<{ platformName: string; seasonNumber: number | null }>;
+}
+
+function computeAutoCompleteTransitionForRow(
+  row: Record<string, unknown>,
+  now: Date
+): PendingAutoCompleteTransition | null {
+  if (!row || row.id === undefined || row.id === null) return null;
+  if (isPendingSubmission(row as Record<string, unknown>)) return null;
+  if (isOpenEndedOngoingSeries(row as Record<string, unknown>)) return null;
+
+  const platformsList = parseRawPlatformJsonArray(row.platforms_data);
+  const partnersList = parseRawPlatformJsonArray(row.streaming_partners);
+  const baseArray =
+    platformsList && platformsList.length > 0
+      ? platformsList
+      : partnersList && partnersList.length > 0
+        ? partnersList
+        : null;
+
+  let platformsChanged = false;
+  const finishedPlatforms: Array<{ platformName: string; seasonNumber: number | null }> = [];
+  let updatedPlatformsJson: string | null = null;
+
+  if (baseArray) {
+    const updatedArray = baseArray.map((entry) => {
+      const rawPlatStatus = classifyRawPlatformStatusForDbSync(
+        entry.status ?? entry.airing_status ?? entry.airingStatus ?? entry.platformStatus
+      );
+      if (rawPlatStatus !== 'Airing' && rawPlatStatus !== 'Upcoming') {
+        return entry;
+      }
+      const effectivePlatStatus = getEffectivePlatformStatus(
+        entry as unknown as Parameters<typeof getEffectivePlatformStatus>[0],
+        undefined,
+        now,
+        row
+      );
+      if (effectivePlatStatus !== 'Completed') {
+        return entry;
+      }
+
+      platformsChanged = true;
+      const platformName = String(entry.name ?? entry.platform ?? '').trim();
+      const seasonNumber = extractSeasonNumber(
+        entry.seasonLabel ?? entry.season_label ?? entry.currentSeason ?? entry.current_season ?? entry.label
+      );
+      finishedPlatforms.push({ platformName, seasonNumber });
+
+      const nextEntry: Record<string, unknown> = {
+        ...entry,
+        status: 'Completed',
+      };
+      if ('airing_status' in entry) nextEntry.airing_status = 'Completed';
+      if ('airingStatus' in entry) nextEntry.airingStatus = 'Completed';
+      if ('platformStatus' in entry) nextEntry.platformStatus = 'Completed';
+      return nextEntry;
+    });
+
+    if (platformsChanged) {
+      updatedPlatformsJson = JSON.stringify(updatedArray);
+    }
+  }
+
+  const rawCanonical = resolveCanonicalAnimeStatus(row);
+  const rawMainWasAiringOrUpcoming = rawCanonical === 'Airing' || rawCanonical === 'Upcoming';
+  const effectiveMainStatus = getEffectiveStatus(row, now);
+  const animeCompleted = rawMainWasAiringOrUpcoming && effectiveMainStatus === 'Completed';
+
+  if (!animeCompleted && !platformsChanged) {
+    return null;
+  }
+
+  const mixedSeasonEntries = parseMixedEntriesArray(row.mixed_entries ?? row.mixedEntries).filter((e) => {
+    const t = String(e.type ?? 'season').trim().toLowerCase();
+    return t !== 'movie' && t !== 'film' && t !== 'ova' && t !== 'special';
+  });
+
+  return {
+    animeId: row.id,
+    animeCompleted,
+    platformsChanged,
+    updatedPlatformsJson,
+    targetSeasonNumber: resolveFinishedSeasonNumberForDbSync(row, finishedPlatforms),
+    hasMultiSeasonMixed: mixedSeasonEntries.length > 1,
+    finishedPlatforms,
+  };
+}
+
+async function applyAnimeAutoCompleteUpdate(
+  db: D1DatabaseLike,
+  transition: PendingAutoCompleteTransition
+): Promise<boolean> {
+  const { animeId, animeCompleted, platformsChanged, updatedPlatformsJson } = transition;
+  if (!animeCompleted && !platformsChanged) return false;
+
+  if (animeCompleted && platformsChanged && updatedPlatformsJson !== null) {
+    try {
+      await db
+        .prepare(
+          `UPDATE anime
+           SET status = 'Completed',
+               airing_status = 'Completed',
+               season = NULL,
+               broadcast_day = NULL,
+               broadcast_time = NULL,
+               platforms_data = ?,
+               streaming_partners = ?
+           WHERE id = ?`
+        )
+        .bind(updatedPlatformsJson, updatedPlatformsJson, animeId)
+        .run();
+      return true;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      try {
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Completed',
+                 airing_status = 'Completed',
+                 season = NULL,
+                 platforms_data = ?,
+                 streaming_partners = ?
+             WHERE id = ?`
+          )
+          .bind(updatedPlatformsJson, updatedPlatformsJson, animeId)
+          .run();
+        return true;
+      } catch (err2) {
+        if (!isMissingColumnError(err2)) throw err2;
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Completed',
+                 season = NULL,
+                 platforms_data = ?
+             WHERE id = ?`
+          )
+          .bind(updatedPlatformsJson, animeId)
+          .run();
+        return true;
+      }
+    }
+  }
+
+  if (animeCompleted) {
+    try {
+      await db
+        .prepare(
+          `UPDATE anime
+           SET status = 'Completed',
+               airing_status = 'Completed',
+               season = NULL,
+               broadcast_day = NULL,
+               broadcast_time = NULL
+           WHERE id = ?`
+        )
+        .bind(animeId)
+        .run();
+      return true;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      try {
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Completed',
+                 airing_status = 'Completed',
+                 season = NULL
+             WHERE id = ?`
+          )
+          .bind(animeId)
+          .run();
+        return true;
+      } catch (err2) {
+        if (!isMissingColumnError(err2)) throw err2;
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Completed',
+                 season = NULL
+             WHERE id = ?`
+          )
+          .bind(animeId)
+          .run();
+        return true;
+      }
+    }
+  }
+
+  // Only platformsChanged (e.g., partial multi-platform completion or secondary platform finished)
+  if (updatedPlatformsJson !== null) {
+    try {
+      await db
+        .prepare(
+          `UPDATE anime
+           SET platforms_data = ?,
+               streaming_partners = ?
+           WHERE id = ?`
+        )
+        .bind(updatedPlatformsJson, updatedPlatformsJson, animeId)
+        .run();
+      return true;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      await db
+        .prepare(
+          `UPDATE anime
+           SET platforms_data = ?
+           WHERE id = ?`
+        )
+        .bind(updatedPlatformsJson, animeId)
+        .run();
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function applyDubMatrixAutoCompleteUpdate(
+  db: D1DatabaseLike,
+  transition: PendingAutoCompleteTransition
+): Promise<void> {
+  const animeIdText = String(transition.animeId ?? '').trim();
+  if (!animeIdText) return;
+
+  try {
+    if (transition.animeCompleted) {
+      if (transition.targetSeasonNumber !== null) {
+        await db
+          .prepare(
+            `UPDATE anime_dub_matrix
+             SET dubbed_episodes = total_episodes,
+                 availability_status = 'complete'
+             WHERE anime_id = ?
+               AND season_number = ?
+               AND total_episodes > 0
+               AND availability_status IN ('ongoing', 'partial')`
+          )
+          .bind(animeIdText, transition.targetSeasonNumber)
+          .run();
+      } else {
+        await db
+          .prepare(
+            `UPDATE anime_dub_matrix
+             SET dubbed_episodes = total_episodes,
+                 availability_status = 'complete'
+             WHERE anime_id = ?
+               AND total_episodes > 0
+               AND availability_status = 'ongoing'`
+          )
+          .bind(animeIdText)
+          .run();
+        if (!transition.hasMultiSeasonMixed) {
+          await db
+            .prepare(
+              `UPDATE anime_dub_matrix
+               SET dubbed_episodes = total_episodes,
+                   availability_status = 'complete'
+               WHERE anime_id = ?
+                 AND season_number = 1
+                 AND total_episodes > 0
+                 AND availability_status = 'partial'`
+            )
+            .bind(animeIdText)
+            .run();
+        }
+      }
+      return;
+    }
+
+    // Only specific platform(s) finished while sibling platform(s) or main anime remain active
+    for (const fp of transition.finishedPlatforms) {
+      if (!fp.platformName) continue;
+      const canonicalPlat = matchCanonicalPlatformName(fp.platformName) || fp.platformName;
+      const platMatches = Array.from(
+        new Set([fp.platformName.toLowerCase(), canonicalPlat.toLowerCase()])
+      );
+      const placeholders = platMatches.map(() => '?').join(', ');
+      const seasonNum = fp.seasonNumber ?? transition.targetSeasonNumber;
+
+      if (seasonNum !== null) {
+        await db
+          .prepare(
+            `UPDATE anime_dub_matrix
+             SET dubbed_episodes = total_episodes,
+                 availability_status = 'complete'
+             WHERE anime_id = ?
+               AND season_number = ?
+               AND LOWER(TRIM(COALESCE(platform_name, ''))) IN (${placeholders})
+               AND total_episodes > 0
+               AND availability_status IN ('ongoing', 'partial')`
+          )
+          .bind(animeIdText, seasonNum, ...platMatches)
+          .run();
+      } else {
+        await db
+          .prepare(
+            `UPDATE anime_dub_matrix
+             SET dubbed_episodes = total_episodes,
+                 availability_status = 'complete'
+             WHERE anime_id = ?
+               AND LOWER(TRIM(COALESCE(platform_name, ''))) IN (${placeholders})
+               AND total_episodes > 0
+               AND availability_status = 'ongoing'`
+          )
+          .bind(animeIdText, ...platMatches)
+          .run();
+      }
+    }
+  } catch {
+    // Safe fallback if anime_dub_matrix table does not exist
+  }
+}
+
+/**
+ * Idempotent, throttled D1 sync for airing anime/platform entries that have finished their final episode in IST.
+ * - Evaluates diffs in memory first; issues ZERO writes when nothing transitioned.
+ * - Throttled to at most once every 15 minutes per worker isolate / DB instance when writes occur.
+ * - Wrapped in try/catch so write errors never break public read endpoints.
+ */
+export async function syncAutoCompletedAnimeRowsToDb(
+  db: D1DatabaseLike | null | undefined,
+  rows: Record<string, unknown>[],
+  now: Date = new Date()
+): Promise<{ updatedAnimeIds: Array<string | number>; skippedByThrottle: boolean }> {
+  const result = { updatedAnimeIds: [] as Array<string | number>, skippedByThrottle: false };
+  if (!db || !Array.isArray(rows) || rows.length === 0) return result;
+
+  try {
+    const transitions: PendingAutoCompleteTransition[] = [];
+    const seenIds = new Set<string>();
+    for (const row of rows) {
+      if (!row || row.id === undefined || row.id === null) continue;
+      const idKey = String(row.id);
+      if (seenIds.has(idKey)) continue;
+      seenIds.add(idKey);
+      const t = computeAutoCompleteTransitionForRow(row, now);
+      if (t) transitions.push(t);
+    }
+
+    if (transitions.length === 0) {
+      return result;
+    }
+
+    const dbKey = db as unknown as object;
+    const nowMs = now.getTime();
+    if (dbKey && typeof dbKey === 'object') {
+      const lastSyncAt = autoCompleteSyncLastRunAtByDb.get(dbKey);
+      if (lastSyncAt !== undefined && nowMs - lastSyncAt < AUTO_COMPLETE_DB_SYNC_INTERVAL_MS) {
+        result.skippedByThrottle = true;
+        return result;
+      }
+      autoCompleteSyncLastRunAtByDb.set(dbKey, nowMs);
+    }
+
+    for (const transition of transitions) {
+      try {
+        const updated = await applyAnimeAutoCompleteUpdate(db, transition);
+        if (updated) {
+          result.updatedAnimeIds.push(transition.animeId as string | number);
+        }
+        await applyDubMatrixAutoCompleteUpdate(db, transition);
+      } catch (rowErr) {
+        console.warn('[AutoComplete DB Sync Row Notice]:', getErrorMessage(rowErr));
+      }
+    }
+
+    if (result.updatedAnimeIds.length > 0) {
+      invalidatePublicCatalogMemoryCaches(db as unknown as object);
+    }
+  } catch (err) {
+    console.warn('[AutoComplete DB Sync Notice]:', getErrorMessage(err));
+  }
+
+  return result;
 }
 
 export async function getCachedFranchiseLinksMap(
@@ -478,16 +949,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       }
 
       const scheduleNow = new Date();
+      const rowsForDbSync = rawRows.map((row) => {
+        const rowMatrix = dubMatrixByAnimeId.get(String(row.id ?? '')) || [];
+        return rowMatrix.length > 0 ? { ...row, dub_matrix: rowMatrix } : row;
+      });
+      await syncAutoCompletedAnimeRowsToDb(env.DB, rowsForDbSync, scheduleNow);
+
       const weekEndIso = getScheduleDateForWeekday('Sunday', scheduleNow).isoDate;
       const results = rawRows
         .map((row) => {
           const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-          const canonicalRow = normalizeAnimeStatusFields(cleanRow, scheduleNow);
+          const rowMatrix = dubMatrixByAnimeId.get(String(row.id ?? '')) || [];
+          const cleanWithMatrix = rowMatrix.length > 0 ? { ...cleanRow, dub_matrix: rowMatrix } : cleanRow;
+          const canonicalRow = normalizeAnimeStatusFields(cleanWithMatrix, scheduleNow);
           const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
             defaultWhenEmpty: false,
             includePlatformNamesFallback: false,
           });
-          const rowMatrix = dubMatrixByAnimeId.get(String(row.id ?? '')) || [];
           const baseRow =
             parsedPartners.length === 0
               ? canonicalRow
@@ -506,7 +984,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           if (isFinaleDayOnSchedule(rec, scheduleNow)) return true;
           const upcomingStart =
             getUpcomingPlatformEntries(rec, scheduleNow).find((p) => Boolean(p.airingStartDate))
-              ?.airingStartDate || extractEffectiveAiringStartDate(rec);
+              ?.airingStartDate ||
+            (getEffectiveStatus(rec, scheduleNow) === 'Upcoming'
+              ? extractEffectiveAiringStartDate(rec)
+              : null);
           return Boolean(upcomingStart && upcomingStart <= weekEndIso);
         });
       return jsonResponse(
@@ -605,6 +1086,50 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         const franchiseKeyByAnimeId = await getCachedFranchiseLinksMap(env.DB);
 
         const indexNow = new Date();
+        // Lightweight D1 sync check: only re-fetch full rows for candidates that may have finished
+        // and when this isolate hasn't synced in the last 15 minutes.
+        const indexDbKey = env.DB as unknown as object;
+        const lastIndexSyncAt =
+          indexDbKey && typeof indexDbKey === 'object'
+            ? autoCompleteSyncLastRunAtByDb.get(indexDbKey)
+            : undefined;
+        const isThrottleActive =
+          lastIndexSyncAt !== undefined &&
+          indexNow.getTime() - lastIndexSyncAt < AUTO_COMPLETE_DB_SYNC_INTERVAL_MS;
+        if (!isThrottleActive) {
+          const candidateIds = rows
+            .filter((row) => {
+              const rawC = resolveCanonicalAnimeStatus(row);
+              if (rawC === 'Airing' || rawC === 'Upcoming') {
+                return computeAutoCompleteTransitionForRow(row, indexNow) !== null;
+              }
+              return Boolean(
+                typeof row.platforms_data === 'string' &&
+                  row.platforms_data.toLowerCase().includes('"airing"')
+              );
+            })
+            .map((row) => row.id)
+            .filter((idVal) => idVal !== undefined && idVal !== null)
+            .slice(0, 25);
+          if (candidateIds.length > 0) {
+            try {
+              const placeholders = candidateIds.map(() => '?').join(', ');
+              const fullCandidateRes = await env.DB.prepare(
+                `SELECT * FROM anime WHERE id IN (${placeholders})`
+              )
+                .bind(...candidateIds)
+                .all();
+              await syncAutoCompletedAnimeRowsToDb(
+                env.DB,
+                fullCandidateRes.results || [],
+                indexNow
+              );
+            } catch {
+              // Ignore sync read errors on minimal schemas
+            }
+          }
+        }
+
         const lightweight = rows
           .map((row) => {
             const rowRec = row as Record<string, unknown>;
@@ -799,10 +1324,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             const dataRes = await env.DB.prepare(`SELECT * FROM anime ${idsWhere}`)
               .bind(...requestedIds)
               .all();
+            const batchNow = new Date();
+            await syncAutoCompletedAnimeRowsToDb(env.DB, dataRes.results || [], batchNow);
             const rowMap = new Map<number, Record<string, unknown>>();
             for (const row of dataRes.results || []) {
               const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-              const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+              const canonicalRow = normalizeAnimeStatusFields(cleanRow, batchNow);
               const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
                 defaultWhenEmpty: false,
                 includePlatformNamesFallback: false,
@@ -1066,9 +1593,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   )
                 : new Map();
 
+            const catalogSearchNow = new Date();
+            await syncAutoCompletedAnimeRowsToDb(env.DB, candidateRows, catalogSearchNow);
+
             const normalizedCandidates = candidateRows.map((row) => {
               const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-              const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+              const canonicalRow = normalizeAnimeStatusFields(cleanRow, catalogSearchNow);
               const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
                 defaultWhenEmpty: false,
                 includePlatformNamesFallback: false,
@@ -1131,6 +1661,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 rawRows = fallbackDataRes.results || [];
               }
 
+              const catalogListNow = new Date();
+              await syncAutoCompletedAnimeRowsToDb(env.DB, rawRows, catalogListNow);
+
               const translationsByAnimeId =
                 localeParam && localeParam !== 'en'
                   ? await fetchPublishedTranslationsMap(
@@ -1141,7 +1674,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                   : new Map();
               results = rawRows.map((row) => {
                 const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
-                const canonicalRow = normalizeAnimeStatusFields(cleanRow);
+                const canonicalRow = normalizeAnimeStatusFields(cleanRow, catalogListNow);
                 const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
                   defaultWhenEmpty: false,
                   includePlatformNamesFallback: false,
@@ -1951,8 +2484,18 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               // Optional rating aggregate fallback
             }
 
+            const detailNow = new Date();
+            const detailSyncRow =
+              dubMatrixRows.length > 0 ? { ...anime, dub_matrix: dubMatrixRows } : anime;
+            await syncAutoCompletedAnimeRowsToDb(env.DB, [detailSyncRow], detailNow);
+
             const { last_verified_date: rawLegacyVerifiedDate, ...cleanAnimeRaw } = anime;
-            const cleanAnime = normalizeAnimeStatusFields(cleanAnimeRaw);
+            const cleanAnimeWithMatrix =
+              dubMatrixRows.length > 0 ? { ...cleanAnimeRaw, dub_matrix: dubMatrixRows } : cleanAnimeRaw;
+            const cleanAnime = normalizeAnimeStatusFields(cleanAnimeWithMatrix, detailNow);
+            if ('dub_matrix' in cleanAnime && !('dub_matrix' in cleanAnimeRaw)) {
+              delete (cleanAnime as Record<string, unknown>).dub_matrix;
+            }
             const resolvedLastVerified =
               (typeof anime.last_verified_at === 'string' && anime.last_verified_at.trim()) ||
               (typeof rawLegacyVerifiedDate === 'string' && rawLegacyVerifiedDate.trim()) ||

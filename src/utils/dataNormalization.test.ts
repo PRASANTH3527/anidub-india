@@ -23,6 +23,10 @@ test('parseOptionalSeason parses explicit season values and returns null when om
   assert.equal(parseOptionalSeason({ release_season: '  Winter 2025  ' }), 'Winter 2025');
   assert.equal(parseOptionalSeason({ 'Release Season': 'Summer' }), 'Summer');
   assert.equal(parseOptionalSeason({ season: 'Spring' }), 'Spring');
+  assert.equal(parseOptionalSeason({ season: '3' }), 'Season 3');
+  assert.equal(parseOptionalSeason({ current_season: '5' }), 'Season 5');
+  assert.equal(parseOptionalSeason({ season: '12' }), 'Season 12');
+  assert.equal(parseOptionalSeason({ season: '0' }), null);
   assert.equal(parseOptionalSeason({ season: '' }), null);
   assert.equal(parseOptionalSeason({ title: 'No Season Row' }), null);
   assert.equal(parseOptionalSeason(undefined), null);
