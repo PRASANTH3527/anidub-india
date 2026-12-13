@@ -1581,8 +1581,8 @@ export function applyLiveScheduleToDubSeasonBreakdowns(
         p.toLowerCase()
       );
 
-      // Match active platform entries for this language (and platform, when specified on the row)
-      const matchingActive = seasonActiveEntries.filter((cp) => {
+      // Match ALL active platform entries for this language (and platform, when specified on the row)
+      let matchingActive = seasonActiveEntries.filter((cp) => {
         const langMatches =
           cp.entryLanguages.length === 0 || cp.entryLanguages.includes(langKey);
         if (!langMatches) return false;
@@ -1591,6 +1591,37 @@ export function applyLiveScheduleToDubSeasonBreakdowns(
         }
         return rowPlatforms.includes(cp.canonicalNameLower);
       });
+
+      // If no exact platform match (e.g. auto-seeded matrix row defaulted platform_name to a different
+      // sibling platform that doesn't have this language completed), still match active entries that
+      // explicitly list this language as long as no Completed entry on rowPlatforms covers this language.
+      if (matchingActive.length === 0 && rowPlatforms.length > 0) {
+        const explicitLangActive = seasonActiveEntries.filter(
+          (cp) => cp.entryLanguages.length > 0 && cp.entryLanguages.includes(langKey)
+        );
+        if (explicitLangActive.length > 0) {
+          const hasCompletedOnRowPlatform = classifiedPlatforms.some((cp) => {
+            if (cp.effectiveStatus !== 'Completed') return false;
+            if (
+              !doesPlatformEntryMatchSeason(
+                cp.explicitSeasonNum,
+                season.seasonNumber,
+                totalSeasons,
+                animeExplicitCurrentSeason
+              )
+            ) {
+              return false;
+            }
+            if (!cp.canonicalNameLower || !rowPlatforms.includes(cp.canonicalNameLower)) {
+              return false;
+            }
+            return cp.entryLanguages.length === 0 || cp.entryLanguages.includes(langKey);
+          });
+          if (!hasCompletedOnRowPlatform) {
+            matchingActive = explicitLangActive;
+          }
+        }
+      }
 
       if (matchingActive.length === 0) {
         return row;

@@ -10,26 +10,18 @@ import {
   getScheduleDateForWeekday,
   isSlotVisibleOnScheduleDate,
   matchesScheduleLanguageFilter,
-  resolvePrimarySchedulePlatform,
-  resolveScheduleEntryMeta,
+  resolveAnimeScheduleSlots,
   resolveScheduleEpisodeRelease,
   type DayName,
+  type ResolvedAnimeScheduleSlot,
 } from '../utils/schedule';
 import {
   extractEffectiveAiringStartDate,
   getEffectiveStatus,
-  getFinaleAirStatus,
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
-  normalizeCadenceToken,
-  type ScheduleCadenceKind,
 } from '../utils/animeStatus';
-import {
-  getAiringPlatformEntries,
-  getUpcomingPlatformEntries,
-  resolveAllPlatformWatchEntries,
-  type ResolvedPlatformWatchEntry,
-} from '../utils/ottHub';
+import { getUpcomingPlatformEntries } from '../utils/ottHub';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber } from '../i18n/languageRegistry';
@@ -74,130 +66,7 @@ function getLanguageAbbrev(lang: string): string {
   return map[lang] || lang.slice(0, 3).toUpperCase();
 }
 
-interface ResolvedScheduleSlot {
-  anime: Anime;
-  airingPlatforms: ResolvedPlatformWatchEntry[];
-  primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
-  entryLanguages: string[];
-  entryNote: string;
-  entryIndex?: number;
-  isPlatformOnlyAiring: boolean;
-  isCurrentlyAiringToday: boolean;
-  isFinaleDayToday: boolean;
-  airingStartDate: string | null;
-  finaleDateIso: string | null;
-  matchedDays: string[];
-  isDaily: boolean;
-  cadence: ScheduleCadenceKind;
-  verifiedTime: string | null;
-  displayLanguages: string[];
-}
-
-function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
-  const animeRec = anime as Record<string, unknown>;
-  const effectiveMainStatus = getEffectiveStatus(animeRec, now);
-  const finaleStatus = getFinaleAirStatus(animeRec, now);
-  const isFinaleDayToday = finaleStatus.isFinaleDayToday;
-  const airingPlatforms = getAiringPlatformEntries(animeRec, now);
-  const upcomingPlatforms = getUpcomingPlatformEntries(animeRec, now);
-  const inheritedPlatforms =
-    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday
-      ? resolveAllPlatformWatchEntries(animeRec).filter(
-          (p) => !p.status || (isFinaleDayToday && (p.status === 'Airing' || p.status === 'Upcoming'))
-        )
-      : [];
-
-  const schedulePlatforms =
-    airingPlatforms.length > 0
-      ? airingPlatforms
-      : upcomingPlatforms.length > 0
-        ? upcomingPlatforms
-        : inheritedPlatforms;
-
-  const isCurrentlyAiringToday = isEffectivelyAiring(animeRec, now) || isFinaleDayToday;
-  const isPlatformOnlyAiring =
-    effectiveMainStatus !== 'Airing' && !isFinaleDayToday && airingPlatforms.length > 0;
-  const primaryAiringPlatform = resolvePrimarySchedulePlatform(schedulePlatforms);
-
-  const airingStartDate =
-    primaryAiringPlatform?.airingStartDate || extractEffectiveAiringStartDate(animeRec);
-
-  const daySet = new Set<string>();
-  let isDaily = false;
-  let isMonFri = false;
-  let isSatSun = false;
-
-  const addDayToken = (rawDay?: string | null) => {
-    const clean = String(rawDay || '').trim();
-    if (!clean) return;
-    const token = normalizeCadenceToken(clean);
-    if (token === 'Daily') {
-      isDaily = true;
-      DAYS.forEach((d) => daySet.add(d.id));
-      return;
-    }
-    if (token === 'Mon-Fri') {
-      isMonFri = true;
-      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].forEach((d) => daySet.add(d));
-      return;
-    }
-    if (token === 'Sat-Sun') {
-      isSatSun = true;
-      ['Saturday', 'Sunday'].forEach((d) => daySet.add(d));
-      return;
-    }
-    const matched = DAYS.find((d) => d.id.toLowerCase() === (token || clean).toLowerCase());
-    if (matched) daySet.add(matched.id);
-  };
-
-  for (const p of schedulePlatforms) {
-    addDayToken(p.broadcastDay);
-  }
-  if (
-    daySet.size === 0 &&
-    (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday)
-  ) {
-    addDayToken(anime.broadcastDay);
-  }
-
-  const cadence: ScheduleCadenceKind = isDaily
-    ? 'daily'
-    : isMonFri
-      ? 'mon-fri'
-      : isSatSun
-        ? 'sat-sun'
-        : daySet.size > 0
-          ? 'weekly'
-          : 'unknown';
-
-  const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
-  const animeTime =
-    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday
-      ? (anime.broadcastTime?.trim() || '')
-      : '';
-  const verifiedTime = platformTime || animeTime || null;
-
-  const entryMeta = resolveScheduleEntryMeta(animeRec, primaryAiringPlatform);
-
-  return {
-    anime,
-    airingPlatforms: airingPlatforms.length > 0 ? airingPlatforms : schedulePlatforms,
-    primaryAiringPlatform,
-    entryLanguages: entryMeta.entryLanguages,
-    entryNote: entryMeta.entryNote,
-    ...(entryMeta.entryIndex !== undefined ? { entryIndex: entryMeta.entryIndex } : {}),
-    isPlatformOnlyAiring,
-    isCurrentlyAiringToday,
-    isFinaleDayToday,
-    airingStartDate,
-    finaleDateIso: finaleStatus.finaleDateIso,
-    matchedDays: Array.from(daySet),
-    isDaily,
-    cadence,
-    verifiedTime,
-    displayLanguages: entryMeta.entryLanguages,
-  };
-}
+type ResolvedScheduleSlot = ResolvedAnimeScheduleSlot<Anime>;
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   animeList: animeListProp,
@@ -289,7 +158,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             : null);
         return Boolean(upcomingStart && upcomingStart <= weekEndIso);
       })
-      .map((a) => resolveScheduleSlot(a, istNowDate))
+      .flatMap((a) =>
+        resolveAnimeScheduleSlots(a, istNowDate, { includeUpcomingWithinIso: weekEndIso })
+      )
       .filter((slot) => {
         if (!matchesScheduleLanguageFilter(slot.entryLanguages, selectedLang)) {
           return false;
@@ -298,6 +169,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           return (
             slot.anime.title.toLowerCase().includes(q) ||
             Boolean(slot.anime.japaneseTitle && slot.anime.japaneseTitle.toLowerCase().includes(q)) ||
+            slot.platformName.toLowerCase().includes(q) ||
             slot.airingPlatforms.some((p) => p.name.toLowerCase().includes(q))
           );
         }
@@ -378,6 +250,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       primaryAiringPlatform,
       isDaily,
       cadence,
+      episodesPerAir: slot.episodesPerAir,
       verifiedTime: effectiveRawTime,
       targetDayName,
       now: istNowDate,
@@ -401,7 +274,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
     return (
       <div
-        key={`${anime.id}-${targetDayName}`}
+        key={`${anime.id}-${slot.slotKey}-${targetDayName}`}
         onClick={() => onSelectAnime(anime)}
         role="button"
         tabIndex={0}

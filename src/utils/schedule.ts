@@ -16,6 +16,7 @@ import {
   formatShortMonthDay,
   getEffectivePlatformStatus,
   getEffectiveStatus,
+  getFinaleAirStatus,
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
   isOpenEndedOngoingSeries,
@@ -28,6 +29,7 @@ import {
 import {
   getAiringPlatformEntries,
   getUpcomingPlatformEntries,
+  normalizeCanonicalOttName,
   resolveAllPlatformWatchEntries,
   type ResolvedPlatformWatchEntry,
 } from './ottHub';
@@ -37,6 +39,7 @@ export { CANONICAL_BROADCAST_DAYS as SCHEDULE_DAYS, type CanonicalBroadcastDay a
 
 export interface NormalizedScheduleItem {
   id: number | string;
+  slotKey?: string;
   title: string;
   status: string;
   airing_status?: string;
@@ -56,6 +59,7 @@ export interface NormalizedScheduleItem {
   genres: string;
   cover_image: string;
   rating?: number | string | null;
+  primaryAiringPlatform?: ResolvedPlatformWatchEntry | null;
   airingPlatforms?: ResolvedPlatformWatchEntry[];
   [key: string]: any;
 }
@@ -130,9 +134,429 @@ export function matchesScheduleLanguageFilter(
   return entryLanguages.some((l) => String(l || '').trim().toLowerCase() === target);
 }
 
+export interface ResolvedAnimeScheduleSlot<TAnime = Record<string, any>> {
+  slotKey: string;
+  anime: TAnime;
+  airingPlatforms: ResolvedPlatformWatchEntry[];
+  primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
+  entryLanguages: string[];
+  entryNote: string;
+  entryIndex?: number;
+  isPlatformOnlyAiring: boolean;
+  isCurrentlyAiringToday: boolean;
+  isFinaleDayToday: boolean;
+  airingStartDate: string | null;
+  finaleDateIso: string | null;
+  matchedDays: CanonicalBroadcastDay[];
+  broadcastDay: CanonicalBroadcastDay | null;
+  isDaily: boolean;
+  cadence: ScheduleCadenceKind;
+  episodesPerAir: number;
+  verifiedTime: string | null;
+  displayLanguages: string[];
+  platformName: string;
+  canonicalStatus: 'Airing' | 'Upcoming' | 'Completed';
+}
+
+function mergeOrderedLanguages(lists: ReadonlyArray<ReadonlyArray<string>>): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const raw of list) {
+      const clean = String(raw || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(clean);
+      }
+    }
+  }
+  return merged;
+}
+
+function resolveScheduleDaysAndCadence(rawDay: string): {
+  matchedDays: CanonicalBroadcastDay[];
+  broadcastDay: CanonicalBroadcastDay | null;
+  isDaily: boolean;
+  cadence: ScheduleCadenceKind;
+} {
+  const clean = String(rawDay || '').trim();
+  if (!clean) {
+    return { matchedDays: [], broadcastDay: null, isDaily: false, cadence: 'unknown' };
+  }
+  const token = normalizeCadenceToken(clean);
+  if (token === 'Daily') {
+    return {
+      matchedDays: [...CANONICAL_BROADCAST_DAYS],
+      broadcastDay: null,
+      isDaily: true,
+      cadence: 'daily',
+    };
+  }
+  if (token === 'Mon-Fri') {
+    return {
+      matchedDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+      broadcastDay: null,
+      isDaily: false,
+      cadence: 'mon-fri',
+    };
+  }
+  if (token === 'Sat-Sun') {
+    return {
+      matchedDays: ['Saturday', 'Sunday'],
+      broadcastDay: null,
+      isDaily: false,
+      cadence: 'sat-sun',
+    };
+  }
+  const verifiedDay = normalizeBroadcastDay({ broadcast_day: token || clean });
+  if (verifiedDay) {
+    return {
+      matchedDays: [verifiedDay],
+      broadcastDay: verifiedDay,
+      isDaily: false,
+      cadence: 'weekly',
+    };
+  }
+  return { matchedDays: [], broadcastDay: null, isDaily: false, cadence: 'unknown' };
+}
+
+/**
+ * Resolves ALL active schedule slots for a single anime record from `platforms_data`
+ * (or anime-level fallback when no structured active platform entries exist).
+ *
+ * Smart same-slot grouping (Release Schedule ONLY — never mutates "Where to Watch"):
+ * - Two or more active entries for the SAME anime with the exact same normalized platform,
+ *   broadcast day/cadence, broadcast time, season label, computed episode range (`epStart`–`epEnd`
+ *   / `totalEpisodes`), `episodesPerAir`, premiere date, and note merge ONLY their deduplicated
+ *   `languages` into one clean Schedule slot.
+ * - Any difference in platform, day/cadence, time, season label, episode range, `episodesPerAir`,
+ *   or note preserves them as separate Schedule slots with unique `slotKey`s.
+ */
+export function resolveAnimeScheduleSlots<TAnime extends Record<string, any>>(
+  anime: TAnime,
+  now: Date = new Date(),
+  options: { includeUpcomingWithinIso?: string | null } = {}
+): ResolvedAnimeScheduleSlot<TAnime>[] {
+  if (!anime || typeof anime !== 'object') return [];
+
+  const includeUpcomingWithinIso = options.includeUpcomingWithinIso ?? null;
+  const effectiveMainStatus = getEffectiveStatus(anime, now);
+  const animeFinaleStatus = getFinaleAirStatus(anime, now);
+  const isAnimeFinaleDayToday =
+    animeFinaleStatus.isFinaleDayToday && !animeFinaleStatus.isAutoCompleted;
+  const isAnimeOngoing = isEffectivelyAiring(anime, now);
+
+  const airingPlatforms = getAiringPlatformEntries(anime, now);
+  const upcomingPlatforms = includeUpcomingWithinIso
+    ? getUpcomingPlatformEntries(anime, now).filter((p) =>
+        Boolean(p.airingStartDate && p.airingStartDate <= includeUpcomingWithinIso)
+      )
+    : [];
+
+  type CandidateEntry = {
+    entry: ResolvedPlatformWatchEntry | null;
+    slotMode: 'airing' | 'upcoming';
+    order: number;
+  };
+
+  const candidates: CandidateEntry[] = [];
+  const seenKeys = new Set<string>();
+
+  for (let i = 0; i < airingPlatforms.length; i++) {
+    const p = airingPlatforms[i];
+    const k = p.key || `airing::${i}`;
+    if (seenKeys.has(k)) continue;
+    seenKeys.add(k);
+    candidates.push({
+      entry: p,
+      slotMode: 'airing',
+      order: typeof p.entryIndex === 'number' ? p.entryIndex : i,
+    });
+  }
+
+  for (let i = 0; i < upcomingPlatforms.length; i++) {
+    const p = upcomingPlatforms[i];
+    const k = p.key || `upcoming::${i}`;
+    if (seenKeys.has(k)) continue;
+    seenKeys.add(k);
+    candidates.push({
+      entry: p,
+      slotMode: 'upcoming',
+      order: typeof p.entryIndex === 'number' ? p.entryIndex : 1000 + i,
+    });
+  }
+
+  // Preserve original `platforms_data` ordering across mixed airing + upcoming-this-week entries
+  candidates.sort((a, b) => a.order - b.order);
+
+  if (candidates.length === 0) {
+    const upcomingAnimeStart =
+      includeUpcomingWithinIso && effectiveMainStatus === 'Upcoming'
+        ? extractEffectiveAiringStartDate(anime)
+        : null;
+    const isUpcomingThisWeek = Boolean(
+      upcomingAnimeStart &&
+        includeUpcomingWithinIso &&
+        upcomingAnimeStart <= includeUpcomingWithinIso
+    );
+
+    if (!isAnimeOngoing && !isAnimeFinaleDayToday && !isUpcomingThisWeek) {
+      return [];
+    }
+
+    const fallbackMode: 'airing' | 'upcoming' = isUpcomingThisWeek ? 'upcoming' : 'airing';
+    const inheritedPlatforms = resolveAllPlatformWatchEntries(anime).filter(
+      (p) =>
+        !p.status ||
+        (isAnimeFinaleDayToday && (p.status === 'Airing' || p.status === 'Upcoming'))
+    );
+
+    if (inheritedPlatforms.length > 0) {
+      inheritedPlatforms.forEach((p, idx) => {
+        candidates.push({
+          entry: p,
+          slotMode: fallbackMode,
+          order: typeof p.entryIndex === 'number' ? p.entryIndex : idx,
+        });
+      });
+    } else {
+      candidates.push({ entry: null, slotMode: fallbackMode, order: 0 });
+    }
+  }
+
+  const canInheritAnimeSchedule =
+    effectiveMainStatus === 'Airing' ||
+    effectiveMainStatus === 'Upcoming' ||
+    isAnimeFinaleDayToday;
+  const animeFallbackDay = canInheritAnimeSchedule
+    ? normalizeBroadcastScheduleDay(anime) || String(anime.broadcastDay ?? anime.broadcast_day ?? '').trim()
+    : '';
+  const animeFallbackTime = canInheritAnimeSchedule
+    ? normalizeBroadcastTime(anime) || String(anime.broadcastTime ?? anime.broadcast_time ?? '').trim()
+    : '';
+  const animeFallbackPlatformName =
+    normalizePlatformString(anime.platform) ||
+    (Array.isArray(anime.streaming_partners) && anime.streaming_partners.length > 0
+      ? normalizePlatformString(anime.streaming_partners.map((p: any) => p?.name || p?.platform))
+      : '') ||
+    (Array.isArray(anime.platforms) && anime.platforms.length > 0
+      ? normalizePlatformString(anime.platforms)
+      : '') ||
+    'OTT Simulcast';
+
+  const canonicalStatus: 'Airing' | 'Upcoming' | 'Completed' =
+    effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
+      ? effectiveMainStatus
+      : 'Completed';
+
+  const todayDayName = getIstDateParts(now).dayName;
+
+  interface GroupedDraft {
+    slot: ResolvedAnimeScheduleSlot<TAnime>;
+    entryIndices: number[];
+    normalizedPlatformKey: string;
+    normalizedDayKey: string;
+    normalizedTimeKey: string;
+  }
+
+  const groupedBySignature = new Map<string, GroupedDraft>();
+  const orderedGroups: GroupedDraft[] = [];
+
+  for (const candidate of candidates) {
+    const entry = candidate.entry;
+
+    // Evaluate per-entry finale status so distinct entries never overwrite each other's finale dates
+    let entryFinale = animeFinaleStatus;
+    if (entry !== null) {
+      const scopedEntry = {
+        ...entry,
+        url: entry.directUrl || '',
+        status: entry.status || (candidate.slotMode === 'upcoming' ? 'Upcoming' : 'Airing'),
+      };
+      const scopedAnime = {
+        ...anime,
+        platforms_data: [scopedEntry],
+        streaming_partners: [scopedEntry],
+      };
+      entryFinale = getFinaleAirStatus(scopedAnime, now);
+      if (candidate.slotMode === 'airing' && entryFinale.isAutoCompleted && !entryFinale.isFinaleDayToday) {
+        continue;
+      }
+    }
+
+    const platformRawDay = entry?.broadcastDay?.trim() || '';
+    const effectiveRawDay = platformRawDay || animeFallbackDay || '';
+    const { matchedDays, broadcastDay, isDaily, cadence } =
+      resolveScheduleDaysAndCadence(effectiveRawDay);
+
+    const platformRawTime = entry?.broadcastTime?.trim() || '';
+    const verifiedTime = platformRawTime || animeFallbackTime || null;
+
+    const epsPerAir = sanitizeEpisodesPerAirCount(
+      entry?.episodesPerAir ??
+        (entry === null ? anime.episodesPerAir ?? anime.episodes_per_air : undefined)
+    );
+
+    const airingStartDate =
+      entry?.airingStartDate ||
+      (entry === null ? extractEffectiveAiringStartDate(anime) : null);
+
+    const entryMeta = resolveScheduleEntryMeta(anime, entry);
+    const platformName = entry?.name || animeFallbackPlatformName;
+
+    const refDay: CanonicalBroadcastDay = matchedDays.includes(todayDayName)
+      ? todayDayName
+      : matchedDays[0] || todayDayName;
+    const refRelease = resolveScheduleEpisodeRelease({
+      anime,
+      primaryAiringPlatform: entry,
+      isDaily,
+      cadence,
+      episodesPerAir: epsPerAir,
+      verifiedTime,
+      targetDayName: refDay,
+      now,
+    });
+
+    const normalizedPlatformKey = entry
+      ? (normalizeCanonicalOttName(entry.name) || entry.name || '').trim().toLowerCase()
+      : '__anime_fallback__';
+    const normalizedDayKey =
+      cadence === 'daily'
+        ? 'daily'
+        : cadence === 'mon-fri'
+          ? 'mon-fri'
+          : cadence === 'sat-sun'
+            ? 'sat-sun'
+            : broadcastDay
+              ? broadcastDay.toLowerCase()
+              : 'unscheduled';
+    const parsedTimeMins = parseBroadcastTimeMinutes(verifiedTime);
+    const normalizedTimeKey =
+      parsedTimeMins !== null
+        ? `m:${parsedTimeMins}`
+        : (formatBroadcastTimeIst(verifiedTime) || '').trim().toLowerCase();
+
+    const rawSeason =
+      entry?.seasonLabel?.trim() ||
+      entry?.currentSeason?.trim() ||
+      (entry?.label && extractSeasonNumber(entry.label) !== null ? entry.label.trim() : '') ||
+      '';
+    const parsedSeasonNum = extractSeasonNumber(rawSeason);
+    const normalizedSeasonKey =
+      parsedSeasonNum !== null ? `s:${parsedSeasonNum}` : rawSeason.toLowerCase();
+
+    const normalizedEpKey = [
+      refRelease.episodeNumber ?? '',
+      refRelease.episodeEnd ?? '',
+      refRelease.totalEpisodes ?? '',
+      entry?.startEpisode ?? '',
+      entry?.episodeOffset ?? 0,
+      airingStartDate ?? '',
+    ].join(':');
+    const normalizedNoteKey = entryMeta.entryNote.replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const groupSignature = [
+      candidate.slotMode,
+      normalizedPlatformKey,
+      normalizedDayKey,
+      normalizedTimeKey,
+      normalizedSeasonKey,
+      normalizedEpKey,
+      `epa:${epsPerAir}`,
+      `note:${normalizedNoteKey}`,
+    ].join('|');
+
+    const existingGroup = groupedBySignature.get(groupSignature);
+    if (existingGroup) {
+      const mergedLangs = mergeOrderedLanguages([
+        existingGroup.slot.entryLanguages,
+        entryMeta.entryLanguages,
+      ]);
+      existingGroup.slot.entryLanguages = mergedLangs;
+      existingGroup.slot.displayLanguages = mergedLangs;
+      if (entry) {
+        existingGroup.slot.airingPlatforms = [...existingGroup.slot.airingPlatforms, entry];
+      }
+      if (existingGroup.slot.primaryAiringPlatform) {
+        existingGroup.slot.primaryAiringPlatform = {
+          ...existingGroup.slot.primaryAiringPlatform,
+          languages: mergedLangs,
+        };
+      }
+      if (entryMeta.entryIndex !== undefined) {
+        existingGroup.entryIndices.push(entryMeta.entryIndex);
+      }
+      continue;
+    }
+
+    const isEntryFinaleDayToday =
+      entryFinale.isFinaleDayToday && !entryFinale.isAutoCompleted;
+    const isCurrentlyAiringToday =
+      candidate.slotMode === 'airing' || isEntryFinaleDayToday;
+    const isPlatformOnlyAiring =
+      effectiveMainStatus !== 'Airing' &&
+      !isAnimeFinaleDayToday &&
+      candidate.slotMode === 'airing' &&
+      entry !== null;
+
+    const clonedPrimary: ResolvedPlatformWatchEntry | null = entry
+      ? { ...entry, languages: [...entryMeta.entryLanguages] }
+      : null;
+
+    const draft: GroupedDraft = {
+      slot: {
+        slotKey: '',
+        anime,
+        airingPlatforms: entry ? [entry] : [],
+        primaryAiringPlatform: clonedPrimary,
+        entryLanguages: [...entryMeta.entryLanguages],
+        entryNote: entryMeta.entryNote,
+        ...(entryMeta.entryIndex !== undefined ? { entryIndex: entryMeta.entryIndex } : {}),
+        isPlatformOnlyAiring,
+        isCurrentlyAiringToday,
+        isFinaleDayToday: isEntryFinaleDayToday,
+        airingStartDate,
+        finaleDateIso: entryFinale.finaleDateIso,
+        matchedDays,
+        broadcastDay,
+        isDaily,
+        cadence,
+        episodesPerAir: epsPerAir,
+        verifiedTime,
+        displayLanguages: [...entryMeta.entryLanguages],
+        platformName,
+        canonicalStatus,
+      },
+      entryIndices: entryMeta.entryIndex !== undefined ? [entryMeta.entryIndex] : [],
+      normalizedPlatformKey,
+      normalizedDayKey,
+      normalizedTimeKey,
+    };
+
+    groupedBySignature.set(groupSignature, draft);
+    orderedGroups.push(draft);
+  }
+
+  return orderedGroups.map((group, idx) => {
+    const idxTag =
+      group.entryIndices.length > 0 ? `e${group.entryIndices.join('_')}` : `s${idx}`;
+    const slotKey = `${group.normalizedPlatformKey || 'slot'}::${group.normalizedDayKey}::${
+      group.normalizedTimeKey || 'tba'
+    }::${idxTag}::${idx}`;
+    return {
+      ...group.slot,
+      slotKey,
+    };
+  });
+}
+
 /**
  * Normalizes catalog/D1 anime records into verified Weekly Schedule entries.
- * - Includes anime whose main status is 'Airing' OR any platform inside `platforms_data` has `status === 'Airing'`.
+ * - Includes ALL active airing platform entries per anime from `platforms_data`
+ *   (with smart same-slot language merging on the Release Schedule only).
  * - Preserves ONLY verified `broadcast_day`, `broadcast_time`, platform-specific schedule fields, and episode numbers.
  * - Never fabricates modulo weekdays, fake air times, or invented Episode 1 numbers.
  */
@@ -162,48 +586,11 @@ export function buildVerifiedScheduleData(
   const unscheduledItems: NormalizedScheduleItem[] = [];
 
   for (const anime of dedupedById.values()) {
-    const airingPlatforms = getAiringPlatformEntries(anime, now);
-    const isOngoing = isEffectivelyAiring(anime, now);
-    const isFinaleToday = isFinaleDayOnSchedule(anime, now);
-    const effectiveMainStatus = getEffectiveStatus(anime, now);
-    const finaleFallbackPlatforms =
-      isFinaleToday && airingPlatforms.length === 0
-        ? resolveAllPlatformWatchEntries(anime).filter(
-            (p) => !p.status || p.status === 'Airing' || p.status === 'Upcoming'
-          )
-        : [];
-    const activeSchedulePlatforms =
-      airingPlatforms.length > 0 ? airingPlatforms : finaleFallbackPlatforms;
-    const primaryAiringPlatform = resolvePrimarySchedulePlatform(activeSchedulePlatforms);
-
-    const platformRawDay = primaryAiringPlatform?.broadcastDay?.trim() || '';
-    const animeRawScheduleDay = normalizeBroadcastScheduleDay(anime);
-    const effectiveRawDay = platformRawDay || animeRawScheduleDay || '';
-    const cadenceToken = normalizeCadenceToken(effectiveRawDay);
-    const isDaily = cadenceToken === 'Daily';
-    const isMonFri = cadenceToken === 'Mon-Fri';
-    const isSatSun = cadenceToken === 'Sat-Sun';
-    const isMultiDayCadence = isDaily || isMonFri || isSatSun;
-    const verifiedDay = isMultiDayCadence
-      ? null
-      : normalizeBroadcastDay({ broadcast_day: effectiveRawDay });
-    const cadenceKind: ScheduleCadenceKind = isDaily
-      ? 'daily'
-      : isMonFri
-        ? 'mon-fri'
-        : isSatSun
-          ? 'sat-sun'
-          : verifiedDay
-            ? 'weekly'
-            : 'unknown';
-
-    // Exclude auto-completed or completed titles once finished
-    if (!isOngoing && !isFinaleToday) {
+    const slots = resolveAnimeScheduleSlots(anime, now, { includeUpcomingWithinIso: null });
+    if (slots.length === 0) {
       continue;
     }
 
-    const platformRawTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
-    const verifiedTime = platformRawTime || normalizeBroadcastTime(anime);
     const totalEpsRaw = anime.episodes_count ?? anime.episodes ?? anime.totalEpisodes ?? null;
     const totalEps =
       totalEpsRaw !== null && totalEpsRaw !== undefined && Number(totalEpsRaw) > 0
@@ -216,55 +603,45 @@ export function buildVerifiedScheduleData(
           ? Math.floor(Number(anime.latestEpisode))
           : null;
 
-    const cleanPlatform =
-      (airingPlatforms.length > 0
-        ? primaryAiringPlatform?.name || airingPlatforms[0].name
-        : '') ||
-      normalizePlatformString(anime.platform) ||
-      (Array.isArray(anime.streaming_partners) && anime.streaming_partners.length > 0
-        ? normalizePlatformString(anime.streaming_partners.map((p: any) => p?.name || p?.platform))
-        : '') ||
-      'OTT Simulcast';
+    for (const slot of slots) {
+      const isMultiDayCadence =
+        slot.cadence === 'daily' || slot.cadence === 'mon-fri' || slot.cadence === 'sat-sun';
 
-    const canonicalStatus =
-      effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming'
-        ? effectiveMainStatus
-        : 'Completed';
+      const item: NormalizedScheduleItem = {
+        ...anime,
+        slotKey: slot.slotKey,
+        status: slot.canonicalStatus,
+        airing_status: slot.canonicalStatus,
+        broadcastDay: slot.broadcastDay,
+        broadcast_day: slot.isDaily
+          ? 'Daily'
+          : slot.cadence === 'mon-fri'
+            ? 'Mon-Fri'
+            : slot.cadence === 'sat-sun'
+              ? 'Sat-Sun'
+              : slot.broadcastDay,
+        isDaily: slot.isDaily,
+        cadence: slot.cadence,
+        ...(slot.episodesPerAir > 1 ? { episodesPerAir: slot.episodesPerAir } : {}),
+        airTime: slot.verifiedTime,
+        broadcast_time: slot.verifiedTime,
+        displayAirTime: slot.verifiedTime || 'Time TBA',
+        currentEpisode: currentEp,
+        totalEpisodes: totalEps,
+        platform: slot.platformName,
+        entryLanguages: slot.entryLanguages,
+        entryNote: slot.entryNote,
+        ...(slot.entryIndex !== undefined ? { entryIndex: slot.entryIndex } : {}),
+        ...(slot.primaryAiringPlatform ? { primaryAiringPlatform: slot.primaryAiringPlatform } : {}),
+        ...(slot.airingPlatforms.length > 0 ? { airingPlatforms: slot.airingPlatforms } : {}),
+      };
 
-    const epsPerAir = sanitizeEpisodesPerAirCount(primaryAiringPlatform?.episodesPerAir);
-    const entryMeta = resolveScheduleEntryMeta(anime, primaryAiringPlatform);
-    const item: NormalizedScheduleItem = {
-      ...anime,
-      status: canonicalStatus,
-      airing_status: canonicalStatus,
-      broadcastDay: verifiedDay,
-      broadcast_day: isDaily
-        ? 'Daily'
-        : isMonFri
-          ? 'Mon-Fri'
-          : isSatSun
-            ? 'Sat-Sun'
-            : verifiedDay,
-      isDaily,
-      cadence: cadenceKind,
-      ...(epsPerAir > 1 ? { episodesPerAir: epsPerAir } : {}),
-      airTime: verifiedTime,
-      broadcast_time: verifiedTime,
-      displayAirTime: verifiedTime || 'Time TBA',
-      currentEpisode: currentEp,
-      totalEpisodes: totalEps,
-      platform: cleanPlatform,
-      entryLanguages: entryMeta.entryLanguages,
-      entryNote: entryMeta.entryNote,
-      ...(entryMeta.entryIndex !== undefined ? { entryIndex: entryMeta.entryIndex } : {}),
-      ...(airingPlatforms.length > 0 ? { airingPlatforms } : {}),
-    };
-
-    allSimulcasts.push(item);
-    if (verifiedDay || isMultiDayCadence) {
-      scheduledItems.push(item);
-    } else {
-      unscheduledItems.push(item);
+      allSimulcasts.push(item);
+      if (slot.broadcastDay || isMultiDayCadence) {
+        scheduledItems.push(item);
+      } else {
+        unscheduledItems.push(item);
+      }
     }
   }
 
