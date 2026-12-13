@@ -2412,7 +2412,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             ? entry.label.trim()
                             : isMultiLinkPlatform && entrySpecificLanguages.length > 0
                               ? entrySpecificLanguages.slice(0, 2).join(', ')
-                              : '';
+                              : isMultiLinkPlatform && entry.seasonLabel?.trim()
+                                ? entry.seasonLabel.trim()
+                                : '';
                           const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
                             anime,
                             platform

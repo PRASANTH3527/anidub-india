@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildStreamingPartnersPayload,
+  normalizePlatformString,
   normalizeStreamingPartners,
   resolveAnimeStreamingPartners,
 } from '../utils/dataNormalization';
@@ -1120,6 +1121,163 @@ test('getUpcomingPlatformEntries isolates upcoming entry languages and note from
   assert.equal(matchesScheduleLanguageFilter(meta.entryLanguages, 'Hindi'), false);
   assert.equal(matchesScheduleLanguageFilter(meta.entryLanguages, 'Tamil'), true);
 });
+
+test('Where to Watch and Release Schedule keep distinct YouTube (Muse India) entries separate without borrowing URLs, notes, or languages', () => {
+  const preStartIst = new Date('2026-12-10T10:00:00Z'); // Thursday Dec 10 2026 IST
+  const onStartIst = new Date('2026-12-13T10:00:00Z'); // Sunday Dec 13 2026 IST
+  const dualEntryAnime = {
+    id: 904,
+    title: 'Hunter x Hunter',
+    status: 'Completed',
+    airing_status: 'Completed',
+    episodes_count: 148,
+    platform: 'YouTube (Muse India) | Cartoon Network India',
+    watch_url: 'https://youtube.com/playlist?list=PL_HINDI',
+    languages: 'Hindi, Tamil, Telugu',
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Completed',
+        languages: ['Hindi'],
+        url: 'https://youtube.com/playlist?list=PL_HINDI',
+        note: 'Complete 148 eps in Hindi',
+      },
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Upcoming',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Tamil', 'Telugu'],
+        url: '',
+        note: '',
+      },
+    ]),
+  };
+
+  // Even when fallbackPlatformNames includes 'Muse India' / 'YouTube (Muse India)',
+  // both structured entries remain separate cards and Entry 2 NEVER borrows Entry 1's URL or note.
+  const cards = resolveAllPlatformWatchEntries(dualEntryAnime, ['Muse India']);
+  assert.equal(cards.length, 2);
+
+  const entry1 = cards[0];
+  assert.equal(entry1.name, 'Muse India');
+  assert.equal(entry1.status, 'Completed');
+  assert.deepEqual(entry1.languages, ['Hindi']);
+  assert.equal(entry1.hasValidUrl, true);
+  assert.equal(entry1.directUrl, 'https://youtube.com/playlist?list=PL_HINDI');
+  assert.equal(entry1.note, 'Complete 148 eps in Hindi');
+  assert.equal(entry1.broadcastDay, undefined);
+
+  const entry2 = cards[1];
+  assert.equal(entry2.name, 'Muse India');
+  assert.equal(entry2.status, 'Upcoming');
+  assert.deepEqual(entry2.languages, ['Tamil', 'Telugu']);
+  assert.equal(entry2.hasValidUrl, false);
+  assert.equal(entry2.directUrl, null);
+  assert.equal(entry2.note, undefined);
+  assert.equal(entry2.broadcastDay, 'Daily');
+  assert.equal(entry2.airingStartDate, '2026-12-13');
+
+  // Before Dec 13: Entry 2 is Upcoming, Entry 1 is Completed
+  assert.equal(getEffectivePlatformStatus(entry1, undefined, preStartIst, dualEntryAnime), 'Completed');
+  assert.equal(getEffectivePlatformStatus(entry2, undefined, preStartIst, dualEntryAnime), 'Upcoming');
+
+  // On Dec 13: Entry 2 flips to Airing, Entry 1 stays Completed
+  assert.equal(getEffectivePlatformStatus(entry1, undefined, onStartIst, dualEntryAnime), 'Completed');
+  assert.equal(getEffectivePlatformStatus(entry2, undefined, onStartIst, dualEntryAnime), 'Airing');
+
+  // Release Schedule on Dec 13 shows only Entry 2 with Tamil & Telugu and no Hindi note
+  const schedule = buildVerifiedScheduleData([dualEntryAnime], onStartIst);
+  assert.equal(schedule.scheduledItems.length, 1);
+  const schedItem = schedule.scheduledItems[0];
+  assert.equal(schedItem.platform, 'Muse India');
+  assert.deepEqual(schedItem.entryLanguages, ['Tamil', 'Telugu']);
+  assert.equal(schedItem.entryNote, '');
+  assert.equal(matchesScheduleLanguageFilter(schedItem.entryLanguages || [], 'Tamil'), true);
+  assert.equal(matchesScheduleLanguageFilter(schedItem.entryLanguages || [], 'Telugu'), true);
+  assert.equal(matchesScheduleLanguageFilter(schedItem.entryLanguages || [], 'Hindi'), false);
+});
+
+test('Same-platform entries only deduplicate when genuinely identical and flat platform summary stays deduplicated', () => {
+  const { serializedPartners } = buildStreamingPartnersPayload(
+    [
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Completed',
+        languages: ['Hindi'],
+        url: 'https://youtube.com/playlist?list=PL_HINDI',
+        note: 'Complete 148 eps in Hindi',
+      },
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Upcoming',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Tamil', 'Telugu'],
+        url: '',
+        note: '',
+      },
+      // Different label with same URL -> must remain distinct
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Completed',
+        label: 'Re-upload Playlist',
+        languages: ['Hindi'],
+        url: 'https://youtube.com/playlist?list=PL_HINDI',
+      },
+      // Genuinely identical duplicate of Entry 1 (language order swapped) -> collapses cleanly
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Completed',
+        languages: ['Hindi'],
+        url: 'https://youtube.com/playlist?list=PL_HINDI',
+      },
+      {
+        name: 'Cartoon Network India',
+        status: 'Completed',
+        languages: ['Hindi'],
+        url: '',
+      },
+    ],
+    ['Hindi', 'Tamil', 'Telugu']
+  );
+
+  assert.equal(serializedPartners.length, 4);
+  assert.equal(serializedPartners[0].status, 'Completed');
+  assert.equal(serializedPartners[1].status, 'Upcoming');
+  assert.equal(serializedPartners[2].label, 'Re-upload Playlist');
+  assert.equal(serializedPartners[3].name, 'Cartoon Network India');
+
+  // Flat anime.platform summary string stays deduplicated
+  const flatPlatform = normalizePlatformString(serializedPartners.map((p) => p.name));
+  assert.equal(flatPlatform, 'Cartoon Network India|YouTube (Muse India)');
+
+  // Same-platform entries differing by seasonLabel or broadcastDay also stay distinct in OTT Hub
+  const distinctSeasonAndDay = resolveAllPlatformWatchEntries({
+    platforms_data: [
+      {
+        name: 'Crunchyroll',
+        url: 'https://www.crunchyroll.com/series/TEST123',
+        status: 'Airing',
+        seasonLabel: 'S1',
+        broadcastDay: 'Saturday',
+        languages: ['Hindi'],
+      },
+      {
+        name: 'Crunchyroll',
+        url: 'https://www.crunchyroll.com/series/TEST123',
+        status: 'Airing',
+        seasonLabel: 'S2',
+        broadcastDay: 'Sunday',
+        languages: ['Hindi'],
+      },
+    ],
+  });
+  assert.equal(distinctSeasonAndDay.length, 2);
+  assert.equal(distinctSeasonAndDay[0].seasonLabel, 'S1');
+  assert.equal(distinctSeasonAndDay[1].seasonLabel, 'S2');
+});
+
 
 
 

@@ -105,7 +105,7 @@ test('buildStreamingPartnersPayload preserves platform airing metadata for both 
   assert.equal(multi.serializedPartners[1].note, 'Hindi only; S3 actively airing');
 });
 
-test('resolveAllPlatformWatchEntries & getAiringPlatformEntries preserve Airing status when deduplicating alias entries', () => {
+test('resolveAllPlatformWatchEntries & getAiringPlatformEntries preserve Airing status without duplicating fallback alias names', () => {
   const mha = {
     id: 101,
     title: 'My Hero Academia',
@@ -120,23 +120,18 @@ test('resolveAllPlatformWatchEntries & getAiringPlatformEntries preserve Airing 
       },
       {
         name: 'YouTube (Ani-One)',
-        url: '',
+        url: 'https://www.youtube.com/playlist?list=PL_MHA',
         languages: ['Hindi'],
         status: 'Airing',
         broadcastDay: 'Saturday',
         broadcastTime: '05:30 PM IST',
         note: 'Hindi only; S3 actively airing',
       },
-      {
-        name: 'Ani-One India',
-        url: 'https://www.youtube.com/playlist?list=PL_MHA',
-        languages: ['Hindi'],
-      },
     ],
   };
 
   const resolved = resolveAllPlatformWatchEntries(mha, ['Crunchyroll', 'Ani-One India']);
-  assert.equal(resolved.length, 2, 'YouTube (Ani-One) and Ani-One India must deduplicate into one card');
+  assert.equal(resolved.length, 2, 'Fallback Ani-One India string alias must not duplicate structured YouTube (Ani-One) card');
 
   const aniOne = resolved.find((e) => e.name === 'Ani-One India');
   assert.ok(aniOne);

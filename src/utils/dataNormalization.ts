@@ -1062,28 +1062,40 @@ export function resolveAnimeStreamingPartners(
       const itemLabelLower = String(item.label || '').trim().toLowerCase();
       const itemLangSig = langSignature(item.languages);
 
-      // 1. Check for exact duplicate: same platform name AND same normalized URL (when non-empty)
+      // 1. Check for genuine exact duplicate across all identity fields
+      const itemStatus = item.status || '';
+      const itemSeasonLabel = String(item.seasonLabel || '').trim().toLowerCase();
+      const itemBroadcastDay = String(item.broadcastDay || '').trim().toLowerCase();
+      const itemStartDate = String(item.airingStartDate || '').trim();
+
       let exactMatch: NormalizedStreamingPartner | undefined;
-      if (itemUrlKey) {
+      if (listIdx === 0) {
         exactMatch = partners.find(
           (p) =>
             samePlatformName(p.name, itemName) &&
-            normalizeStreamingPartnerUrlKey(p.url) === itemUrlKey
+            normalizeStreamingPartnerUrlKey(p.url) === itemUrlKey &&
+            (p.status || '') === itemStatus &&
+            String(p.label || '').trim().toLowerCase() === itemLabelLower &&
+            String(p.seasonLabel || '').trim().toLowerCase() === itemSeasonLabel &&
+            langSignature(p.languages) === itemLangSig &&
+            String(p.broadcastDay || '').trim().toLowerCase() === itemBroadcastDay &&
+            String(p.airingStartDate || '').trim() === itemStartDate
+        );
+      } else if (itemUrlKey) {
+        exactMatch = partners.find(
+          (p) =>
+            samePlatformName(p.name, itemName) &&
+            normalizeStreamingPartnerUrlKey(p.url) === itemUrlKey &&
+            (p.status || '') === itemStatus &&
+            String(p.label || '').trim().toLowerCase() === itemLabelLower &&
+            String(p.seasonLabel || '').trim().toLowerCase() === itemSeasonLabel &&
+            langSignature(p.languages) === itemLangSig &&
+            String(p.broadcastDay || '').trim().toLowerCase() === itemBroadcastDay &&
+            String(p.airingStartDate || '').trim() === itemStartDate
         );
       } else {
-        // When URL is empty:
-        // - In the primary list (listIdx === 0), only treat as duplicate if name, label, AND languages all match
-        // - In secondary fallback lists (listIdx > 0), treat as already covered if any entry for that platform exists
-        exactMatch =
-          listIdx === 0
-            ? partners.find(
-                (p) =>
-                  samePlatformName(p.name, itemName) &&
-                  !normalizeStreamingPartnerUrlKey(p.url) &&
-                  String(p.label || '').trim().toLowerCase() === itemLabelLower &&
-                  langSignature(p.languages) === itemLangSig
-              )
-            : findPartnerByName(itemName);
+        // In secondary fallback lists without URL, skip only if any entry for that platform already exists
+        exactMatch = findPartnerByName(itemName);
       }
 
       if (exactMatch) {
@@ -1091,11 +1103,13 @@ export function resolveAnimeStreamingPartners(
         continue;
       }
 
-      // 2. For secondary fallback lists with a URL, backfill an existing empty-URL partner of the same platform if present
+      // 2. For secondary fallback lists with a URL, backfill an existing single-entry empty-URL partner of the same platform if compatible
       if (listIdx > 0 && itemUrlKey) {
-        const emptyTarget = partners.find(
-          (p) => samePlatformName(p.name, itemName) && !normalizeStreamingPartnerUrlKey(p.url)
-        );
+        const sameNamePartners = partners.filter((p) => samePlatformName(p.name, itemName));
+        const emptyTarget =
+          sameNamePartners.length === 1 && !normalizeStreamingPartnerUrlKey(sameNamePartners[0].url)
+            ? sameNamePartners[0]
+            : undefined;
         if (emptyTarget) {
           mergeMissingFields(emptyTarget, item);
           continue;
@@ -1181,17 +1195,19 @@ export function resolveAnimeStreamingPartners(
     );
     if (alreadyAssigned) continue;
 
-    // First try domain-based matching onto an empty partner row
-    const domainMatched = partners.find(
-      (p) => !p.url && doesUrlMatchStreamingPlatform(candidateUrl, p.name)
-    );
+    // First try domain-based matching onto an empty partner row (never borrow onto multi-entry same-platform groups)
+    const domainMatched = partners.find((p) => {
+      if (p.url || !doesUrlMatchStreamingPlatform(candidateUrl, p.name)) return false;
+      const sameNameCount = partners.filter((other) => samePlatformName(other.name, p.name)).length;
+      return sameNameCount === 1;
+    });
     if (domainMatched) {
       domainMatched.url = candidateUrl;
       continue;
     }
 
     // Otherwise, if no partner has any URL yet (or there is only 1 partner and its URL is empty), assign to the first partner
-    if (partners.length > 0 && partners.every((p) => !p.url)) {
+    if (partners.length === 1 && !partners[0].url) {
       partners[0].url = candidateUrl;
     }
   }
@@ -1363,14 +1379,22 @@ export function buildStreamingPartnersPayload(
     const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
     const canonicalLower = matchCanonicalPlatformName(resolvedName).toLowerCase();
 
-    // Only deduplicate if BOTH platform name AND normalized URL are exact duplicates
-    const existingExact = urlKey
-      ? deduped.find(
-          (item) =>
-            matchCanonicalPlatformName(item.name).toLowerCase() === canonicalLower &&
-            normalizeStreamingPartnerUrlKey(item.url) === urlKey
-        )
-      : undefined;
+    // Only deduplicate when entries are genuinely identical across platform, url, status, label, seasonLabel, languages, broadcastDay, and airingStartDate
+    const cleanLangSig = [...cleanLangs].map((l) => l.trim().toLowerCase()).filter(Boolean).sort().join(',');
+    const cleanSeasonKey = String(cleanSeasonLabel || '').trim().toLowerCase();
+    const cleanDayKey = String(cleanBroadcastDay || '').trim().toLowerCase();
+    const cleanDateKey = String(cleanStartDate || '').trim();
+    const existingExact = deduped.find(
+      (item) =>
+        matchCanonicalPlatformName(item.name).toLowerCase() === canonicalLower &&
+        normalizeStreamingPartnerUrlKey(item.url) === urlKey &&
+        (item.status || '') === (cleanStatus || '') &&
+        String(item.label || '').trim().toLowerCase() === cleanLabel.toLowerCase() &&
+        String(item.seasonLabel || '').trim().toLowerCase() === cleanSeasonKey &&
+        [...(item.languages || [])].map((l) => l.trim().toLowerCase()).filter(Boolean).sort().join(',') === cleanLangSig &&
+        String(item.broadcastDay || '').trim().toLowerCase() === cleanDayKey &&
+        String(item.airingStartDate || '').trim() === cleanDateKey
+    );
 
     if (existingExact) {
       if (!existingExact.label && cleanLabel) {

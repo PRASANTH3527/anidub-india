@@ -98,17 +98,12 @@ describe('Anime Detail — Where to Watch & Seasons & Dubs Bug Fixes', () => {
     assert.equal(formatWhereToWatchCtaBadge(staleNetflix), '3 Platforms');
   });
 
-  it('2. Deduplicates platform aliases like YouTube (Ani-One) and Ani-One India into a single card while preserving distinct playlist URLs', () => {
+  it('2. Deduplicates fallback platform aliases and genuinely identical entries while preserving distinct same-platform entries', () => {
     const mhaRecord = {
       title: 'My Hero Academia',
       platform: 'Crunchyroll, JioHotstar, YouTube (Ani-One), Ani-One India, Anime Times',
       platforms: ['Crunchyroll', 'JioHotstar', 'YouTube (Ani-One)', 'Ani-One India', 'Anime Times'],
       platforms_data: [
-        {
-          name: 'YouTube (Ani-One)',
-          url: '',
-          languages: ['Hindi'],
-        },
         {
           name: 'Ani-One India',
           url: 'https://www.youtube.com/playlist?list=PLxSscENEp7Jis-mha-hi',
@@ -134,7 +129,7 @@ describe('Anime Detail — Where to Watch & Seasons & Dubs Bug Fixes', () => {
 
     const resolved = resolveAllPlatformWatchEntries(mhaRecord, mhaRecord.platforms);
     const aniOneCards = resolved.filter((e) => e.name === 'Ani-One India');
-    assert.equal(aniOneCards.length, 1, 'Expected YouTube (Ani-One) and Ani-One India to merge into 1 card');
+    assert.equal(aniOneCards.length, 1, 'Expected fallback YouTube (Ani-One) string alias not to duplicate Ani-One India structured entry');
     assert.equal(
       aniOneCards[0].directUrl,
       'https://www.youtube.com/playlist?list=PLxSscENEp7Jis-mha-hi'

@@ -672,40 +672,65 @@ export function resolveAllPlatformWatchEntries(
     }
   };
 
-  const hasConflictingEntryIdentity = (
+  const normalizeLanguageSignature = (langs?: string[]): string =>
+    filterIndianDubLanguages(langs || [])
+      .map((l) => l.trim().toLowerCase())
+      .filter(Boolean)
+      .sort()
+      .join(',');
+
+  const areEntriesGenuinelyIdentical = (
     existing: ResolvedPlatformWatchEntry,
     incoming: {
+      directUrl: string | null;
+      hasValidUrl: boolean;
       status?: PlatformAiringStatus;
+      label?: string;
       seasonLabel?: string;
-      airingStartDate?: string;
+      languages: string[];
       broadcastDay?: string;
+      airingStartDate?: string;
     }
   ): boolean => {
-    if (existing.status && incoming.status && existing.status !== incoming.status) {
-      return true;
+    const existingUrlKey = existing.hasValidUrl
+      ? normalizeStreamingPartnerUrlKey(existing.directUrl || '')
+      : '';
+    const incomingUrlKey = incoming.hasValidUrl
+      ? normalizeStreamingPartnerUrlKey(incoming.directUrl || '')
+      : '';
+    if (existingUrlKey !== incomingUrlKey) return false;
+    if ((existing.status || '') !== (incoming.status || '')) return false;
+    if (
+      String(existing.label || '').trim().toLowerCase() !==
+      String(incoming.label || '').trim().toLowerCase()
+    ) {
+      return false;
     }
     if (
-      existing.seasonLabel &&
-      incoming.seasonLabel &&
-      existing.seasonLabel.toLowerCase() !== incoming.seasonLabel.toLowerCase()
+      String(existing.seasonLabel || '').trim().toLowerCase() !==
+      String(incoming.seasonLabel || '').trim().toLowerCase()
     ) {
-      return true;
+      return false;
     }
     if (
-      existing.airingStartDate &&
-      incoming.airingStartDate &&
-      existing.airingStartDate !== incoming.airingStartDate
+      normalizeLanguageSignature(existing.languages) !==
+      normalizeLanguageSignature(incoming.languages)
     ) {
-      return true;
+      return false;
     }
     if (
-      existing.broadcastDay &&
-      incoming.broadcastDay &&
-      existing.broadcastDay.toLowerCase() !== incoming.broadcastDay.toLowerCase()
+      String(existing.broadcastDay || '').trim().toLowerCase() !==
+      String(incoming.broadcastDay || '').trim().toLowerCase()
     ) {
-      return true;
+      return false;
     }
-    return false;
+    if (
+      String(existing.airingStartDate || '').trim() !==
+      String(incoming.airingStartDate || '').trim()
+    ) {
+      return false;
+    }
+    return true;
   };
 
   const upsertWatchEntry = (candidate: {
@@ -740,32 +765,11 @@ export function resolveAllPlatformWatchEntries(
     const samePlatformEntries = results.filter(
       (r) => normalizeCanonicalOttName(r.name).toLowerCase() === candidate.canonicalLower
     );
-    const mergeablePlatformEntries = samePlatformEntries.filter(
-      (r) => !hasConflictingEntryIdentity(r, candidate)
+    const identicalMatch = samePlatformEntries.find((r) =>
+      areEntriesGenuinelyIdentical(r, candidate)
     );
-
-    if (urlKey) {
-      // 1a. Same platform + same normalized URL -> merge into existing compatible card
-      const sameUrlMatch = mergeablePlatformEntries.find(
-        (r) => r.hasValidUrl && normalizeStreamingPartnerUrlKey(r.directUrl || '') === urlKey
-      );
-      if (sameUrlMatch) {
-        mergeEntryInto(sameUrlMatch, candidate);
-        return;
-      }
-
-      // 1b. Same platform already exists WITHOUT a URL -> upgrade that compatible card instead of duplicating
-      const emptyUrlMatch = mergeablePlatformEntries.find((r) => !r.hasValidUrl);
-      if (emptyUrlMatch) {
-        mergeEntryInto(emptyUrlMatch, candidate);
-        return;
-      }
-      // 1c. Otherwise distinct non-empty URL or distinct status/season entry -> keep both!
-    } else if (mergeablePlatformEntries.length > 0) {
-      // Empty URL candidate for an already-represented compatible entry -> merge metadata into existing card
-      const preferredTarget =
-        mergeablePlatformEntries.find((r) => r.hasValidUrl) || mergeablePlatformEntries[0];
-      mergeEntryInto(preferredTarget, candidate);
+    if (identicalMatch) {
+      mergeEntryInto(identicalMatch, candidate);
       return;
     }
 
@@ -801,6 +805,7 @@ export function resolveAllPlatformWatchEntries(
     defaultWhenEmpty: false,
     includePlatformNamesFallback: false,
   });
+  const structuredPlatformKeys = new Set<string>();
 
   if (structuredPartners.length > 0) {
     const allNames = structuredPartners
@@ -811,6 +816,7 @@ export function resolveAllPlatformWatchEntries(
       const canonicalName = normalizeCanonicalOttName(rawName) || rawName;
       if (!canonicalName) return;
       const canonicalLower = canonicalName.toLowerCase();
+      structuredPlatformKeys.add(canonicalLower);
 
       const isExplicitTvChannel = isLinearTvBroadcastChannel(canonicalName);
       let directUrl: string | null =
@@ -890,6 +896,7 @@ export function resolveAllPlatformWatchEntries(
     const canonicalName = normalizeCanonicalOttName(rawPlatformName) || rawPlatformName;
     if (!canonicalName) continue;
     const canonicalLower = canonicalName.toLowerCase();
+    if (structuredPlatformKeys.has(canonicalLower)) continue;
     const resolved = resolvePlatformWatchEntry(canonicalName, anime, fallbackList);
     upsertWatchEntry({
       canonicalName: resolved.name,

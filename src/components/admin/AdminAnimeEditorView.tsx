@@ -40,6 +40,7 @@ import {
 } from '../../utils/animeContentType';
 import { isTvBroadcastPlatformName } from '../../utils/ottHub';
 import {
+  normalizePlatformString,
   sanitizePlatformAiringStartDate,
   sanitizePlatformBroadcastDay,
   sanitizePlatformCurrentEpisode,
@@ -952,7 +953,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         languages: selectedLanguages.join(', '),
         platform:
           primaryPlatform.trim() ||
-          normalizedPartners.map((p) => p.name).join(' | ') ||
+          normalizePlatformString(normalizedPartners.map((p) => p.name)) ||
           '',
         watch_url: watchUrl.trim() || normalizedPartners.find((p) => p.url)?.url || '',
         official_source_url: officialSourceUrl.trim() || '',
