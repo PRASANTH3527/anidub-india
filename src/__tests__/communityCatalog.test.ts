@@ -720,4 +720,22 @@ describe('Personal Tracker ImgBB Upload (No Base64) & Zero External Anime APIs',
     assert.ok(source.includes('uploadPersonalTrackerPoster'));
     assert.equal(/anilist|jikan|myanimelist/i.test(source), false);
   });
+
+  it('omits Community contributor-count badge from PersonalAnimeTrackerView suggestion rows while keeping poster, metadata, Official badge, and Use action', () => {
+    const source = readFileSync(
+      new URL('../components/PersonalAnimeTrackerView.tsx', import.meta.url),
+      'utf8'
+    );
+    const suggestionSectionStart = source.indexOf('data-testid="personal-catalog-suggestions"');
+    const suggestionSectionEnd = source.indexOf('Live Poster Preview', suggestionSectionStart);
+    assert.ok(suggestionSectionStart > 0 && suggestionSectionEnd > suggestionSectionStart);
+    const suggestionSection = source.slice(suggestionSectionStart, suggestionSectionEnd);
+
+    assert.equal(suggestionSection.includes('Community •'), false);
+    assert.equal(suggestionSection.includes('contributor_count'), false);
+    assert.equal(/\b(1\s+user|\d+\s+users|userCount)\b/i.test(suggestionSection), false);
+    assert.ok(suggestionSection.includes('PersonalPosterImage'));
+    assert.ok(suggestionSection.includes("suggestion.source === 'official'"));
+    assert.ok(suggestionSection.includes('Use'));
+  });
 });

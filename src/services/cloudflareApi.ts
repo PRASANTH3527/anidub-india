@@ -4497,7 +4497,6 @@ class CloudflareApiService {
       ctrPercent: number | null;
       ctrDisplay: string;
     }>;
-    highDemandMissingDubs: import('../utils/adminPhase35Polish').HighDemandMissingDubItem[];
     completenessGaps: {
       totalScanned: number;
       flaggedCount: number;
@@ -4527,7 +4526,6 @@ class CloudflareApiService {
       languageDemand: Array.isArray(json?.languageDemand) ? json.languageDemand : [],
       totalLanguageDemandEvents: Number(json?.totalLanguageDemandEvents) || 0,
       ottPerformance: Array.isArray(json?.ottPerformance) ? json.ottPerformance : [],
-      highDemandMissingDubs: Array.isArray(json?.highDemandMissingDubs) ? json.highDemandMissingDubs : [],
       completenessGaps: json?.completenessGaps || {
         totalScanned: 0,
         flaggedCount: 0,

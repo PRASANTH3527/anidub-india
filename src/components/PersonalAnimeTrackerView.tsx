@@ -1548,7 +1548,6 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                               PERSONAL_MEDIA_TYPES.find(
                                 (t) => t.toLowerCase() === (suggestion.type || '').toLowerCase()
                               ) || 'TV Series';
-                            const userCount = suggestion.contributor_count || 1;
                             return (
                               <button
                                 key={`${suggestion.source}-${suggestion.normalized_key}`}
@@ -1570,13 +1569,9 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                                     <p className="text-xs sm:text-[13px] font-bold text-[var(--text-primary)] line-clamp-1">
                                       {suggestion.title}
                                     </p>
-                                    {suggestion.source === 'official' ? (
+                                    {suggestion.source === 'official' && (
                                       <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-400 shrink-0">
                                         Official
-                                      </span>
-                                    ) : (
-                                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 text-[10px] font-bold text-[var(--accent-primary)] shrink-0">
-                                        Community • {userCount} {userCount === 1 ? 'user' : 'users'}
                                       </span>
                                     )}
                                   </div>

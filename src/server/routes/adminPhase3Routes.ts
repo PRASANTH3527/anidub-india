@@ -35,10 +35,7 @@ import {
   type CoreContentBackupTable,
 } from '../../utils/adminPhase3Intelligence';
 import { parseLanguageArray } from '../../types';
-import {
-  computeHighDemandMissingDubs,
-  doesMissingSearchMatchCatalog,
-} from '../../utils/adminPhase35Polish';
+import { doesMissingSearchMatchCatalog } from '../../utils/adminPhase35Polish';
 import {
   isAnalyticsBotUserAgent,
   isAdminAnalyticsPath,
@@ -1490,7 +1487,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
             sharePercent: 0,
           })),
           ottPerformance: [],
-          highDemandMissingDubs: [],
           completenessGaps: {
             totalScanned: 0,
             flaggedCount: 0,
@@ -1516,7 +1512,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
       const cutoffTimestamp = resolveAnalyticsCutoffTimestamp(timeframe);
       const dismissedSet = new Set<string>();
 
-      const [demandEventsRes, dismissedRes, catalogLookup, dmRes] = await Promise.all([
+      const [demandEventsRes, dismissedRes, catalogLookup] = await Promise.all([
         getCappedDemandEvents(env.DB, cutoffTimestamp, forceRefresh),
         env.DB.prepare(
           `SELECT normalized_query FROM analytics_dismissed_searches LIMIT 250`
@@ -1524,17 +1520,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           .all<{ normalized_query: string }>()
           .catch(() => ({ results: [] })),
         getLightweightCatalogLookup(env.DB, forceRefresh),
-        env.DB.prepare(
-          'SELECT anime_id, language_code, availability_status, verified_at FROM anime_dub_matrix LIMIT 1000'
-        )
-          .all<Record<string, any>>()
-          .catch(async () => {
-            return env.DB!.prepare(
-              'SELECT anime_id, language, availability_status, verified_at FROM anime_dub_matrix LIMIT 1000'
-            )
-              .all<Record<string, any>>()
-              .catch(() => ({ results: [] }));
-          }),
       ]);
 
       const tableReady = demandEventsRes.tableReady;
@@ -1559,16 +1544,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
       const mergedMissingSearchesMap = new Map<
         string,
         { queryText: string; searchCount: number; lastSearchedAt: string }
-      >();
-      const animeDemandStatsById = new Map<
-        number,
-        {
-          anime_id: number;
-          detail_views: number;
-          watchlist_adds: number;
-          ott_clicks: number;
-          translation_requests: number;
-        }
       >();
 
       for (const ev of demandRows) {
@@ -1634,28 +1609,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           }
           ottMap.set(key, curr);
         }
-
-        // 4. Per-Anime Demand Events for High-Demand Missing Dubs
-        if (ev.anime_id !== null && ev.anime_id !== undefined && String(ev.anime_id).trim() !== '') {
-          const idNum = Number(ev.anime_id);
-          if (Number.isFinite(idNum) && idNum > 0) {
-            let st = animeDemandStatsById.get(idNum);
-            if (!st) {
-              st = {
-                anime_id: idNum,
-                detail_views: 0,
-                watchlist_adds: 0,
-                ott_clicks: 0,
-                translation_requests: 0,
-              };
-              animeDemandStatsById.set(idNum, st);
-            }
-            if (evType === 'anime_detail_view') st.detail_views += 1;
-            else if (evType === 'watchlist_add') st.watchlist_adds += 1;
-            else if (evType === 'ott_click') st.ott_clicks += 1;
-            else if (evType === 'translation_request') st.translation_requests += 1;
-          }
-        }
       }
 
       const totalLangEvents = Array.from(countByCode.values()).reduce((a, b) => a + b, 0);
@@ -1697,24 +1650,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         )
         .slice(0, 25);
 
-      const highDemandMissingDubs = computeHighDemandMissingDubs(
-        animeRows.map((a) => ({
-          id: Number(a.id),
-          title: String(a.title || ''),
-          slug: a.slug ? String(a.slug) : null,
-          poster_url: a.cover_image ? String(a.cover_image) : null,
-          languages: a.languages,
-        })),
-        Array.from(animeDemandStatsById.values()),
-        (dmRes.results || []).map((m) => ({
-          anime_id: Number(m.anime_id),
-          language: String(m.language || m.language_code || ''),
-          language_code: String(m.language_code || m.language || ''),
-          verified: Boolean(m.verified_at || Number(m.verified) === 1 || m.verified === true),
-          status: String(m.availability_status || m.status || 'complete'),
-        }))
-      );
-
       const responsePayload = {
         success: true,
         tableReady,
@@ -1723,7 +1658,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         languageDemand,
         totalLanguageDemandEvents: totalLangEvents,
         ottPerformance,
-        highDemandMissingDubs,
         completenessGaps: {
           totalScanned: animeRows.length,
           flaggedCount: 0,

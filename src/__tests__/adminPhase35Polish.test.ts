@@ -11,7 +11,6 @@ import {
   computeAnimeRevisionDiff,
   checkDailyAiUsageQuota,
   scanExtendedDataHealth,
-  computeHighDemandMissingDubs,
   doesMissingSearchMatchCatalog,
 } from '../utils/adminPhase35Polish';
 import { validateContentDemandEvent } from '../utils/adminPhase3Intelligence';
@@ -274,38 +273,6 @@ test('scanExtendedDataHealth flags orphan franchise links and conflicting watch 
   assert.equal('missingExternalIds' in report, false);
 });
 
-test('computeHighDemandMissingDubs ranks high-demand titles missing verified Tamil/Hindi/Telugu dubs', () => {
-  const ranked = computeHighDemandMissingDubs(
-    [
-      { id: 1, title: 'Fully Dubbed Hit', slug: 'fully-dubbed' },
-      { id: 2, title: 'Needs Tamil & Telugu', slug: 'needs-tamil-telugu' },
-      { id: 3, title: 'Top Missing Dub', slug: 'top-missing-dub' },
-    ],
-    [
-      { anime_id: 1, detail_views: 500, watchlist_adds: 100 },
-      { anime_id: 2, detail_views: 80, watchlist_adds: 20, ott_clicks: 10 },
-      { anime_id: 3, detail_views: 250, watchlist_adds: 50, translation_requests: 30 },
-    ],
-    [
-      { anime_id: 1, language: 'Tamil', verified: 1, status: 'complete' },
-      { anime_id: 1, language: 'Hindi', verified: 1, status: 'complete' },
-      { anime_id: 1, language: 'Telugu', verified: 1, status: 'partial' },
-      { anime_id: 2, language: 'Hindi', verified: 1, status: 'complete' },
-      { anime_id: 3, language: 'Tamil', verified: 0, status: 'complete' }, // unverified should not count
-    ]
-  );
-
-  assert.equal(ranked.length, 2);
-  assert.equal(ranked[0].anime_id, 3);
-  assert.equal(ranked[0].total_demand_events, 330);
-  assert.deepEqual(ranked[0].missing_languages, ['Tamil', 'Hindi', 'Telugu']);
-
-  assert.equal(ranked[1].anime_id, 2);
-  assert.equal(ranked[1].total_demand_events, 110);
-  assert.deepEqual(ranked[1].verified_languages, ['Hindi']);
-  assert.deepEqual(ranked[1].missing_languages, ['Tamil', 'Telugu']);
-});
-
 test('validateContentDemandEvent supports Phase 3.5 anime_detail_view, watchlist_add, and translation_request', () => {
   const detail = validateContentDemandEvent({
     event_type: 'anime_detail_view',
@@ -335,41 +302,27 @@ test('validateContentDemandEvent supports Phase 3.5 anime_detail_view, watchlist
   assert.equal(missingAnimeId.ok, false);
 });
 
-test('Edge Analytics v2: computeHighDemandMissingDubs reads anime.languages and never falsely flags fully dubbed titles', () => {
-  const ranked = computeHighDemandMissingDubs(
-    [
-      {
-        id: 10,
-        title: 'Lord of Mysteries',
-        slug: 'lord-of-mysteries',
-        languages: '["Tamil","Hindi","Telugu"]',
-      },
-      {
-        id: 11,
-        title: 'Chainsaw Man: The Movie - Reze Arc',
-        slug: 'chainsaw-man-reze-arc',
-        languages: 'Tamil, Hindi, Telugu',
-      },
-      {
-        id: 12,
-        title: 'Partial Dub Anime',
-        slug: 'partial-dub-anime',
-        languages: '["Hindi"]',
-      },
-    ],
-    [
-      { anime_id: 10, detail_views: 150, watchlist_adds: 40 },
-      { anime_id: 11, detail_views: 200, watchlist_adds: 60 },
-      { anime_id: 12, detail_views: 90, watchlist_adds: 10 },
-    ],
-    [] // empty anime_dub_matrix
+test('Edge Analytics omits High-Demand Missing Dubs card and avoids querying anime_dub_matrix in demand endpoint', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dashboardSource = readFileSync(
+    new URL('../components/AnalyticsDashboard.tsx', import.meta.url),
+    'utf8'
   );
+  assert.equal(dashboardSource.includes('High-Demand Missing Dubs'), false);
+  assert.equal(dashboardSource.includes('high-demand-missing-dubs-card'), false);
+  assert.ok(dashboardSource.includes('Edge Analytics &amp; Content Demand'));
+  assert.ok(dashboardSource.includes('Most Searched Missing Anime'));
 
-  // Titles 10 and 11 already have Tamil, Hindi, and Telugu in anime.languages -> never flagged!
-  assert.equal(ranked.length, 1);
-  assert.equal(ranked[0].anime_id, 12);
-  assert.deepEqual(ranked[0].verified_languages, ['Hindi']);
-  assert.deepEqual(ranked[0].missing_languages, ['Tamil', 'Telugu']);
+  const routesSource = readFileSync(
+    new URL('../server/routes/adminPhase3Routes.ts', import.meta.url),
+    'utf8'
+  );
+  const demandStart = routesSource.indexOf("path === '/api/admin/analytics/demand'");
+  const demandEnd = routesSource.indexOf("path === '/api/admin/backup/stats'", demandStart);
+  assert.ok(demandStart > 0 && demandEnd > demandStart);
+  const demandSlice = routesSource.slice(demandStart, demandEnd);
+  assert.equal(demandSlice.includes('anime_dub_matrix'), false);
+  assert.equal(demandSlice.includes('highDemandMissingDubs'), false);
 });
 
 test('Edge Analytics v2: doesMissingSearchMatchCatalog auto-hides queries matching published catalog titles', () => {
