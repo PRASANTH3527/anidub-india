@@ -309,9 +309,14 @@ test('Edge Analytics omits High-Demand Missing Dubs card and avoids querying ani
     'utf8'
   );
   assert.equal(dashboardSource.includes('High-Demand Missing Dubs'), false);
+  assert.equal(dashboardSource.includes('Flagged Titles'), false);
+  assert.equal(dashboardSource.includes('All high-demand titles'), false);
   assert.equal(dashboardSource.includes('high-demand-missing-dubs-card'), false);
+  assert.equal(dashboardSource.includes('highDemandMissingDubs'), false);
+  assert.equal(dashboardSource.includes('onJumpToDubsMatrix'), false);
   assert.ok(dashboardSource.includes('Edge Analytics &amp; Content Demand'));
   assert.ok(dashboardSource.includes('Most Searched Missing Anime'));
+  assert.ok(dashboardSource.includes('Regional Dub Language Demand'));
 
   const routesSource = readFileSync(
     new URL('../server/routes/adminPhase3Routes.ts', import.meta.url),

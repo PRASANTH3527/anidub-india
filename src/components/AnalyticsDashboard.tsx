@@ -40,7 +40,6 @@ export interface AnalyticsDashboardProps {
   onAddMissingAnimeTitle?: (missingTitle: string) => void;
   onPrefillAddAnime?: (prefilledTitle: string) => void;
   onJumpToDataHealth?: (filterKey?: string) => void;
-  onJumpToDubsMatrix?: () => void;
   onNavigateTab?: (tab: 'health' | 'catalog' | 'franchises') => void;
   onOpenEditorForAnime?: (animeId: number, targetTab?: 'dubs' | 'identity') => void;
 }

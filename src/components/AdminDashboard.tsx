@@ -1916,7 +1916,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   handleSelectNavTab('data_health');
                 }}
-                onJumpToDubsMatrix={() => handleFilterCatalogByLanguage('Unverified')}
               />
             </Suspense>
           )}
