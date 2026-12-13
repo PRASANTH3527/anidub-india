@@ -1398,3 +1398,112 @@ export function hasExplicitPlatformVerification(
     isTruthyFlag(anime.india_verified)
   );
 }
+
+const KNOWN_WATCH_LANGUAGE_TOKENS = new Set([
+  'hindi',
+  'tamil',
+  'telugu',
+  'malayalam',
+  'kannada',
+  'bengali',
+  'marathi',
+  'gujarati',
+  'punjabi',
+  'odia',
+  'oriya',
+  'assamese',
+  'urdu',
+  'english',
+  'japanese',
+  'hi',
+  'ta',
+  'te',
+  'ml',
+  'kn',
+  'bn',
+  'mr',
+  'gu',
+  'pa',
+  'or',
+  'as',
+  'ur',
+  'en',
+  'ja',
+  'jp',
+  'jpn',
+]);
+
+/**
+ * Returns true when a platform card header sub-label (e.g. "Hindi", "Tamil & Telugu",
+ * "Hindi, Tamil", "Tamil / Telugu", "Hindi + Tamil", "Hindi Dub") is solely language
+ * names or repeats the card's displayed language pills.
+ */
+export function isLanguageOnlyPlatformSubLabel(
+  rawLabel: string | null | undefined,
+  entryLanguages: readonly string[] = []
+): boolean {
+  const trimmed = String(rawLabel || '').trim();
+  if (!trimmed) return false;
+
+  const entryLangSet = new Set(
+    entryLanguages
+      .map((l) => String(l || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const parts = trimmed
+    .split(/\s*(?:,|&|\+|\/|\||•|\band\b)\s*/i)
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (parts.length === 0) return false;
+
+  return parts.every((part) => {
+    const normalized = part.replace(/\s+(?:dub|dubbed|audio)$/i, '').trim();
+    return (
+      KNOWN_WATCH_LANGUAGE_TOKENS.has(part) ||
+      KNOWN_WATCH_LANGUAGE_TOKENS.has(normalized) ||
+      entryLangSet.has(part) ||
+      entryLangSet.has(normalized)
+    );
+  });
+}
+
+/**
+ * Computes the optional non-language header sub-label rendered after `•` next to the
+ * platform name in "Where to Watch (India)" cards.
+ * - Never auto-generates a language suffix from `entry.languages` (languages appear once as pills below).
+ * - Suppresses `entry.label` (or `seasonLabel`) whenever it is language-only or repeats `languages`.
+ * - Preserves explicit non-language labels like "S3" or "Season 3".
+ */
+export function resolveWhereToWatchHeaderSubLabel(
+  entry: {
+    label?: string | null;
+    seasonLabel?: string | null;
+    languages?: readonly string[] | null;
+  },
+  options: {
+    isMultiLinkPlatform?: boolean;
+    displayedLanguages?: readonly string[];
+  } = {}
+): string {
+  const langs = [
+    ...(Array.isArray(entry.languages) ? entry.languages : []),
+    ...(Array.isArray(options.displayedLanguages) ? options.displayedLanguages : []),
+  ];
+
+  const explicitLabel = String(entry.label || '').trim();
+  if (explicitLabel && !isLanguageOnlyPlatformSubLabel(explicitLabel, langs)) {
+    return explicitLabel;
+  }
+
+  if (options.isMultiLinkPlatform) {
+    const seasonLabel = String(entry.seasonLabel || '').trim();
+    if (seasonLabel && !isLanguageOnlyPlatformSubLabel(seasonLabel, langs)) {
+      return seasonLabel;
+    }
+  }
+
+  return '';
+}
+

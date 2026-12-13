@@ -1,11 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   LINEAR_TV_BROADCAST_CHANNELS,
   isLinearTvBroadcastChannel,
   resolvePlatformWatchEntry,
   resolveAllPlatformWatchEntries,
   formatWhereToWatchCtaBadge,
+  isLanguageOnlyPlatformSubLabel,
+  resolveWhereToWatchHeaderSubLabel,
 } from '../utils/ottHub';
 import {
   buildDubProgressBreakdown,
@@ -306,5 +310,113 @@ describe('Anime Detail — Where to Watch & Seasons & Dubs Bug Fixes', () => {
       ['Hindi', 'Tamil']
     );
     assert.deepEqual(dubCards[0].platforms, ['Ani-One India', 'Crunchyroll']);
+  });
+
+  it('5. Does not render duplicate colored language text next to platform names in Where to Watch (India) cards', () => {
+    // Two separate Crunchyroll cards (Hindi & Tamil) must stay separate and never auto-append "• Hindi" / "• Tamil"
+    const separateCrunchyroll = resolveAllPlatformWatchEntries({
+      platforms_data: [
+        {
+          name: 'Crunchyroll',
+          url: 'https://www.crunchyroll.com/series/G1/anime-hi',
+          languages: ['Hindi'],
+          label: '',
+        },
+        {
+          name: 'Crunchyroll',
+          url: 'https://www.crunchyroll.com/series/G1/anime-ta',
+          languages: ['Tamil'],
+          label: 'Tamil',
+        },
+      ],
+    });
+    assert.equal(separateCrunchyroll.length, 2, 'Distinct Crunchyroll entries must remain separate');
+    assert.deepEqual(separateCrunchyroll[0].languages, ['Hindi']);
+    assert.deepEqual(separateCrunchyroll[1].languages, ['Tamil']);
+
+    // Empty label on multi-link Crunchyroll with languages: ["Hindi"] -> NO "• Hindi" header suffix
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(separateCrunchyroll[0], {
+        isMultiLinkPlatform: true,
+        displayedLanguages: separateCrunchyroll[0].languages,
+      }),
+      ''
+    );
+
+    // Explicit language label (label: "Hindi" or "Tamil") -> suppressed so language only appears in pill badge
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(
+        { label: 'Hindi', languages: ['Hindi'] },
+        { isMultiLinkPlatform: false, displayedLanguages: ['Hindi'] }
+      ),
+      ''
+    );
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(separateCrunchyroll[1], {
+        isMultiLinkPlatform: true,
+        displayedLanguages: separateCrunchyroll[1].languages,
+      }),
+      ''
+    );
+
+    // Multi-language combinations (case-insensitive) are also suppressed
+    for (const langOnly of [
+      'hindi',
+      'Tamil',
+      'Telugu',
+      'Tamil & Telugu',
+      'Hindi, Tamil',
+      'Hindi / Tamil / Telugu',
+      'Tamil + Telugu',
+      'Hindi Dub',
+    ]) {
+      assert.equal(
+        isLanguageOnlyPlatformSubLabel(langOnly, ['Hindi', 'Tamil', 'Telugu']),
+        true,
+        `Expected "${langOnly}" to be recognized as language-only`
+      );
+      assert.equal(
+        resolveWhereToWatchHeaderSubLabel(
+          { label: langOnly, languages: ['Hindi', 'Tamil', 'Telugu'] },
+          { isMultiLinkPlatform: true, displayedLanguages: ['Hindi', 'Tamil', 'Telugu'] }
+        ),
+        ''
+      );
+    }
+
+    // Non-language labels like "S3" or "Season 3" still display cleanly
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(
+        { label: 'S3', languages: ['Hindi'] },
+        { isMultiLinkPlatform: true, displayedLanguages: ['Hindi'] }
+      ),
+      'S3'
+    );
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(
+        { label: 'Season 3', languages: ['Tamil'] },
+        { isMultiLinkPlatform: false, displayedLanguages: ['Tamil'] }
+      ),
+      'Season 3'
+    );
+    assert.equal(
+      resolveWhereToWatchHeaderSubLabel(
+        { label: '', seasonLabel: 'Season 2', languages: ['Hindi'] },
+        { isMultiLinkPlatform: true, displayedLanguages: ['Hindi'] }
+      ),
+      'Season 2'
+    );
+
+    // Verify AnimeDetailPage uses resolveWhereToWatchHeaderSubLabel and never auto-appends entrySpecificLanguages
+    const detailSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/AnimeDetailPage.tsx'),
+      'utf-8'
+    );
+    assert.ok(detailSrc.includes('resolveWhereToWatchHeaderSubLabel(entry,'));
+    assert.equal(
+      detailSrc.includes("isMultiLinkPlatform && entrySpecificLanguages.length > 0"),
+      false,
+      'AnimeDetailPage must not auto-append entrySpecificLanguages next to the platform name'
+    );
   });
 });

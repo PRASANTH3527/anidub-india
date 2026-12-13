@@ -20,6 +20,7 @@ import {
   formatWhereToWatchCtaBadge,
   normalizeCanonicalOttName,
   resolveAllPlatformWatchEntries,
+  resolveWhereToWatchHeaderSubLabel,
 } from '../utils/ottHub';
 import { OptimizedImage } from './OptimizedImage';
 import {
@@ -2408,13 +2409,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             entrySpecificLanguages.length > 0
                               ? entrySpecificLanguages
                               : getLanguagesForPlatform(platform);
-                          const displaySubLabel = entry.label?.trim()
-                            ? entry.label.trim()
-                            : isMultiLinkPlatform && entrySpecificLanguages.length > 0
-                              ? entrySpecificLanguages.slice(0, 2).join(', ')
-                              : isMultiLinkPlatform && entry.seasonLabel?.trim()
-                                ? entry.seasonLabel.trim()
-                                : '';
+                          const displaySubLabel = resolveWhereToWatchHeaderSubLabel(entry, {
+                            isMultiLinkPlatform,
+                            displayedLanguages: platformLanguages,
+                          });
                           const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
                             anime,
                             platform
