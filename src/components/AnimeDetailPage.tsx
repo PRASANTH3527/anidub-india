@@ -18,6 +18,7 @@ import { generateOttUrl } from '../utils/ottRedirect';
 import {
   formatPlatformScheduleMeta,
   formatWhereToWatchCtaBadge,
+  groupWhereToWatchCards,
   normalizeCanonicalOttName,
   resolveAllPlatformWatchEntries,
   resolveWhereToWatchHeaderSubLabel,
@@ -1421,20 +1422,6 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     [verifiedPlatforms, mergedAnimeRecord, anime]
   );
 
-  const platformOccurrenceCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const entry of resolvedWatchPlatforms) {
-      const key = (normalizeCanonicalOttName(entry.name) || entry.name).toLowerCase();
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    return counts;
-  }, [resolvedWatchPlatforms]);
-
-  const allTvBroadcastOnly =
-    resolvedWatchPlatforms.length > 0 &&
-    resolvedWatchPlatforms.every((entry) => entry.isTvBroadcast);
-  const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(resolvedWatchPlatforms);
-
   const effectiveAnimeStatus = useMemo(
     () => getEffectiveStatus(anime as Record<string, unknown>, istNowDate),
     [anime, istNowMs]
@@ -1443,6 +1430,29 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     () => extractEffectiveAiringStartDate(anime as Record<string, unknown>),
     [anime]
   );
+
+  const groupedWatchCards = useMemo(
+    () =>
+      groupWhereToWatchCards(resolvedWatchPlatforms, {
+        now: istNowDate,
+        animeContext: anime as Record<string, unknown>,
+        fallbackStatus: effectiveAnimeStatus === 'Upcoming' ? 'Upcoming' : undefined,
+      }),
+    [resolvedWatchPlatforms, istNowMs, anime, effectiveAnimeStatus]
+  );
+
+  const platformOccurrenceCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const card of groupedWatchCards) {
+      counts.set(card.canonicalKey, (counts.get(card.canonicalKey) || 0) + 1);
+    }
+    return counts;
+  }, [groupedWatchCards]);
+
+  const allTvBroadcastOnly =
+    resolvedWatchPlatforms.length > 0 &&
+    resolvedWatchPlatforms.every((entry) => entry.isTvBroadcast);
+  const whereToWatchCtaBadge = formatWhereToWatchCtaBadge(groupedWatchCards);
 
   const airingWatchPlatforms = useMemo(
     () =>
@@ -2402,45 +2412,39 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       )}
                     </div>
 
-                    {resolvedWatchPlatforms.length > 0 ? (
+                    {groupedWatchCards.length > 0 ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {resolvedWatchPlatforms.map((entry, idx) => {
-                          const platform = entry.name;
-                          const canonicalKey = (
-                            normalizeCanonicalOttName(platform) || platform
-                          ).toLowerCase();
-                          const isMultiLinkPlatform = (platformOccurrenceCounts.get(canonicalKey) || 0) > 1;
-                          const entrySpecificLanguages = filterIndianDubLanguages(entry.languages);
+                        {groupedWatchCards.map((cardItem, idx) => {
+                          const entry = cardItem.entry;
+                          const platform = cardItem.name;
+                          const isMultiLinkPlatform =
+                            (platformOccurrenceCounts.get(cardItem.canonicalKey) || 0) > 1;
                           const platformLanguages =
-                            entrySpecificLanguages.length > 0
-                              ? entrySpecificLanguages
+                            cardItem.languages.length > 0
+                              ? cardItem.languages
                               : getLanguagesForPlatform(platform);
-                          const displaySubLabel = resolveWhereToWatchHeaderSubLabel(entry, {
-                            isMultiLinkPlatform,
-                            displayedLanguages: platformLanguages,
-                          });
+                          const displaySubLabel =
+                            cardItem.kind === 'season-group'
+                              ? ''
+                              : resolveWhereToWatchHeaderSubLabel(entry, {
+                                  isMultiLinkPlatform,
+                                  displayedLanguages: platformLanguages,
+                                });
                           const isPlatformExplicitlyVerified = hasExplicitPlatformVerification(
                             anime,
                             platform
                           );
-                          const entryRenderKey = entry.key || `${platform}-${idx}`;
-                          const effectivePlatformStatus = getEffectivePlatformStatus(
-                            entry,
-                            effectiveAnimeStatus === 'Upcoming' ? 'Upcoming' : undefined,
-                            istNowDate,
-                            anime as Record<string, unknown>
-                          );
-                          const isPlatformAiring = effectivePlatformStatus === 'Airing';
-                          const isPlatformUpcoming = effectivePlatformStatus === 'Upcoming';
-                          const platformUpcomingStartDate =
-                            entry.airingStartDate ||
-                            (effectiveAnimeStatus === 'Upcoming' ? animeAiringStartDate : null);
+                          const entryRenderKey = cardItem.key || `${platform}-${idx}`;
+                          const effectivePlatformStatus = cardItem.effectiveStatus;
+                          const isPlatformAiring = cardItem.isAiring;
+                          const isPlatformUpcoming = cardItem.isUpcoming;
+                          const platformUpcomingStartDate = cardItem.upcomingStartDate;
                           const isPlatformCompletedSubtle =
                             effectivePlatformStatus === 'Completed' && hasAnyAiringPlatform;
                           const isPlatformPartialSubtle =
                             effectivePlatformStatus === 'Partial' && hasAnyAiringPlatform;
-                          const scheduleMeta = formatPlatformScheduleMeta(entry);
-                          const platformNote = entry.note?.trim() || '';
+                          const scheduleMeta = cardItem.scheduleMeta;
+                          const cardNotes = cardItem.notes;
 
                           const renderPlatformStatusBadge = () => {
                             if (isPlatformAiring) {
@@ -2489,7 +2493,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           };
 
                           const renderPlatformAiringMeta = () => {
-                            if (!scheduleMeta && !platformNote) return null;
+                            if (!scheduleMeta && cardNotes.length === 0) return null;
                             return (
                               <div
                                 data-testid="platform-airing-meta"
@@ -2509,11 +2513,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     <span>{scheduleMeta}</span>
                                   </div>
                                 )}
-                                {platformNote && (
-                                  <p className="text-[var(--text-muted)] break-words">
-                                    {platformNote}
+                                {cardNotes.map((noteItem, noteIdx) => (
+                                  <p
+                                    key={`${entryRenderKey}-note-${noteIdx}`}
+                                    className="text-[var(--text-muted)] break-words"
+                                  >
+                                    {noteItem.seasonLabel ? `${noteItem.seasonLabel}: ${noteItem.text}` : noteItem.text}
                                   </p>
-                                )}
+                                ))}
                               </div>
                             );
                           };
@@ -2523,6 +2530,94 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             : isPlatformUpcoming
                               ? 'border-[#FBBF24]/35 bg-[#FBBF24]/[0.04]'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]';
+
+                          if (cardItem.kind === 'season-group') {
+                            return (
+                              <div
+                                key={entryRenderKey}
+                                data-testid="platform-ott-season-group-card"
+                                data-anime-id={String(anime.id)}
+                                data-anime-title={anime.title}
+                                className={`min-h-[58px] px-3.5 py-2.5 rounded-[12px] border flex flex-col gap-2.5 ${cardBorderTone}`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
+                                    <PlatformIcon
+                                      platform={platform}
+                                      className="w-4 h-4 text-[var(--text-primary)]"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[14px] font-bold text-[var(--text-primary)] break-words">
+                                        {platform}
+                                      </span>
+                                      {renderPlatformStatusBadge()}
+                                      {isPlatformExplicitlyVerified && (
+                                        <span className="px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/12 text-[#059669] dark:text-[#34D399] text-[10px] font-bold">
+                                          Verified India
+                                        </span>
+                                      )}
+                                    </div>
+                                    {platformLanguages.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {platformLanguages.map((lang) => (
+                                          <span
+                                            key={lang}
+                                            className="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]"
+                                          >
+                                            {lang}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {renderPlatformAiringMeta()}
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 pl-12">
+                                  {cardItem.seasonLinks.map((link) => (
+                                    <a
+                                      key={link.key}
+                                      data-testid="platform-season-link-btn"
+                                      data-season-label={link.label}
+                                      data-anime-id={String(anime.id)}
+                                      href={link.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={() => {
+                                        void cloudflareApi.trackDemandEvent({
+                                          event_type: 'ott_click',
+                                          anime_id: String(anime.id),
+                                          platform_name: platform,
+                                          language_code: uiLocale,
+                                        });
+                                      }}
+                                      className={`min-h-[28px] px-2.5 py-1 rounded-[8px] border inline-flex items-center gap-1 text-[11px] font-bold transition-transform duration-150 active:scale-[0.97] ${
+                                        link.isAiring
+                                          ? 'bg-[#34D399]/15 border-[#34D399]/45 text-[#059669] dark:text-[#34D399] hover:bg-[#34D399]/25'
+                                          : link.isUpcoming
+                                            ? 'bg-[#FBBF24]/15 border-[#FBBF24]/45 text-[#B45309] dark:text-[#FBBF24] hover:bg-[#FBBF24]/25'
+                                            : 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/30 text-[var(--accent-primary)] hover:border-[var(--accent-primary)]/60'
+                                      }`}
+                                    >
+                                      <span>{link.shortLabel}</span>
+                                      {link.isAiring && (
+                                        <span className="text-[10px] font-extrabold opacity-90">
+                                          • Airing
+                                        </span>
+                                      )}
+                                      {!link.isAiring && link.isUpcoming && (
+                                        <span className="text-[10px] font-extrabold opacity-90">
+                                          • Upcoming
+                                        </span>
+                                      )}
+                                      <ExternalLink className="w-3 h-3 shrink-0" />
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          }
 
                           if (entry.isTvBroadcast) {
                             return (

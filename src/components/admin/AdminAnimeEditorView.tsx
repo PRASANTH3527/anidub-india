@@ -40,6 +40,7 @@ import {
 } from '../../utils/animeContentType';
 import { isTvBroadcastPlatformName } from '../../utils/ottHub';
 import {
+  inferPlatformNameFromUrl,
   normalizePlatformString,
   sanitizePlatformAiringStartDate,
   sanitizePlatformBroadcastDay,
@@ -461,7 +462,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setLastVerifiedAt(String(src.last_verified_at || '').slice(0, 10));
 
     const mapRawPartnerDraft = (p: any): PartnerDraft => {
-      const pName = String(p.name || p.platform || '').trim();
+      const pName =
+        String(p.name || '').trim() ||
+        String(p.platform || '').trim() ||
+        inferPlatformNameFromUrl(p.url);
       const rawStatus = String(p.status || p.airing_status || '').trim();
       const normStatus: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial' =
         rawStatus === 'Upcoming' ||
@@ -840,9 +844,13 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setIsSubmitting(true);
     try {
       const normalizedPartners = partners
-        .filter((p) => p.name.trim())
+        .map((p) => ({
+          ...p,
+          resolvedName: p.name.trim() || inferPlatformNameFromUrl(p.url),
+        }))
+        .filter((p) => p.resolvedName)
         .map((p) => {
-          const cleanName = p.name.trim();
+          const cleanName = p.resolvedName;
           const cleanLabel = String(p.label || '').trim().slice(0, 80);
           const tvChannel = Boolean(p.isTvBroadcast || isTvBroadcastPlatformName(cleanName));
           const cleanStatus =
@@ -891,11 +899,10 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       if (isMainScheduled && cleanMainStartDate) {
         const hasAnyPlatformStartDate = normalizedPartners.some((p) => Boolean(p.airingStartDate));
         if (!hasAnyPlatformStartDate) {
-          const targetPartner = normalizedPartners.find(
-            (p) => p.status !== 'Completed' && p.status !== 'Partial'
-          );
-          if (targetPartner) {
-            targetPartner.airingStartDate = cleanMainStartDate;
+          for (const targetPartner of normalizedPartners) {
+            if (targetPartner.status !== 'Completed' && targetPartner.status !== 'Partial') {
+              targetPartner.airingStartDate = cleanMainStartDate;
+            }
           }
         }
       }

@@ -13,6 +13,10 @@ import {
   formatSeasonDubEpisodeBadge,
   normalizeDubSeasonBreakdowns,
 } from '../utils/dubProgress';
+import {
+  buildStreamingPartnersPayload,
+  normalizeStreamingPartners,
+} from '../utils/dataNormalization';
 
 function istDate(isoDate: string, hour24: number, minute: number): Date {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -359,3 +363,160 @@ test('Seasons & Dubs live sync evaluates ALL active airing entries and updates b
     tone: 'ongoing',
   });
 });
+
+test('Hunter x Hunter (2011) pattern: two YouTube (Muse India) Daily airing entries (Tamil + Telugu) merge into ONE Muse India Schedule card without false Crunchyroll fallback', () => {
+  const onDec13Ist = istDate('2026-12-13', 14, 0); // Sunday 02:00 PM IST
+
+  const hunterXHunter = {
+    id: 960,
+    title: 'Hunter x Hunter (2011)',
+    type: 'TV Series',
+    status: 'Airing',
+    airing_status: 'Airing',
+    episodes_count: 148,
+    languages: 'Tamil, Telugu',
+    platform: 'YouTube (Muse India)',
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Muse India)',
+        url: 'https://www.youtube.com/playlist?list=PL_HXH_TAMIL',
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Tamil'],
+      },
+      {
+        name: 'YouTube (Muse India)',
+        url: 'https://www.youtube.com/playlist?list=PL_HXH_TELUGU',
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Telugu'],
+      },
+    ]),
+  };
+
+  // 1. "Where to Watch (India)" keeps both separate playlists on Muse India
+  const watchEntries = resolveAllPlatformWatchEntries(hunterXHunter);
+  assert.equal(watchEntries.length, 2);
+  assert.equal(watchEntries[0].name, 'Muse India');
+  assert.deepEqual(watchEntries[0].languages, ['Tamil']);
+  assert.equal(watchEntries[1].name, 'Muse India');
+  assert.deepEqual(watchEntries[1].languages, ['Telugu']);
+
+  // 2. Release Schedule merges them into ONE card: "Airing on Muse India • Tamil, Telugu"
+  const slots = resolveAnimeScheduleSlots(hunterXHunter, onDec13Ist);
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].platformName, 'Muse India');
+  assert.equal(slots[0].primaryAiringPlatform?.name, 'Muse India');
+  assert.equal(slots[0].isDaily, true);
+  assert.deepEqual(slots[0].entryLanguages, ['Tamil', 'Telugu']);
+  assert.deepEqual(slots[0].displayLanguages, ['Tamil', 'Telugu']);
+  assert.deepEqual(slots[0].primaryAiringPlatform?.languages, ['Tamil', 'Telugu']);
+
+  const release = resolveScheduleEpisodeRelease({
+    anime: hunterXHunter,
+    primaryAiringPlatform: slots[0].primaryAiringPlatform,
+    isDaily: slots[0].isDaily,
+    cadence: slots[0].cadence,
+    episodesPerAir: slots[0].episodesPerAir,
+    verifiedTime: slots[0].verifiedTime,
+    targetDayName: 'Sunday',
+    now: onDec13Ist,
+  });
+  assert.equal(release.episodeNumber, 1);
+  assert.equal(release.totalEpisodes, 148);
+  assert.equal(release.episodeBadgeText, 'EP 1 / 148');
+
+  // Language filters match both Tamil and Telugu
+  assert.equal(matchesScheduleLanguageFilter(slots[0].entryLanguages, 'All'), true);
+  assert.equal(matchesScheduleLanguageFilter(slots[0].entryLanguages, 'Tamil'), true);
+  assert.equal(matchesScheduleLanguageFilter(slots[0].entryLanguages, 'Telugu'), true);
+  assert.equal(matchesScheduleLanguageFilter(slots[0].entryLanguages, 'Hindi'), false);
+
+  const verified = buildVerifiedScheduleData([hunterXHunter], onDec13Ist);
+  assert.equal(verified.scheduledItems.length, 1);
+  assert.equal(verified.scheduledItems[0].platform, 'Muse India');
+  assert.equal(verified.scheduledItems[0].primaryAiringPlatform?.name, 'Muse India');
+  assert.deepEqual(verified.scheduledItems[0].entryLanguages, ['Tamil', 'Telugu']);
+  assert.equal(countAiringSimulcasts([hunterXHunter], undefined, onDec13Ist), 1);
+
+  // 3. Mixed alias entries ("YouTube (Muse India)" + "Muse India (YouTube)") also canonicalize & merge
+  const mixedAliasHxH = {
+    ...hunterXHunter,
+    id: 961,
+    platforms_data: [
+      {
+        name: 'YouTube (Muse India)',
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Tamil'],
+      },
+      {
+        name: 'Muse India (YouTube)',
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        airingStartDate: '2026-12-13',
+        languages: ['Telugu'],
+      },
+    ],
+  };
+  const mixedSlots = resolveAnimeScheduleSlots(mixedAliasHxH, onDec13Ist);
+  assert.equal(mixedSlots.length, 1);
+  assert.equal(mixedSlots[0].platformName, 'Muse India');
+  assert.equal(mixedSlots[0].primaryAiringPlatform?.name, 'Muse India');
+  assert.deepEqual(mixedSlots[0].entryLanguages, ['Tamil', 'Telugu']);
+});
+
+test('normalizeStreamingPartners and buildStreamingPartnersPayload preserve platform aliases and infer YouTube URLs without falsely falling back to Crunchyroll', () => {
+  const parsed = normalizeStreamingPartners([
+    {
+      name: '',
+      platform: 'YouTube (Muse India)',
+      url: 'https://www.youtube.com/playlist?list=PL_HXH_TAMIL',
+      status: 'Airing',
+      languages: ['Tamil'],
+    },
+    {
+      name: '   ',
+      platform: 'Muse India (YouTube)',
+      url: 'https://www.youtube.com/playlist?list=PL_HXH_TELUGU',
+      status: 'Airing',
+      languages: ['Telugu'],
+    },
+    {
+      name: '',
+      url: 'https://www.youtube.com/playlist?list=PL_YOUTUBE_ONLY',
+      status: 'Airing',
+      languages: ['Hindi'],
+    },
+  ]);
+
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].name, 'YouTube (Muse India)');
+  assert.equal(parsed[1].name, 'Muse India (YouTube)');
+  assert.equal(parsed[2].name, 'YouTube');
+
+  const { serializedPartners } = buildStreamingPartnersPayload(
+    [
+      {
+        name: '   ',
+        platform: 'YouTube (Muse India)',
+        url: 'https://www.youtube.com/playlist?list=PL_1',
+        languages: ['Tamil'],
+      },
+      {
+        name: '',
+        url: 'https://www.youtube.com/playlist?list=PL_2',
+        languages: ['Telugu'],
+      },
+    ],
+    ['Tamil', 'Telugu']
+  );
+
+  assert.equal(serializedPartners.length, 2);
+  assert.equal(serializedPartners[0].name, 'YouTube (Muse India)');
+  assert.equal(serializedPartners[1].name, 'YouTube');
+});
+

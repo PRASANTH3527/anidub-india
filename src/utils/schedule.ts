@@ -404,7 +404,13 @@ export function resolveAnimeScheduleSlots<TAnime extends Record<string, any>>(
       (entry === null ? extractEffectiveAiringStartDate(anime) : null);
 
     const entryMeta = resolveScheduleEntryMeta(anime, entry);
-    const platformName = entry?.name || animeFallbackPlatformName;
+    const rawEntryPlatform = entry
+      ? String(entry.name || (entry as any).platform || '').trim()
+      : '';
+    const canonicalEntryPlatform = rawEntryPlatform
+      ? normalizeCanonicalOttName(rawEntryPlatform) || rawEntryPlatform
+      : '';
+    const platformName = canonicalEntryPlatform || animeFallbackPlatformName;
 
     const refDay: CanonicalBroadcastDay = matchedDays.includes(todayDayName)
       ? todayDayName
@@ -421,7 +427,7 @@ export function resolveAnimeScheduleSlots<TAnime extends Record<string, any>>(
     });
 
     const normalizedPlatformKey = entry
-      ? (normalizeCanonicalOttName(entry.name) || entry.name || '').trim().toLowerCase()
+      ? canonicalEntryPlatform.trim().toLowerCase()
       : '__anime_fallback__';
     const normalizedDayKey =
       cadence === 'daily'
@@ -483,6 +489,7 @@ export function resolveAnimeScheduleSlots<TAnime extends Record<string, any>>(
       if (existingGroup.slot.primaryAiringPlatform) {
         existingGroup.slot.primaryAiringPlatform = {
           ...existingGroup.slot.primaryAiringPlatform,
+          name: existingGroup.slot.platformName,
           languages: mergedLangs,
         };
       }

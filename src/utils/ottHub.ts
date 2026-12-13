@@ -6,6 +6,7 @@
 
 import {
   type PlatformAiringStatus,
+  inferPlatformNameFromUrl,
   normalizePlatformAiringStatus,
   normalizeStreamingPartnerUrlKey,
   parsePlatformList,
@@ -27,7 +28,12 @@ import {
   writeScopedString,
 } from './accountIsolation';
 import { filterIndianDubLanguages } from './languages';
-import { getEffectivePlatformStatus } from './animeStatus';
+import {
+  type CanonicalAnimeStatus,
+  type EffectiveStatus,
+  extractEffectiveAiringStartDate,
+  getEffectivePlatformStatus,
+} from './animeStatus';
 
 export interface OttPlatformConfig {
   id: string;
@@ -222,20 +228,29 @@ const CANONICAL_OTT_ALIAS_MAP: Record<string, string> = {
   'anime times india': 'Anime Times',
   'muse india': 'Muse India',
   'youtube (muse india)': 'Muse India',
+  'muse india (youtube)': 'Muse India',
+  'youtube muse india': 'Muse India',
   'muse asia': 'Muse India',
   'youtube (muse asia)': 'Muse India',
+  'muse asia (youtube)': 'Muse India',
   muse: 'Muse India',
   'ani-one': 'Ani-One India',
+  'ani-one (youtube)': 'Ani-One India',
   'ani-one india': 'Ani-One India',
+  'ani-one india (youtube)': 'Ani-One India',
   'ani-one asia': 'Ani-One India',
+  'ani-one asia (youtube)': 'Ani-One India',
   'anione india': 'Ani-One India',
   'anione asia': 'Ani-One India',
+  'anione (youtube)': 'Ani-One India',
   anione: 'Ani-One India',
   'ani one': 'Ani-One India',
   'ani one india': 'Ani-One India',
   'youtube (ani-one)': 'Ani-One India',
   'youtube (ani-one india)': 'Ani-One India',
   'youtube (ani-one asia)': 'Ani-One India',
+  'youtube ani-one': 'Ani-One India',
+  'youtube ani-one india': 'Ani-One India',
   youtube: 'YouTube',
   'sony liv': 'Sony LIV',
   sonyliv: 'Sony LIV',
@@ -807,12 +822,21 @@ export function resolveAllPlatformWatchEntries(
   });
   const structuredPlatformKeys = new Set<string>();
 
+  const pickRawPartnerName = (p: { name?: unknown; platform?: unknown; url?: unknown }): string => {
+    for (const candidate of [p.name, p.platform]) {
+      if (candidate === null || candidate === undefined) continue;
+      const trimmed = String(candidate).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+      if (trimmed) return trimmed;
+    }
+    return inferPlatformNameFromUrl(p.url);
+  };
+
   if (structuredPartners.length > 0) {
     const allNames = structuredPartners
-      .map((p) => normalizeCanonicalOttName(p.name || p.platform))
+      .map((p) => normalizeCanonicalOttName(pickRawPartnerName(p)))
       .filter(Boolean);
     structuredPartners.forEach((partner, idx) => {
-      const rawName = String(partner.name || partner.platform || '').trim();
+      const rawName = pickRawPartnerName(partner);
       const canonicalName = normalizeCanonicalOttName(rawName) || rawName;
       if (!canonicalName) return;
       const canonicalLower = canonicalName.toLowerCase();
@@ -826,7 +850,7 @@ export function resolveAllPlatformWatchEntries(
 
       // Only fall back to single-URL resolver if this platform appears once and has no direct URL
       const sameNameCount = structuredPartners.filter(
-        (p) => normalizeCanonicalOttName(p.name || p.platform).toLowerCase() === canonicalLower
+        (p) => normalizeCanonicalOttName(pickRawPartnerName(p)).toLowerCase() === canonicalLower
       ).length;
       if (!directUrl && !isExplicitTvChannel && sameNameCount === 1) {
         const fallbackResolved = resolvePlatformWatchEntry(canonicalName, anime, allNames);
@@ -958,7 +982,11 @@ export function getAiringPlatformEntries(
   for (let i = 0; i < rawCompact.length; i++) {
     const item = rawCompact[i];
     if (!item || typeof item !== 'object') continue;
-    const name = normalizeCanonicalOttName(item.name || item.platform) || String(item.name || item.platform || '').trim();
+    const rawItemName =
+      String(item.name || '').trim() ||
+      String(item.platform || '').trim() ||
+      inferPlatformNameFromUrl(item.url);
+    const name = normalizeCanonicalOttName(rawItemName) || rawItemName;
     if (!name) continue;
     const cleanStartDate = sanitizePlatformAiringStartDate(item.airingStartDate);
     const effectiveStatus = getEffectivePlatformStatus(
@@ -1052,7 +1080,11 @@ export function getUpcomingPlatformEntries(
   for (let i = 0; i < rawCompact.length; i++) {
     const item = rawCompact[i];
     if (!item || typeof item !== 'object') continue;
-    const name = normalizeCanonicalOttName(item.name || item.platform) || String(item.name || item.platform || '').trim();
+    const rawItemName =
+      String(item.name || '').trim() ||
+      String(item.platform || '').trim() ||
+      inferPlatformNameFromUrl(item.url);
+    const name = normalizeCanonicalOttName(rawItemName) || rawItemName;
     if (!name) continue;
     const cleanStartDate = sanitizePlatformAiringStartDate(item.airingStartDate);
     const effectiveStatus = getEffectivePlatformStatus(
@@ -1126,6 +1158,323 @@ export function formatWhereToWatchCtaBadge(
     return `${ottCount} OTT`;
   }
   return `${entries.length} Platforms`;
+}
+
+export interface WhereToWatchSeasonLink {
+  key: string;
+  label: string;
+  shortLabel: string;
+  url: string;
+  entry: ResolvedPlatformWatchEntry;
+  effectiveStatus: EffectiveStatus | undefined;
+  isAiring: boolean;
+  isUpcoming: boolean;
+  upcomingStartDate: string | null;
+}
+
+export interface WhereToWatchCardNote {
+  seasonLabel?: string;
+  text: string;
+}
+
+export interface WhereToWatchCardItem {
+  kind: 'single' | 'season-group';
+  key: string;
+  name: string;
+  canonicalKey: string;
+  isTvBroadcast: boolean;
+  entry: ResolvedPlatformWatchEntry;
+  entries: ResolvedPlatformWatchEntry[];
+  seasonLinks: WhereToWatchSeasonLink[];
+  languages: string[];
+  effectiveStatus: EffectiveStatus | undefined;
+  isAiring: boolean;
+  isUpcoming: boolean;
+  upcomingStartDate: string | null;
+  scheduleMeta: string;
+  notes: WhereToWatchCardNote[];
+}
+
+function getEntrySeasonPlaylistLabel(entry: ResolvedPlatformWatchEntry): string {
+  const seasonLbl = String(entry.seasonLabel || '').trim();
+  if (seasonLbl && !isLanguageOnlyPlatformSubLabel(seasonLbl, entry.languages)) {
+    return seasonLbl;
+  }
+  const lbl = String(entry.label || '').trim();
+  if (lbl && !isLanguageOnlyPlatformSubLabel(lbl, entry.languages)) {
+    return lbl;
+  }
+  return '';
+}
+
+function compactSeasonButtonLabel(rawLabel: string): string {
+  const trimmed = rawLabel.trim();
+  const seasonMatch = /^(?:season|s)\s*(\d+)$/i.exec(trimmed);
+  if (seasonMatch) {
+    return `S${Number(seasonMatch[1])}`;
+  }
+  return trimmed;
+}
+
+function normalizeDistinctSeasonKey(rawLabel: string): string {
+  return rawLabel
+    .trim()
+    .toLowerCase()
+    .replace(/\bseason\s*(\d+)\b/g, 's$1')
+    .replace(/\bs\s+(\d+)\b/g, 's$1')
+    .replace(/\s+/g, ' ');
+}
+
+function parseSeasonSortTuple(rawLabel: string): [number, number, number, string] {
+  const trimmed = rawLabel.trim();
+  const seasonMatch = /(?:^|\b)(?:season|s)\s*(\d+)(?:\b|$)/i.exec(trimmed);
+  const partMatch = /(?:^|\b)(?:part|cour|pt)\s*(\d+)(?:\b|$)/i.exec(trimmed);
+  if (seasonMatch) {
+    const seasonNum = Number(seasonMatch[1]);
+    const partNum = partMatch ? Number(partMatch[1]) : 0;
+    return [0, seasonNum, partNum, trimmed.toLowerCase()];
+  }
+  const anyNumMatch = /(\d+)/.exec(trimmed);
+  if (anyNumMatch) {
+    return [1, Number(anyNumMatch[1]), 0, trimmed.toLowerCase()];
+  }
+  return [2, 0, 0, trimmed.toLowerCase()];
+}
+
+function compareSeasonPlaylistLabels(a: string, b: string): number {
+  const ta = parseSeasonSortTuple(a);
+  const tb = parseSeasonSortTuple(b);
+  if (ta[0] !== tb[0]) return ta[0] - tb[0];
+  if (ta[1] !== tb[1]) return ta[1] - tb[1];
+  if (ta[2] !== tb[2]) return ta[2] - tb[2];
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Display-only grouping for the Anime Detail page's "Where to Watch (India)" section:
+ * Groups 2+ season-specific playlist entries into a single card ONLY when:
+ * 1. They belong to the same canonical platform name.
+ * 2. They have the exact same normalized Indian language set.
+ * 3. Every entry in the group has a distinct non-empty non-language season/part label
+ *    (`seasonLabel` or `label`) AND a valid external `http(s)://` URL.
+ *
+ * Entries with different language sets, missing season labels, duplicate season labels,
+ * missing URLs, or TV broadcast channels always stay separate cards.
+ */
+export function groupWhereToWatchCards(
+  entries: ResolvedPlatformWatchEntry[],
+  options: {
+    now?: Date | string | null;
+    animeContext?: Record<string, any> | null;
+    fallbackStatus?: CanonicalAnimeStatus | null;
+  } = {}
+): WhereToWatchCardItem[] {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+
+  const { now, animeContext, fallbackStatus } = options;
+  const animeUpcomingStart = animeContext
+    ? extractEffectiveAiringStartDate(animeContext)
+    : null;
+
+  interface AnnotatedEntry {
+    index: number;
+    entry: ResolvedPlatformWatchEntry;
+    canonicalName: string;
+    canonicalKey: string;
+    languages: string[];
+    langSetKey: string;
+    seasonLabel: string;
+    distinctSeasonKey: string;
+    eligible: boolean;
+    bucketKey: string;
+  }
+
+  const annotated: AnnotatedEntry[] = entries.map((entry, index) => {
+    const canonicalName = normalizeCanonicalOttName(entry.name) || entry.name;
+    const canonicalKey = canonicalName.toLowerCase();
+    const languages = filterIndianDubLanguages(entry.languages);
+    const langSetKey = Array.from(new Set(languages.map((l) => l.toLowerCase())))
+      .sort()
+      .join('|');
+    const seasonLabel = getEntrySeasonPlaylistLabel(entry);
+    const distinctSeasonKey = seasonLabel ? normalizeDistinctSeasonKey(seasonLabel) : '';
+    const eligible =
+      !entry.isTvBroadcast &&
+      Boolean(entry.hasValidUrl && entry.directUrl) &&
+      seasonLabel.length > 0;
+
+    return {
+      index,
+      entry,
+      canonicalName,
+      canonicalKey,
+      languages,
+      langSetKey,
+      seasonLabel,
+      distinctSeasonKey,
+      eligible,
+      bucketKey: `${canonicalKey}::${langSetKey}`,
+    };
+  });
+
+  const eligibleBuckets = new Map<string, AnnotatedEntry[]>();
+  for (const item of annotated) {
+    if (!item.eligible) continue;
+    const list = eligibleBuckets.get(item.bucketKey) || [];
+    list.push(item);
+    eligibleBuckets.set(item.bucketKey, list);
+  }
+
+  const groupedBucketKeys = new Set<string>();
+  for (const [bucketKey, list] of eligibleBuckets.entries()) {
+    if (list.length < 2) continue;
+    const distinctKeys = new Set(list.map((i) => i.distinctSeasonKey));
+    if (distinctKeys.size === list.length) {
+      groupedBucketKeys.add(bucketKey);
+    }
+  }
+
+  const buildSingleCard = (item: AnnotatedEntry): WhereToWatchCardItem => {
+    const { entry, canonicalName, canonicalKey, languages, index } = item;
+    const effectiveStatus = getEffectivePlatformStatus(
+      entry,
+      fallbackStatus,
+      now,
+      animeContext
+    );
+    const noteText = entry.note?.trim() || '';
+    return {
+      kind: 'single',
+      key: entry.key || `${canonicalName}-${index}`,
+      name: entry.name,
+      canonicalKey,
+      isTvBroadcast: entry.isTvBroadcast,
+      entry,
+      entries: [entry],
+      seasonLinks: [],
+      languages,
+      effectiveStatus,
+      isAiring: effectiveStatus === 'Airing',
+      isUpcoming: effectiveStatus === 'Upcoming',
+      upcomingStartDate:
+        entry.airingStartDate ||
+        (fallbackStatus === 'Upcoming' ? animeUpcomingStart : null),
+      scheduleMeta: formatPlatformScheduleMeta(entry),
+      notes: noteText ? [{ text: noteText }] : [],
+    };
+  };
+
+  const buildGroupedCard = (bucketKey: string, list: AnnotatedEntry[]): WhereToWatchCardItem => {
+    const sorted = [...list].sort((a, b) =>
+      compareSeasonPlaylistLabels(a.seasonLabel, b.seasonLabel)
+    );
+
+    const seasonLinks: WhereToWatchSeasonLink[] = sorted.map((item) => {
+      const effectiveStatus = getEffectivePlatformStatus(
+        item.entry,
+        fallbackStatus,
+        now,
+        animeContext
+      );
+      return {
+        key: item.entry.key || `${item.canonicalKey}-${item.distinctSeasonKey}-${item.index}`,
+        label: item.seasonLabel,
+        shortLabel: compactSeasonButtonLabel(item.seasonLabel),
+        url: item.entry.directUrl as string,
+        entry: item.entry,
+        effectiveStatus,
+        isAiring: effectiveStatus === 'Airing',
+        isUpcoming: effectiveStatus === 'Upcoming',
+        upcomingStartDate:
+          item.entry.airingStartDate ||
+          (fallbackStatus === 'Upcoming' ? animeUpcomingStart : null),
+      };
+    });
+
+    const firstAiring = seasonLinks.find((l) => l.isAiring);
+    const firstUpcoming = seasonLinks.find((l) => l.isUpcoming);
+    const firstPartial = seasonLinks.find((l) => l.effectiveStatus === 'Partial');
+    const firstCompleted = seasonLinks.find((l) => l.effectiveStatus === 'Completed');
+
+    const groupStatus: EffectiveStatus | undefined = firstAiring
+      ? 'Airing'
+      : firstUpcoming
+        ? 'Upcoming'
+        : firstCompleted
+          ? 'Completed'
+          : firstPartial
+            ? 'Partial'
+            : seasonLinks[0].effectiveStatus;
+
+    const representative =
+      firstAiring || firstUpcoming || seasonLinks[0];
+
+    const activeLinksForMeta = seasonLinks.filter((l) => l.isAiring || l.isUpcoming);
+    const metaSourceLinks = activeLinksForMeta.length > 0 ? activeLinksForMeta : seasonLinks;
+    const uniqueMetas: string[] = [];
+    const seenMetas = new Set<string>();
+    for (const link of metaSourceLinks) {
+      const m = formatPlatformScheduleMeta(link.entry);
+      if (!m) continue;
+      const mk = m.toLowerCase();
+      if (!seenMetas.has(mk)) {
+        seenMetas.add(mk);
+        uniqueMetas.push(m);
+      }
+    }
+
+    const rawNotes: Array<{ seasonLabel: string; text: string }> = [];
+    for (const link of seasonLinks) {
+      const noteText = link.entry.note?.trim() || '';
+      if (noteText) {
+        rawNotes.push({ seasonLabel: link.shortLabel, text: noteText });
+      }
+    }
+    const uniqueNoteTexts = new Set(rawNotes.map((n) => n.text.toLowerCase()));
+    const notes: WhereToWatchCardNote[] =
+      rawNotes.length === 0
+        ? []
+        : uniqueNoteTexts.size === 1
+          ? [{ text: rawNotes[0].text }]
+          : rawNotes.filter((n, idx, arr) => {
+              const lower = n.text.toLowerCase();
+              return arr.findIndex((x) => x.text.toLowerCase() === lower && x.seasonLabel === n.seasonLabel) === idx;
+            });
+
+    return {
+      kind: 'season-group',
+      key: `season-group::${bucketKey}::${seasonLinks.map((l) => l.shortLabel.toLowerCase()).join(',')}`,
+      name: representative.entry.name,
+      canonicalKey: sorted[0].canonicalKey,
+      isTvBroadcast: false,
+      entry: representative.entry,
+      entries: sorted.map((i) => i.entry),
+      seasonLinks,
+      languages: sorted[0].languages,
+      effectiveStatus: groupStatus,
+      isAiring: Boolean(firstAiring),
+      isUpcoming: !firstAiring && Boolean(firstUpcoming),
+      upcomingStartDate: representative.upcomingStartDate,
+      scheduleMeta: uniqueMetas.join(' | '),
+      notes,
+    };
+  };
+
+  const results: WhereToWatchCardItem[] = [];
+  const emittedBuckets = new Set<string>();
+
+  for (const item of annotated) {
+    if (item.eligible && groupedBucketKeys.has(item.bucketKey)) {
+      if (emittedBuckets.has(item.bucketKey)) continue;
+      emittedBuckets.add(item.bucketKey);
+      const bucket = eligibleBuckets.get(item.bucketKey)!;
+      results.push(buildGroupedCard(item.bucketKey, bucket));
+      continue;
+    }
+    results.push(buildSingleCard(item));
+  }
+
+  return results;
 }
 
 /**

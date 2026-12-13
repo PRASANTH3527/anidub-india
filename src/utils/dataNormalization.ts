@@ -62,7 +62,16 @@ export function parsePlatformList(
     }
     if (typeof val === 'object') {
       const rec = val as Record<string, unknown>;
-      pushToken(rec.name ?? rec.platform);
+      pushToken(
+        pickFirstNonEmptyPlatformName(
+          rec.name,
+          rec.platform,
+          rec.provider,
+          rec.platform_name,
+          rec.channel,
+          rec.channel_name
+        ) || inferPlatformNameFromUrl(rec.url)
+      );
       return;
     }
     const text = String(val);
@@ -451,7 +460,17 @@ const CANONICAL_PLATFORM_LOOKUP: Record<string, string> = (() => {
   map['sony yay'] = 'Sony YAY!';
   map['sonyliv'] = 'Sony LIV';
   map['muse india'] = 'YouTube (Muse India)';
+  map['muse india (youtube)'] = 'YouTube (Muse India)';
+  map['muse asia'] = 'YouTube (Muse India)';
+  map['muse asia (youtube)'] = 'YouTube (Muse India)';
+  map['youtube (muse asia)'] = 'YouTube (Muse India)';
+  map['ani-one'] = 'YouTube (Ani-One)';
+  map['ani-one (youtube)'] = 'YouTube (Ani-One)';
   map['ani-one india'] = 'YouTube (Ani-One India)';
+  map['ani-one india (youtube)'] = 'YouTube (Ani-One India)';
+  map['ani-one asia'] = 'YouTube (Ani-One India)';
+  map['ani-one asia (youtube)'] = 'YouTube (Ani-One India)';
+  map['youtube (ani-one asia)'] = 'YouTube (Ani-One India)';
   map['anione india'] = 'YouTube (Ani-One India)';
   return map;
 })();
@@ -611,6 +630,33 @@ export function normalizePartnerLanguages(rawLanguages: unknown): string[] {
   return Array.from(deduped.values());
 }
 
+function pickFirstNonEmptyPlatformName(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    if (candidate === null || candidate === undefined) continue;
+    const cleaned = String(candidate)
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+export function inferPlatformNameFromUrl(rawUrl: unknown): string {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  if (/crunchyroll\.com/i.test(cleanUrl)) return 'Crunchyroll';
+  if (/netflix\.com/i.test(cleanUrl)) return 'Netflix';
+  if (/jiohotstar\.com|hotstar\.com|jiocinema\.com/i.test(cleanUrl)) return 'JioHotstar';
+  if (/animetimes\.com/i.test(cleanUrl)) return 'Anime Times';
+  if (/primevideo\.com|amazon\.(com|in)/i.test(cleanUrl)) return 'Prime Video';
+  if (/youtube\.com|youtu\.be/i.test(cleanUrl)) return 'YouTube';
+  if (/sonyliv\.com/i.test(cleanUrl)) return 'Sony LIV';
+  if (/zee5\.com/i.test(cleanUrl)) return 'Zee5';
+  if (/bilibili\.(tv|com)/i.test(cleanUrl)) return 'Bilibili';
+  return '';
+}
+
 /**
  * Normalizes nested streaming partner payloads (JSON string or array of objects)
  * so every platform item preserves its name, platform alias, url, languages array, and optional label.
@@ -666,11 +712,14 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    const rawName = String(
-      rec.name ?? rec.platform ?? rec.provider ?? rec.platform_name ?? ''
-    )
-      .replace(/<[^>]*>/g, '')
-      .trim();
+    const rawName = pickFirstNonEmptyPlatformName(
+      rec.name,
+      rec.platform,
+      rec.provider,
+      rec.platform_name,
+      rec.channel,
+      rec.channel_name
+    );
     const rawUrl = String(
       rec.url ??
         rec.watch_url ??
@@ -735,8 +784,9 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     const currentSeason = sanitizePlatformSeasonLabel(
       rec.currentSeason ?? rec.current_season
     );
-    if (!rawName && !rawUrl && languages.length === 0) continue;
-    const resolvedName = rawName || 'Crunchyroll';
+    const inferredUrlName = !rawName ? inferPlatformNameFromUrl(rawUrl) : '';
+    const resolvedName = rawName || inferredUrlName || (rawUrl ? 'Streaming Platform' : '');
+    if (!resolvedName) continue;
     normalized.push({
       name: resolvedName,
       platform: resolvedName,
@@ -1357,8 +1407,16 @@ export function buildStreamingPartnersPayload(
 
   if (partners.length === 1) {
     const p = partners[0] || {};
+    const cleanUrl = String(p.url || '').trim();
     const resolvedName =
-      String(p.name || p.platform || defaultPlatform).trim() || defaultPlatform;
+      pickFirstNonEmptyPlatformName(
+        p.name,
+        p.platform,
+        (p as Record<string, unknown>).provider,
+        (p as Record<string, unknown>).platform_name
+      ) ||
+      inferPlatformNameFromUrl(cleanUrl) ||
+      defaultPlatform;
     const cleanLabel = String(p.label || '').trim().slice(0, 80);
     const cleanStatus = normalizePlatformAiringStatus(p.status);
     const cleanBroadcastDay = sanitizePlatformBroadcastDay(p.broadcastDay);
@@ -1377,7 +1435,7 @@ export function buildStreamingPartnersPayload(
         {
           name: resolvedName,
           platform: resolvedName,
-          url: String(p.url || '').trim(),
+          url: cleanUrl,
           languages: resolvedGlobalOrFallback,
           ...(cleanLabel ? { label: cleanLabel } : {}),
           ...(p.episodeCount !== undefined && p.episodeCount !== null
@@ -1404,9 +1462,16 @@ export function buildStreamingPartnersPayload(
 
   const deduped: NormalizedStreamingPartner[] = [];
   for (const p of partners) {
-    const resolvedName =
-      String(p?.name || p?.platform || defaultPlatform).trim() || defaultPlatform;
     const cleanUrl = String(p?.url || '').trim();
+    const resolvedName =
+      pickFirstNonEmptyPlatformName(
+        p?.name,
+        p?.platform,
+        (p as Record<string, unknown> | undefined)?.provider,
+        (p as Record<string, unknown> | undefined)?.platform_name
+      ) ||
+      inferPlatformNameFromUrl(cleanUrl) ||
+      (cleanUrl ? 'Streaming Platform' : defaultPlatform);
     const cleanLabel = String(p?.label || '').trim().slice(0, 80);
     const cleanLangs = normalizePartnerLanguages(p?.languages);
     const cleanStatus = normalizePlatformAiringStatus(p?.status);

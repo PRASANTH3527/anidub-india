@@ -30,6 +30,7 @@ import {
 } from '../utils/submissionValidation';
 import {
   CANONICAL_STREAMING_PLATFORMS,
+  inferPlatformNameFromUrl,
   matchCanonicalPlatformName,
   normalizePlatformString,
   normalizePartnerLanguages,
@@ -319,9 +320,13 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     });
     return resolved.map((partner) => {
       const epsPerAir = sanitizePlatformEpisodesPerAir(partner.episodesPerAir);
+      const rawPartnerName =
+        String(partner.name || '').trim() ||
+        String(partner.platform || '').trim() ||
+        inferPlatformNameFromUrl(partner.url);
       return {
         rowId: createStreamingPartnerRowId(),
-        name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
+        name: matchCanonicalPlatformName(rawPartnerName) || 'Crunchyroll',
         url: String(partner.url || '').trim(),
         languages: Array.isArray(partner.languages) ? partner.languages : [],
         label: String(partner.label || '').trim(),
@@ -916,17 +921,17 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       : '';
     const isScheduledForStartDate =
       statusState === 'Upcoming' || statusState === 'Airing' || statusState === 'Ongoing';
-    let stampedMainStartDate = false;
+    const hasAnyPlatformStartDate = baseSerializedPartners.some((p) =>
+      Boolean(p.airingStartDate)
+    );
     const finalSerializedPartners =
-      isScheduledForStartDate && cleanMainStartDate
+      isScheduledForStartDate && cleanMainStartDate && !hasAnyPlatformStartDate
         ? baseSerializedPartners.map((partner) => {
             if (
-              !stampedMainStartDate &&
               !partner.airingStartDate &&
               partner.status !== 'Completed' &&
               partner.status !== 'Partial'
             ) {
-              stampedMainStartDate = true;
               return { ...partner, airingStartDate: cleanMainStartDate };
             }
             return partner;
