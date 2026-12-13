@@ -306,8 +306,8 @@ test('GET /api/anime/:id hides unpublished rows from public/non-admins and allow
   });
   assert.equal(pubPendingBySlug.status, 404);
   assert.ok(
-    executedSql.some((s) => s.includes('WHERE (id = ? OR slug = ?) AND is_published = 1')),
-    'Public GET /api/anime/:id SQL must wrap OR in parentheses and filter AND is_published = 1'
+    executedSql.some((s) => s.includes('WHERE (id = ? OR slug = ?) AND') && s.includes('is_published = 1')),
+    'Public GET /api/anime/:id SQL must wrap OR in parentheses and filter is_published = 1'
   );
 
   // 2. Non-admin authenticated user also gets 404 for unpublished row

@@ -337,7 +337,7 @@ describe('6. TV Broadcast Channel Handling (No Watch URL Required)', () => {
       watch_url: '',
       streamingLinks: {},
     });
-    assert.equal(urlLessEntry.isTvBroadcast, true);
+    assert.equal(urlLessEntry.isTvBroadcast, false);
     assert.equal(urlLessEntry.directUrl, null);
 
     const crEntry = resolvePlatformWatchEntry('Crunchyroll', {

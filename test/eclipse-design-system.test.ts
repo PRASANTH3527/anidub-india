@@ -123,8 +123,8 @@ test('Eclipse 5: Reusable EmptyState, ErrorState, Modal/BottomSheet (with scroll
   assert.ok(toastCode.includes('bg-[var(--bg-surface)]'), 'DynamicIsland toast must use semantic surface token');
   assert.ok(toastCode.includes('border-[var(--border-subtle)]'), 'DynamicIsland toast must use semantic border token');
   assert.ok(
-    toastCode.includes('bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)]'),
-    'Toast must appear cleanly above the 56px mobile bottom navigation bar'
+    toastCode.includes('top-[calc(env(safe-area-inset-top,0px)+0.75rem)]'),
+    'Toast must appear cleanly in the top safe-area without overlapping mobile bottom navigation or sheets'
   );
   assert.ok(
     toastCode.includes('min-w-[44px] min-h-[44px]'),
@@ -254,7 +254,10 @@ test('Eclipse 11: Step 5 ScheduleView enforces Eclipse Day Selector, data honest
   const scheduleCode = read('src/components/ScheduleView.tsx');
   assert.ok(scheduleCode.includes('Release Schedule'), 'ScheduleView must display Release Schedule title');
   assert.ok(scheduleCode.includes('data-testid="schedule-empty-state"'), 'ScheduleView must collapse empty schedule grids into Eclipse EmptyState');
-  assert.ok(scheduleCode.includes('Time not verified'), 'ScheduleView must show Time not verified instead of guessing broadcast times');
+  assert.ok(
+    scheduleCode.includes("release.isToday ? 'Today' : 'TBA'"),
+    'ScheduleView must show Today / TBA instead of guessing broadcast times'
+  );
   assert.ok(scheduleCode.includes('SchedulePageSkeleton'), 'ScheduleView must use SchedulePageSkeleton for loading states');
 });
 

@@ -27,6 +27,11 @@ import {
   isAnalyticsAdminSessionActive,
   normalizeCanonicalOttPlatform,
 } from '../utils/analytics';
+import {
+  normalizePersonalAnimeRow,
+  type PersonalAnimeInput,
+  type PersonalAnimeItem,
+} from '../utils/personalAnimeTracker';
 
 export interface PartnerEntry {
   name?: string;
@@ -4971,8 +4976,7 @@ class CloudflareApiService {
    * STRICTLY PRIVATE PERSONAL ANIME TRACKER (/api/personal-anime)
    * ============================================================================
    */
-  public async getPersonalAnimeList(): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem[]> {
-    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+  public async getPersonalAnimeList(): Promise<PersonalAnimeItem[]> {
     const res = await this.smartFetch('/api/personal-anime', {
       method: 'GET',
       headers: this.getHeaders(true),
@@ -4984,16 +4988,10 @@ class CloudflareApiService {
     const rawList = Array.isArray(json?.data) ? json.data : [];
     return rawList
       .map((item: unknown) => normalizePersonalAnimeRow(item))
-      .filter(
-        (item: import('../utils/personalAnimeTracker').PersonalAnimeItem | null): item is import('../utils/personalAnimeTracker').PersonalAnimeItem =>
-          item !== null
-      );
+      .filter((item: PersonalAnimeItem | null): item is PersonalAnimeItem => item !== null);
   }
 
-  public async createPersonalAnime(
-    payload: import('../utils/personalAnimeTracker').PersonalAnimeInput
-  ): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem> {
-    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+  public async createPersonalAnime(payload: PersonalAnimeInput): Promise<PersonalAnimeItem> {
     const res = await this.smartFetch('/api/personal-anime', {
       method: 'POST',
       headers: this.getHeaders(true),
@@ -5012,9 +5010,8 @@ class CloudflareApiService {
 
   public async updatePersonalAnime(
     id: number | string,
-    payload: Partial<import('../utils/personalAnimeTracker').PersonalAnimeInput>
-  ): Promise<import('../utils/personalAnimeTracker').PersonalAnimeItem> {
-    const { normalizePersonalAnimeRow } = await import('../utils/personalAnimeTracker');
+    payload: Partial<PersonalAnimeInput>
+  ): Promise<PersonalAnimeItem> {
     const res = await this.smartFetch(`/api/personal-anime/${encodeURIComponent(String(id))}`, {
       method: 'PUT',
       headers: this.getHeaders(true),

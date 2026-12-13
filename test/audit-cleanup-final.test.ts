@@ -518,7 +518,7 @@ test('Mobile 390px overflow guards, ScheduleView simulcast binding, and preserve
   assert.ok(detailCode.includes('overflow-x-clip'));
   assert.ok(detailCode.includes('max-w-[calc(100vw-1.5rem)]'));
   assert.ok(detailCode.includes('SEASONS &amp; EPISODES'));
-  assert.ok(detailCode.includes('OFFICIAL SOURCE'));
+  assert.ok(detailCode.includes('STUDIO') && detailCode.includes('where-to-watch-card'));
   assert.equal(detailCode.includes('LAST VERIFIED DATE'), false);
   assert.equal(detailCode.includes('last_verified_date'), false);
 

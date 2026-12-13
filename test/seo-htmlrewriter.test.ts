@@ -375,7 +375,9 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   assert.equal(parsedLd.breadcrumb.itemListElement[2].item, 'https://anidub.in/anime/jujutsu-kaisen');
   assert.ok(
     executedQueries.some(
-      (sql) => sql.includes('is_published = 1') && sql.includes("status != 'pending'")
+      (sql) =>
+        sql.includes('is_published = 1') &&
+        (sql.includes("status != 'pending'") || sql.includes("NOT IN ('pending', 'rejected')"))
     )
   );
 

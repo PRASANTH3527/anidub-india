@@ -902,8 +902,53 @@ export function resolveAnimeStreamingPartners(
   }
 
   if (hasAuthoritativeArray) {
-    const authoritativePartners = normalizeStreamingPartners(rawAuthoritativePlatformsData);
+    const rawNormalizedAuthoritative = normalizeStreamingPartners(rawAuthoritativePlatformsData);
+    const seenExactSignatures = new Set<string>();
+    const authoritativePartners: NormalizedStreamingPartner[] = [];
+    for (const item of rawNormalizedAuthoritative) {
+      const sig = [
+        matchCanonicalPlatformName(item.name).toLowerCase(),
+        normalizeStreamingPartnerUrlKey(item.url),
+        String(item.status || '').trim().toLowerCase(),
+        String(item.label || '').trim().toLowerCase(),
+        String(item.seasonLabel || '').trim().toLowerCase(),
+        [...item.languages].map((l) => l.trim().toLowerCase()).filter(Boolean).sort().join(','),
+        String(item.note || '').trim().toLowerCase(),
+        String(item.broadcastDay || '').trim().toLowerCase(),
+        String(item.broadcastTime || '').trim().toLowerCase(),
+        String(item.airingStartDate || '').trim(),
+      ].join('|');
+      if (seenExactSignatures.has(sig)) continue;
+      seenExactSignatures.add(sig);
+      authoritativePartners.push(item);
+    }
     if (authoritativePartners.length > 0 || authoritativeOnly) {
+      if (
+        !authoritativeOnly &&
+        authoritativePartners.length === 1 &&
+        !authoritativePartners[0].url &&
+        !authoritativePartners[0].isTvBroadcast
+      ) {
+        const singleFallbackUrls = [
+          rec.watch_url,
+          rec.watchUrl,
+          rec.watchLink,
+          rec.stream_url,
+          rec.streamUrl,
+          rec.official_source_url,
+          rec.officialSourceUrl,
+          rec.source_url,
+          rec.sourceUrl,
+        ];
+        for (const rawUrl of singleFallbackUrls) {
+          if (typeof rawUrl !== 'string') continue;
+          const clean = rawUrl.trim();
+          if (clean && doesUrlMatchStreamingPlatform(clean, authoritativePartners[0].name)) {
+            authoritativePartners[0].url = clean;
+            break;
+          }
+        }
+      }
       if (fallbackLangs.length > 0) {
         if (authoritativePartners.length === 1 && authoritativePartners[0].languages.length === 0) {
           authoritativePartners[0].languages = [...fallbackLangs];

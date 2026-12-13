@@ -179,7 +179,8 @@ test('1. Paginated catalog requests do NOT execute global summary/language scan 
   const ranFullLanguageScan = executedSql.some((s) => s.startsWith('SELECT languages FROM anime WHERE'));
   assert.equal(ranGlobalSummaryAgg, false, 'Must not run global aggregate query on standard paginated catalog load');
   assert.equal(ranFullLanguageScan, false, 'Must not scan all languages on standard paginated catalog load');
-  assert.equal(executedSql.length, 2, 'Paginated catalog load should execute only 2 queries (COUNT + paged SELECT)');
+  const dataQueries = executedSql.filter((s) => !s.toUpperCase().startsWith('PRAGMA'));
+  assert.equal(dataQueries.length, 2, 'Paginated catalog load should execute only 2 data queries (COUNT + paged SELECT)');
 
   // Now request with ?include_summary=1
   clearSqlLog();

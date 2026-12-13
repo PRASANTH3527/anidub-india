@@ -38,6 +38,8 @@ test('No inline CREATE TABLE or ALTER TABLE DDL statements exist in runtime API 
     /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+app_settings\s*\([\s\S]*?\)/gi,
     /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+anime_reports\s*\([\s\S]*?\)/gi,
     /ALTER\s+TABLE\s+anime_reports\s+ADD\s+COLUMN\s+\$\{col\.name\}\s+\$\{col\.definition\}/gi,
+    /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+anime_dub_matrix_v2\s*\([\s\S]*?UNIQUE\([\s\S]*?\)\s*\)/gi,
+    /ALTER\s+TABLE\s+anime_dub_matrix_v2\s+RENAME\s+TO\s+anime_dub_matrix/gi,
   ];
   const offending: string[] = [];
 
@@ -103,11 +105,15 @@ test('All versioned SQL migrations in migrations/ execute cleanly in SQLite and 
     '0021_add_anime_user_ratings.sql',
     '0022_add_app_settings.sql',
     '0023_enhance_anime_reports.sql',
+    '0024_edge_analytics_v2.sql',
+    '0025_add_anime_user_rating_aggregates.sql',
+    '0026_half_point_ratings.sql',
     '002_anime_translations.sql',
     '003_anime_details_v2.sql',
     '004_admin_ops_pro.sql',
     '005_admin_intelligence_scale.sql',
     '006_admin_polish_ops.sql',
+    '008_dub_matrix_statuses.sql',
   ]);
 
   const db = new DatabaseSync(':memory:');

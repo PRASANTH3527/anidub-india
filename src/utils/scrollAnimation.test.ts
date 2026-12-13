@@ -76,6 +76,10 @@ describe('Lightweight Mobile-First CSS Micro-Animations', () => {
       path.resolve(process.cwd(), 'src/components/details/AnimeUserRatingsSection.tsx'),
       'utf-8'
     );
+    const ratingPicker = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/details/HalfPointRatingPicker.tsx'),
+      'utf-8'
+    );
     const dubReviews = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/details/RegionalDubReviewsPanel.tsx'),
       'utf-8'
@@ -89,8 +93,14 @@ describe('Lightweight Mobile-First CSS Micro-Animations', () => {
       'utf-8'
     );
 
-    assert.ok(userRatings.includes('animate-micro-pop'), '1-10 anime score chips must pop on tap');
-    assert.ok(dubReviews.includes('animate-micro-pop'), '1-10 dub score chips must pop on tap');
+    assert.ok(
+      userRatings.includes('HalfPointRatingPicker') && ratingPicker.includes('animate-micro-pop'),
+      '1-10 half-point anime score chips must pop on tap'
+    );
+    assert.ok(
+      dubReviews.includes('HalfPointRatingPicker') && ratingPicker.includes('animate-micro-pop'),
+      '1-10 dub score chips must pop on tap'
+    );
     assert.ok(
       tracker.includes('animate-micro-pop') && tracker.includes('animate-sheet-up'),
       'Personal tracker +1 Ep must pop and modals must slide up smoothly'

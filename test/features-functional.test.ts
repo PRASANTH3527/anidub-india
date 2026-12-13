@@ -416,7 +416,8 @@ test('GET /api/cloudflare/status returns live D1 counts, real logs, and Clerk ve
   const data: any = await res.json();
 
   assert.equal(data.services.d1.connected, true);
-  assert.equal(data.services.d1.recordsCount, 3);
+  assert.equal(data.services.d1.recordsCount, 2);
+  assert.equal(data.services.d1.totalRowsCount, 3);
   assert.equal(data.services.d1.activeAnimeCount, 2);
   assert.equal(data.services.d1.pendingAnimeCount, 1);
   assert.equal(data.services.d1.reportsCount, 1);

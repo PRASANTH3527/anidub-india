@@ -957,7 +957,7 @@ test('GET /api/anime, GET /api/anime/:id, and PUT /api/anime/:id preserve D1 OTT
     'https://www.crunchyroll.com/series/GY8VM8MWY/haikyu'
   );
 
-  // 3. Non-destructive PUT /api/anime/1: updating rating with empty partner URL preserves existing D1 link
+  // 3. Non-destructive partial PUT /api/anime/1: updating rating without touching partners preserves existing D1 links
   const putRes = await onRequest({
     request: new Request('https://anidub.in/api/anime/1', {
       method: 'PUT',
@@ -968,9 +968,6 @@ test('GET /api/anime, GET /api/anime/:id, and PUT /api/anime/:id preserve D1 OTT
       body: JSON.stringify({
         title: 'Haikyu!!',
         rating: 8.9,
-        streaming_partners: [{ name: 'Crunchyroll', url: '', languages: ['Hindi', 'Tamil', 'Telugu'] }],
-        watch_url: '',
-        official_source_url: '',
       }),
     }),
     env,

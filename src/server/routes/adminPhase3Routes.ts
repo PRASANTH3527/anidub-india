@@ -1398,13 +1398,6 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
     if (env.DB) {
       try {
         await env.DB.prepare(
-          `CREATE TABLE IF NOT EXISTS analytics_dismissed_searches (
-            normalized_query TEXT PRIMARY KEY,
-            dismissed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            dismissed_by TEXT DEFAULT 'admin'
-          )`
-        ).run();
-        await env.DB.prepare(
           `INSERT OR REPLACE INTO analytics_dismissed_searches (normalized_query, dismissed_at, dismissed_by)
            VALUES (?, datetime('now'), ?)`
         )

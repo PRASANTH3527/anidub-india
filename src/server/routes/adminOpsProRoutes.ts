@@ -39,6 +39,7 @@ import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
   getErrorMessage,
   isMissingColumnError,
+  upgradeLegacyDubMatrixStatusConstraint,
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
@@ -81,63 +82,6 @@ function isDubMatrixCheckConstraintError(err: unknown): boolean {
   return msg.includes('check constraint failed') || msg.includes('constraint failed: availability_status');
 }
 
-/**
- * Transparently widens the legacy SQLite CHECK constraint on `anime_dub_matrix`
- * (from migration 004) so `'ongoing'` and `'discontinued'` statuses can be saved
- * without manual D1 Console intervention.
- */
-async function upgradeDubMatrixStatusConstraint(db: D1DatabaseLike): Promise<boolean> {
-  try {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS anime_dub_matrix_v2 (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          anime_id TEXT NOT NULL,
-          season_number INTEGER NOT NULL DEFAULT 1,
-          language_code TEXT NOT NULL,
-          platform_name TEXT NOT NULL DEFAULT '',
-          region TEXT NOT NULL DEFAULT 'IN',
-          dubbed_episodes INTEGER DEFAULT NULL,
-          total_episodes INTEGER DEFAULT NULL,
-          availability_status TEXT NOT NULL DEFAULT 'unverified'
-            CHECK (availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced', 'unavailable', 'unverified')),
-          source_url TEXT DEFAULT NULL,
-          evidence_note TEXT DEFAULT NULL,
-          verified_at TEXT DEFAULT NULL,
-          verified_by TEXT DEFAULT NULL,
-          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE(anime_id, season_number, language_code, platform_name)
-        )`
-      )
-      .run();
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO anime_dub_matrix_v2 (
-          id, anime_id, season_number, language_code, platform_name, region,
-          dubbed_episodes, total_episodes, availability_status,
-          source_url, evidence_note, verified_at, verified_by, updated_at
-        )
-        SELECT
-          id, anime_id, season_number, language_code, platform_name, region,
-          dubbed_episodes, total_episodes, availability_status,
-          source_url, evidence_note, verified_at, verified_by, updated_at
-        FROM anime_dub_matrix`
-      )
-      .run();
-    await db.prepare('DROP TABLE anime_dub_matrix').run();
-    await db.prepare('ALTER TABLE anime_dub_matrix_v2 RENAME TO anime_dub_matrix').run();
-    await db
-      .prepare(
-        'CREATE INDEX IF NOT EXISTS idx_dub_matrix_anime ON anime_dub_matrix(anime_id, season_number)'
-      )
-      .run();
-    return true;
-  } catch (err) {
-    console.warn('[upgradeDubMatrixStatusConstraint failed]:', getErrorMessage(err));
-    return false;
-  }
-}
-
 async function runWithDubMatrixConstraintRetry<T>(
   db: D1DatabaseLike,
   operation: () => Promise<T>
@@ -148,10 +92,7 @@ async function runWithDubMatrixConstraintRetry<T>(
     if (!isDubMatrixCheckConstraintError(err)) {
       throw err;
     }
-    const upgraded = await upgradeDubMatrixStatusConstraint(db);
-    if (!upgraded) {
-      throw err;
-    }
+    await upgradeLegacyDubMatrixStatusConstraint(db);
     return await operation();
   }
 }

@@ -109,7 +109,8 @@ function createSqliteD1Env(options: { applyMigration: boolean; publicKeyPem?: st
 test('Pure anime user rating validation, distribution builder, and verdict labels', () => {
   assert.equal(validateAnimeUserRatingPayload({ rating: 0 }).ok, false);
   assert.equal(validateAnimeUserRatingPayload({ rating: 11 }).ok, false);
-  assert.equal(validateAnimeUserRatingPayload({ rating: 8.5 }).ok, false);
+  assert.equal(validateAnimeUserRatingPayload({ rating: 8.5 }).ok, true);
+  assert.equal(validateAnimeUserRatingPayload({ rating: 8.3 }).ok, false);
   assert.equal(validateAnimeUserRatingPayload({ rating: 'great' }).ok, false);
 
   const valid = validateAnimeUserRatingPayload({

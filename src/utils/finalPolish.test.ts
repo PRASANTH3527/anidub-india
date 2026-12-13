@@ -111,7 +111,7 @@ test('Saved language preference, shareable filter URLs, English/Japanese aliases
       language: 'All',
       platform: 'All Platforms',
       genre: 'All Genres',
-      sort: 'popularity',
+      sort: 'default',
     }),
     ''
   );

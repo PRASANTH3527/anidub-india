@@ -312,6 +312,75 @@ export async function ensureAnimeReportsTable(
   ensuredAnimeReportsDbs.add(db);
 }
 
+const upgradedDubMatrixConstraintDbs = new WeakSet<D1DatabaseLike>();
+
+/**
+ * Self-healing D1 schema upgrade for legacy `anime_dub_matrix` tables whose
+ * original CHECK constraint predates migration `008_dub_matrix_statuses.sql`.
+ * Copies all existing rows into `anime_dub_matrix_v2` before swapping tables.
+ */
+export async function upgradeLegacyDubMatrixStatusConstraint(
+  db: D1DatabaseLike | null | undefined
+): Promise<void> {
+  if (!db) return;
+  const rawDb = unwrapRawD1(db);
+  if (upgradedDubMatrixConstraintDbs.has(rawDb)) return;
+
+  await rawDb
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS anime_dub_matrix_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        anime_id TEXT NOT NULL,
+        season_number INTEGER NOT NULL DEFAULT 1,
+        language_code TEXT NOT NULL,
+        platform_name TEXT NOT NULL DEFAULT 'Crunchyroll',
+        region TEXT NOT NULL DEFAULT 'IN',
+        dubbed_episodes INTEGER DEFAULT 0,
+        total_episodes INTEGER DEFAULT 0,
+        availability_status TEXT NOT NULL DEFAULT 'available'
+          CHECK (availability_status IN ('available', 'partial', 'ongoing', 'coming_soon', 'unverified', 'discontinued')),
+        source_url TEXT,
+        evidence_note TEXT,
+        verified_at TEXT,
+        verified_by TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(anime_id, season_number, language_code, platform_name, region)
+      )`
+    )
+    .run();
+
+  await rawDb
+    .prepare(
+      `INSERT OR IGNORE INTO anime_dub_matrix_v2 (
+        id, anime_id, season_number, language_code, platform_name, region,
+        dubbed_episodes, total_episodes, availability_status, source_url,
+        evidence_note, verified_at, verified_by, created_at, updated_at
+      )
+      SELECT
+        id, anime_id, season_number, language_code, platform_name, region,
+        dubbed_episodes, total_episodes, availability_status, source_url,
+        evidence_note, verified_at, verified_by, created_at, updated_at
+      FROM anime_dub_matrix`
+    )
+    .run();
+
+  await rawDb.prepare('DROP TABLE anime_dub_matrix').run();
+  await rawDb.prepare('ALTER TABLE anime_dub_matrix_v2 RENAME TO anime_dub_matrix').run();
+  await rawDb
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_dub_matrix_anime ON anime_dub_matrix(anime_id, season_number)'
+    )
+    .run();
+  await rawDb
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_dub_matrix_lang ON anime_dub_matrix(language_code, availability_status)'
+    )
+    .run();
+
+  upgradedDubMatrixConstraintDbs.add(rawDb);
+}
+
 /**
  * Masks a Telegram Bot Token so the raw secret is never exposed in API responses or UI.
  */

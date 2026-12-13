@@ -108,11 +108,12 @@ test('resolveAnimeStreamingPartners preserves multiple YouTube (Muse India) entr
       label: 'S1 Telugu Playlist',
       languages: ['Telugu'],
     },
-    // Exact duplicate (same platform name + same normalized URL with trailing slash) should merge
+    // Exact duplicate (same platform name + same normalized URL + same label + same languages) should collapse
     {
       name: 'YouTube (Muse India)',
       url: 'https://WWW.YOUTUBE.COM/playlist/?list=PL_TAMIL_S1',
-      languages: ['Tamil', 'Hindi'],
+      label: 'S1 Tamil Playlist',
+      languages: ['Tamil'],
     },
     {
       name: 'Crunchyroll',
@@ -131,7 +132,7 @@ test('resolveAnimeStreamingPartners preserves multiple YouTube (Muse India) entr
   assert.equal(resolved[0].name, 'YouTube (Muse India)');
   assert.equal(resolved[0].url, 'https://www.youtube.com/playlist?list=PL_TAMIL_S1');
   assert.equal(resolved[0].label, 'S1 Tamil Playlist');
-  assert.deepEqual(resolved[0].languages, ['Tamil', 'Hindi']);
+  assert.deepEqual(resolved[0].languages, ['Tamil']);
 
   assert.equal(resolved[1].name, 'YouTube (Muse India)');
   assert.equal(resolved[1].url, 'https://www.youtube.com/playlist?list=PL_TELUGU_S1');
@@ -174,6 +175,7 @@ test('buildStreamingPartnersPayload and parseCsvPlatformsField preserve multiple
       {
         name: 'YouTube (Muse India)',
         url: 'https://www.youtube.com/playlist?list=PL_A',
+        label: 'Tamil Dub',
         languages: ['Tamil'],
       },
     ],
@@ -226,12 +228,12 @@ test('resolveAllPlatformWatchEntries renders every saved link for multi-link pla
     'Crunchyroll',
   ]);
   assert.equal(entries.length, 3);
-  assert.equal(entries[0].name, 'YouTube (Muse India)');
+  assert.equal(entries[0].name, 'Muse India');
   assert.equal(entries[0].directUrl, 'https://www.youtube.com/playlist?list=PL_TAMIL');
   assert.equal(entries[0].label, 'Tamil Playlist');
   assert.deepEqual(entries[0].languages, ['Tamil']);
 
-  assert.equal(entries[1].name, 'YouTube (Muse India)');
+  assert.equal(entries[1].name, 'Muse India');
   assert.equal(entries[1].directUrl, 'https://www.youtube.com/playlist?list=PL_TELUGU');
   assert.equal(entries[1].label, 'Telugu Playlist');
   assert.deepEqual(entries[1].languages, ['Telugu']);

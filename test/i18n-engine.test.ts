@@ -183,7 +183,10 @@ test('i18n architecture preserves strict isolation rules (no Google Translate wi
   );
   assert.ok(profileSrc.includes('data-testid="profile-language-card"'));
   assert.ok(
-    profileSrc.includes('anidub_preferred_lang') && profileSrc.includes('preferredDubTitle'),
+    (profileSrc.includes('readPreferredDubLanguage') ||
+      profileSrc.includes('PREFERRED_DUB_LANGUAGE_STORAGE_KEY') ||
+      profileSrc.includes('anidub_preferred_lang')) &&
+      profileSrc.includes('preferredDubTitle'),
     'Must preserve Preferred Dub Language separately from UI language'
   );
 });

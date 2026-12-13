@@ -3435,6 +3435,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             },
           });
 
+          const persistedPartnersForResponse = shouldPersistPartners
+            ? normalizedPartners
+            : updatedRecordSnapshot
+              ? resolveAnimeStreamingPartners(updatedRecordSnapshot, {
+                  defaultWhenEmpty: false,
+                  includePlatformNamesFallback: false,
+                  authoritativeOnly: true,
+                })
+              : existingSavedPartners;
+          const persistedWatchUrlForResponse =
+            resolvedWatchUrl !== null
+              ? resolvedWatchUrl
+              : String(updatedRecordSnapshot?.watch_url || '');
+          const persistedOfficialSourceForResponse = hasOfficialSourceUpdate
+            ? updatedOfficialSourceUrl
+            : String(updatedRecordSnapshot?.official_source_url || '');
+
           return jsonResponse(
             {
               success: true,
@@ -3451,15 +3468,15 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               live_episode: effectiveLiveEpisodeForStamp,
               liveEpisode: effectiveLiveEpisodeForStamp,
               ...(hasSeasonEpisodeCountUpdate ? { season_episode_count: updatedSeasonEpisodeCount } : {}),
-              ...(hasOfficialSourceUpdate ? { official_source_url: updatedOfficialSourceUrl } : {}),
+              official_source_url: persistedOfficialSourceForResponse,
               ...(body.franchise_id !== undefined ? { franchise_id: cleanFranchiseId } : {}),
               ...(body.relation_type !== undefined ? { relation_type: cleanRelationType } : {}),
               ...(body.sequence_number !== undefined ? { sequence_number: cleanSequenceNumber } : {}),
               last_verified_at: cleanLastVerifiedAt,
-              platforms_data: shouldPersistPartners ? normalizedPartners : partnersJson,
-              streaming_partners: shouldPersistPartners ? normalizedPartners : rawPartners,
-              watch_providers: shouldPersistPartners ? normalizedPartners : undefined,
-              watch_url: resolvedWatchUrl,
+              platforms_data: persistedPartnersForResponse,
+              streaming_partners: persistedPartnersForResponse,
+              watch_providers: persistedPartnersForResponse,
+              watch_url: persistedWatchUrlForResponse,
               mixed_entries: finalMixedOutput,
               mixedEntries: finalMixedOutput,
               episodes_per_season: episodesPerSeasonStr,
