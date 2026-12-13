@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X, Star, Tv, Calendar, Globe, Layers, ArrowRightLeft, Search, Share2, Plus, Check
 } from 'lucide-react';
@@ -44,6 +44,20 @@ export const CompareAnimeModal: React.FC<CompareAnimeModalProps> = ({
   const [pickerQuery, setPickerQuery] = useState<string>('');
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (asPage) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pickerSlot) {
+        setPickerSlot(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [asPage, pickerSlot, onClose]);
+
   const filteredPickerAnime = useMemo(() => {
     const q = pickerQuery.toLowerCase().trim();
     if (!q) return animeList.slice(0, 36);
@@ -83,10 +97,14 @@ export const CompareAnimeModal: React.FC<CompareAnimeModalProps> = ({
     const shareUrl = window.location.href;
     if (navigator.share) {
       navigator.share({ title: `${titleA} vs ${titleB}`, text: shareText, url: shareUrl }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(`${shareText} — ${shareUrl}`);
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 2500);
+    } else if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(`${shareText} — ${shareUrl}`)
+        .then(() => {
+          setCopiedShare(true);
+          setTimeout(() => setCopiedShare(false), 2500);
+        })
+        .catch(() => {});
     }
   };
 

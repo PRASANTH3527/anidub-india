@@ -22,11 +22,8 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { cloudflareApi } from '../services/cloudflareApi';
-import {
-  searchAniListAnime,
-  uploadPersonalTrackerPoster,
-  type AniListSearchSuggestion,
-} from '../utils/personalPosterHelper';
+import { uploadPersonalTrackerPoster } from '../utils/personalPosterHelper';
+import type { TrackerSuggestionItem } from '../utils/communityCatalog';
 import { isImgbbUrl } from '../utils/imgbb';
 import {
   PERSONAL_MEDIA_TYPES,
@@ -157,18 +154,18 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const [formPersonalNotes, setFormPersonalNotes] = useState<string>('');
   const [formSeasons, setFormSeasons] = useState<PersonalSeasonEntry[]>([]);
 
-  // AniList instant auto-search + gallery upload + optional manual URL state
-  const [aniListSuggestions, setAniListSuggestions] = useState<AniListSearchSuggestion[]>([]);
-  const [isSearchingAniList, setIsSearchingAniList] = useState(false);
-  const [aniListSearchError, setAniListSearchError] = useState<string | null>(null);
-  const [showAniListDropdown, setShowAniListDropdown] = useState(false);
-  const [aniListHasSearched, setAniListHasSearched] = useState(false);
+  // D1-only catalog autocomplete + ImgBB gallery upload + optional manual URL state
+  const [catalogSuggestions, setCatalogSuggestions] = useState<TrackerSuggestionItem[]>([]);
+  const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
+  const [catalogSearchError, setCatalogSearchError] = useState<string | null>(null);
+  const [showCatalogDropdown, setShowCatalogDropdown] = useState(false);
+  const [catalogHasSearched, setCatalogHasSearched] = useState(false);
   const [showManualPosterUrl, setShowManualPosterUrl] = useState(false);
   const [isUploadingPoster, setIsUploadingPoster] = useState(false);
   const [posterUploadNotice, setPosterUploadNotice] = useState<string | null>(null);
   const [posterUploadError, setPosterUploadError] = useState<string | null>(null);
   const skipNextAutoSearchRef = useRef(false);
-  const aniListAbortRef = useRef<AbortController | null>(null);
+  const catalogAbortRef = useRef<AbortController | null>(null);
   const posterFileInputRef = useRef<HTMLInputElement | null>(null);
   const posterUploadSeqRef = useRef(0);
   const persistSeqRef = useRef<Record<string, number>>({});
@@ -283,64 +280,64 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   }, [activeProgressItem, activeSeasonNum]);
 
   const resetPosterHelperState = useCallback(() => {
-    aniListAbortRef.current?.abort();
-    aniListAbortRef.current = null;
+    catalogAbortRef.current?.abort();
+    catalogAbortRef.current = null;
     posterUploadSeqRef.current += 1;
-    setAniListSuggestions([]);
-    setIsSearchingAniList(false);
-    setAniListSearchError(null);
-    setShowAniListDropdown(false);
-    setAniListHasSearched(false);
+    setCatalogSuggestions([]);
+    setIsSearchingCatalog(false);
+    setCatalogSearchError(null);
+    setShowCatalogDropdown(false);
+    setCatalogHasSearched(false);
     setShowManualPosterUrl(false);
     setIsUploadingPoster(false);
     setPosterUploadNotice(null);
     setPosterUploadError(null);
   }, []);
 
-  const runAniListSearch = useCallback(async (rawQuery: string) => {
+  const runCatalogSuggestionSearch = useCallback(async (rawQuery: string) => {
     const query = rawQuery.trim();
     if (query.length < 2) {
-      aniListAbortRef.current?.abort();
-      setAniListSuggestions([]);
-      setAniListSearchError(null);
-      setShowAniListDropdown(false);
-      setAniListHasSearched(false);
-      setIsSearchingAniList(false);
+      catalogAbortRef.current?.abort();
+      setCatalogSuggestions([]);
+      setCatalogSearchError(null);
+      setShowCatalogDropdown(false);
+      setCatalogHasSearched(false);
+      setIsSearchingCatalog(false);
       return;
     }
 
-    aniListAbortRef.current?.abort();
+    catalogAbortRef.current?.abort();
     const controller = new AbortController();
-    aniListAbortRef.current = controller;
+    catalogAbortRef.current = controller;
 
-    setIsSearchingAniList(true);
-    setAniListSearchError(null);
-    setShowAniListDropdown(true);
+    setIsSearchingCatalog(true);
+    setCatalogSearchError(null);
+    setShowCatalogDropdown(true);
 
     try {
-      const results = await searchAniListAnime(query, { signal: controller.signal });
+      const results = await cloudflareApi.getTrackerSuggestions(query, controller.signal);
       if (controller.signal.aborted) return;
-      setAniListSuggestions(results);
-      setAniListHasSearched(true);
+      setCatalogSuggestions(results);
+      setCatalogHasSearched(true);
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         return;
       }
-      setAniListSuggestions([]);
-      setAniListHasSearched(true);
-      setAniListSearchError(
+      setCatalogSuggestions([]);
+      setCatalogHasSearched(true);
+      setCatalogSearchError(
         err instanceof Error
           ? err.message
-          : 'AniList search is unavailable right now. You can still enter details manually.'
+          : 'Catalog suggestions are unavailable right now. You can still enter details manually.'
       );
     } finally {
       if (!controller.signal.aborted) {
-        setIsSearchingAniList(false);
+        setIsSearchingCatalog(false);
       }
     }
   }, []);
 
-  // Debounced (400ms) AniList search when the user types in the Anime Title field
+  // Debounced (250ms) D1-only catalog suggestions when the user types in Anime Title
   useEffect(() => {
     if (!isEditorOpen) return;
     if (skipNextAutoSearchRef.current) {
@@ -350,50 +347,59 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
     const trimmed = formTitle.trim();
     if (trimmed.length < 2) {
-      aniListAbortRef.current?.abort();
-      setAniListSuggestions([]);
-      setAniListSearchError(null);
-      setShowAniListDropdown(false);
-      setAniListHasSearched(false);
-      setIsSearchingAniList(false);
+      catalogAbortRef.current?.abort();
+      setCatalogSuggestions([]);
+      setCatalogSearchError(null);
+      setShowCatalogDropdown(false);
+      setCatalogHasSearched(false);
+      setIsSearchingCatalog(false);
       return;
     }
 
     const timer = window.setTimeout(() => {
-      void runAniListSearch(trimmed);
-    }, 400);
+      void runCatalogSuggestionSearch(trimmed);
+    }, 250);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [formTitle, isEditorOpen, runAniListSearch]);
+  }, [formTitle, isEditorOpen, runCatalogSuggestionSearch]);
 
-  // Abort any in-flight AniList lookup when the modal closes or unmounts
+  // Abort any in-flight suggestion lookup when the modal closes or unmounts
   useEffect(() => {
     if (!isEditorOpen) {
-      aniListAbortRef.current?.abort();
+      catalogAbortRef.current?.abort();
     }
     return () => {
-      aniListAbortRef.current?.abort();
+      catalogAbortRef.current?.abort();
     };
   }, [isEditorOpen]);
 
-  const handleSelectAniListSuggestion = (suggestion: AniListSearchSuggestion) => {
+  const handleSelectCatalogSuggestion = (suggestion: TrackerSuggestionItem) => {
     skipNextAutoSearchRef.current = true;
     setFormTitle(suggestion.title);
-    if (suggestion.posterLarge) {
-      setFormPosterUrl(suggestion.posterLarge);
+    if (suggestion.poster_url) {
+      setFormPosterUrl(suggestion.poster_url);
     }
-    setFormMediaType(suggestion.mediaType);
-    if (suggestion.episodes && suggestion.episodes >= 1) {
-      setFormTotalEpisodes(String(suggestion.episodes));
-    } else if (suggestion.mediaType === 'Movie') {
+    const matchedMediaType = PERSONAL_MEDIA_TYPES.find(
+      (t) => t.toLowerCase() === (suggestion.type || '').toLowerCase()
+    );
+    if (matchedMediaType) {
+      setFormMediaType(matchedMediaType);
+    }
+    if (suggestion.total_episodes && suggestion.total_episodes >= 1) {
+      setFormTotalEpisodes(String(suggestion.total_episodes));
+    } else if (matchedMediaType === 'Movie') {
       setFormTotalEpisodes('1');
     }
-    setShowAniListDropdown(false);
-    setAniListSearchError(null);
+    setShowCatalogDropdown(false);
+    setCatalogSearchError(null);
     setPosterUploadError(null);
-    setPosterUploadNotice('Auto-filled from AniList');
+    setPosterUploadNotice(
+      suggestion.source === 'official'
+        ? 'Auto-filled from Official Catalog'
+        : 'Auto-filled from Community Catalog'
+    );
   };
 
   const handleGalleryPosterSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1442,7 +1448,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 </div>
               )}
 
-              {/* 1. Anime Title + Instant AniList Auto-Search */}
+              {/* 1. Anime Title + D1-Only Official & Community Catalog Autocomplete */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label
@@ -1452,7 +1458,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     Anime Title *
                   </label>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Type to auto-fill poster &amp; episodes
+                    Auto-fills from Official &amp; Community catalog
                   </span>
                 </div>
 
@@ -1464,125 +1470,141 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
                     onFocus={() => {
-                      if (aniListSuggestions.length > 0) {
-                        setShowAniListDropdown(true);
+                      if (catalogSuggestions.length > 0) {
+                        setShowCatalogDropdown(true);
                       }
                     }}
-                    placeholder="e.g., Bocchi the Rock!"
+                    placeholder="e.g., Death Note, Bocchi the Rock!"
                     autoComplete="off"
                     data-testid="personal-form-title"
                     className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
                   />
                   <button
                     type="button"
-                    disabled={isSearchingAniList || formTitle.trim().length < 2}
-                    onClick={() => void runAniListSearch(formTitle)}
-                    data-testid="personal-anilist-search-btn"
+                    disabled={isSearchingCatalog || formTitle.trim().length < 2}
+                    onClick={() => void runCatalogSuggestionSearch(formTitle)}
+                    data-testid="personal-catalog-search-btn"
                     className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-primary)] text-[var(--accent-primary)] hover:text-[var(--accent-on-primary)] border border-[var(--accent-primary)]/30 text-xs font-bold transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    {isSearchingAniList ? (
+                    {isSearchingCatalog ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     ) : (
                       <Search className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    <span className="whitespace-nowrap">Search Poster</span>
+                    <span className="whitespace-nowrap">Search Catalog</span>
                   </button>
                 </div>
 
-                {/* Non-blocking AniList network / rate-limit notice */}
-                {aniListSearchError && (
+                {/* Non-blocking catalog lookup error */}
+                {catalogSearchError && (
                   <p
-                    data-testid="personal-anilist-error"
+                    data-testid="personal-catalog-error"
                     className="text-[11px] font-medium text-amber-500 px-1"
                   >
-                    {aniListSearchError}
+                    {catalogSearchError}
                   </p>
                 )}
 
-                {/* AniList Suggestion Dropdown */}
-                {showAniListDropdown && (isSearchingAniList || aniListSuggestions.length > 0 || (aniListHasSearched && !aniListSearchError)) && (
-                  <div
-                    data-testid="personal-anilist-suggestions"
-                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg overflow-hidden"
-                  >
-                    <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
-                      <span className="text-[11px] font-bold text-[var(--text-secondary)]">
-                        {isSearchingAniList
-                          ? 'Searching AniList...'
-                          : aniListSuggestions.length > 0
-                            ? 'Tap a match to auto-fill poster & details'
-                            : 'No AniList matches found'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowAniListDropdown(false)}
-                        aria-label="Close AniList suggestions"
-                        className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                {/* D1 Official + Community Suggestion Dropdown */}
+                {showCatalogDropdown &&
+                  (isSearchingCatalog ||
+                    catalogSuggestions.length > 0 ||
+                    (catalogHasSearched && !catalogSearchError)) && (
+                    <div
+                      data-testid="personal-catalog-suggestions"
+                      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
+                        <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                          {isSearchingCatalog
+                            ? 'Searching catalog...'
+                            : catalogSuggestions.length > 0
+                              ? 'Tap a match to auto-fill (still editable)'
+                              : 'No catalog matches yet'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowCatalogDropdown(false)}
+                          aria-label="Close catalog suggestions"
+                          className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
 
-                    {isSearchingAniList && aniListSuggestions.length === 0 ? (
-                      <div className="py-5 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-                        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-                        <span>Looking up posters on AniList...</span>
-                      </div>
-                    ) : aniListSuggestions.length === 0 ? (
-                      <div className="px-3.5 py-3 text-xs text-[var(--text-muted)]">
-                        No matches found for “{formTitle.trim()}”. You can still add it manually or upload a poster below.
-                      </div>
-                    ) : (
-                      <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-                        {aniListSuggestions.map((suggestion) => (
-                          <button
-                            key={`${suggestion.anilistId}-${suggestion.title}`}
-                            type="button"
-                            onClick={() => handleSelectAniListSuggestion(suggestion)}
-                            data-testid="personal-anilist-suggestion"
-                            className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--accent-soft)]/70 active:bg-[var(--accent-soft)] transition-colors cursor-pointer"
-                          >
-                            <div className="w-9 h-[52px] rounded-lg overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shrink-0">
-                              <PersonalPosterImage
-                                src={suggestion.posterMedium || suggestion.posterLarge}
-                                title={suggestion.title}
-                                mediaType={suggestion.mediaType}
-                                className="w-full h-full"
-                              />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-xs sm:text-[13px] font-bold text-[var(--text-primary)] line-clamp-1">
-                                {suggestion.title}
-                              </p>
-                              {suggestion.secondaryTitle && (
-                                <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">
-                                  {suggestion.secondaryTitle}
-                                </p>
-                              )}
-                              <p className="mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                                <span>{suggestion.mediaType}</span>
-                                <span className="mx-1.5 text-[var(--text-muted)]">•</span>
-                                <span className="tabular-nums">
-                                  {suggestion.episodes
-                                    ? `${suggestion.episodes} ${suggestion.episodes === 1 ? 'Ep' : 'Eps'}`
-                                    : suggestion.mediaType === 'Movie'
-                                      ? '1 Ep'
-                                      : 'TBA'}
+                      {isSearchingCatalog && catalogSuggestions.length === 0 ? (
+                        <div className="py-5 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+                          <span>Searching Official &amp; Community catalog...</span>
+                        </div>
+                      ) : catalogSuggestions.length === 0 ? (
+                        <div className="px-3.5 py-3 text-xs text-[var(--text-muted)]">
+                          No existing matches for “{formTitle.trim()}”. Save it to add to your tracker and help grow the community catalog.
+                        </div>
+                      ) : (
+                        <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                          {catalogSuggestions.map((suggestion) => {
+                            const displayType =
+                              PERSONAL_MEDIA_TYPES.find(
+                                (t) => t.toLowerCase() === (suggestion.type || '').toLowerCase()
+                              ) || 'TV Series';
+                            const userCount = suggestion.contributor_count || 1;
+                            return (
+                              <button
+                                key={`${suggestion.source}-${suggestion.normalized_key}`}
+                                type="button"
+                                onClick={() => handleSelectCatalogSuggestion(suggestion)}
+                                data-testid="personal-catalog-suggestion"
+                                className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--accent-soft)]/70 active:bg-[var(--accent-soft)] transition-colors cursor-pointer"
+                              >
+                                <div className="w-9 h-[52px] rounded-lg overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shrink-0">
+                                  <PersonalPosterImage
+                                    src={suggestion.poster_url || ''}
+                                    title={suggestion.title}
+                                    mediaType={displayType}
+                                    className="w-full h-full"
+                                  />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="text-xs sm:text-[13px] font-bold text-[var(--text-primary)] line-clamp-1">
+                                      {suggestion.title}
+                                    </p>
+                                    {suggestion.source === 'official' ? (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-400 shrink-0">
+                                        Official
+                                      </span>
+                                    ) : (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-primary)]/30 text-[10px] font-bold text-[var(--accent-primary)] shrink-0">
+                                        Community • {userCount} {userCount === 1 ? 'user' : 'users'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                                    <span>{suggestion.type || 'TV Series'}</span>
+                                    <span className="mx-1.5 text-[var(--text-muted)]">•</span>
+                                    <span className="tabular-nums">
+                                      {suggestion.total_episodes
+                                        ? `${suggestion.total_episodes} ${suggestion.total_episodes === 1 ? 'Ep' : 'Eps'}`
+                                        : displayType === 'Movie'
+                                          ? '1 Ep'
+                                          : 'TBA'}
+                                    </span>
+                                  </p>
+                                </div>
+                                <span className="text-[11px] font-bold text-[var(--accent-primary)] shrink-0">
+                                  Use
                                 </span>
-                              </p>
-                            </div>
-                            <span className="text-[11px] font-bold text-[var(--accent-primary)] shrink-0">
-                              Use
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
               </div>
 
-              {/* 2. Live Poster Preview + Mobile Gallery Upload + Collapsible Manual URL */}
+              {/* 2. Live Poster Preview + ImgBB Gallery Upload + Collapsible Manual URL */}
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3.5 space-y-3">
                 <div className="flex items-center gap-3.5">
                   <div
@@ -1606,11 +1628,9 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                         <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-secondary)]">
                           {isImgbbUrl(formPosterUrl)
                             ? 'ImgBB Upload'
-                            : formPosterUrl.startsWith('data:image/')
-                              ? 'Gallery Upload'
-                              : formPosterUrl.trim()
-                                ? 'Poster Ready'
-                                : 'Initials Badge'}
+                            : formPosterUrl.trim()
+                              ? 'Poster Ready'
+                              : 'Initials Badge'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-snug">
@@ -1620,7 +1640,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                             ? posterUploadNotice
                             : formPosterUrl.trim()
                               ? 'Shown on your private tracker card.'
-                              : 'Pick an AniList match above or upload a thumbnail from your gallery.'}
+                              : 'Pick a catalog match above or upload a poster from your gallery.'}
                       </p>
                     </div>
 

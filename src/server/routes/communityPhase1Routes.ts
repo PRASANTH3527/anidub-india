@@ -1099,6 +1099,27 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
     }
 
     if (!env.DB) {
+      if (method === 'GET') {
+        if (path === '/api/community/posts') {
+          const rawFeed = String(url.searchParams.get('feed') || 'for_you').toLowerCase();
+          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20) || 20));
+          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
+          return jsonResponse(
+            {
+              posts: [],
+              feed: rawFeed,
+              followingCount: 0,
+              pagination: { limit, offset, count: 0 },
+            },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+        if (path === '/api/community/dub-requests') {
+          return jsonResponse({ requests: [] }, 200, request, { 'Cache-Control': 'no-store' });
+        }
+      }
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,

@@ -1,10 +1,14 @@
 import { getAuth } from '../../utils/auth';
+import { normalizeCommunityKey } from '../../utils/communityCatalog';
 import {
   normalizePersonalAnimeRow,
   validatePersonalAnimeInput,
 } from '../../utils/personalAnimeTracker';
 import { validateServerImageUpload, validateExternalImageUrl } from '../../utils/submissionValidation';
+import { removeCommunityCatalogVote, syncCommunityCatalogVote } from './communityCatalogRoutes';
 import { getErrorMessage, type RouteContext } from './shared';
+
+const PERSONAL_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
 
 interface ImgbbUploadResponse {
   success?: boolean;
@@ -61,7 +65,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         };
       }
 
-      const validation = validateServerImageUpload(validationInput);
+      const validation = validateServerImageUpload(validationInput, {
+        maxSizeBytes: session.isAdmin ? undefined : PERSONAL_UPLOAD_MAX_BYTES,
+      });
       if (!validation.ok) {
         return jsonResponse({ success: false, error: validation.error }, validation.status, request);
       }
@@ -791,6 +797,15 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
             .first();
         }
 
+        await syncCommunityCatalogVote(env.DB, {
+          userId,
+          title: s.title,
+          posterUrl: s.poster_url,
+          totalEpisodes: s.total_episodes,
+          type: s.media_type,
+          updatedAt: nowIso,
+        }).catch(() => {});
+
         const item = normalizePersonalAnimeRow(createdRow);
         return jsonResponse(
           { success: true, item, user_id: userId },
@@ -930,6 +945,35 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           )
           .run();
 
+        const prevTitle = existingNormalized?.title ?? '';
+        const prevPoster = existingNormalized?.poster_url ?? '';
+        const prevEpisodes = existingNormalized?.total_episodes ?? null;
+        const prevType = existingNormalized?.media_type ?? 'TV Series';
+        const metadataChanged =
+          prevTitle !== s.title ||
+          prevPoster !== s.poster_url ||
+          prevEpisodes !== s.total_episodes ||
+          prevType !== s.media_type;
+
+        if (metadataChanged) {
+          const oldKey = normalizeCommunityKey(prevTitle);
+          const newKey = normalizeCommunityKey(s.title);
+          if (oldKey && oldKey !== newKey) {
+            await removeCommunityCatalogVote(env.DB, {
+              userId,
+              normalizedKey: oldKey,
+            }).catch(() => {});
+          }
+          await syncCommunityCatalogVote(env.DB, {
+            userId,
+            title: s.title,
+            posterUrl: s.poster_url,
+            totalEpisodes: s.total_episodes,
+            type: s.media_type,
+            updatedAt: nowIso,
+          }).catch(() => {});
+        }
+
         const updatedRow = await env.DB.prepare(
           `SELECT * FROM user_personal_anime WHERE id = ? AND user_id = ?`
         )
@@ -969,7 +1013,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         }
 
         const existingRow = await env.DB.prepare(
-          `SELECT id FROM user_personal_anime WHERE id = ? AND user_id = ?`
+          `SELECT id, title FROM user_personal_anime WHERE id = ? AND user_id = ?`
         )
           .bind(entryId, userId)
           .first();
@@ -986,6 +1030,11 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         await env.DB.prepare(`DELETE FROM user_personal_anime WHERE id = ? AND user_id = ?`)
           .bind(entryId, userId)
           .run();
+
+        await removeCommunityCatalogVote(env.DB, {
+          userId,
+          title: typeof existingRow.title === 'string' ? existingRow.title : '',
+        }).catch(() => {});
 
         return jsonResponse(
           { success: true, deletedId: entryId, user_id: userId },

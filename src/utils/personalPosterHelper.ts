@@ -332,10 +332,12 @@ export async function compressPosterImageFile(
   };
 }
 
+export const MAX_PERSONAL_POSTER_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+
 /**
  * Uploads a Personal Tracker gallery poster using the app's existing ImgBB upload
- * helper (`uploadToImgBB` -> `POST /api/upload`), returning a hosted HTTPS URL
- * (e.g. `https://i.ibb.co/...`) and never falling back to a Base64 data URL.
+ * helper (`uploadToImgBB` -> `POST /api/upload`), enforcing <= 2 MB size and
+ * returning a hosted HTTPS URL (e.g. `https://i.ibb.co/...`) without Base64 fallback.
  */
 export async function uploadPersonalTrackerPoster(
   file: File,
@@ -346,8 +348,15 @@ export async function uploadPersonalTrackerPoster(
 ): Promise<string> {
   if (options?.isAuthenticated === false) {
     throw new Error(
-      'Please sign in to upload a poster from your gallery, or use Search Poster / Paste image URL instead.'
+      'Please sign in to upload a poster from your gallery, or use Search Catalog / Paste image URL instead.'
     );
+  }
+
+  if (!file || typeof file.size !== 'number' || file.size <= 0) {
+    throw new Error('Please choose a valid JPG, PNG, or WebP image file.');
+  }
+  if (file.size > MAX_PERSONAL_POSTER_UPLOAD_BYTES) {
+    throw new Error('Poster image must be 2 MB or smaller. Please choose a smaller JPG, PNG, or WebP image.');
   }
 
   const uploader = options?.uploadFn ?? uploadToImgBB;

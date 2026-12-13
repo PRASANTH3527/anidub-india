@@ -20,6 +20,7 @@ import { handleAdminPhase3Routes } from '../../src/server/routes/adminPhase3Rout
 import { handleAdminPhase35Routes } from '../../src/server/routes/adminPhase35Routes';
 import { handleAdminDiagnosticsRoutes } from '../../src/server/routes/adminDiagnosticsRoutes';
 import { handleCommunityRoutes } from '../../src/server/routes/communityRoutes';
+import { handleCommunityCatalogRoutes } from '../../src/server/routes/communityCatalogRoutes';
 import { handleCommunityPhase1Routes } from '../../src/server/routes/communityPhase1Routes';
 import { handleCommunityPhase2Routes } from '../../src/server/routes/communityPhase2Routes';
 import { handleChatReliabilityRoutes } from './community/chatReliabilityRoutes';
@@ -38,6 +39,7 @@ const ROUTE_HANDLERS = [
   handleAdminPhase35Routes,
   handleAdminPhase3Routes,
   handleAdminOpsProRoutes,
+  handleCommunityCatalogRoutes,
   handleChatExclusiveRoutes,
   handleChatReliabilityRoutes,
   handleDmAndNotificationRoutes,

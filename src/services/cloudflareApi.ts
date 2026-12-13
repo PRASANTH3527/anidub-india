@@ -32,6 +32,11 @@ import {
   type PersonalAnimeInput,
   type PersonalAnimeItem,
 } from '../utils/personalAnimeTracker';
+import {
+  normalizeCommunityAnimeRow,
+  type CommunityAnimeRecord,
+  type TrackerSuggestionItem,
+} from '../utils/communityCatalog';
 
 export interface PartnerEntry {
   name?: string;
@@ -5036,6 +5041,114 @@ class CloudflareApiService {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(json?.error || `Failed to delete personal anime entry (HTTP ${res.status})`);
+    }
+    return {
+      success: true,
+      deletedId: json?.deletedId ?? id,
+    };
+  }
+
+  /**
+   * ============================================================================
+   * D1-ONLY TRACKER SUGGESTIONS & COMMUNITY CATALOG MODERATION
+   * ============================================================================
+   */
+  public async getTrackerSuggestions(
+    query: string,
+    signal?: AbortSignal
+  ): Promise<TrackerSuggestionItem[]> {
+    const trimmed = String(query || '').trim();
+    if (trimmed.length < 2) return [];
+    const qs = new URLSearchParams({ q: trimmed });
+    const res = await this.smartFetch(`/api/tracker/suggestions?${qs.toString()}`, {
+      method: 'GET',
+      signal,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to load catalog suggestions (HTTP ${res.status})`);
+    }
+    return Array.isArray(json?.suggestions) ? (json.suggestions as TrackerSuggestionItem[]) : [];
+  }
+
+  public async getAdminCommunityAnime(params?: {
+    q?: string;
+    filter?: 'all' | 'locked' | 'hidden' | 'visible';
+    limit?: number;
+  }): Promise<{
+    items: CommunityAnimeRecord[];
+    total: number;
+    counts: { total: number; locked: number; hidden: number; visible: number };
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.filter && params.filter !== 'all') qs.set('filter', params.filter);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const queryStr = qs.toString();
+    const res = await this.smartFetch(
+      `/api/admin/community-anime${queryStr ? `?${queryStr}` : ''}`,
+      {
+        method: 'GET',
+        headers: this.getHeaders(true),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to load community catalog (HTTP ${res.status})`);
+    }
+    const rawItems = Array.isArray(json?.items) ? json.items : [];
+    const items = rawItems
+      .map((row: unknown) => normalizeCommunityAnimeRow(row))
+      .filter((row: CommunityAnimeRecord | null): row is CommunityAnimeRecord => row !== null);
+    return {
+      items,
+      total: Number(json?.total ?? items.length),
+      counts: {
+        total: Number(json?.counts?.total ?? items.length),
+        locked: Number(json?.counts?.locked ?? 0),
+        hidden: Number(json?.counts?.hidden ?? 0),
+        visible: Number(json?.counts?.visible ?? items.length),
+      },
+    };
+  }
+
+  public async updateAdminCommunityAnime(
+    id: number | string,
+    payload: {
+      title?: string;
+      poster_url?: string | null;
+      total_episodes?: number | null;
+      type?: string | null;
+      is_locked?: boolean;
+      is_hidden?: boolean;
+    }
+  ): Promise<CommunityAnimeRecord> {
+    const res = await this.smartFetch(`/api/admin/community-anime/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to update community anime (HTTP ${res.status})`);
+    }
+    const normalized = normalizeCommunityAnimeRow(json?.item);
+    if (!normalized) {
+      throw new Error('Server returned an invalid community anime entry');
+    }
+    return normalized;
+  }
+
+  public async deleteAdminCommunityAnime(
+    id: number | string
+  ): Promise<{ success: boolean; deletedId: number | string }> {
+    const res = await this.smartFetch(`/api/admin/community-anime/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(true),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Failed to delete community anime (HTTP ${res.status})`);
     }
     return {
       success: true,

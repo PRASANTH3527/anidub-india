@@ -618,6 +618,28 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
     }
 
     if (!env.DB) {
+      if (method === 'GET') {
+        if (path === '/api/community/pulse') {
+          return jsonResponse(
+            { featuredPoll: null, squads: [], topDubRequest: null, topCreators: [] },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+        if (path === '/api/community/polls') {
+          return jsonResponse({ polls: [] }, 200, request, { 'Cache-Control': 'no-store' });
+        }
+        if (path === '/api/community/squads') {
+          return jsonResponse({ squads: [] }, 200, request, { 'Cache-Control': 'no-store' });
+        }
+        if (path === '/api/community/dialogues') {
+          return jsonResponse({ dialogues: [] }, 200, request, { 'Cache-Control': 'no-store' });
+        }
+        if (path === '/api/community/watch-parties') {
+          return jsonResponse({ watchParties: [] }, 200, request, { 'Cache-Control': 'no-store' });
+        }
+      }
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,

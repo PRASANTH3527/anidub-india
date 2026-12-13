@@ -14,6 +14,7 @@ import {
   Terminal,
   TrendingUp,
   Upload,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -187,6 +188,12 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
                     label: 'Top Personal Anime',
                     sub: 'Most-saved anime across user personal trackers',
                     icon: TrendingUp,
+                  },
+                  {
+                    id: 'community_catalog',
+                    label: 'Community Catalog',
+                    sub: 'Moderate, lock & hide tracker auto-suggestions',
+                    icon: Users,
                   },
                   {
                     id: 'franchises',

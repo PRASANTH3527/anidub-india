@@ -116,6 +116,7 @@ export const ADMIN_TOOLS_TABS: readonly AdminActiveTab[] = [
   'data_health',
   'franchises',
   'personal_insights',
+  'community_catalog',
 ] as const;
 
 export const ADMIN_STUDIO_TABS: readonly AdminActiveTab[] = [
@@ -138,6 +139,7 @@ export const ADMIN_QUICK_PILL_TABS: ReadonlyArray<{
   { id: 'imdb_checker', label: 'IMDb & Diagnostics' },
   { id: 'analytics', label: 'Edge Analytics' },
   { id: 'personal_insights', label: 'Top Personal Anime' },
+  { id: 'community_catalog', label: 'Community Catalog' },
   { id: 'settings', label: 'Cloud Infrastructure' },
   { id: 'backup', label: 'Bulk CSV & Backup' },
   { id: 'data_health', label: 'Data Health' },

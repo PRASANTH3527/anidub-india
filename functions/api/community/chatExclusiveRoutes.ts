@@ -81,6 +81,29 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
     }
 
     if (!env.DB) {
+      if (method === 'GET') {
+        if (path === '/api/community/anime-threads') {
+          return jsonResponse({ ok: true, threads: [], catalogMatches: [] }, 200, request, {
+            'Cache-Control': 'no-store',
+          });
+        }
+        const pinnedMatch = path.match(/^\/api\/community\/chat\/([^/]+)\/pinned$/);
+        if (pinnedMatch) {
+          const roomId = decodeURIComponent(pinnedMatch[1]);
+          return jsonResponse({ ok: true, roomId, messages: [], pinnedMessages: [] }, 200, request, {
+            'Cache-Control': 'no-store',
+          });
+        }
+        const threadMatch = path.match(/^\/api\/community\/chat\/([^/]+)\/threads\/([^/]+)$/);
+        if (threadMatch) {
+          return jsonResponse(
+            { ok: true, roomId: decodeURIComponent(threadMatch[1]), parentId: Number(threadMatch[2]) || 0, replies: [] },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+      }
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,

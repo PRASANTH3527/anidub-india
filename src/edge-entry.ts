@@ -95,7 +95,11 @@ export default {
       url.pathname === '/ws' ||
       url.pathname.startsWith('/ws/')
     ) {
-      return onRequest({ request, env });
+      return onRequest({
+        request,
+        env,
+        waitUntil: ctx?.waitUntil ? (p) => ctx.waitUntil!(p) : undefined,
+      });
     }
 
     if (env.ASSETS && typeof env.ASSETS.fetch === 'function') {

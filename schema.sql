@@ -239,8 +239,12 @@ CREATE TABLE IF NOT EXISTS analytics_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_last_active ON analytics_sessions(last_active_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_sessions_browser_os ON analytics_sessions(session_id, browser, os);
 CREATE INDEX IF NOT EXISTS idx_pageviews_session ON analytics_pageviews(session_id);
 CREATE INDEX IF NOT EXISTS idx_pageviews_path ON analytics_pageviews(path);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_session_created ON analytics_pageviews(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_created_session ON analytics_pageviews(created_at, session_id);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_session_path ON analytics_pageviews(session_id, path);
 CREATE INDEX IF NOT EXISTS idx_events_session ON analytics_events(session_id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON analytics_events(event_type);
 

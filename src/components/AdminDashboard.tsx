@@ -3,7 +3,7 @@ import {
   CheckCircle2, XCircle, Plus, Search, ShieldAlert, Clock, Film, Download, Upload, LogOut,
   Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, LayoutDashboard,
   Layers, Star, RefreshCw,
-  MessageSquare, AlertTriangle, TrendingUp,
+  MessageSquare, AlertTriangle, TrendingUp, Users,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../context/ThemeContext';
@@ -55,6 +55,11 @@ const AnalyticsDashboard = lazy(() =>
 const AdminPersonalTrackerInsightsTab = lazy(() =>
   import('./admin/AdminPersonalTrackerInsightsTab').then((m) => ({
     default: m.AdminPersonalTrackerInsightsTab,
+  }))
+);
+const AdminCommunityCatalogTab = lazy(() =>
+  import('./admin/AdminCommunityCatalogTab').then((m) => ({
+    default: m.AdminCommunityCatalogTab,
   }))
 );
 
@@ -1527,6 +1532,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         { id: 'imdb_checker', label: 'IMDb Ratings Checker', icon: Star },
         { id: 'analytics', label: 'Analytics 2.0', icon: BarChart3 },
         { id: 'personal_insights', label: 'Top Personal Anime', icon: TrendingUp },
+        { id: 'community_catalog', label: 'Community Catalog', icon: Users },
       ],
     },
     {
@@ -1591,7 +1597,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             const displayLabel =
               tabItem.id === 'moderation' ? 'Pending Reviews' : tabItem.id === 'catalog' ? 'Anime Catalog' : tabItem.id === 'imdb_checker' ? 'IMDb & Diagnostics' : tabItem.id === 'analytics' ? 'Edge Analytics' : tabItem.id === 'settings' ? 'Cloud Infrastructure' : tabItem.label;
             const TabIcon =
-              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'personal_insights' ? TrendingUp : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
+              tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'personal_insights' ? TrendingUp : tabItem.id === 'community_catalog' ? Users : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
             const badgeCount =
               tabItem.id === 'moderation' ? pendingItems.length : tabItem.id === 'catalog' ? overviewStats.totalAnimeCount : tabItem.id === 'data_health' ? dataHealthReport.summary.all : 0;
             return (
@@ -1923,6 +1929,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   handleOpenModularEditor({ title: missingTitle }, 'identity');
                 }}
               />
+            </Suspense>
+          )}
+
+          {/* SECTION 8C: COMMUNITY CATALOG MODERATION (Lazy Loaded) */}
+          {effectiveTab === 'community_catalog' && (
+            <Suspense fallback={<AdminSkeleton />}>
+              <AdminCommunityCatalogTab />
             </Suspense>
           )}
 

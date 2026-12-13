@@ -651,6 +651,39 @@ export function createChatReliabilityRouteHandler(deps?: ChatReliabilityDeps) {
     }
 
     if (!env.DB) {
+      if (method === 'GET') {
+        const searchMatch = path.match(/^\/api\/community\/chat\/([^/]+)\/search$/);
+        if (searchMatch) {
+          return jsonResponse(
+            {
+              roomId: decodeURIComponent(searchMatch[1]),
+              query: String(url.searchParams.get('q') || '').trim(),
+              messages: [],
+            },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+        const roomGetMatch = path.match(/^\/api\/community\/chat\/([^/]+)$/);
+        if (roomGetMatch && roomGetMatch[1] !== 'unread' && roomGetMatch[1] !== 'saved') {
+          return jsonResponse(
+            {
+              roomId: decodeURIComponent(roomGetMatch[1]),
+              messages: [],
+              updatedMessages: [],
+              lastId: 0,
+              hasMore: false,
+              lastReadMessageId: 0,
+              isMuted: false,
+              serverTime: new Date(getNowMs()).toISOString(),
+            },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+      }
       return jsonResponse(
         { error: 'Database binding unavailable' },
         503,

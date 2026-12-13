@@ -37,10 +37,14 @@ CREATE INDEX IF NOT EXISTS idx_analytics_sessions_started_at ON analytics_sessio
 CREATE INDEX IF NOT EXISTS idx_analytics_sessions_last_active_at ON analytics_sessions(last_active_at);
 CREATE INDEX IF NOT EXISTS idx_analytics_sessions_bot_admin_started ON analytics_sessions(is_bot, is_admin, started_at);
 CREATE INDEX IF NOT EXISTS idx_analytics_sessions_bot_admin_active ON analytics_sessions(is_bot, is_admin, last_active_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_sessions_browser_os ON analytics_sessions(session_id, browser, os);
 
 CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_created_at ON analytics_pageviews(created_at);
 CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_session_id ON analytics_pageviews(session_id);
 CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_created_path ON analytics_pageviews(created_at, path);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_session_created ON analytics_pageviews(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_created_session ON analytics_pageviews(created_at, session_id);
+CREATE INDEX IF NOT EXISTS idx_analytics_pageviews_session_path ON analytics_pageviews(session_id, path);
 
 CREATE INDEX IF NOT EXISTS idx_analytics_events_created_at ON analytics_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_analytics_events_session_id ON analytics_events(session_id);

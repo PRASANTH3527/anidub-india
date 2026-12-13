@@ -11,6 +11,7 @@ export type AdminActiveTab =
   | 'imdb_checker'
   | 'analytics'
   | 'personal_insights'
+  | 'community_catalog'
   | 'backup'
   | 'recycle_bin'
   | 'activity_log'
