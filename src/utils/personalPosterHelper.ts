@@ -6,6 +6,7 @@
  */
 
 import type { PersonalMediaType } from './personalAnimeTracker';
+import { uploadToImgBB } from './imgbb';
 
 export const ANILIST_GRAPHQL_ENDPOINT = 'https://graphql.anilist.co';
 
@@ -329,4 +330,32 @@ export async function compressPosterImageFile(
     height: dims.height,
     byteSize,
   };
+}
+
+/**
+ * Uploads a Personal Tracker gallery poster using the app's existing ImgBB upload
+ * helper (`uploadToImgBB` -> `POST /api/upload`), returning a hosted HTTPS URL
+ * (e.g. `https://i.ibb.co/...`) and never falling back to a Base64 data URL.
+ */
+export async function uploadPersonalTrackerPoster(
+  file: File,
+  options?: {
+    isAuthenticated?: boolean;
+    uploadFn?: (file: File) => Promise<string>;
+  }
+): Promise<string> {
+  if (options?.isAuthenticated === false) {
+    throw new Error(
+      'Please sign in to upload a poster from your gallery, or use Search Poster / Paste image URL instead.'
+    );
+  }
+
+  const uploader = options?.uploadFn ?? uploadToImgBB;
+  const uploadedUrl = (await uploader(file))?.trim() ?? '';
+
+  if (!uploadedUrl || !/^https?:\/\//i.test(uploadedUrl) || uploadedUrl.toLowerCase().startsWith('data:')) {
+    throw new Error('Poster upload did not return a valid hosted image URL.');
+  }
+
+  return uploadedUrl;
 }

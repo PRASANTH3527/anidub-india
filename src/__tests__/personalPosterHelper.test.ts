@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,6 +11,7 @@ import {
   mapAniListMediaToSuggestion,
   parseAniListSearchResponse,
   searchAniListAnime,
+  uploadPersonalTrackerPoster,
 } from '../utils/personalPosterHelper';
 import {
   MAX_PERSONAL_POSTER_DATA_URL_CHARS,
@@ -201,5 +203,89 @@ describe('Mobile Gallery Poster Sizing & Sanitization', () => {
     if (validated.ok) {
       assert.equal(validated.sanitized.poster_url, validWebp);
     }
+  });
+});
+
+describe('Personal Tracker ImgBB Gallery Upload', () => {
+  it('reuses ImgBB uploader and returns hosted https://i.ibb.co URL for D1 persistence', async () => {
+    const fakeFile = { name: 'poster.png', type: 'image/png', size: 2048 } as File;
+    let receivedFile: File | null = null;
+
+    const hostedUrl = await uploadPersonalTrackerPoster(fakeFile, {
+      isAuthenticated: true,
+      uploadFn: async (file) => {
+        receivedFile = file;
+        return 'https://i.ibb.co/98W13PY/personal-poster.png';
+      },
+    });
+
+    assert.equal(receivedFile, fakeFile);
+    assert.equal(hostedUrl, 'https://i.ibb.co/98W13PY/personal-poster.png');
+    assert.equal(hostedUrl.startsWith('data:'), false);
+
+    const validated = validatePersonalAnimeInput({
+      title: 'Frieren',
+      poster_url: hostedUrl,
+      media_type: 'TV Series',
+      watch_language: 'Japanese Sub',
+      status: 'Watching',
+      total_episodes: 28,
+    });
+    assert.equal(validated.ok, true);
+    if (validated.ok) {
+      assert.equal(validated.sanitized.poster_url, 'https://i.ibb.co/98W13PY/personal-poster.png');
+    }
+  });
+
+  it('requires authentication and surfaces ImgBB errors without Base64 fallback', async () => {
+    const fakeFile = { name: 'poster.jpg', type: 'image/jpeg', size: 4096 } as File;
+    let called = false;
+
+    await assert.rejects(
+      () =>
+        uploadPersonalTrackerPoster(fakeFile, {
+          isAuthenticated: false,
+          uploadFn: async () => {
+            called = true;
+            return 'https://i.ibb.co/should-not-run/poster.jpg';
+          },
+        }),
+      /sign in/i
+    );
+    assert.equal(called, false);
+
+    // Rejects any Base64 data URL returned instead of hosted URL
+    await assert.rejects(
+      () =>
+        uploadPersonalTrackerPoster(fakeFile, {
+          isAuthenticated: true,
+          uploadFn: async () => 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        }),
+      /hosted image URL/i
+    );
+
+    // Propagates ImgBB upload errors cleanly
+    await assert.rejects(
+      () =>
+        uploadPersonalTrackerPoster(fakeFile, {
+          isAuthenticated: true,
+          uploadFn: async () => {
+            throw new Error('ImgBB upload failed (HTTP 502)');
+          },
+        }),
+      /ImgBB upload failed/i
+    );
+  });
+
+  it('wires PersonalAnimeTrackerView gallery upload to ImgBB with Uploading state and Save disabled', () => {
+    const source = readFileSync(
+      new URL('../components/PersonalAnimeTrackerView.tsx', import.meta.url),
+      'utf8'
+    );
+    assert.ok(source.includes('uploadPersonalTrackerPoster'));
+    assert.ok(source.includes('Uploading poster...'));
+    assert.ok(source.includes('disabled={isSavingForm || isUploadingPoster}'));
+    assert.equal(source.includes('compressPosterImageFile'), false);
+    assert.equal(source.includes('Uploaded & compressed'), false);
   });
 });

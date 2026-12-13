@@ -23,10 +23,11 @@ import {
 } from 'lucide-react';
 import { cloudflareApi } from '../services/cloudflareApi';
 import {
-  compressPosterImageFile,
   searchAniListAnime,
+  uploadPersonalTrackerPoster,
   type AniListSearchSuggestion,
 } from '../utils/personalPosterHelper';
+import { isImgbbUrl } from '../utils/imgbb';
 import {
   PERSONAL_MEDIA_TYPES,
   PERSONAL_WATCH_LANGUAGES,
@@ -163,12 +164,13 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const [showAniListDropdown, setShowAniListDropdown] = useState(false);
   const [aniListHasSearched, setAniListHasSearched] = useState(false);
   const [showManualPosterUrl, setShowManualPosterUrl] = useState(false);
-  const [isCompressingPoster, setIsCompressingPoster] = useState(false);
+  const [isUploadingPoster, setIsUploadingPoster] = useState(false);
   const [posterUploadNotice, setPosterUploadNotice] = useState<string | null>(null);
   const [posterUploadError, setPosterUploadError] = useState<string | null>(null);
   const skipNextAutoSearchRef = useRef(false);
   const aniListAbortRef = useRef<AbortController | null>(null);
   const posterFileInputRef = useRef<HTMLInputElement | null>(null);
+  const posterUploadSeqRef = useRef(0);
   const persistSeqRef = useRef<Record<string, number>>({});
 
   // Watch Progress Episode Grid Modal state
@@ -283,13 +285,14 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
   const resetPosterHelperState = useCallback(() => {
     aniListAbortRef.current?.abort();
     aniListAbortRef.current = null;
+    posterUploadSeqRef.current += 1;
     setAniListSuggestions([]);
     setIsSearchingAniList(false);
     setAniListSearchError(null);
     setShowAniListDropdown(false);
     setAniListHasSearched(false);
     setShowManualPosterUrl(false);
-    setIsCompressingPoster(false);
+    setIsUploadingPoster(false);
     setPosterUploadNotice(null);
     setPosterUploadError(null);
   }, []);
@@ -398,21 +401,25 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
     e.target.value = '';
     if (!file) return;
 
-    setIsCompressingPoster(true);
+    const seq = ++posterUploadSeqRef.current;
+    setIsUploadingPoster(true);
     setPosterUploadError(null);
     setPosterUploadNotice(null);
 
     try {
-      const compressed = await compressPosterImageFile(file);
-      setFormPosterUrl(compressed.dataUrl);
-      const kb = Math.max(1, Math.round(compressed.byteSize / 1024));
-      setPosterUploadNotice(`Uploaded & compressed (${kb} KB)`);
+      const hostedUrl = await uploadPersonalTrackerPoster(file, { isAuthenticated });
+      if (posterUploadSeqRef.current !== seq) return;
+      setFormPosterUrl(hostedUrl);
+      setPosterUploadNotice('Poster uploaded to ImgBB');
     } catch (err) {
+      if (posterUploadSeqRef.current !== seq) return;
       setPosterUploadError(
-        err instanceof Error ? err.message : 'Could not process the selected image.'
+        err instanceof Error ? err.message : 'Failed to upload poster to ImgBB. Please try again.'
       );
     } finally {
-      setIsCompressingPoster(false);
+      if (posterUploadSeqRef.current === seq) {
+        setIsUploadingPoster(false);
+      }
     }
   };
 
@@ -521,6 +528,7 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
   const handleSaveEditorForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingPoster) return;
     const cleanTitle = formTitle.trim();
     if (!cleanTitle) {
       setFormError('Please enter an anime title.');
@@ -1596,19 +1604,23 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                           Poster Artwork
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-secondary)]">
-                          {formPosterUrl.startsWith('data:image/')
-                            ? 'Gallery Upload'
-                            : formPosterUrl.trim()
-                              ? 'Poster Ready'
-                              : 'Initials Badge'}
+                          {isImgbbUrl(formPosterUrl)
+                            ? 'ImgBB Upload'
+                            : formPosterUrl.startsWith('data:image/')
+                              ? 'Gallery Upload'
+                              : formPosterUrl.trim()
+                                ? 'Poster Ready'
+                                : 'Initials Badge'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-snug">
-                        {posterUploadNotice
-                          ? posterUploadNotice
-                          : formPosterUrl.trim()
-                            ? 'Shown on your private tracker card.'
-                            : 'Pick an AniList match above or upload a thumbnail from your gallery.'}
+                        {isUploadingPoster
+                          ? 'Uploading poster...'
+                          : posterUploadNotice
+                            ? posterUploadNotice
+                            : formPosterUrl.trim()
+                              ? 'Shown on your private tracker card.'
+                              : 'Pick an AniList match above or upload a thumbnail from your gallery.'}
                       </p>
                     </div>
 
@@ -1616,32 +1628,33 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                       <input
                         ref={posterFileInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp"
                         onChange={(e) => void handleGalleryPosterSelect(e)}
                         data-testid="personal-poster-file-input"
                         className="hidden"
                       />
                       <button
                         type="button"
-                        disabled={isCompressingPoster}
+                        disabled={isUploadingPoster}
                         onClick={() => posterFileInputRef.current?.click()}
                         data-testid="personal-poster-upload-btn"
                         className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-xs font-bold text-[var(--text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
                       >
-                        {isCompressingPoster ? (
+                        {isUploadingPoster ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
                         ) : (
                           <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                         )}
-                        <span>{isCompressingPoster ? 'Compressing...' : 'Upload from Gallery'}</span>
+                        <span>{isUploadingPoster ? 'Uploading poster...' : 'Upload from Gallery'}</span>
                       </button>
 
                       {formPosterUrl.trim().length > 0 && (
                         <button
                           type="button"
+                          disabled={isUploadingPoster}
                           onClick={handleRemovePoster}
                           data-testid="personal-poster-remove-btn"
-                          className="inline-flex items-center justify-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-bold text-rose-500 transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-bold text-rose-500 transition-colors disabled:opacity-50 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Remove</span>
@@ -1918,12 +1931,18 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingForm}
+                  disabled={isSavingForm || isUploadingPoster}
                   data-testid="personal-form-submit"
                   className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold transition-all shadow-sm disabled:opacity-50 cursor-pointer"
                 >
-                  {isSavingForm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{editingItem ? 'Save Changes' : 'Add to Personal Tracker'}</span>
+                  {(isSavingForm || isUploadingPoster) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isUploadingPoster
+                      ? 'Uploading poster...'
+                      : editingItem
+                        ? 'Save Changes'
+                        : 'Add to Personal Tracker'}
+                  </span>
                 </button>
               </div>
             </form>
