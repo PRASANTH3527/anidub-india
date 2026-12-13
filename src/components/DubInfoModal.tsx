@@ -51,6 +51,14 @@ import { isTvBroadcastPlatformName } from '../utils/ottHub';
 import { extractEffectiveAiringStartDate, formatShortMonthDay } from '../utils/animeStatus';
 import { SEASON_ENTRY_TYPE_OPTIONS, normalizeSeasonEntryType } from '../utils/animeContentType';
 import { AdminAnimeDubMatrixSection } from './admin/AdminAnimeDubMatrixSection';
+import {
+  EditableStreamingPartner,
+  createStreamingPartnerRowId,
+  createEmptyStreamingPartnerRow,
+  appendStreamingPartnerRow,
+  toggleStreamingPartnerLanguage,
+  stripPartnerRowIdForSave,
+} from '../utils/dubInfoModalPartners';
 import { useTranslation } from 'react-i18next';
 
 interface DubInfoModalProps {
@@ -298,43 +306,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const touchedPartnerCurrentEpIndicesRef = useRef<Set<number>>(new Set());
 
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
-  const parseStreamingPartners = (
-    data: any
-  ): {
-    name: string;
-    url: string;
-    languages: string[];
-    label?: string;
-    status?: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
-    broadcastDay?: string;
-    broadcastTime?: string;
-    note?: string;
-    seasonLabel?: string;
-    airingStartDate?: string;
-    startEpisode?: string;
-    currentEpisode?: string;
-    episodeOffset?: string;
-    episodesPerAir?: string;
-  }[] => {
+  const parseStreamingPartners = (data: any): EditableStreamingPartner[] => {
     if (!data) {
-      return [
-        {
-          name: 'Crunchyroll',
-          url: '',
-          languages: [],
-          label: '',
-          status: '',
-          broadcastDay: '',
-          broadcastTime: '',
-          note: '',
-          seasonLabel: '',
-          airingStartDate: '',
-          startEpisode: '',
-          currentEpisode: '',
-          episodeOffset: '',
-          episodesPerAir: '',
-        },
-      ];
+      return [createEmptyStreamingPartnerRow()];
     }
     const hasAuthoritative = hasExplicitPlatformsData(data);
     const resolved = resolveAnimeStreamingPartners(data, {
@@ -346,6 +320,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     return resolved.map((partner) => {
       const epsPerAir = sanitizePlatformEpisodesPerAir(partner.episodesPerAir);
       return {
+        rowId: createStreamingPartnerRowId(),
         name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
         url: String(partner.url || '').trim(),
         languages: Array.isArray(partner.languages) ? partner.languages : [],
@@ -382,23 +357,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   // Multi-Platform Links
-  const [streamingPartners, setStreamingPartners] = useState<{ 
-    name: string; 
-    url: string;
-    languages: string[];
-    label?: string;
-    status?: '' | 'Upcoming' | 'Airing' | 'Completed' | 'Partial';
-    broadcastDay?: string;
-    broadcastTime?: string;
-    note?: string;
-    seasonLabel?: string;
-    airingStartDate?: string;
-    startEpisode?: string;
-    currentEpisode?: string;
-    episodeOffset?: string;
-    episodesPerAir?: string;
-  }[]>(() => parseStreamingPartners(initialData));
-  const [expandedPartnerDetails, setExpandedPartnerDetails] = useState<Record<number, boolean>>({});
+  const [streamingPartners, setStreamingPartners] = useState<EditableStreamingPartner[]>(() =>
+    parseStreamingPartners(initialData)
+  );
+  const [expandedPartnerDetails, setExpandedPartnerDetails] = useState<Record<string, boolean>>({});
 
   const resolveEditableStatus = (animeObj: any, resolvedType?: string): string => {
     const raw = String(animeObj?.status || animeObj?.airing_status || '').trim().toLowerCase();
@@ -535,7 +497,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           languages: [] as DubLanguage[]
         }
       ]);
-      setStreamingPartners([{ name: 'Crunchyroll', url: '', languages: [], label: '' }]);
+      setStreamingPartners([createEmptyStreamingPartnerRow()]);
+      setExpandedPartnerDetails({});
       setFormData({ type: 'TV Series', status: 'Airing' });
     }
   }, [initialData]);
@@ -666,57 +629,29 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     const globalSelectedLangs = Array.from(
       new Set(seasonDetails.flatMap((s) => s.languages || []))
     );
-    setStreamingPartners(prev => {
-      const updated = prev.map((partner, idx) => {
-        // When transitioning from 1 -> 2 platforms, sync the first platform's initial languages
-        // from the global Available Languages selection so it matches what was previously configured.
-        if (prev.length === 1 && idx === 0 && globalSelectedLangs.length > 0) {
-          return { ...partner, languages: globalSelectedLangs };
-        }
-        return partner;
-      });
-      return [
-        ...updated,
-        {
-          name: 'Crunchyroll',
-          url: '',
-          languages: [],
-          label: '',
-          status: '',
-          broadcastDay: '',
-          broadcastTime: '',
-          note: '',
-          seasonLabel: '',
-          airingStartDate: '',
-          startEpisode: '',
-          currentEpisode: '',
-          episodeOffset: '',
-          episodesPerAir: '',
-        },
-      ];
-    });
+    setStreamingPartners((prev) => appendStreamingPartnerRow(prev, globalSelectedLangs));
   };
 
   const removeStreamingPartner = (index: number) => {
     setHasTouchedStreamingPartners(true);
     hasEditedStreamingPartnersRef.current = true;
     if (streamingPartners.length > 1) {
-      setStreamingPartners(prev => prev.filter((_, i) => i !== index));
+      const removedRowId = streamingPartners[index]?.rowId;
+      setStreamingPartners((prev) => prev.filter((_, i) => i !== index));
       const nextTouched = new Set<number>();
       touchedPartnerCurrentEpIndicesRef.current.forEach((idx) => {
         if (idx < index) nextTouched.add(idx);
         else if (idx > index) nextTouched.add(idx - 1);
       });
       touchedPartnerCurrentEpIndicesRef.current = nextTouched;
-      setExpandedPartnerDetails(prev => {
-        const next: Record<number, boolean> = {};
-        Object.entries(prev).forEach(([k, v]) => {
-          const num = Number(k);
-          if (num < index) next[num] = v;
-          else if (num > index) next[num - 1] = v;
+      if (removedRowId) {
+        setExpandedPartnerDetails((prev) => {
+          if (!(removedRowId in prev)) return prev;
+          const next = { ...prev };
+          delete next[removedRowId];
+          return next;
         });
-        return next;
-      });
+      }
     }
   };
 
@@ -744,7 +679,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     if (field === 'currentEpisode') {
       touchedPartnerCurrentEpIndicesRef.current.add(index);
     }
-    setStreamingPartners(prev => {
+    setStreamingPartners((prev) => {
       const updated = [...prev];
       if (updated[index]) {
         updated[index] = { ...updated[index], [field]: value };
@@ -756,16 +691,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const toggleLangForPartner = (partnerIndex: number, lang: string) => {
     setHasTouchedStreamingPartners(true);
     hasEditedStreamingPartnersRef.current = true;
-    setStreamingPartners(prev =>
-      prev.map((partner, idx) => {
-        if (idx !== partnerIndex) return partner;
-        const currentLangs = Array.isArray(partner.languages) ? partner.languages : [];
-        const nextLangs = currentLangs.includes(lang)
-          ? currentLangs.filter((l) => l !== lang)
-          : [...currentLangs, lang];
-        return { ...partner, languages: nextLangs };
-      })
-    );
+    setStreamingPartners((prev) => toggleStreamingPartnerLanguage(prev, partnerIndex, lang));
   };
 
   const addEntry = () => {
@@ -912,7 +838,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     }
 
     const normalizedStreamingPartnersForSave = activeStreamingPartners.map((partner) => ({
-      ...partner,
+      ...stripPartnerRowIdForSave(partner),
       broadcastDay: sanitizePlatformBroadcastDay(partner.broadcastDay) || '',
       seasonLabel: normalizeBareSeasonNumber(partner.seasonLabel),
       episodesPerAir: sanitizePlatformEpisodesPerAir(partner.episodesPerAir),
@@ -1241,7 +1167,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-hidden font-sans">
       <motion.div 
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -1256,7 +1182,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
         exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
         transition={{ duration: 0.16, ease: "easeOut" }}
-        className="relative w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden z-10 my-auto text-[var(--text-primary)] max-h-[90vh] flex flex-col font-sans"
+        className="relative w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-clip z-10 text-[var(--text-primary)] max-h-[90dvh] sm:max-h-[90vh] flex flex-col font-sans"
       >
         
         {/* HEADER */}
@@ -1355,7 +1281,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         )}
 
         {/* SCROLLING BODY */}
-        <div className="flex-1 overflow-y-auto pb-28">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           <div className="p-5 sm:p-6 space-y-4">
             {isSuccess ? (
               <div className="py-8 text-center space-y-3">
@@ -1539,7 +1465,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                       const activePlatformLabel = partner.name?.trim() || selectOptions[0] || 'Platform';
 
                       return (
-                        <div key={`stream_partner_${idx}`} className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-3 space-y-2.5">
+                        <div key={partner.rowId} className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-3 space-y-2.5">
                           <div className="flex gap-2 items-start">
                             <div className="w-1/3">
                               <select
@@ -1580,7 +1506,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
                           {/* Collapsible Schedule & Status Details Toggle (collapsed by default) */}
                           {(() => {
-                            const isDetailsExpanded = Boolean(expandedPartnerDetails[idx]);
+                            const isDetailsExpanded = Boolean(expandedPartnerDetails[partner.rowId]);
                             const summaryParts: string[] = [];
                             if (partner.status) summaryParts.push(partner.status);
                             if (partner.airingStartDate?.trim()) {
@@ -1610,7 +1536,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                   onClick={() =>
                                     setExpandedPartnerDetails((prev) => ({
                                       ...prev,
-                                      [idx]: !prev[idx],
+                                      [partner.rowId]: !prev[partner.rowId],
                                     }))
                                   }
                                   className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
@@ -1859,20 +1785,18 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                 {PLATFORM_LANGS.map((lang) => {
                                   const isChecked = Array.isArray(partner.languages) && partner.languages.includes(lang);
                                   return (
-                                    <label
-                                      key={`partner_${idx}_lang_${lang}`}
+                                    <button
+                                      key={`${partner.rowId}_lang_${lang}`}
+                                      type="button"
+                                      role="checkbox"
+                                      aria-checked={isChecked}
+                                      onClick={() => toggleLangForPartner(idx, lang)}
                                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors duration-150 cursor-pointer select-none ${
                                         isChecked
                                           ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-bold border border-[var(--accent-primary)]'
                                           : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                                       }`}
                                     >
-                                      <input
-                                        type="checkbox"
-                                        checked={isChecked}
-                                        onChange={() => toggleLangForPartner(idx, lang)}
-                                        className="sr-only"
-                                      />
                                       <span
                                         aria-hidden="true"
                                         className={`w-3 h-3 rounded flex items-center justify-center text-[9px] font-black border ${
@@ -1884,7 +1808,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                         ✓
                                       </span>
                                       <span>{lang}</span>
-                                    </label>
+                                    </button>
                                   );
                                 })}
                               </div>
@@ -2172,6 +2096,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                 <button
                                   key={sl}
                                   type="button"
+                                  role="checkbox"
+                                  aria-checked={isSel}
                                   onClick={() => toggleLangForEntry(idx, sl)}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
                                     isSel
@@ -2348,7 +2274,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
         {/* STICKY FOOTER BUTTON */}
         {!isSuccess && (
-          <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] z-50">
+          <div className="shrink-0 p-4 sm:p-5 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)]">
             <button
               type="submit"
               form="dub-info-form"
