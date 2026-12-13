@@ -16,6 +16,7 @@ import {
 import {
   matchCanonicalPlatformName,
   normalizeBroadcastDay,
+  normalizeBroadcastScheduleDay,
   normalizeBroadcastTime,
   normalizePlatformString,
   normalizeSeasonEpisodeCount,
@@ -320,6 +321,7 @@ function resolveFinishedSeasonNumberForDbSync(
 interface PendingAutoCompleteTransition {
   animeId: unknown;
   animeCompleted: boolean;
+  animeActivated: boolean;
   platformsChanged: boolean;
   updatedPlatformsJson: string | null;
   targetSeasonNumber: number | null;
@@ -333,8 +335,8 @@ function computeAutoCompleteTransitionForRow(
 ): PendingAutoCompleteTransition | null {
   if (!row || row.id === undefined || row.id === null) return null;
   if (isPendingSubmission(row as Record<string, unknown>)) return null;
-  if (isOpenEndedOngoingSeries(row as Record<string, unknown>)) return null;
 
+  const openEndedSeries = isOpenEndedOngoingSeries(row as Record<string, unknown>);
   const platformsList = parseRawPlatformJsonArray(row.platforms_data);
   const partnersList = parseRawPlatformJsonArray(row.streaming_partners);
   const baseArray =
@@ -362,7 +364,20 @@ function computeAutoCompleteTransitionForRow(
         now,
         row
       );
-      if (effectivePlatStatus !== 'Completed') {
+
+      if (rawPlatStatus === 'Upcoming' && effectivePlatStatus === 'Airing') {
+        platformsChanged = true;
+        const nextEntry: Record<string, unknown> = {
+          ...entry,
+          status: 'Airing',
+        };
+        if ('airing_status' in entry) nextEntry.airing_status = 'Airing';
+        if ('airingStatus' in entry) nextEntry.airingStatus = 'Airing';
+        if ('platformStatus' in entry) nextEntry.platformStatus = 'Airing';
+        return nextEntry;
+      }
+
+      if (openEndedSeries || effectivePlatStatus !== 'Completed') {
         return entry;
       }
 
@@ -391,9 +406,11 @@ function computeAutoCompleteTransitionForRow(
   const rawCanonical = resolveCanonicalAnimeStatus(row);
   const rawMainWasAiringOrUpcoming = rawCanonical === 'Airing' || rawCanonical === 'Upcoming';
   const effectiveMainStatus = getEffectiveStatus(row, now);
-  const animeCompleted = rawMainWasAiringOrUpcoming && effectiveMainStatus === 'Completed';
+  const animeCompleted =
+    !openEndedSeries && rawMainWasAiringOrUpcoming && effectiveMainStatus === 'Completed';
+  const animeActivated = rawCanonical === 'Upcoming' && effectiveMainStatus === 'Airing';
 
-  if (!animeCompleted && !platformsChanged) {
+  if (!animeCompleted && !animeActivated && !platformsChanged) {
     return null;
   }
 
@@ -405,6 +422,7 @@ function computeAutoCompleteTransitionForRow(
   return {
     animeId: row.id,
     animeCompleted,
+    animeActivated,
     platformsChanged,
     updatedPlatformsJson,
     targetSeasonNumber: resolveFinishedSeasonNumberForDbSync(row, finishedPlatforms),
@@ -417,8 +435,8 @@ async function applyAnimeAutoCompleteUpdate(
   db: D1DatabaseLike,
   transition: PendingAutoCompleteTransition
 ): Promise<boolean> {
-  const { animeId, animeCompleted, platformsChanged, updatedPlatformsJson } = transition;
-  if (!animeCompleted && !platformsChanged) return false;
+  const { animeId, animeCompleted, animeActivated, platformsChanged, updatedPlatformsJson } = transition;
+  if (!animeCompleted && !animeActivated && !platformsChanged) return false;
 
   if (animeCompleted && platformsChanged && updatedPlatformsJson !== null) {
     try {
@@ -515,7 +533,77 @@ async function applyAnimeAutoCompleteUpdate(
     }
   }
 
-  // Only platformsChanged (e.g., partial multi-platform completion or secondary platform finished)
+  if (animeActivated && platformsChanged && updatedPlatformsJson !== null) {
+    try {
+      await db
+        .prepare(
+          `UPDATE anime
+           SET status = 'Airing',
+               airing_status = 'Airing',
+               platforms_data = ?,
+               streaming_partners = ?
+           WHERE id = ?`
+        )
+        .bind(updatedPlatformsJson, updatedPlatformsJson, animeId)
+        .run();
+      return true;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      try {
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Airing',
+                 platforms_data = ?,
+                 streaming_partners = ?
+             WHERE id = ?`
+          )
+          .bind(updatedPlatformsJson, updatedPlatformsJson, animeId)
+          .run();
+        return true;
+      } catch (err2) {
+        if (!isMissingColumnError(err2)) throw err2;
+        await db
+          .prepare(
+            `UPDATE anime
+             SET status = 'Airing',
+                 platforms_data = ?
+             WHERE id = ?`
+          )
+          .bind(updatedPlatformsJson, animeId)
+          .run();
+        return true;
+      }
+    }
+  }
+
+  if (animeActivated) {
+    try {
+      await db
+        .prepare(
+          `UPDATE anime
+           SET status = 'Airing',
+               airing_status = 'Airing'
+           WHERE id = ?`
+        )
+        .bind(animeId)
+        .run();
+      return true;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      await db
+        .prepare(
+          `UPDATE anime
+           SET status = 'Airing'
+           WHERE id = ?`
+        )
+        .bind(animeId)
+        .run();
+      return true;
+    }
+  }
+
+  // Only platformsChanged (e.g., partial multi-platform completion/activation or secondary platform update)
   if (updatedPlatformsJson !== null) {
     try {
       await db
@@ -1103,10 +1191,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               if (rawC === 'Airing' || rawC === 'Upcoming') {
                 return computeAutoCompleteTransitionForRow(row, indexNow) !== null;
               }
-              return Boolean(
-                typeof row.platforms_data === 'string' &&
-                  row.platforms_data.toLowerCase().includes('"airing"')
-              );
+              const platLower =
+                typeof row.platforms_data === 'string' ? row.platforms_data.toLowerCase() : '';
+              return platLower.includes('"airing"') || platLower.includes('"upcoming"');
             })
             .map((row) => row.id)
             .filter((idVal) => idVal !== undefined && idVal !== null)
@@ -1161,7 +1248,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               ...(entry.startEpisode !== undefined ? { startEpisode: entry.startEpisode } : {}),
               ...(entry.airingStartDate ? { airingStartDate: entry.airingStartDate } : {}),
               ...(entry.episodeOffset !== undefined ? { episodeOffset: entry.episodeOffset } : {}),
+              ...(entry.episodesPerAir !== undefined && entry.episodesPerAir > 1
+                ? { episodesPerAir: entry.episodesPerAir }
+                : {}),
               ...(entry.seasonLabel ? { seasonLabel: entry.seasonLabel } : {}),
+              ...(entry.entryIndex !== undefined ? { entryIndex: entry.entryIndex } : {}),
             });
             const airingPlatforms = [
               ...getAiringPlatformEntries(rowRec, indexNow).map((e) => formatCompactPlatform(e, 'Airing')),
@@ -1895,7 +1986,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const officialSourceUrl = officialSourceCheck.url || '';
 
       const parsedEpisodes = parseOptionalEpisodesCount(body);
-      const broadcastDay = normalizeBroadcastDay(body);
+      const broadcastDay = normalizeBroadcastScheduleDay(body);
       const broadcastTime = normalizeBroadcastTime(body);
       const partnerNamesFromBody = normalizedPartners.map((p) => p.name).filter(Boolean);
       const normalizedPlatform =
@@ -2882,7 +2973,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const updatedBroadcastDay = isNonAiringStatus
             ? null
             : hasBroadcastDayUpdate
-              ? normalizeBroadcastDay(body)
+              ? normalizeBroadcastScheduleDay(body)
               : null;
           const updatedBroadcastTime = isNonAiringStatus
             ? null

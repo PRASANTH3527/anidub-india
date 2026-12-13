@@ -1,7 +1,7 @@
 import { getAdminAuth } from '../../utils/auth';
 import {
   deriveSeasonEpisodeCountSummary,
-  normalizeBroadcastDay,
+  normalizeBroadcastScheduleDay,
   normalizeBroadcastTime,
   normalizePartnerLanguages,
   normalizePlatformString,
@@ -1055,7 +1055,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             : typeof rawMixedInput === 'string'
               ? rawMixedInput
               : '';
-        const broadcastDay = normalizeBroadcastDay(row);
+        const broadcastDay = normalizeBroadcastScheduleDay(row);
         const broadcastTime = normalizeBroadcastTime(row);
         const seasonEpisodeCount =
           normalizeSeasonEpisodeCount(row) || deriveSeasonEpisodeCountSummary(mixedEntries);

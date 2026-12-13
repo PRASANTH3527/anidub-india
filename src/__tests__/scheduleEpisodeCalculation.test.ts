@@ -6,16 +6,24 @@ import {
   normalizeStreamingPartners,
   resolveAnimeStreamingPartners,
 } from '../utils/dataNormalization';
-import { getAiringPlatformEntries, resolveAllPlatformWatchEntries } from '../utils/ottHub';
+import {
+  getAiringPlatformEntries,
+  getUpcomingPlatformEntries,
+  resolveAllPlatformWatchEntries,
+} from '../utils/ottHub';
 import {
   buildVerifiedScheduleData,
   daysBetweenIsoDates,
   extractSeasonNumber,
   getIstDateParts,
   getScheduleDateForWeekday,
+  matchesScheduleLanguageFilter,
   parseBroadcastTimeMinutes,
+  resolveScheduleEntryMeta,
   resolveScheduleEpisodeRelease,
+  resolveSeasonReleasedEpisodes,
 } from '../utils/schedule';
+import { getEffectivePlatformStatus, getEffectiveStatus } from '../utils/animeStatus';
 import { normalizeAnimeRecord } from '../types';
 import { formatHeroSeasonYear } from '../components/HeroBanner';
 import { normalizeBareSeasonNumber } from '../components/DubInfoModal';
@@ -635,4 +643,483 @@ test('normalizeBareSeasonNumber converts bare 1-2 digit strings to Season N and 
   assert.equal(normalizeBareSeasonNumber('0'), '');
   assert.equal(normalizeBareSeasonNumber(''), '');
 });
+
+test('episodesPerAir=1 is omitted from serialized JSON while >1 and Mon-Fri/Sat-Sun round-trip cleanly', () => {
+  const payload = buildStreamingPartnersPayload(
+    [
+      {
+        name: 'Sony YAY!',
+        url: 'https://www.sonyyay.com/shows/naruto-shippuden',
+        languages: ['Hindi', 'Tamil', 'Telugu'],
+        status: 'Upcoming',
+        broadcastDay: 'Monday - Friday',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-19',
+        startEpisode: 391,
+        episodesPerAir: 2,
+      },
+      {
+        name: 'Crunchyroll',
+        url: 'https://www.crunchyroll.com/series/single',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Weekends',
+        broadcastTime: '09:00 AM IST',
+        episodesPerAir: 1,
+      },
+    ],
+    ['Hindi'],
+    'Crunchyroll',
+    ['Hindi']
+  );
+
+  assert.equal(payload.serializedPartners[0].broadcastDay, 'Mon-Fri');
+  assert.equal(payload.serializedPartners[0].episodesPerAir, 2);
+  assert.equal(payload.serializedPartners[1].broadcastDay, 'Sat-Sun');
+  assert.equal('episodesPerAir' in payload.serializedPartners[1], false);
+
+  const verified = buildVerifiedScheduleData(
+    [
+      {
+        id: 801,
+        title: 'Weekday Multi-Ep Show',
+        status: 'Airing',
+        episodes_count: 500,
+        broadcast_day: 'Mon-Fri',
+        broadcast_time: '08:00 PM IST',
+        platforms_data: JSON.stringify(payload.serializedPartners),
+      },
+    ],
+    new Date('2026-12-21T15:00:00Z')
+  );
+  assert.equal(verified.scheduledItems[0].cadence, 'mon-fri');
+  assert.equal(verified.scheduledItems[0].episodesPerAir, 2);
+});
+
+test('Multi-episode Daily cadence (2 eps/day from Ep 391) activates on Dec 19, displays ranges, and unlocks Watch Progress properly', () => {
+  const shippuden = {
+    id: 802,
+    title: 'Naruto Shippuden',
+    status: 'Upcoming',
+    airing_status: 'Upcoming',
+    episodes_count: 500,
+    broadcast_day: 'Daily',
+    broadcast_time: '08:00 PM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        languages: ['Hindi', 'Tamil', 'Telugu'],
+        status: 'Upcoming',
+        broadcastDay: 'Daily',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-19',
+        startEpisode: 391,
+        episodesPerAir: 2,
+      },
+    ]),
+  };
+
+  // Before Dec 19 (Dec 18 IST): remains Upcoming, Watch Progress locked before startEpisode (390)
+  const dec18 = new Date('2026-12-18T14:00:00Z'); // 19:30 IST
+  assert.equal(getEffectiveStatus(shippuden, dec18), 'Upcoming');
+  const wpDec18 = resolveSeasonReleasedEpisodes({
+    anime: shippuden,
+    seasonNumber: 1,
+    totalEpisodes: 500,
+    now: dec18,
+  });
+  assert.equal(wpDec18.releasedEpisodes, 390);
+
+  // Dec 19 before 8 PM IST (19:00 IST = 13:30 UTC) -> auto-flipped to Airing, upcoming Ep 391-392
+  const dec19Before = new Date('2026-12-19T13:30:00Z');
+  assert.equal(getEffectiveStatus(shippuden, dec19Before), 'Airing');
+  const platDec19 = getAiringPlatformEntries(shippuden, dec19Before)[0];
+  assert.equal(getEffectivePlatformStatus(platDec19, 'Upcoming', dec19Before, shippuden), 'Airing');
+
+  const relDec19Before = resolveScheduleEpisodeRelease({
+    anime: shippuden,
+    primaryAiringPlatform: platDec19,
+    isDaily: true,
+    cadence: 'daily',
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: dec19Before,
+  });
+  assert.equal(relDec19Before.episodeNumber, 391);
+  assert.equal(relDec19Before.episodeEnd, 392);
+  assert.equal(relDec19Before.episodesPerAir, 2);
+  assert.equal(relDec19Before.episodeBadgeText, 'EP 391–392 / 500');
+  assert.equal(relDec19Before.releaseState, 'upcoming');
+
+  const wpDec19Before = resolveSeasonReleasedEpisodes({
+    anime: shippuden,
+    seasonNumber: 1,
+    totalEpisodes: 500,
+    now: dec19Before,
+  });
+  assert.equal(wpDec19Before.releasedEpisodes, 390);
+
+  // Dec 19 after 8 PM IST (20:30 IST = 15:00 UTC) -> Live EP 391–392 / 500, unlocks up to 392
+  const dec19After = new Date('2026-12-19T15:00:00Z');
+  const relDec19After = resolveScheduleEpisodeRelease({
+    anime: shippuden,
+    primaryAiringPlatform: getAiringPlatformEntries(shippuden, dec19After)[0],
+    isDaily: true,
+    cadence: 'daily',
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Saturday',
+    now: dec19After,
+  });
+  assert.equal(relDec19After.episodeBadgeText, 'EP 391–392 / 500');
+  assert.equal(relDec19After.isLiveNow, true);
+
+  const wpDec19After = resolveSeasonReleasedEpisodes({
+    anime: shippuden,
+    seasonNumber: 1,
+    totalEpisodes: 500,
+    now: dec19After,
+  });
+  assert.equal(wpDec19After.releasedEpisodes, 392);
+
+  // Dec 20 after 8 PM IST -> EP 393–394 / 500, unlocks up to 394
+  const dec20After = new Date('2026-12-20T15:00:00Z');
+  const relDec20After = resolveScheduleEpisodeRelease({
+    anime: shippuden,
+    primaryAiringPlatform: getAiringPlatformEntries(shippuden, dec20After)[0],
+    isDaily: true,
+    cadence: 'daily',
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Sunday',
+    now: dec20After,
+  });
+  assert.equal(relDec20After.episodeNumber, 393);
+  assert.equal(relDec20After.episodeEnd, 394);
+  assert.equal(relDec20After.episodeBadgeText, 'EP 393–394 / 500');
+
+  const wpDec20After = resolveSeasonReleasedEpisodes({
+    anime: shippuden,
+    seasonNumber: 1,
+    totalEpisodes: 500,
+    now: dec20After,
+  });
+  assert.equal(wpDec20After.releasedEpisodes, 394);
+});
+
+test('Odd total final day formats single episode EP 499 / 499 without overflowing', () => {
+  const oddTotalAnime = {
+    id: 803,
+    title: 'Odd Finale Show',
+    status: 'Airing',
+    episodes_count: 499,
+    broadcast_day: 'Daily',
+    broadcast_time: '08:00 PM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Daily',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-19',
+        startEpisode: 391,
+        episodesPerAir: 2,
+      },
+    ]),
+  };
+
+  // Slot 54 from 2026-12-19 is 2027-02-11 (Thursday): 391 + 54*2 = 499 -> epStart=499, epEnd=499
+  const finaleBefore = new Date('2027-02-11T13:30:00Z'); // 19:00 IST
+  const rel = resolveScheduleEpisodeRelease({
+    anime: oddTotalAnime,
+    primaryAiringPlatform: getAiringPlatformEntries(oddTotalAnime, finaleBefore)[0],
+    isDaily: true,
+    cadence: 'daily',
+    verifiedTime: '08:00 PM IST',
+    targetDayName: 'Thursday',
+    now: finaleBefore,
+  });
+  assert.equal(rel.episodeNumber, 499);
+  assert.equal(rel.episodeEnd, 499);
+  assert.equal(rel.episodeBadgeText, 'EP 499 / 499');
+  assert.equal(rel.isFinale, true);
+});
+
+test('Mon-Fri and Sat-Sun cadences skip non-matching days in schedule display and Watch Progress', () => {
+  // 1. Mon-Fri starting Monday 2026-12-14, 2 eps/day
+  const weekdayAnime = {
+    id: 804,
+    title: 'Weekday Action',
+    status: 'Airing',
+    episodes_count: 24,
+    broadcast_day: 'Mon-Fri',
+    broadcast_time: '06:00 PM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Mon-Fri',
+        broadcastTime: '06:00 PM IST',
+        airingStartDate: '2026-12-14',
+        episodesPerAir: 2,
+      },
+    ]),
+  };
+
+  // Friday Dec 18 after 6 PM IST (19:00 IST = 13:30 UTC): 5 weekday slots -> EP 9–10 / 24, next unlock skips Sat/Sun -> Monday!
+  const friAfter = new Date('2026-12-18T13:30:00Z');
+  const friRel = resolveScheduleEpisodeRelease({
+    anime: weekdayAnime,
+    primaryAiringPlatform: getAiringPlatformEntries(weekdayAnime, friAfter)[0],
+    isDaily: false,
+    cadence: 'mon-fri',
+    verifiedTime: '06:00 PM IST',
+    targetDayName: 'Friday',
+    now: friAfter,
+  });
+  assert.equal(friRel.episodeBadgeText, 'EP 9–10 / 24');
+  assert.equal(friRel.isLiveNow, true);
+
+  const wpFri = resolveSeasonReleasedEpisodes({
+    anime: weekdayAnime,
+    seasonNumber: 1,
+    totalEpisodes: 24,
+    now: friAfter,
+  });
+  assert.equal(wpFri.releasedEpisodes, 10);
+  assert.match(wpFri.nextUnlockLabel || '', /Monday/i);
+
+  // Monday Dec 21 after 6 PM IST: 6th weekday slot -> EP 11–12 / 24
+  const monAfter = new Date('2026-12-21T13:30:00Z');
+  const monRel = resolveScheduleEpisodeRelease({
+    anime: weekdayAnime,
+    primaryAiringPlatform: getAiringPlatformEntries(weekdayAnime, monAfter)[0],
+    isDaily: false,
+    cadence: 'mon-fri',
+    verifiedTime: '06:00 PM IST',
+    targetDayName: 'Monday',
+    now: monAfter,
+  });
+  assert.equal(monRel.episodeBadgeText, 'EP 11–12 / 24');
+  const wpMon = resolveSeasonReleasedEpisodes({
+    anime: weekdayAnime,
+    seasonNumber: 1,
+    totalEpisodes: 24,
+    now: monAfter,
+  });
+  assert.equal(wpMon.releasedEpisodes, 12);
+
+  // 2. Sat-Sun starting Saturday 2026-12-19, 1 ep/air
+  const weekendAnime = {
+    id: 805,
+    title: 'Weekend Special',
+    status: 'Airing',
+    episodes_count: 10,
+    broadcast_day: 'Sat-Sun',
+    broadcast_time: '09:00 AM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Cartoon Network India',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Sat-Sun',
+        broadcastTime: '09:00 AM IST',
+        airingStartDate: '2026-12-19',
+      },
+    ]),
+  };
+
+  // Sunday Dec 20 after 9 AM IST (10:00 IST = 04:30 UTC) -> Ep 2
+  const sunAfter = new Date('2026-12-20T04:30:00Z');
+  assert.equal(
+    resolveSeasonReleasedEpisodes({
+      anime: weekendAnime,
+      seasonNumber: 1,
+      totalEpisodes: 10,
+      now: sunAfter,
+    }).releasedEpisodes,
+    2
+  );
+
+  // Wednesday Dec 23 -> still Ep 2 (Mon-Fri skipped!)
+  const wed = new Date('2026-12-23T06:00:00Z');
+  const wpWed = resolveSeasonReleasedEpisodes({
+    anime: weekendAnime,
+    seasonNumber: 1,
+    totalEpisodes: 10,
+    now: wed,
+  });
+  assert.equal(wpWed.releasedEpisodes, 2);
+  assert.match(wpWed.nextUnlockLabel || '', /Saturday/i);
+
+  // Next Saturday Dec 26 after 9 AM IST -> Ep 3
+  const nextSatAfter = new Date('2026-12-26T04:30:00Z');
+  assert.equal(
+    resolveSeasonReleasedEpisodes({
+      anime: weekendAnime,
+      seasonNumber: 1,
+      totalEpisodes: 10,
+      now: nextSatAfter,
+    }).releasedEpisodes,
+    3
+  );
+});
+
+test('getAiringPlatformEntries & buildVerifiedScheduleData isolate airing entry languages and note from completed same-platform entry', () => {
+  const now = new Date('2026-12-14T10:00:00Z'); // Monday 15:30 IST
+  const dualMuseAnime = {
+    id: 901,
+    title: 'Dual Entry Muse Simulcast',
+    status: 'Airing',
+    airing_status: 'Airing',
+    episodes_count: 148,
+    languages: 'Hindi, Telugu, Tamil',
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Muse India)',
+        url: 'https://www.youtube.com/@MuseIndia',
+        languages: ['Hindi'],
+        status: 'Completed',
+        note: 'Complete 148 eps in Hindi',
+      },
+      {
+        name: 'YouTube (Muse India)',
+        url: 'https://www.youtube.com/@MuseIndia',
+        languages: ['Tamil', 'Telugu'],
+        status: 'Airing',
+        broadcastDay: 'Monday',
+        broadcastTime: '07:00 PM IST',
+        note: '',
+      },
+    ]),
+  };
+
+  // Both entries remain distinct in resolveAllPlatformWatchEntries with accurate entryIndex
+  const allEntries = resolveAllPlatformWatchEntries(dualMuseAnime);
+  assert.equal(allEntries.length, 2);
+  assert.equal(allEntries[0].entryIndex, 0);
+  assert.equal(allEntries[0].status, 'Completed');
+  assert.deepEqual(allEntries[0].languages, ['Hindi']);
+  assert.equal(allEntries[0].note, 'Complete 148 eps in Hindi');
+  assert.equal(allEntries[1].entryIndex, 1);
+  assert.equal(allEntries[1].status, 'Airing');
+  assert.deepEqual(allEntries[1].languages, ['Tamil', 'Telugu']);
+  assert.equal(allEntries[1].note, undefined);
+
+  // Only the airing entry is returned by getAiringPlatformEntries
+  const airingEntries = getAiringPlatformEntries(dualMuseAnime, now);
+  assert.equal(airingEntries.length, 1);
+  assert.equal(airingEntries[0].entryIndex, 1);
+  assert.deepEqual(airingEntries[0].languages, ['Tamil', 'Telugu']);
+  assert.equal(airingEntries[0].note, undefined);
+
+  // Also works when neither entry has a URL
+  const blankUrlDualMuseAnime = {
+    ...dualMuseAnime,
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Muse India)',
+        url: '',
+        languages: ['Hindi'],
+        status: 'Completed',
+        note: 'Complete 148 eps in Hindi',
+      },
+      {
+        name: 'YouTube (Muse India)',
+        url: '',
+        languages: ['Tamil', 'Telugu'],
+        status: 'Airing',
+        broadcastDay: 'Monday',
+        broadcastTime: '07:00 PM IST',
+        note: '',
+      },
+    ]),
+  };
+  const blankUrlAiring = getAiringPlatformEntries(blankUrlDualMuseAnime, now);
+  assert.equal(blankUrlAiring.length, 1);
+  assert.deepEqual(blankUrlAiring[0].languages, ['Tamil', 'Telugu']);
+  assert.equal(blankUrlAiring[0].note, undefined);
+
+  // Schedule builder carries exact entryLanguages, entryNote, and entryIndex
+  const schedule = buildVerifiedScheduleData([dualMuseAnime], now);
+  assert.equal(schedule.scheduledItems.length, 1);
+  const item = schedule.scheduledItems[0];
+  assert.equal(item.entryIndex, 1);
+  assert.deepEqual(item.entryLanguages, ['Tamil', 'Telugu']);
+  assert.equal(item.entryNote, '');
+
+  // Language filter matches Tamil & Telugu, and excludes Hindi
+  assert.equal(matchesScheduleLanguageFilter(item.entryLanguages || [], 'All'), true);
+  assert.equal(matchesScheduleLanguageFilter(item.entryLanguages || [], 'Tamil'), true);
+  assert.equal(matchesScheduleLanguageFilter(item.entryLanguages || [], 'Telugu'), true);
+  assert.equal(matchesScheduleLanguageFilter(item.entryLanguages || [], 'Hindi'), false);
+});
+
+test('resolveScheduleEntryMeta falls back to anime.languages only when airing entry languages are empty', () => {
+  const anime = {
+    id: 902,
+    title: 'Fallback Language Simulcast',
+    status: 'Airing',
+    languages: 'Hindi, Tamil',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        status: 'Airing',
+        broadcastDay: 'Saturday',
+        broadcastTime: '08:00 PM IST',
+        languages: [],
+        note: 'Weekly Hindi/Tamil simuldub',
+      },
+    ]),
+  };
+  const airing = getAiringPlatformEntries(anime)[0];
+  const meta = resolveScheduleEntryMeta(anime, airing);
+  assert.deepEqual(meta.entryLanguages, ['Hindi', 'Tamil']);
+  assert.equal(meta.entryNote, 'Weekly Hindi/Tamil simuldub');
+  assert.equal(meta.entryIndex, 0);
+});
+
+test('getUpcomingPlatformEntries isolates upcoming entry languages and note from completed same-platform entry', () => {
+  // Monday Dec 14 2026; upcoming entry starts Wednesday Dec 16 2026
+  const mondayIst = new Date('2026-12-14T10:00:00Z');
+  const anime = {
+    id: 903,
+    title: 'Upcoming Second Dub Run',
+    status: 'Completed',
+    languages: 'Hindi, Tamil, Telugu',
+    platforms_data: JSON.stringify([
+      {
+        name: 'YouTube (Muse India)',
+        url: '',
+        status: 'Completed',
+        languages: ['Hindi'],
+        note: 'Complete 24 eps in Hindi',
+      },
+      {
+        name: 'YouTube (Muse India)',
+        url: '',
+        status: 'Upcoming',
+        airingStartDate: '2026-12-16',
+        broadcastDay: 'Wednesday',
+        broadcastTime: '07:00 PM IST',
+        languages: ['Tamil', 'Telugu'],
+        note: 'Tamil/Telugu premiere',
+      },
+    ]),
+  };
+
+  const upcoming = getUpcomingPlatformEntries(anime, mondayIst);
+  assert.equal(upcoming.length, 1);
+  assert.equal(upcoming[0].entryIndex, 1);
+  assert.deepEqual(upcoming[0].languages, ['Tamil', 'Telugu']);
+  assert.equal(upcoming[0].note, 'Tamil/Telugu premiere');
+
+  const meta = resolveScheduleEntryMeta(anime, upcoming[0]);
+  assert.deepEqual(meta.entryLanguages, ['Tamil', 'Telugu']);
+  assert.equal(meta.entryNote, 'Tamil/Telugu premiere');
+  assert.equal(matchesScheduleLanguageFilter(meta.entryLanguages, 'Hindi'), false);
+  assert.equal(matchesScheduleLanguageFilter(meta.entryLanguages, 'Tamil'), true);
+});
+
+
 

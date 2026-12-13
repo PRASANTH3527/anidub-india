@@ -260,6 +260,219 @@ function parsePositiveInt(val: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
 }
 
+export type ScheduleCadenceKind = 'daily' | 'mon-fri' | 'sat-sun' | 'weekly' | 'unknown';
+
+export interface ResolvedScheduleCadence {
+  kind: ScheduleCadenceKind;
+  weekday: string | null;
+}
+
+export function sanitizeEpisodesPerAirCount(raw: unknown): number {
+  const n = parsePositiveInt(raw);
+  if (n === null) return 1;
+  return Math.max(1, Math.min(24, n));
+}
+
+export function normalizeCadenceToken(
+  rawDay: unknown
+): 'Daily' | 'Mon-Fri' | 'Sat-Sun' | string | null {
+  const cleaned = String(rawDay ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase().replace(/\u2013|\u2014/g, '-');
+  if (lower === 'daily' || lower === 'every day' || lower === 'everyday') return 'Daily';
+  if (
+    lower === 'mon-fri' ||
+    lower === 'mon - fri' ||
+    lower === 'mon to fri' ||
+    lower === 'monday-friday' ||
+    lower === 'monday - friday' ||
+    lower === 'monday to friday' ||
+    lower === 'weekday' ||
+    lower === 'weekdays' ||
+    lower === 'mon-fri (weekdays)'
+  ) {
+    return 'Mon-Fri';
+  }
+  if (
+    lower === 'sat-sun' ||
+    lower === 'sat - sun' ||
+    lower === 'sat to sun' ||
+    lower === 'saturday-sunday' ||
+    lower === 'saturday - sunday' ||
+    lower === 'saturday to sunday' ||
+    lower === 'weekend' ||
+    lower === 'weekends' ||
+    lower === 'sat-sun (weekends)'
+  ) {
+    return 'Sat-Sun';
+  }
+  const dayAliases: Record<string, string> = {
+    mon: 'Monday',
+    monday: 'Monday',
+    tue: 'Tuesday',
+    tues: 'Tuesday',
+    tuesday: 'Tuesday',
+    wed: 'Wednesday',
+    wednesday: 'Wednesday',
+    thu: 'Thursday',
+    thur: 'Thursday',
+    thurs: 'Thursday',
+    thursday: 'Thursday',
+    fri: 'Friday',
+    friday: 'Friday',
+    sat: 'Saturday',
+    saturday: 'Saturday',
+    sun: 'Sunday',
+    sunday: 'Sunday',
+  };
+  if (dayAliases[lower]) return dayAliases[lower];
+  return cleaned;
+}
+
+export function resolveScheduleCadence(
+  rawDay?: string | null,
+  airingStartDate?: string | null
+): ResolvedScheduleCadence {
+  const token = normalizeCadenceToken(rawDay);
+  if (token === 'Daily') return { kind: 'daily', weekday: null };
+  if (token === 'Mon-Fri') return { kind: 'mon-fri', weekday: null };
+  if (token === 'Sat-Sun') return { kind: 'sat-sun', weekday: null };
+  if (token && IST_WEEKDAY_NAMES.includes(token as (typeof IST_WEEKDAY_NAMES)[number])) {
+    return { kind: 'weekly', weekday: token };
+  }
+  const startWeekday = airingStartDate ? getIstWeekdayName(airingStartDate) : null;
+  if (startWeekday) {
+    return { kind: 'weekly', weekday: startWeekday };
+  }
+  return { kind: 'unknown', weekday: null };
+}
+
+function getIsoDayOfWeekUtc(isoDate: string): number | null {
+  const valid = normalizeIsoDateOnly(isoDate);
+  if (!valid) return null;
+  const [y, m, d] = valid.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return Number.isFinite(dt.getTime()) ? dt.getUTCDay() : null;
+}
+
+function doesDayOfWeekMatchCadenceKind(
+  dayOfWeek: number,
+  kind: 'mon-fri' | 'sat-sun'
+): boolean {
+  if (kind === 'mon-fri') {
+    return dayOfWeek >= 1 && dayOfWeek <= 5;
+  }
+  return dayOfWeek === 0 || dayOfWeek === 6;
+}
+
+export function doesIsoDateMatchCadence(
+  isoDate: string,
+  cadence: ResolvedScheduleCadence,
+  anchorIsoDate?: string | null
+): boolean {
+  const dow = getIsoDayOfWeekUtc(isoDate);
+  if (dow === null) return false;
+  if (cadence.kind === 'daily') return true;
+  if (cadence.kind === 'mon-fri' || cadence.kind === 'sat-sun') {
+    return doesDayOfWeekMatchCadenceKind(dow, cadence.kind);
+  }
+  if (cadence.kind === 'weekly') {
+    if (anchorIsoDate) {
+      const diff = daysBetweenIsoDatesLocal(anchorIsoDate, isoDate);
+      if (diff !== null) return ((diff % 7) + 7) % 7 === 0;
+    }
+    if (cadence.weekday) {
+      return IST_WEEKDAY_NAMES[dow] === cadence.weekday;
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Counts valid airing slots between `startIso` and `endIso` (inclusive).
+ * Returns 0 when `endIso < startIso` or dates are invalid.
+ */
+export function countCadenceSlotsInclusive(
+  startIso: string,
+  endIso: string,
+  cadence: ResolvedScheduleCadence
+): number {
+  const diffDays = daysBetweenIsoDatesLocal(startIso, endIso);
+  if (diffDays === null || diffDays < 0) return 0;
+
+  if (cadence.kind === 'daily') {
+    return diffDays + 1;
+  }
+  if (cadence.kind === 'mon-fri' || cadence.kind === 'sat-sun') {
+    const startDow = getIsoDayOfWeekUtc(startIso);
+    if (startDow === null) return 0;
+    const totalDays = diffDays + 1;
+    const fullWeeks = Math.floor(totalDays / 7);
+    const remainder = totalDays % 7;
+    const perWeek = cadence.kind === 'mon-fri' ? 5 : 2;
+    let count = fullWeeks * perWeek;
+    for (let i = 0; i < remainder; i++) {
+      if (doesDayOfWeekMatchCadenceKind((startDow + i) % 7, cadence.kind)) {
+        count++;
+      }
+    }
+    return count;
+  }
+  // weekly / unknown: anchored weekly slots starting at startIso
+  return Math.floor(diffDays / 7) + 1;
+}
+
+/**
+ * Finds the ISO date of the 0-based `slotIndex` valid airing slot >= `startIso`.
+ * Example: `slotIndex = 0` is `startIso` itself for Daily/Weekly, or the first Mon-Fri >= `startIso`.
+ */
+export function advanceIsoDateByCadenceSlots(
+  startIso: string,
+  slotIndex: number,
+  cadence: ResolvedScheduleCadence
+): string | null {
+  const validStart = normalizeIsoDateOnly(startIso);
+  if (!validStart || !Number.isFinite(slotIndex)) return null;
+  const targetSlots = Math.max(0, Math.trunc(slotIndex));
+
+  if (cadence.kind === 'daily') {
+    return addDaysToIsoDate(validStart, targetSlots);
+  }
+  if (cadence.kind === 'mon-fri' || cadence.kind === 'sat-sun') {
+    let cursor = validStart;
+    for (let guard = 0; guard < 7; guard++) {
+      const dow = getIsoDayOfWeekUtc(cursor);
+      if (dow !== null && doesDayOfWeekMatchCadenceKind(dow, cadence.kind)) break;
+      const next = addDaysToIsoDate(cursor, 1);
+      if (!next) return null;
+      cursor = next;
+    }
+    const perWeek = cadence.kind === 'mon-fri' ? 5 : 2;
+    const fullWeeks = Math.floor(targetSlots / perWeek);
+    let remaining = targetSlots % perWeek;
+    if (fullWeeks > 0) {
+      const jumped = addDaysToIsoDate(cursor, fullWeeks * 7);
+      if (!jumped) return null;
+      cursor = jumped;
+    }
+    while (remaining > 0) {
+      const next = addDaysToIsoDate(cursor, 1);
+      if (!next) return null;
+      cursor = next;
+      const dow = getIsoDayOfWeekUtc(cursor);
+      if (dow !== null && doesDayOfWeekMatchCadenceKind(dow, cadence.kind)) {
+        remaining--;
+      }
+    }
+    return cursor;
+  }
+  return addDaysToIsoDate(validStart, targetSlots * 7);
+}
+
 function parseSeasonNumLocal(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 1) {
@@ -533,6 +746,7 @@ interface RawPlatformStatusEntry {
   airingStartDate: string | null;
   startEpisode: number | null;
   episodeOffset: number;
+  episodesPerAir: number;
   broadcastDay: string | null;
   broadcastTime: string | null;
   episodeCount: number | null;
@@ -561,6 +775,9 @@ function parseRawPlatformObject(rec: Record<string, unknown>): RawPlatformStatus
     rawOffset !== null && rawOffset !== undefined && rawOffset !== '' && Number.isFinite(Number(rawOffset))
       ? Math.trunc(Number(rawOffset))
       : 0;
+  const episodesPerAir = sanitizeEpisodesPerAirCount(
+    rec.episodesPerAir ?? rec.episodes_per_air ?? rec.epsPerAir ?? rec.eps_per_air
+  );
   const broadcastDay = String(rec.broadcastDay ?? rec.broadcast_day ?? '').trim() || null;
   const broadcastTime = String(rec.broadcastTime ?? rec.broadcast_time ?? '').trim() || null;
   const rawEpCount = rec.episodeCount ?? rec.episode_count ?? rec.totalEpisodes ?? rec.total_episodes;
@@ -577,6 +794,7 @@ function parseRawPlatformObject(rec: Record<string, unknown>): RawPlatformStatus
     airingStartDate,
     startEpisode,
     episodeOffset: parsedOffset,
+    episodesPerAir,
     broadcastDay,
     broadcastTime,
     episodeCount,
@@ -673,47 +891,37 @@ function evaluateEntryFinaleCompletion(
   const broadcastDay = entry?.broadcastDay || (useAnimeScheduleFallback ? animeBroadcastDay : null);
   const broadcastTime = entry?.broadcastTime || (useAnimeScheduleFallback ? animeBroadcastTime : null);
   const airingStartDate = entry?.airingStartDate || (useAnimeScheduleFallback ? animeDirectStartDate : null);
+  const epsPerAir = sanitizeEpisodesPerAirCount(entry?.episodesPerAir);
 
-  const isDaily = String(broadcastDay || '').trim().toLowerCase() === 'daily';
+  const cadence = resolveScheduleCadence(broadcastDay, airingStartDate);
   const broadcastMinutes = parseIstBroadcastTimeMinutes(broadcastTime);
   const clock = getIstClockParts(nowIST);
 
   if (airingStartDate) {
-    const stepsToFinale = Math.max(0, totalEpisodes - startEpisode + episodeOffset);
-    const finaleDateIso = addDaysToIsoDate(
-      airingStartDate,
-      isDaily ? stepsToFinale : stepsToFinale * 7
+    const stepsToFinale = Math.max(
+      0,
+      Math.floor((totalEpisodes - startEpisode) / epsPerAir) + episodeOffset
     );
+    const finaleDateIso = advanceIsoDateByCadenceSlots(airingStartDate, stepsToFinale, cadence);
     if (!finaleDateIso) return EMPTY_FINALE_STATUS;
 
-    const diffDays = daysBetweenIsoDatesLocal(airingStartDate, clock.isoDate);
+    const validSlots = countCadenceSlotsInclusive(airingStartDate, clock.isoDate, cadence);
     let releasedEpisodes = Math.max(0, startEpisode - 1);
 
-    if (diffDays !== null && diffDays >= 0) {
-      if (isDaily) {
-        const todayEp = startEpisode + diffDays - episodeOffset;
-        if (broadcastMinutes !== null && clock.hasClockTime && clock.minutesSinceMidnight < broadcastMinutes) {
-          releasedEpisodes = Math.max(0, todayEp - 1);
-        } else if (broadcastMinutes === null && clock.isoDate === finaleDateIso) {
-          releasedEpisodes = Math.max(0, todayEp - 1);
+    if (validSlots > 0) {
+      const slotIndex = validSlots - 1 - episodeOffset;
+      const airsToday = doesIsoDateMatchCadence(clock.isoDate, cadence, airingStartDate);
+      if (slotIndex >= 0) {
+        const epStart = startEpisode + slotIndex * epsPerAir;
+        const epEnd = epStart + epsPerAir - 1;
+        if (
+          airsToday &&
+          ((broadcastMinutes !== null && clock.hasClockTime && clock.minutesSinceMidnight < broadcastMinutes) ||
+            (broadcastMinutes === null && clock.isoDate === finaleDateIso))
+        ) {
+          releasedEpisodes = Math.max(0, epStart - 1);
         } else {
-          releasedEpisodes = Math.max(0, todayEp);
-        }
-      } else {
-        const weeksElapsed = Math.floor(diffDays / 7);
-        const dayRemainder = diffDays % 7;
-        const weekEp = startEpisode + weeksElapsed - episodeOffset;
-        if (dayRemainder === 0) {
-          if (
-            (broadcastMinutes !== null && clock.hasClockTime && clock.minutesSinceMidnight < broadcastMinutes) ||
-            (broadcastMinutes === null && clock.isoDate === finaleDateIso)
-          ) {
-            releasedEpisodes = Math.max(0, weekEp - 1);
-          } else {
-            releasedEpisodes = Math.max(0, weekEp);
-          }
-        } else {
-          releasedEpisodes = Math.max(0, weekEp);
+          releasedEpisodes = Math.max(0, epEnd);
         }
       }
     }
@@ -767,14 +975,10 @@ function evaluateEntryFinaleCompletion(
     (useAnimeScheduleFallback ? extractAnimeLiveEpisodeLocal(animeContext, entrySeasonNum) : null);
 
   if (liveEp !== null && liveEp >= totalEpisodes) {
-    // Keep as Airing/on-Schedule if liveEp === totalEpisodes AND today in IST is its broadcastDay
-    // (including 'Daily') AND a parseable broadcastTime in IST hasn't passed yet.
-    const istTodayName = getIstWeekdayName(clock.isoDate);
+    // Keep as Airing/on-Schedule if liveEp === totalEpisodes AND today in IST matches its broadcast cadence
+    // AND a parseable broadcastTime in IST hasn't passed yet.
     const isScheduledToday =
-      isDaily ||
-      (Boolean(broadcastDay) &&
-        Boolean(istTodayName) &&
-        broadcastDay!.trim().toLowerCase() === istTodayName!.toLowerCase());
+      cadence.kind !== 'unknown' && doesIsoDateMatchCadence(clock.isoDate, cadence);
     const waitingForTodayBroadcast =
       liveEp === totalEpisodes &&
       isScheduledToday &&
@@ -1175,6 +1379,7 @@ export function getEffectivePlatformStatus(
     airing_start_date?: string | null;
     startEpisode?: number | null;
     episodeOffset?: number | null;
+    episodesPerAir?: number | null;
     broadcastDay?: string | null;
     broadcastTime?: string | null;
     episodeCount?: number | null;
@@ -1243,6 +1448,7 @@ export function hasAnyPlatformAiring(
         airingStartDate: entry.airingStartDate,
         startEpisode: entry.startEpisode,
         episodeOffset: entry.episodeOffset,
+        episodesPerAir: entry.episodesPerAir,
         broadcastDay: entry.broadcastDay,
         broadcastTime: entry.broadcastTime,
         episodeCount: entry.episodeCount,

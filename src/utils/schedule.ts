@@ -4,10 +4,14 @@ import {
   extractPersistedCurrentSeason,
   extractPersistedLiveEpisode,
   normalizeBroadcastDay,
+  normalizeBroadcastScheduleDay,
   normalizeBroadcastTime,
   normalizePlatformString,
 } from './dataNormalization';
 import {
+  advanceIsoDateByCadenceSlots,
+  countCadenceSlotsInclusive,
+  doesIsoDateMatchCadence,
   extractEffectiveAiringStartDate,
   formatShortMonthDay,
   getEffectivePlatformStatus,
@@ -15,7 +19,11 @@ import {
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
   isOpenEndedOngoingSeries,
+  normalizeCadenceToken,
+  resolveScheduleCadence,
+  sanitizeEpisodesPerAirCount,
   type EffectiveStatus,
+  type ScheduleCadenceKind,
 } from './animeStatus';
 import {
   getAiringPlatformEntries,
@@ -23,6 +31,7 @@ import {
   resolveAllPlatformWatchEntries,
   type ResolvedPlatformWatchEntry,
 } from './ottHub';
+import { filterIndianDubLanguages } from './languages';
 
 export { CANONICAL_BROADCAST_DAYS as SCHEDULE_DAYS, type CanonicalBroadcastDay as DayName };
 
@@ -33,17 +42,92 @@ export interface NormalizedScheduleItem {
   airing_status?: string;
   broadcastDay: CanonicalBroadcastDay | null;
   isDaily?: boolean;
+  cadence?: ScheduleCadenceKind;
+  episodesPerAir?: number;
   airTime: string | null;
   displayAirTime: string;
   currentEpisode: number | null;
   totalEpisodes: number | null;
   platform: string;
   languages: string | string[];
+  entryLanguages?: string[];
+  entryNote?: string;
+  entryIndex?: number;
   genres: string;
   cover_image: string;
   rating?: number | string | null;
   airingPlatforms?: ResolvedPlatformWatchEntry[];
   [key: string]: any;
+}
+
+export function resolvePrimarySchedulePlatform(
+  platforms: ResolvedPlatformWatchEntry[]
+): ResolvedPlatformWatchEntry | null {
+  if (!Array.isArray(platforms) || platforms.length === 0) return null;
+  return (
+    platforms.find((p) => Boolean(p.airingStartDate && (p.broadcastDay || p.broadcastTime))) ||
+    platforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+    platforms.find((p) => Boolean(p.airingStartDate)) ||
+    platforms[0] ||
+    null
+  );
+}
+
+export function resolveScheduleEntryMeta(
+  anime: Record<string, any> | null | undefined,
+  primaryAiringPlatform?: ResolvedPlatformWatchEntry | null
+): {
+  entryLanguages: string[];
+  entryNote: string;
+  entryIndex?: number;
+} {
+  const platformLangRaw = Array.isArray(primaryAiringPlatform?.languages)
+    ? primaryAiringPlatform.languages
+    : [];
+  const platformIndianLangs = filterIndianDubLanguages(platformLangRaw);
+  const resolvedPlatformLangs =
+    platformIndianLangs.length > 0
+      ? platformIndianLangs
+      : platformLangRaw.map((l) => String(l || '').trim()).filter(Boolean);
+
+  const animeLangRaw = anime?.languages;
+  const animeIndianLangs = filterIndianDubLanguages(animeLangRaw);
+  const resolvedAnimeLangs =
+    animeIndianLangs.length > 0
+      ? animeIndianLangs
+      : Array.isArray(animeLangRaw)
+        ? animeLangRaw.map((l: unknown) => String(l || '').trim()).filter(Boolean)
+        : typeof animeLangRaw === 'string'
+          ? animeLangRaw
+              .split(',')
+              .map((l: string) => l.trim())
+              .filter(Boolean)
+          : [];
+
+  const entryLanguages =
+    resolvedPlatformLangs.length > 0 ? resolvedPlatformLangs : resolvedAnimeLangs;
+  const entryNote = primaryAiringPlatform?.note?.trim() || '';
+  const entryIndex =
+    typeof primaryAiringPlatform?.entryIndex === 'number' &&
+    Number.isFinite(primaryAiringPlatform.entryIndex)
+      ? primaryAiringPlatform.entryIndex
+      : undefined;
+
+  return {
+    entryLanguages,
+    entryNote,
+    ...(entryIndex !== undefined ? { entryIndex } : {}),
+  };
+}
+
+export function matchesScheduleLanguageFilter(
+  entryLanguages: string[],
+  selectedLang: string
+): boolean {
+  const cleanSelected = String(selectedLang || '').trim();
+  if (!cleanSelected || cleanSelected.toLowerCase() === 'all') return true;
+  const target = cleanSelected.toLowerCase();
+  return entryLanguages.some((l) => String(l || '').trim().toLowerCase() === target);
 }
 
 /**
@@ -90,16 +174,28 @@ export function buildVerifiedScheduleData(
         : [];
     const activeSchedulePlatforms =
       airingPlatforms.length > 0 ? airingPlatforms : finaleFallbackPlatforms;
-    const primaryAiringPlatform =
-      activeSchedulePlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
-      activeSchedulePlatforms[0];
+    const primaryAiringPlatform = resolvePrimarySchedulePlatform(activeSchedulePlatforms);
 
     const platformRawDay = primaryAiringPlatform?.broadcastDay?.trim() || '';
-    const isDaily = platformRawDay.toLowerCase() === 'daily';
-    const platformCanonicalDay = platformRawDay && !isDaily
-      ? normalizeBroadcastDay({ broadcast_day: platformRawDay })
-      : null;
-    const verifiedDay = platformCanonicalDay || (isDaily ? null : normalizeBroadcastDay(anime));
+    const animeRawScheduleDay = normalizeBroadcastScheduleDay(anime);
+    const effectiveRawDay = platformRawDay || animeRawScheduleDay || '';
+    const cadenceToken = normalizeCadenceToken(effectiveRawDay);
+    const isDaily = cadenceToken === 'Daily';
+    const isMonFri = cadenceToken === 'Mon-Fri';
+    const isSatSun = cadenceToken === 'Sat-Sun';
+    const isMultiDayCadence = isDaily || isMonFri || isSatSun;
+    const verifiedDay = isMultiDayCadence
+      ? null
+      : normalizeBroadcastDay({ broadcast_day: effectiveRawDay });
+    const cadenceKind: ScheduleCadenceKind = isDaily
+      ? 'daily'
+      : isMonFri
+        ? 'mon-fri'
+        : isSatSun
+          ? 'sat-sun'
+          : verifiedDay
+            ? 'weekly'
+            : 'unknown';
 
     // Exclude auto-completed or completed titles once finished
     if (!isOngoing && !isFinaleToday) {
@@ -135,24 +231,37 @@ export function buildVerifiedScheduleData(
         ? effectiveMainStatus
         : 'Completed';
 
+    const epsPerAir = sanitizeEpisodesPerAirCount(primaryAiringPlatform?.episodesPerAir);
+    const entryMeta = resolveScheduleEntryMeta(anime, primaryAiringPlatform);
     const item: NormalizedScheduleItem = {
       ...anime,
       status: canonicalStatus,
       airing_status: canonicalStatus,
       broadcastDay: verifiedDay,
-      broadcast_day: isDaily ? 'Daily' : verifiedDay,
+      broadcast_day: isDaily
+        ? 'Daily'
+        : isMonFri
+          ? 'Mon-Fri'
+          : isSatSun
+            ? 'Sat-Sun'
+            : verifiedDay,
       isDaily,
+      cadence: cadenceKind,
+      ...(epsPerAir > 1 ? { episodesPerAir: epsPerAir } : {}),
       airTime: verifiedTime,
       broadcast_time: verifiedTime,
       displayAirTime: verifiedTime || 'Time TBA',
       currentEpisode: currentEp,
       totalEpisodes: totalEps,
       platform: cleanPlatform,
+      entryLanguages: entryMeta.entryLanguages,
+      entryNote: entryMeta.entryNote,
+      ...(entryMeta.entryIndex !== undefined ? { entryIndex: entryMeta.entryIndex } : {}),
       ...(airingPlatforms.length > 0 ? { airingPlatforms } : {}),
     };
 
     allSimulcasts.push(item);
-    if (verifiedDay || isDaily) {
+    if (verifiedDay || isMultiDayCadence) {
       scheduledItems.push(item);
     } else {
       unscheduledItems.push(item);
@@ -434,6 +543,9 @@ export type ScheduleReleaseState = 'live' | 'upcoming' | 'future' | 'aired' | 't
 
 export interface ScheduleEpisodeReleaseInfo {
   episodeNumber: number | null;
+  episodeEnd: number | null;
+  episodesPerAir: number;
+  cadence: ScheduleCadenceKind;
   totalEpisodes: number | null;
   seasonLabel: string | null;
   episodeBadgeText: string | null;
@@ -449,19 +561,30 @@ export interface ScheduleEpisodeReleaseInfo {
 }
 
 /**
- * Calculates the exact episode releasing on a given schedule weekday in IST,
- * along with its live/upcoming/TBA status pill and active season total.
+ * Calculates the exact episode (or episode range when `episodesPerAir > 1`) releasing on a given
+ * schedule weekday in IST, along with its live/upcoming/TBA status pill and active season total.
  * Always prefers authoritative `episodes_count` or active season totals over stale cached values.
  */
 export function resolveScheduleEpisodeRelease(params: {
   anime: Record<string, any>;
   primaryAiringPlatform?: ResolvedPlatformWatchEntry | null;
   isDaily?: boolean;
+  cadence?: ScheduleCadenceKind;
+  episodesPerAir?: number;
   verifiedTime?: string | null;
   targetDayName: CanonicalBroadcastDay;
   now?: Date;
 }): ScheduleEpisodeReleaseInfo {
-  const { anime, primaryAiringPlatform, isDaily = false, verifiedTime, targetDayName, now = new Date() } = params;
+  const {
+    anime,
+    primaryAiringPlatform,
+    isDaily = false,
+    cadence: explicitCadence,
+    episodesPerAir: explicitEpisodesPerAir,
+    verifiedTime,
+    targetDayName,
+    now = new Date(),
+  } = params;
 
   const dayInfo = getScheduleDateForWeekday(targetDayName, now);
   const istNow = getIstDateParts(now);
@@ -604,18 +727,44 @@ export function resolveScheduleEpisodeRelease(params: {
       ? Math.floor(Number(animeCurrentEpisodeRaw))
       : null;
 
+  const epsPerAir = sanitizeEpisodesPerAirCount(
+    explicitEpisodesPerAir ??
+      primaryAiringPlatform?.episodesPerAir ??
+      anime.episodesPerAir ??
+      anime.episodes_per_air
+  );
+
+  const rawScheduleDay =
+    primaryAiringPlatform?.broadcastDay?.trim() ||
+    String(anime.broadcast_day ?? anime.broadcastDay ?? '').trim();
+  const resolvedCadence = explicitCadence
+    ? {
+        kind: explicitCadence,
+        weekday: explicitCadence === 'weekly' ? targetDayName : null,
+      }
+    : isDaily
+      ? { kind: 'daily' as const, weekday: null }
+      : resolveScheduleCadence(rawScheduleDay || targetDayName, airingStartDate);
+
   let calculatedEp: number | null = null;
+  let calculatedEpEnd: number | null = null;
   let source: ScheduleEpisodeReleaseInfo['source'] = 'none';
 
   if (airingStartDate) {
-    const diffDays = daysBetweenIsoDates(airingStartDate, dayInfo.isoDate);
-    if (diffDays !== null && diffDays >= 0) {
-      const startEpBase = platformStartEpisode ?? 1;
-      const rawEp = isDaily
-        ? startEpBase + diffDays - episodeOffset
-        : startEpBase + Math.floor(diffDays / 7) - episodeOffset;
-      calculatedEp = rawEp;
-      source = 'airingStartDate';
+    if (
+      dayInfo.isoDate >= airingStartDate &&
+      doesIsoDateMatchCadence(dayInfo.isoDate, resolvedCadence, airingStartDate)
+    ) {
+      const validSlots = countCadenceSlotsInclusive(airingStartDate, dayInfo.isoDate, resolvedCadence);
+      const slotIndex = validSlots - 1 - episodeOffset;
+      if (slotIndex >= 0) {
+        const startEpBase = platformStartEpisode ?? 1;
+        const epStart = startEpBase + slotIndex * epsPerAir;
+        const epEnd = epStart + epsPerAir - 1;
+        calculatedEp = epStart;
+        calculatedEpEnd = epEnd;
+        source = 'airingStartDate';
+      }
     }
   } else if (
     platformCurrentEpisode !== null ||
@@ -635,24 +784,64 @@ export function resolveScheduleEpisodeRelease(params: {
         ? 'currentEpisode'
         : 'dubMatrix';
 
+    const minEpFloor = platformStartEpisode ?? 1;
+    const isMultiDay =
+      resolvedCadence.kind === 'daily' ||
+      resolvedCadence.kind === 'mon-fri' ||
+      resolvedCadence.kind === 'sat-sun';
+
     if (dayInfo.isToday) {
-      // Already aired today -> baseEp; before broadcast time today (or TBA) -> baseEp + 1
-      calculatedEp = hasAiredToday ? baseEp : baseEp + 1;
-    } else if (dayInfo.isFuture) {
-      // Future day in week: for Daily advance per day, for Weekly next episode (+1)
-      if (isDaily) {
+      if (hasAiredToday) {
+        calculatedEpEnd = baseEp;
         calculatedEp =
-          baseEp + (hasTodayBroadcastPassed ? dayInfo.dayOffset : dayInfo.dayOffset + 1);
+          epsPerAir > 1 ? Math.max(minEpFloor, baseEp - epsPerAir + 1) : baseEp;
       } else {
         calculatedEp = baseEp + 1;
+        calculatedEpEnd = baseEp + epsPerAir;
+      }
+    } else if (dayInfo.isFuture) {
+      if (isMultiDay) {
+        if (doesIsoDateMatchCadence(dayInfo.isoDate, resolvedCadence)) {
+          const todayMatched = doesIsoDateMatchCadence(istNow.isoDate, resolvedCadence);
+          const futureSlots =
+            countCadenceSlotsInclusive(istNow.isoDate, dayInfo.isoDate, resolvedCadence) -
+            (todayMatched ? 1 : 0);
+          const stepsAhead = hasTodayBroadcastPassed
+            ? futureSlots
+            : futureSlots + (todayMatched ? 1 : 0);
+          const effectiveSteps = Math.max(1, stepsAhead);
+          calculatedEp = baseEp + (effectiveSteps - 1) * epsPerAir + 1;
+          calculatedEpEnd = calculatedEp + epsPerAir - 1;
+        }
+      } else {
+        calculatedEp = baseEp + 1;
+        calculatedEpEnd = baseEp + epsPerAir;
       }
     } else {
       // Past day earlier in the same week
-      if (isDaily) {
-        calculatedEp =
-          baseEp + (hasTodayBroadcastPassed ? dayInfo.dayOffset : dayInfo.dayOffset + 1);
+      if (isMultiDay) {
+        if (doesIsoDateMatchCadence(dayInfo.isoDate, resolvedCadence)) {
+          if (resolvedCadence.kind === 'daily' && epsPerAir === 1) {
+            calculatedEp =
+              baseEp + (hasTodayBroadcastPassed ? dayInfo.dayOffset : dayInfo.dayOffset + 1);
+            calculatedEpEnd = calculatedEp;
+          } else {
+            const todayMatched = doesIsoDateMatchCadence(istNow.isoDate, resolvedCadence);
+            const slotsElapsedAfterTarget = Math.max(
+              0,
+              countCadenceSlotsInclusive(dayInfo.isoDate, istNow.isoDate, resolvedCadence) -
+                1 -
+                (todayMatched && !hasTodayBroadcastPassed ? 1 : 0)
+            );
+            const endCandidate = Math.max(minEpFloor, baseEp - slotsElapsedAfterTarget * epsPerAir);
+            calculatedEpEnd = endCandidate;
+            calculatedEp = Math.max(minEpFloor, endCandidate - epsPerAir + 1);
+          }
+        }
       } else {
-        calculatedEp = baseEp;
+        calculatedEpEnd = baseEp;
+        calculatedEp =
+          epsPerAir > 1 ? Math.max(minEpFloor, baseEp - epsPerAir + 1) : baseEp;
       }
     }
   }
@@ -664,20 +853,37 @@ export function resolveScheduleEpisodeRelease(params: {
       ? totalEpisodes
       : null;
 
-  // Clamp episode number between 1 and effectiveTotalEpisodes (if known & consistent with startEpisode)
+  // Clamp episode start/end cleanly between 1 and effectiveTotalEpisodes
   if (calculatedEp !== null) {
     calculatedEp = Math.max(1, Math.floor(calculatedEp));
     if (effectiveTotalEpisodes !== null) {
       calculatedEp = Math.min(calculatedEp, effectiveTotalEpisodes);
     }
+    if (calculatedEpEnd !== null) {
+      calculatedEpEnd = Math.max(calculatedEp, Math.floor(calculatedEpEnd));
+      if (effectiveTotalEpisodes !== null) {
+        calculatedEpEnd = Math.min(calculatedEpEnd, effectiveTotalEpisodes);
+      }
+    } else {
+      calculatedEpEnd = calculatedEp;
+    }
+  } else {
+    calculatedEpEnd = null;
   }
 
-  // 5. Build clean episode release badge and live/upcoming/TBA status pill
-  const episodeBadgeText =
+  // 5. Build clean episode release badge (EP X / Y or EP X–Y / Y) and live/upcoming/TBA status pill
+  const episodeRangeText =
     calculatedEp !== null
+      ? calculatedEpEnd !== null && calculatedEpEnd > calculatedEp
+        ? `${calculatedEp}–${calculatedEpEnd}`
+        : `${calculatedEp}`
+      : null;
+
+  const episodeBadgeText =
+    episodeRangeText !== null
       ? seasonLabel
-        ? `${seasonLabel} • EP ${calculatedEp}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
-        : `EP ${calculatedEp}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
+        ? `${seasonLabel} • EP ${episodeRangeText}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
+        : `EP ${episodeRangeText}${effectiveTotalEpisodes ? ` / ${effectiveTotalEpisodes}` : ''}`
       : null;
 
   let releaseState: ScheduleReleaseState = 'none';
@@ -723,12 +929,17 @@ export function resolveScheduleEpisodeRelease(params: {
 
   const isFinale =
     calculatedEp !== null &&
+    calculatedEpEnd !== null &&
     effectiveTotalEpisodes !== null &&
     effectiveTotalEpisodes > 0 &&
-    calculatedEp === effectiveTotalEpisodes;
+    calculatedEp <= effectiveTotalEpisodes &&
+    calculatedEpEnd >= effectiveTotalEpisodes;
 
   return {
     episodeNumber: calculatedEp,
+    episodeEnd: calculatedEpEnd,
+    episodesPerAir: epsPerAir,
+    cadence: resolvedCadence.kind,
     totalEpisodes,
     seasonLabel,
     episodeBadgeText,
@@ -816,6 +1027,31 @@ function formatUnlockWhenLabel(
   if (!dayLabel && !formattedTimeIst) return null;
   if (dayLabel && formattedTimeIst) return `${dayLabel} ${formattedTimeIst}`;
   return dayLabel || formattedTimeIst;
+}
+
+function addDaysIsoLocal(isoDate: string, days: number): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return null;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function findNextValidCadenceOffset(
+  fromIsoDate: string,
+  cadence: ReturnType<typeof resolveScheduleCadence>,
+  anchorIsoDate?: string | null
+): { daysUntil: number; dayName: CanonicalBroadcastDay | null } | null {
+  for (let offset = 1; offset <= 7; offset++) {
+    const candidateIso = addDaysIsoLocal(fromIsoDate, offset);
+    if (!candidateIso) continue;
+    if (doesIsoDateMatchCadence(candidateIso, cadence, anchorIsoDate)) {
+      return {
+        daysUntil: offset,
+        dayName: getWeekdayNameFromIso(candidateIso),
+      };
+    }
+  }
+  return null;
 }
 
 function extractMatrixSeasonStats(
@@ -954,7 +1190,19 @@ export function resolveSeasonReleasedEpisodes(params: {
       premierePlatform?.broadcastTime?.trim() || normalizeBroadcastTime(anime) || '';
     const premiereFormattedTime = formatBroadcastTimeIst(premiereRawTime);
     const premiereShortDate = formatShortMonthDay(premiereStartDate);
+    const premiereStartEp =
+      premierePlatform?.startEpisode !== undefined &&
+      Number.isFinite(premierePlatform.startEpisode) &&
+      premierePlatform.startEpisode >= 1
+        ? Math.floor(premierePlatform.startEpisode)
+        : 1;
     const hasEpisodes = totalEpisodes !== null && totalEpisodes > 0;
+    const prePremiereReleased =
+      premiereStartEp > 1
+        ? hasEpisodes
+          ? Math.min(totalEpisodes, premiereStartEp - 1)
+          : premiereStartEp - 1
+        : 0;
     const premiereLabel = premiereShortDate
       ? premiereFormattedTime
         ? `${premiereShortDate} at ${premiereFormattedTime}`
@@ -969,10 +1217,11 @@ export function resolveSeasonReleasedEpisodes(params: {
     return {
       seasonNumber,
       isAiringSeason: false,
-      releasedEpisodes: 0,
+      releasedEpisodes: prePremiereReleased,
       totalEpisodes,
-      isRestricted: hasEpisodes,
-      nextUnlockEpisode: hasEpisodes ? 1 : null,
+      isRestricted: hasEpisodes && prePremiereReleased < totalEpisodes,
+      nextUnlockEpisode:
+        hasEpisodes && prePremiereReleased < totalEpisodes ? prePremiereReleased + 1 : null,
       nextUnlockLabel: premiereLabel || null,
       helperText,
       source: premiereStartDate ? 'airingStartDate' : 'upcoming',
@@ -1077,9 +1326,14 @@ export function resolveSeasonReleasedEpisodes(params: {
   const rawDay =
     primaryPlatform?.broadcastDay?.trim() ||
     String(anime.broadcast_day ?? anime.broadcastDay ?? '').trim();
-  const isDaily = rawDay.toLowerCase() === 'daily';
+  const cadenceToken = normalizeCadenceToken(rawDay);
   const canonicalDay =
-    rawDay && !isDaily ? normalizeBroadcastDay({ broadcast_day: rawDay }) : null;
+    cadenceToken &&
+    cadenceToken !== 'Daily' &&
+    cadenceToken !== 'Mon-Fri' &&
+    cadenceToken !== 'Sat-Sun'
+      ? normalizeBroadcastDay({ broadcast_day: cadenceToken })
+      : null;
 
   const rawTime =
     primaryPlatform?.broadcastTime?.trim() ||
@@ -1108,6 +1362,11 @@ export function resolveSeasonReleasedEpisodes(params: {
       ? Math.floor(primaryPlatform.startEpisode)
       : 1;
 
+  const epsPerAir = sanitizeEpisodesPerAirCount(
+    primaryPlatform?.episodesPerAir ?? anime.episodesPerAir ?? anime.episodes_per_air
+  );
+  const cadence = resolveScheduleCadence(rawDay, airingStartDate);
+
   let released: number | null = null;
   let source: SeasonReleasedEpisodesInfo['source'] = 'unrestricted';
   let nextUnlockLabel: string | null = null;
@@ -1116,48 +1375,54 @@ export function resolveSeasonReleasedEpisodes(params: {
     const diffDays = daysBetweenIsoDates(airingStartDate, istNow.isoDate);
     if (diffDays !== null) {
       source = 'airingStartDate';
-      const startWeekday = canonicalDay || getWeekdayNameFromIso(airingStartDate);
+      const firstValidDate =
+        advanceIsoDateByCadenceSlots(airingStartDate, Math.max(0, episodeOffset), cadence) ||
+        airingStartDate;
 
-      if (diffDays < 0) {
-        // Premiere date has not arrived yet
+      if (istNow.isoDate < firstValidDate) {
         released = Math.max(0, startEpisode - 1);
-        const daysUntilPremiere = Math.abs(diffDays);
-        nextUnlockLabel = formatUnlockWhenLabel(daysUntilPremiere, startWeekday, formattedTimeIst);
-      } else if (isDaily) {
-        const todayScheduledEp = startEpisode + diffDays - episodeOffset;
-        if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
-          released = Math.max(0, todayScheduledEp - 1);
-          nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
-        } else {
-          released = Math.max(0, todayScheduledEp);
-          const tomorrowIdx = (istNow.weekdayIndex + 1) % 7;
-          nextUnlockLabel = formatUnlockWhenLabel(1, CANONICAL_BROADCAST_DAYS[tomorrowIdx], formattedTimeIst);
-        }
+        const daysUntilFirst = Math.max(
+          0,
+          daysBetweenIsoDates(istNow.isoDate, firstValidDate) ?? Math.abs(diffDays)
+        );
+        const firstWeekday =
+          canonicalDay || getWeekdayNameFromIso(firstValidDate) || istNow.dayName;
+        nextUnlockLabel = formatUnlockWhenLabel(daysUntilFirst, firstWeekday, formattedTimeIst);
       } else {
-        // Weekly cadence anchored on airingStartDate
-        const weeksElapsed = Math.floor(diffDays / 7);
-        const dayRemainder = diffDays % 7;
-        const weekScheduledEp = startEpisode + weeksElapsed - episodeOffset;
+        const validSlots = countCadenceSlotsInclusive(airingStartDate, istNow.isoDate, cadence);
+        const slotIndex = validSlots - 1 - episodeOffset;
+        const airsToday = doesIsoDateMatchCadence(istNow.isoDate, cadence, airingStartDate);
 
-        if (dayRemainder === 0) {
-          // Today is release day in IST
-          if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
-            released = Math.max(0, weekScheduledEp - 1);
-            nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
-          } else {
-            released = Math.max(0, weekScheduledEp);
-            nextUnlockLabel = formatUnlockWhenLabel(7, startWeekday || istNow.dayName, formattedTimeIst);
-          }
-        } else {
-          // This week's episode already aired `dayRemainder` days ago
-          released = Math.max(0, weekScheduledEp);
-          const daysUntilNext = 7 - dayRemainder;
-          const nextDayIdx = (istNow.weekdayIndex + daysUntilNext) % 7;
+        if (slotIndex < 0) {
+          released = Math.max(0, startEpisode - 1);
+          const daysUntilFirst = Math.max(
+            0,
+            daysBetweenIsoDates(istNow.isoDate, firstValidDate) ?? 0
+          );
           nextUnlockLabel = formatUnlockWhenLabel(
-            daysUntilNext,
-            startWeekday || CANONICAL_BROADCAST_DAYS[nextDayIdx],
+            daysUntilFirst,
+            getWeekdayNameFromIso(firstValidDate),
             formattedTimeIst
           );
+        } else if (
+          airsToday &&
+          hasVerifiedTime &&
+          istNow.minutesSinceMidnight < (broadcastMinutes as number)
+        ) {
+          const epStart = startEpisode + slotIndex * epsPerAir;
+          released = Math.max(0, epStart - 1);
+          nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
+        } else {
+          const epEnd = startEpisode + (slotIndex + 1) * epsPerAir - 1;
+          released = Math.max(0, epEnd);
+          const nextSlot = findNextValidCadenceOffset(istNow.isoDate, cadence, airingStartDate);
+          if (nextSlot) {
+            nextUnlockLabel = formatUnlockWhenLabel(
+              nextSlot.daysUntil,
+              nextSlot.dayName,
+              formattedTimeIst
+            );
+          }
         }
       }
     }
@@ -1197,15 +1462,11 @@ export function resolveSeasonReleasedEpisodes(params: {
     }
 
     // Compute helpful next-unlock label if broadcast schedule is verified
-    if (released !== null) {
-      if (isDaily) {
-        if (hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
-          nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
-        } else {
-          const tomorrowIdx = (istNow.weekdayIndex + 1) % 7;
-          nextUnlockLabel = formatUnlockWhenLabel(1, CANONICAL_BROADCAST_DAYS[tomorrowIdx], formattedTimeIst);
-        }
-      } else if (canonicalDay) {
+    if (released !== null && cadence.kind !== 'unknown') {
+      const airsToday = doesIsoDateMatchCadence(istNow.isoDate, cadence);
+      if (airsToday && hasVerifiedTime && istNow.minutesSinceMidnight < (broadcastMinutes as number)) {
+        nextUnlockLabel = formatUnlockWhenLabel(0, istNow.dayName, formattedTimeIst);
+      } else if (cadence.kind === 'weekly' && canonicalDay) {
         const targetIdx = CANONICAL_BROADCAST_DAYS.indexOf(canonicalDay);
         if (targetIdx >= 0) {
           let daysUntil = (targetIdx - istNow.weekdayIndex + 7) % 7;
@@ -1213,6 +1474,15 @@ export function resolveSeasonReleasedEpisodes(params: {
             daysUntil = 7;
           }
           nextUnlockLabel = formatUnlockWhenLabel(daysUntil, canonicalDay, formattedTimeIst);
+        }
+      } else {
+        const nextSlot = findNextValidCadenceOffset(istNow.isoDate, cadence);
+        if (nextSlot) {
+          nextUnlockLabel = formatUnlockWhenLabel(
+            nextSlot.daysUntil,
+            nextSlot.dayName,
+            formattedTimeIst
+          );
         }
       }
     }

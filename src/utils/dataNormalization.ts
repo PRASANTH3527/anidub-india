@@ -264,8 +264,34 @@ export function sanitizePlatformBroadcastDay(raw: unknown): string | undefined {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return undefined;
-  const lower = cleaned.toLowerCase();
+  const lower = cleaned.toLowerCase().replace(/\u2013|\u2014/g, '-');
   if (lower === 'daily' || lower === 'every day' || lower === 'everyday') return 'Daily';
+  if (
+    lower === 'mon-fri' ||
+    lower === 'mon - fri' ||
+    lower === 'mon to fri' ||
+    lower === 'monday-friday' ||
+    lower === 'monday - friday' ||
+    lower === 'monday to friday' ||
+    lower === 'weekday' ||
+    lower === 'weekdays' ||
+    lower === 'mon-fri (weekdays)'
+  ) {
+    return 'Mon-Fri';
+  }
+  if (
+    lower === 'sat-sun' ||
+    lower === 'sat - sun' ||
+    lower === 'sat to sun' ||
+    lower === 'saturday-sunday' ||
+    lower === 'saturday - sunday' ||
+    lower === 'saturday to sunday' ||
+    lower === 'weekend' ||
+    lower === 'weekends' ||
+    lower === 'sat-sun (weekends)'
+  ) {
+    return 'Sat-Sun';
+  }
   const canonicalDay = normalizeBroadcastDay({ broadcast_day: cleaned });
   if (canonicalDay) return canonicalDay;
   return cleaned.slice(0, 40);
@@ -338,6 +364,14 @@ export function sanitizePlatformSeasonLabel(raw: unknown): string | undefined {
   return cleaned ? cleaned.slice(0, 24) : undefined;
 }
 
+export function sanitizePlatformEpisodesPerAir(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return undefined;
+  const clamped = Math.min(24, Math.floor(num));
+  return clamped > 1 ? clamped : undefined;
+}
+
 export interface NormalizedStreamingPartner {
   name: string;
   platform: string;
@@ -356,6 +390,7 @@ export interface NormalizedStreamingPartner {
   startEpisode?: number;
   airingStartDate?: string;
   episodeOffset?: number;
+  episodesPerAir?: number;
   seasonLabel?: string;
   currentSeason?: string;
 }
@@ -691,6 +726,9 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
     const episodeOffset = sanitizePlatformEpisodeOffset(
       rec.episodeOffset ?? rec.episode_offset
     );
+    const episodesPerAir = sanitizePlatformEpisodesPerAir(
+      rec.episodesPerAir ?? rec.episodes_per_air ?? rec.epsPerAir ?? rec.eps_per_air
+    );
     const seasonLabel = sanitizePlatformSeasonLabel(
       rec.seasonLabel ?? rec.season_label
     );
@@ -716,6 +754,7 @@ export function normalizeStreamingPartners(rawPartners: unknown): NormalizedStre
       ...(startEpisode !== undefined ? { startEpisode } : {}),
       ...(airingStartDate ? { airingStartDate } : {}),
       ...(episodeOffset !== undefined ? { episodeOffset } : {}),
+      ...(episodesPerAir !== undefined ? { episodesPerAir } : {}),
       ...(seasonLabel ? { seasonLabel } : {}),
       ...(currentSeason ? { currentSeason } : {}),
     });
@@ -1004,6 +1043,9 @@ export function resolveAnimeStreamingPartners(
     if (target.episodeOffset === undefined && source.episodeOffset !== undefined) {
       target.episodeOffset = source.episodeOffset;
     }
+    if (target.episodesPerAir === undefined && source.episodesPerAir !== undefined) {
+      target.episodesPerAir = source.episodesPerAir;
+    }
     if (!target.seasonLabel && source.seasonLabel) {
       target.seasonLabel = source.seasonLabel;
     }
@@ -1083,6 +1125,7 @@ export function resolveAnimeStreamingPartners(
           ...(item.startEpisode !== undefined ? { startEpisode: item.startEpisode } : {}),
           ...(item.airingStartDate ? { airingStartDate: item.airingStartDate } : {}),
           ...(item.episodeOffset !== undefined ? { episodeOffset: item.episodeOffset } : {}),
+          ...(item.episodesPerAir !== undefined ? { episodesPerAir: item.episodesPerAir } : {}),
           ...(item.seasonLabel ? { seasonLabel: item.seasonLabel } : {}),
           ...(item.currentSeason ? { currentSeason: item.currentSeason } : {}),
         });
@@ -1217,6 +1260,7 @@ export interface StreamingPartnerInput {
   startEpisode?: number | string | null;
   airingStartDate?: string;
   episodeOffset?: number | string | null;
+  episodesPerAir?: number | string | null;
   seasonLabel?: string;
   currentSeason?: string;
 }
@@ -1264,6 +1308,7 @@ export function buildStreamingPartnersPayload(
     const cleanStartEp = sanitizePlatformStartEpisode(p.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
+    const cleanEpisodesPerAir = sanitizePlatformEpisodesPerAir(p.episodesPerAir);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
     const cleanCurrentSeason = sanitizePlatformSeasonLabel(p.currentSeason);
     return {
@@ -1287,6 +1332,7 @@ export function buildStreamingPartnersPayload(
           ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
           ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
           ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
+          ...(cleanEpisodesPerAir !== undefined ? { episodesPerAir: cleanEpisodesPerAir } : {}),
           ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
           ...(cleanCurrentSeason ? { currentSeason: cleanCurrentSeason } : {}),
         },
@@ -1311,6 +1357,7 @@ export function buildStreamingPartnersPayload(
     const cleanStartEp = sanitizePlatformStartEpisode(p?.startEpisode);
     const cleanStartDate = sanitizePlatformAiringStartDate(p?.airingStartDate);
     const cleanEpOffset = sanitizePlatformEpisodeOffset(p?.episodeOffset);
+    const cleanEpisodesPerAir = sanitizePlatformEpisodesPerAir(p?.episodesPerAir);
     const cleanSeasonLabel = sanitizePlatformSeasonLabel(p?.seasonLabel);
     const cleanCurrentSeason = sanitizePlatformSeasonLabel(p?.currentSeason);
     const urlKey = normalizeStreamingPartnerUrlKey(cleanUrl);
@@ -1364,6 +1411,9 @@ export function buildStreamingPartnersPayload(
       if (existingExact.episodeOffset === undefined && cleanEpOffset !== undefined) {
         existingExact.episodeOffset = cleanEpOffset;
       }
+      if (existingExact.episodesPerAir === undefined && cleanEpisodesPerAir !== undefined) {
+        existingExact.episodesPerAir = cleanEpisodesPerAir;
+      }
       if (!existingExact.seasonLabel && cleanSeasonLabel) {
         existingExact.seasonLabel = cleanSeasonLabel;
       }
@@ -1392,6 +1442,7 @@ export function buildStreamingPartnersPayload(
       ...(cleanStartEp !== undefined ? { startEpisode: cleanStartEp } : {}),
       ...(cleanStartDate ? { airingStartDate: cleanStartDate } : {}),
       ...(cleanEpOffset !== undefined ? { episodeOffset: cleanEpOffset } : {}),
+      ...(cleanEpisodesPerAir !== undefined ? { episodesPerAir: cleanEpisodesPerAir } : {}),
       ...(cleanSeasonLabel ? { seasonLabel: cleanSeasonLabel } : {}),
       ...(cleanCurrentSeason ? { currentSeason: cleanCurrentSeason } : {}),
     });
@@ -1476,6 +1527,33 @@ export function normalizeBroadcastDay(rawDay: unknown): CanonicalBroadcastDay | 
   }
 
   return null;
+}
+
+export type CanonicalBroadcastScheduleDay = CanonicalBroadcastDay | 'Daily' | 'Mon-Fri' | 'Sat-Sun';
+
+/**
+ * Normalizes a broadcast schedule day value into either a canonical weekday
+ * ('Monday'..'Sunday') OR a multi-day cadence token ('Daily' | 'Mon-Fri' | 'Sat-Sun').
+ */
+export function normalizeBroadcastScheduleDay(
+  rawDay: unknown
+): CanonicalBroadcastScheduleDay | null {
+  const rawCandidate = isPlainRecord(rawDay)
+    ? rawDay.broadcast_day ??
+      rawDay.broadcastDay ??
+      rawDay.releaseDay ??
+      rawDay.release_day ??
+      rawDay['Broadcast Day'] ??
+      rawDay['Release Day']
+    : rawDay;
+
+  if (rawCandidate === null || rawCandidate === undefined) return null;
+  const sanitized = sanitizePlatformBroadcastDay(rawCandidate);
+  if (!sanitized) return null;
+  if (sanitized === 'Daily' || sanitized === 'Mon-Fri' || sanitized === 'Sat-Sun') {
+    return sanitized;
+  }
+  return normalizeBroadcastDay(sanitized);
 }
 
 /**

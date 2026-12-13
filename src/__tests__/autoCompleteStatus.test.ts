@@ -679,3 +679,201 @@ test('syncAutoCompletedAnimeRowsToDb persists full & partial completions to D1, 
   const updated704 = sqlite.prepare('SELECT status FROM anime WHERE id = 704').get() as Record<string, unknown>;
   assert.equal(updated704.status, 'Completed');
 });
+
+test('Mon-Fri multi-episode and Sat-Sun series auto-complete accurately on their final valid slot', () => {
+  // Mon-Fri, 2 eps/day, 10 eps starting Monday 2026-12-14 -> 5 slots -> finishes Friday 2026-12-18 at 20:00 IST
+  const weekdayMulti = {
+    id: 801,
+    title: 'Weekday Finale',
+    status: 'Airing',
+    episodes_count: 10,
+    broadcast_day: 'Mon-Fri',
+    broadcast_time: '08:00 PM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Mon-Fri',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-14',
+        episodesPerAir: 2,
+        episodeCount: 10,
+      },
+    ]),
+  };
+
+  const friBefore = new Date('2026-12-18T14:25:00Z'); // 19:55 IST
+  assert.equal(getEffectiveStatus(weekdayMulti, friBefore), 'Airing');
+  assert.equal(isFinaleDayOnSchedule(weekdayMulti, friBefore), true);
+
+  const friAfter = new Date('2026-12-18T14:35:00Z'); // 20:05 IST
+  assert.equal(getEffectiveStatus(weekdayMulti, friAfter), 'Completed');
+
+  // Sat-Sun, 1 ep/air, 4 eps starting Sat 2026-12-19 -> Sat 19 (1), Sun 20 (2), Sat 26 (3), Sun 27 (4)
+  const weekendShow = {
+    id: 802,
+    title: 'Weekend Finale',
+    status: 'Airing',
+    episodes_count: 4,
+    broadcast_day: 'Sat-Sun',
+    broadcast_time: '10:00 AM IST',
+    platforms_data: JSON.stringify([
+      {
+        name: 'Crunchyroll',
+        languages: ['Hindi'],
+        status: 'Airing',
+        broadcastDay: 'Sat-Sun',
+        broadcastTime: '10:00 AM IST',
+        airingStartDate: '2026-12-19',
+        episodeCount: 4,
+      },
+    ]),
+  };
+
+  assert.equal(getEffectiveStatus(weekendShow, new Date('2026-12-26T05:00:00Z')), 'Airing'); // Sat Dec 26 10:30 IST (Ep 3)
+  assert.equal(getEffectiveStatus(weekendShow, new Date('2026-12-27T04:15:00Z')), 'Airing'); // Sun Dec 27 09:45 IST (before finale)
+  assert.equal(getEffectiveStatus(weekendShow, new Date('2026-12-27T04:45:00Z')), 'Completed'); // Sun Dec 27 10:15 IST (after finale)
+});
+
+test('syncAutoCompletedAnimeRowsToDb activates Upcoming -> Airing in D1 on airingStartDate (IST) without clearing schedule fields', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`
+    CREATE TABLE anime (
+      id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL,
+      slug TEXT,
+      cover_image TEXT,
+      banner_image TEXT,
+      status TEXT,
+      airing_status TEXT,
+      season TEXT,
+      broadcast_day TEXT,
+      broadcast_time TEXT,
+      episodes_count INTEGER,
+      platforms_data TEXT,
+      streaming_partners TEXT,
+      mixed_entries TEXT,
+      is_published INTEGER DEFAULT 1,
+      updated_at TEXT
+    );
+    CREATE TABLE anime_dub_matrix (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      anime_id TEXT NOT NULL,
+      season_number INTEGER NOT NULL,
+      language_code TEXT NOT NULL,
+      total_episodes INTEGER DEFAULT 0,
+      dubbed_episodes INTEGER DEFAULT 0,
+      availability_status TEXT DEFAULT 'unknown',
+      platform_name TEXT DEFAULT '',
+      updated_at TEXT
+    );
+  `);
+
+  let updateStatementCount = 0;
+  const db: D1DatabaseLike = {
+    prepare(query: string) {
+      const normalizedQuery = query.trim().toUpperCase();
+      let boundValues: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          boundValues = args;
+          return stmt;
+        },
+        async first<T = Record<string, unknown>>() {
+          return (sqlite.prepare(query).get(...(boundValues as any[])) as T | undefined) ?? null;
+        },
+        async all<T = Record<string, unknown>>() {
+          const rows = sqlite.prepare(query).all(...(boundValues as any[])) as T[];
+          return { success: true, results: rows };
+        },
+        async run() {
+          if (normalizedQuery.startsWith('UPDATE ') || normalizedQuery.startsWith('INSERT ')) {
+            updateStatementCount += 1;
+          }
+          const res = sqlite.prepare(query).run(...(boundValues as any[]));
+          return {
+            success: true,
+            meta: {
+              changes: Number(res.changes || 0),
+              last_row_id: Number(res.lastInsertRowid || 0),
+            },
+          };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  sqlite.prepare(
+    `INSERT INTO anime (
+      id, title, slug, cover_image, banner_image, status, airing_status, season, broadcast_day, broadcast_time,
+      episodes_count, platforms_data, streaming_partners, is_published
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+  ).run(
+    901,
+    'Naruto Shippuden',
+    'naruto-shippuden',
+    'https://cdn.anidub.in/901.jpg',
+    'https://cdn.anidub.in/901-b.jpg',
+    'Upcoming',
+    'Upcoming',
+    'Season 1',
+    'Daily',
+    '08:00 PM IST',
+    500,
+    JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        status: 'Upcoming',
+        broadcastDay: 'Daily',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-19',
+        startEpisode: 391,
+        episodesPerAir: 2,
+      },
+    ]),
+    JSON.stringify([
+      {
+        name: 'Sony YAY!',
+        status: 'Upcoming',
+        broadcastDay: 'Daily',
+        broadcastTime: '08:00 PM IST',
+        airingStartDate: '2026-12-19',
+        startEpisode: 391,
+        episodesPerAir: 2,
+      },
+    ])
+  );
+
+  // Before Dec 19 IST: stays Upcoming, 0 writes
+  const dec18 = new Date('2026-12-18T14:00:00Z');
+  const rowBefore = sqlite.prepare('SELECT * FROM anime WHERE id = 901').all() as Record<string, unknown>[];
+  const preRes = await syncAutoCompletedAnimeRowsToDb(db, rowBefore, dec18);
+  assert.equal(preRes.updatedAnimeIds.length, 0);
+  assert.equal(updateStatementCount, 0);
+
+  // On Dec 19 IST (09:00 IST = 03:30 UTC): activates Upcoming -> Airing in D1 AND preserves schedule fields
+  const dec19Morning = new Date('2026-12-19T03:30:00Z');
+  const syncRes = await syncAutoCompletedAnimeRowsToDb(db, rowBefore, dec19Morning);
+  assert.deepEqual(syncRes.updatedAnimeIds, [901]);
+  assert.ok(updateStatementCount >= 1);
+
+  const updated901 = sqlite.prepare('SELECT * FROM anime WHERE id = 901').get() as Record<string, unknown>;
+  assert.equal(updated901.status, 'Airing');
+  assert.equal(updated901.airing_status, 'Airing');
+  assert.equal(updated901.season, 'Season 1');
+  assert.equal(updated901.broadcast_day, 'Daily');
+  assert.equal(updated901.broadcast_time, '08:00 PM IST');
+  const plats = JSON.parse(String(updated901.platforms_data));
+  assert.equal(plats[0].status, 'Airing');
+  assert.equal(plats[0].episodesPerAir, 2);
+
+  // Repeat call is idempotent (0 writes)
+  const countAfterFirst = updateStatementCount;
+  const rowAfter = sqlite.prepare('SELECT * FROM anime WHERE id = 901').all() as Record<string, unknown>[];
+  const repeatRes = await syncAutoCompletedAnimeRowsToDb(db, rowAfter, dec19Morning);
+  assert.equal(repeatRes.updatedAnimeIds.length, 0);
+  assert.equal(updateStatementCount, countAfterFirst);
+});
+

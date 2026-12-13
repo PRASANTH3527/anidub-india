@@ -35,8 +35,10 @@ import {
   normalizePartnerLanguages,
   resolveAnimeStreamingPartners,
   buildStreamingPartnersPayload,
-  normalizeBroadcastDay,
+  normalizeBroadcastScheduleDay,
   normalizeBroadcastTime,
+  sanitizePlatformBroadcastDay,
+  sanitizePlatformEpisodesPerAir,
   deriveSeasonEpisodeCountSummary,
   deriveOfficialSourceUrlFromPartners,
   extractPersistedCurrentSeason,
@@ -63,7 +65,18 @@ interface DubInfoModalProps {
 
 const ALL_LANGS: DubLanguage[] = ['Tamil', 'Telugu', 'Hindi', 'Malayalam', 'Kannada'];
 const PLATFORM_LANGS = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'English'] as const;
-const ALL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
+const SCHEDULE_DAY_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'Daily', label: 'Daily' },
+  { value: 'Mon-Fri', label: 'Mon–Fri (Weekdays)' },
+  { value: 'Sat-Sun', label: 'Sat–Sun (Weekends)' },
+  { value: 'Monday', label: 'Monday' },
+  { value: 'Tuesday', label: 'Tuesday' },
+  { value: 'Wednesday', label: 'Wednesday' },
+  { value: 'Thursday', label: 'Thursday' },
+  { value: 'Friday', label: 'Friday' },
+  { value: 'Saturday', label: 'Saturday' },
+  { value: 'Sunday', label: 'Sunday' },
+];
 const AVAILABLE_GENRES = [
   'Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Isekai', 
   'Mystery', 'Romance', 'Sci-Fi', 'Shonen', 'Seinen', 'Shoujo', 'Josei', 
@@ -301,6 +314,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     startEpisode?: string;
     currentEpisode?: string;
     episodeOffset?: string;
+    episodesPerAir?: string;
   }[] => {
     if (!data) {
       return [
@@ -318,6 +332,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           startEpisode: '',
           currentEpisode: '',
           episodeOffset: '',
+          episodesPerAir: '',
         },
       ];
     }
@@ -328,38 +343,42 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       includePlatformNamesFallback: !hasAuthoritative,
       authoritativeOnly: hasAuthoritative,
     });
-    return resolved.map((partner) => ({
-      name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
-      url: String(partner.url || '').trim(),
-      languages: Array.isArray(partner.languages) ? partner.languages : [],
-      label: String(partner.label || '').trim(),
-      status:
-        partner.status === 'Upcoming' ||
-        partner.status === 'Airing' ||
-        partner.status === 'Completed' ||
-        partner.status === 'Partial'
-          ? partner.status
-          : '',
-      broadcastDay: String(partner.broadcastDay || '').trim(),
-      broadcastTime: String(partner.broadcastTime || '').trim(),
-      note: String(partner.note || '').trim(),
-      seasonLabel: normalizeBareSeasonNumber(partner.seasonLabel),
-      airingStartDate: String(partner.airingStartDate || '').trim(),
-      startEpisode:
-        partner.startEpisode !== undefined && partner.startEpisode !== null
-          ? String(partner.startEpisode)
-          : '',
-      currentEpisode:
-        partner.currentEpisode !== undefined && partner.currentEpisode !== null
-          ? String(partner.currentEpisode)
-          : '',
-      episodeOffset:
-        partner.episodeOffset !== undefined &&
-        partner.episodeOffset !== null &&
-        Number(partner.episodeOffset) !== 0
-          ? String(partner.episodeOffset)
-          : '',
-    }));
+    return resolved.map((partner) => {
+      const epsPerAir = sanitizePlatformEpisodesPerAir(partner.episodesPerAir);
+      return {
+        name: matchCanonicalPlatformName(partner.name || partner.platform) || 'Crunchyroll',
+        url: String(partner.url || '').trim(),
+        languages: Array.isArray(partner.languages) ? partner.languages : [],
+        label: String(partner.label || '').trim(),
+        status:
+          partner.status === 'Upcoming' ||
+          partner.status === 'Airing' ||
+          partner.status === 'Completed' ||
+          partner.status === 'Partial'
+            ? partner.status
+            : '',
+        broadcastDay: String(partner.broadcastDay || '').trim(),
+        broadcastTime: String(partner.broadcastTime || '').trim(),
+        note: String(partner.note || '').trim(),
+        seasonLabel: normalizeBareSeasonNumber(partner.seasonLabel),
+        airingStartDate: String(partner.airingStartDate || '').trim(),
+        startEpisode:
+          partner.startEpisode !== undefined && partner.startEpisode !== null
+            ? String(partner.startEpisode)
+            : '',
+        currentEpisode:
+          partner.currentEpisode !== undefined && partner.currentEpisode !== null
+            ? String(partner.currentEpisode)
+            : '',
+        episodeOffset:
+          partner.episodeOffset !== undefined &&
+          partner.episodeOffset !== null &&
+          Number(partner.episodeOffset) !== 0
+            ? String(partner.episodeOffset)
+            : '',
+        episodesPerAir: epsPerAir !== undefined ? String(epsPerAir) : '',
+      };
+    });
   };
 
   // Multi-Platform Links
@@ -377,6 +396,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     startEpisode?: string;
     currentEpisode?: string;
     episodeOffset?: string;
+    episodesPerAir?: string;
   }[]>(() => parseStreamingPartners(initialData));
   const [expandedPartnerDetails, setExpandedPartnerDetails] = useState<Record<number, boolean>>({});
 
@@ -394,7 +414,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const [releaseDay, setReleaseDay] = useState<string>(() => {
     const st = resolveEditableStatus(initialData);
     return st === 'Airing' || st === 'Ongoing' || st === 'Upcoming'
-      ? normalizeBroadcastDay(initialData) || ''
+      ? normalizeBroadcastScheduleDay(initialData) || ''
       : '';
   });
   const [broadcastTime, setBroadcastTime] = useState<string>(() => {
@@ -443,7 +463,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       const isAiringInitial = initialStatus === 'Airing' || initialStatus === 'Ongoing';
       const isScheduledInitial = isAiringInitial || initialStatus === 'Upcoming';
       setStatusState(initialStatus);
-      setReleaseDay(isScheduledInitial ? normalizeBroadcastDay(initDataAny) || '' : '');
+      setReleaseDay(isScheduledInitial ? normalizeBroadcastScheduleDay(initDataAny) || '' : '');
       setBroadcastTime(isScheduledInitial ? normalizeBroadcastTime(initDataAny) || '' : '');
       setMainAiringStartDate(
         isScheduledInitial ? extractEffectiveAiringStartDate(initDataAny) || '' : ''
@@ -671,6 +691,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           startEpisode: '',
           currentEpisode: '',
           episodeOffset: '',
+          episodesPerAir: '',
         },
       ];
     });
@@ -714,7 +735,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       | 'airingStartDate'
       | 'startEpisode'
       | 'currentEpisode'
-      | 'episodeOffset',
+      | 'episodeOffset'
+      | 'episodesPerAir',
     value: any
   ) => {
     setHasTouchedStreamingPartners(true);
@@ -862,7 +884,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           p.seasonLabel?.trim() ||
           p.airingStartDate?.trim() ||
           p.startEpisode?.trim() ||
-          p.currentEpisode?.trim()
+          p.currentEpisode?.trim() ||
+          p.episodesPerAir?.trim()
       );
       if (hasUrl || hasLabel || hasLangs || hasScheduleMeta) return true;
       // Preserve an explicitly selected platform only when user intentionally edited partners (e.g. TV channel or edit mode)
@@ -890,7 +913,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
     const normalizedStreamingPartnersForSave = activeStreamingPartners.map((partner) => ({
       ...partner,
+      broadcastDay: sanitizePlatformBroadcastDay(partner.broadcastDay) || '',
       seasonLabel: normalizeBareSeasonNumber(partner.seasonLabel),
+      episodesPerAir: sanitizePlatformEpisodesPerAir(partner.episodesPerAir),
     }));
 
     const { serializedPartners, derivedGlobalDubs } = buildStreamingPartnersPayload(
@@ -1045,7 +1070,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
       const isAiringStatus = statusState === 'Airing' || statusState === 'Ongoing';
       const isScheduledStatus = isAiringStatus || statusState === 'Upcoming';
-      const resolvedBroadcastDay = isScheduledStatus ? releaseDay.trim() || null : null;
+      const resolvedBroadcastDay = isScheduledStatus
+        ? sanitizePlatformBroadcastDay(releaseDay) || releaseDay.trim() || null
+        : null;
       const resolvedBroadcastTime = isScheduledStatus ? broadcastTime.trim() || null : null;
       const resolvedCurrentSeason = isAiringStatus
         ? normalizeBareSeasonNumber(currentSeason) || null
@@ -1564,6 +1591,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                             if (partner.startEpisode?.trim()) {
                               summaryParts.push(`From EP ${partner.startEpisode.trim()}`);
                             }
+                            if (sanitizePlatformEpisodesPerAir(partner.episodesPerAir)) {
+                              summaryParts.push(`${sanitizePlatformEpisodesPerAir(partner.episodesPerAir)} eps/airing`);
+                            }
                             if (summaryParts.length === 0 && partner.label?.trim()) {
                               summaryParts.push(partner.label.trim());
                             }
@@ -1657,8 +1687,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                         className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
                                       >
                                         <option value="">Broadcast Day (Optional)</option>
-                                        {['Daily', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((dayOpt) => (
-                                          <option key={dayOpt} value={dayOpt}>{dayOpt}</option>
+                                        {SCHEDULE_DAY_OPTIONS.map((dayOpt) => (
+                                          <option key={dayOpt.value} value={dayOpt.value}>{dayOpt.label}</option>
                                         ))}
                                       </select>
                                       <input
@@ -1707,9 +1737,10 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                         partner.seasonLabel ||
                                           partner.airingStartDate ||
                                           partner.currentEpisode ||
-                                          partner.episodeOffset
+                                          partner.episodeOffset ||
+                                          partner.episodesPerAir
                                       )) && (
-                                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-[var(--border-subtle)]/60">
+                                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1.5 border-t border-[var(--border-subtle)]/60">
                                         <label className="flex flex-col gap-0.5">
                                           <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                             Season Label
@@ -1746,6 +1777,24 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                                             }
                                             aria-label={`Airing start date for ${activePlatformLabel} link ${idx + 1}`}
                                             className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                          />
+                                        </label>
+                                        <label className="flex flex-col gap-0.5">
+                                          <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                            EPS / AIRING
+                                          </span>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={24}
+                                            value={partner.episodesPerAir || ''}
+                                            data-testid={`modal-partner-eps-per-air-${idx}`}
+                                            onChange={(e) =>
+                                              updateStreamingPartner(idx, 'episodesPerAir', e.target.value)
+                                            }
+                                            placeholder="1"
+                                            aria-label={`Episodes per airing for ${activePlatformLabel} link ${idx + 1}`}
+                                            className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                                           />
                                         </label>
                                         <label className="flex flex-col gap-0.5">
@@ -1920,8 +1969,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                               className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-[12px] px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer text-xs transition-colors duration-180"
                             >
                               <option value="">TBA / Unscheduled</option>
-                              {ALL_DAYS.map((day) => (
-                                <option key={day} value={day}>{day}</option>
+                              {SCHEDULE_DAY_OPTIONS.map((day) => (
+                                <option key={day.value} value={day.value}>{day.label}</option>
                               ))}
                             </select>
                           </div>

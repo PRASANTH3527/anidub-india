@@ -9,6 +9,9 @@ import {
   getIstDateParts,
   getScheduleDateForWeekday,
   isSlotVisibleOnScheduleDate,
+  matchesScheduleLanguageFilter,
+  resolvePrimarySchedulePlatform,
+  resolveScheduleEntryMeta,
   resolveScheduleEpisodeRelease,
   type DayName,
 } from '../utils/schedule';
@@ -18,6 +21,8 @@ import {
   getFinaleAirStatus,
   isEffectivelyAiring,
   isFinaleDayOnSchedule,
+  normalizeCadenceToken,
+  type ScheduleCadenceKind,
 } from '../utils/animeStatus';
 import {
   getAiringPlatformEntries,
@@ -25,7 +30,6 @@ import {
   resolveAllPlatformWatchEntries,
   type ResolvedPlatformWatchEntry,
 } from '../utils/ottHub';
-import { filterIndianDubLanguages } from '../utils/languages';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocaleNumber } from '../i18n/languageRegistry';
@@ -74,6 +78,9 @@ interface ResolvedScheduleSlot {
   anime: Anime;
   airingPlatforms: ResolvedPlatformWatchEntry[];
   primaryAiringPlatform: ResolvedPlatformWatchEntry | null;
+  entryLanguages: string[];
+  entryNote: string;
+  entryIndex?: number;
   isPlatformOnlyAiring: boolean;
   isCurrentlyAiringToday: boolean;
   isFinaleDayToday: boolean;
@@ -81,6 +88,7 @@ interface ResolvedScheduleSlot {
   finaleDateIso: string | null;
   matchedDays: string[];
   isDaily: boolean;
+  cadence: ScheduleCadenceKind;
   verifiedTime: string | null;
   displayLanguages: string[];
 }
@@ -109,28 +117,36 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
   const isCurrentlyAiringToday = isEffectivelyAiring(animeRec, now) || isFinaleDayToday;
   const isPlatformOnlyAiring =
     effectiveMainStatus !== 'Airing' && !isFinaleDayToday && airingPlatforms.length > 0;
-  const primaryAiringPlatform =
-    schedulePlatforms.find((p) => Boolean(p.airingStartDate && (p.broadcastDay || p.broadcastTime))) ||
-    schedulePlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
-    schedulePlatforms.find((p) => Boolean(p.airingStartDate)) ||
-    schedulePlatforms[0] ||
-    null;
+  const primaryAiringPlatform = resolvePrimarySchedulePlatform(schedulePlatforms);
 
   const airingStartDate =
     primaryAiringPlatform?.airingStartDate || extractEffectiveAiringStartDate(animeRec);
 
   const daySet = new Set<string>();
   let isDaily = false;
+  let isMonFri = false;
+  let isSatSun = false;
 
   const addDayToken = (rawDay?: string | null) => {
     const clean = String(rawDay || '').trim();
     if (!clean) return;
-    if (clean.toLowerCase() === 'daily') {
+    const token = normalizeCadenceToken(clean);
+    if (token === 'Daily') {
       isDaily = true;
       DAYS.forEach((d) => daySet.add(d.id));
       return;
     }
-    const matched = DAYS.find((d) => d.id.toLowerCase() === clean.toLowerCase());
+    if (token === 'Mon-Fri') {
+      isMonFri = true;
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].forEach((d) => daySet.add(d));
+      return;
+    }
+    if (token === 'Sat-Sun') {
+      isSatSun = true;
+      ['Saturday', 'Sunday'].forEach((d) => daySet.add(d));
+      return;
+    }
+    const matched = DAYS.find((d) => d.id.toLowerCase() === (token || clean).toLowerCase());
     if (matched) daySet.add(matched.id);
   };
 
@@ -144,6 +160,16 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
     addDayToken(anime.broadcastDay);
   }
 
+  const cadence: ScheduleCadenceKind = isDaily
+    ? 'daily'
+    : isMonFri
+      ? 'mon-fri'
+      : isSatSun
+        ? 'sat-sun'
+        : daySet.size > 0
+          ? 'weekly'
+          : 'unknown';
+
   const platformTime = primaryAiringPlatform?.broadcastTime?.trim() || '';
   const animeTime =
     effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming' || isFinaleDayToday
@@ -151,23 +177,15 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
       : '';
   const verifiedTime = platformTime || animeTime || null;
 
-  const airingPlatformLangs = filterIndianDubLanguages(
-    schedulePlatforms.flatMap((p) => p.languages || [])
-  );
-  const animeIndianLangs = filterIndianDubLanguages(anime.languages);
-  const displayLanguages =
-    isPlatformOnlyAiring && airingPlatformLangs.length > 0
-      ? airingPlatformLangs
-      : animeIndianLangs.length > 0
-        ? animeIndianLangs
-        : Array.isArray(anime.languages)
-          ? anime.languages
-          : [];
+  const entryMeta = resolveScheduleEntryMeta(animeRec, primaryAiringPlatform);
 
   return {
     anime,
     airingPlatforms: airingPlatforms.length > 0 ? airingPlatforms : schedulePlatforms,
     primaryAiringPlatform,
+    entryLanguages: entryMeta.entryLanguages,
+    entryNote: entryMeta.entryNote,
+    ...(entryMeta.entryIndex !== undefined ? { entryIndex: entryMeta.entryIndex } : {}),
     isPlatformOnlyAiring,
     isCurrentlyAiringToday,
     isFinaleDayToday,
@@ -175,8 +193,9 @@ function resolveScheduleSlot(anime: Anime, now: Date): ResolvedScheduleSlot {
     finaleDateIso: finaleStatus.finaleDateIso,
     matchedDays: Array.from(daySet),
     isDaily,
+    cadence,
     verifiedTime,
-    displayLanguages,
+    displayLanguages: entryMeta.entryLanguages,
   };
 }
 
@@ -272,10 +291,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       })
       .map((a) => resolveScheduleSlot(a, istNowDate))
       .filter((slot) => {
-        if (selectedLang !== 'All') {
-          const langTarget = selectedLang.toLowerCase();
-          const hasMatch = slot.displayLanguages.some((l) => l.toLowerCase() === langTarget);
-          if (!hasMatch) return false;
+        if (!matchesScheduleLanguageFilter(slot.entryLanguages, selectedLang)) {
+          return false;
         }
         if (q) {
           return (
@@ -336,8 +353,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       anime,
       airingPlatforms,
       primaryAiringPlatform,
+      entryLanguages,
+      entryNote,
       isPlatformOnlyAiring,
       isDaily,
+      cadence,
       verifiedTime: slotVerifiedTime,
       displayLanguages,
     } = slot;
@@ -357,20 +377,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       anime: anime as Record<string, any>,
       primaryAiringPlatform,
       isDaily,
+      cadence,
       verifiedTime: effectiveRawTime,
       targetDayName,
       now: istNowDate,
     });
 
-    const airingTagLangs = filterIndianDubLanguages(
-      primaryAiringPlatform?.languages || []
-    );
     const airingPlatformTagText = primaryAiringPlatform
       ? `Airing on ${primaryAiringPlatform.name}${
-          airingTagLangs.length > 0 ? ` • ${airingTagLangs.slice(0, 2).join(', ')}` : ''
+          entryLanguages.length > 0 ? ` • ${entryLanguages.join(', ')}` : ''
         }`
       : '';
-    const platformNote = primaryAiringPlatform?.note?.trim() || '';
+    const platformNote = entryNote;
 
     const isLivePill = release.releaseState === 'live';
     const isUpcomingTodayPill =
@@ -456,9 +474,24 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </span>
             ) : null}
 
-            {isDaily && (
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10px] font-bold uppercase tracking-wider">
-                Daily
+            {(cadence === 'daily' || isDaily || cadence === 'mon-fri' || cadence === 'sat-sun') && (
+              <span
+                data-testid="schedule-cadence-pill"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10px] font-bold uppercase tracking-wider"
+              >
+                {cadence === 'mon-fri' ? 'Mon–Fri' : cadence === 'sat-sun' ? 'Sat–Sun' : 'Daily'}
+              </span>
+            )}
+
+            {release.episodesPerAir > 1 && (
+              <span
+                data-testid="schedule-multi-ep-pill"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[10px] font-bold uppercase tracking-wider"
+              >
+                {release.episodesPerAir}{' '}
+                {cadence === 'daily' || cadence === 'mon-fri' || cadence === 'sat-sun'
+                  ? 'EPS/DAY'
+                  : 'EPS/AIR'}
               </span>
             )}
 

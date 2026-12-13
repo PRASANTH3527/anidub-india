@@ -41,8 +41,10 @@ import {
 import { isTvBroadcastPlatformName } from '../../utils/ottHub';
 import {
   sanitizePlatformAiringStartDate,
+  sanitizePlatformBroadcastDay,
   sanitizePlatformCurrentEpisode,
   sanitizePlatformEpisodeOffset,
+  sanitizePlatformEpisodesPerAir,
   sanitizePlatformSeasonLabel,
   sanitizePlatformStartEpisode,
 } from '../../utils/dataNormalization';
@@ -75,18 +77,21 @@ interface PartnerDraft {
   startEpisode: string;
   currentEpisode: string;
   episodeOffset: string;
+  episodesPerAir: string;
 }
 
-const PLATFORM_BROADCAST_DAY_OPTIONS = [
-  'Daily',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-] as const;
+const PLATFORM_BROADCAST_DAY_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'Daily', label: 'Daily' },
+  { value: 'Mon-Fri', label: 'Mon–Fri (Weekdays)' },
+  { value: 'Sat-Sun', label: 'Sat–Sun (Weekends)' },
+  { value: 'Monday', label: 'Monday' },
+  { value: 'Tuesday', label: 'Tuesday' },
+  { value: 'Wednesday', label: 'Wednesday' },
+  { value: 'Thursday', label: 'Thursday' },
+  { value: 'Friday', label: 'Friday' },
+  { value: 'Saturday', label: 'Saturday' },
+  { value: 'Sunday', label: 'Sunday' },
+];
 
 interface SeasonEntryDraft {
   type: string;
@@ -473,6 +478,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       const rawOffset = sanitizePlatformEpisodeOffset(
         p.episodeOffset ?? p.episode_offset
       );
+      const rawEpsPerAir = sanitizePlatformEpisodesPerAir(
+        p.episodesPerAir ?? p.episodes_per_air
+      );
       return {
         name: pName,
         url: String(p.url || '').trim(),
@@ -481,7 +489,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         episodeCount: p.episodeCount !== undefined && p.episodeCount !== null ? String(p.episodeCount) : '',
         isTvBroadcast: Boolean(p.isTvBroadcast || p.is_tv_broadcast || isTvBroadcastPlatformName(pName)),
         status: normStatus,
-        broadcastDay: String(p.broadcastDay || p.broadcast_day || '').trim(),
+        broadcastDay:
+          sanitizePlatformBroadcastDay(p.broadcastDay || p.broadcast_day) ||
+          String(p.broadcastDay || p.broadcast_day || '').trim(),
         broadcastTime: String(p.broadcastTime || p.broadcast_time || '').trim(),
         note: String(p.note || p.airing_note || '').trim(),
         seasonLabel: sanitizePlatformSeasonLabel(p.seasonLabel ?? p.season_label) || '',
@@ -489,6 +499,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         startEpisode: rawStartEp !== undefined ? String(rawStartEp) : '',
         currentEpisode: rawCurrentEp !== undefined ? String(rawCurrentEp) : '',
         episodeOffset: rawOffset !== undefined && rawOffset !== 0 ? String(rawOffset) : '',
+        episodesPerAir: rawEpsPerAir !== undefined ? String(rawEpsPerAir) : '',
       };
     };
 
@@ -840,7 +851,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             p.status === 'Partial'
               ? p.status
               : undefined;
-          const cleanBroadcastDay = String(p.broadcastDay || '').trim().slice(0, 40);
+          const cleanBroadcastDay =
+            sanitizePlatformBroadcastDay(p.broadcastDay) ||
+            String(p.broadcastDay || '').trim().slice(0, 40);
           const cleanBroadcastTime = String(p.broadcastTime || '').trim().slice(0, 40);
           const cleanNote = String(p.note || '').trim().slice(0, 160);
           const cleanSeasonLabel = sanitizePlatformSeasonLabel(p.seasonLabel);
@@ -848,6 +861,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const cleanStartEp = sanitizePlatformStartEpisode(p.startEpisode);
           const cleanCurrentEp = sanitizePlatformCurrentEpisode(p.currentEpisode);
           const cleanOffset = sanitizePlatformEpisodeOffset(p.episodeOffset);
+          const cleanEpsPerAir = sanitizePlatformEpisodesPerAir(p.episodesPerAir);
           return {
             name: cleanName,
             platform: cleanName,
@@ -867,6 +881,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             ...(cleanOffset !== undefined && cleanOffset !== 0
               ? { episodeOffset: cleanOffset }
               : {}),
+            ...(cleanEpsPerAir !== undefined ? { episodesPerAir: cleanEpsPerAir } : {}),
           };
         });
 
@@ -1754,6 +1769,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           startEpisode: '',
                           currentEpisode: '',
                           episodeOffset: '',
+                          episodesPerAir: '',
                         },
                       ]);
                       setIsDirty(true);
@@ -1986,8 +2002,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                   >
                                     <option value="">Broadcast Day (Optional)</option>
                                     {PLATFORM_BROADCAST_DAY_OPTIONS.map((d) => (
-                                      <option key={d} value={d}>
-                                        {d}
+                                      <option key={d.value} value={d.value}>
+                                        {d.label}
                                       </option>
                                     ))}
                                   </select>
@@ -2052,10 +2068,11 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                     partner.seasonLabel ||
                                       partner.airingStartDate ||
                                       partner.currentEpisode ||
-                                      partner.episodeOffset
+                                      partner.episodeOffset ||
+                                      partner.episodesPerAir
                                   )) && (
                                   <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end pt-1.5 border-t border-[var(--border-subtle)]/50">
-                                    <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
+                                    <label className="col-span-1 sm:col-span-2 flex flex-col gap-1">
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                         Season Label
                                       </span>
@@ -2078,7 +2095,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                         className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                                       />
                                     </label>
-                                    <label className="col-span-1 sm:col-span-4 flex flex-col gap-1">
+                                    <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                         Start Date
                                       </span>
@@ -2097,6 +2114,30 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                                           setIsDirty(true);
                                         }}
                                         className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                                      />
+                                    </label>
+                                    <label className="col-span-1 sm:col-span-2 flex flex-col gap-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        EPS / AIRING
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={24}
+                                        value={partner.episodesPerAir || ''}
+                                        data-testid={`partner-eps-per-air-${idx}`}
+                                        aria-label={`Episodes per airing for platform row ${idx + 1}`}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPartners((prev) =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, episodesPerAir: val } : item
+                                            )
+                                          );
+                                          setIsDirty(true);
+                                        }}
+                                        placeholder="1"
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                                       />
                                     </label>
                                     <label className="col-span-1 sm:col-span-3 flex flex-col gap-1">
@@ -2295,6 +2336,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                     >
                       <option value="">Select Day...</option>
                       <option value="Daily">Daily</option>
+                      <option value="Mon-Fri">Mon–Fri (Weekdays)</option>
+                      <option value="Sat-Sun">Sat–Sun (Weekends)</option>
                       <option value="Monday">Monday</option>
                       <option value="Tuesday">Tuesday</option>
                       <option value="Wednesday">Wednesday</option>
