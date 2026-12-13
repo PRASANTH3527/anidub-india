@@ -46,7 +46,7 @@ import {
   writeStoredWatchedEpisodesBySeason,
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
-import { resolveSeasonReleasedEpisodes } from '../utils/schedule';
+import { extractSeasonNumber, resolveSeasonReleasedEpisodes } from '../utils/schedule';
 import {
   extractEffectiveAiringStartDate,
   formatUpcomingStartBadge,
@@ -228,11 +228,14 @@ export function deriveVerifiedFranchiseOrder(animeInput: any, catalogInput: any[
   });
 }
 
-function getDubStatusBadgeClasses(status: IndianDubStatus | 'Ongoing' | 'Discontinued'): string {
+function getDubStatusBadgeClasses(
+  status: IndianDubStatus | 'Ongoing' | 'Upcoming' | 'Discontinued'
+): string {
   switch (status) {
     case 'Complete':
       return 'bg-[#34D399]/15 text-[#059669] dark:text-[#34D399] border-[#34D399]/40';
     case 'Partial':
+    case 'Upcoming':
       return 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40';
     case 'Ongoing':
       return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40';
@@ -605,8 +608,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     [mergedAnimeRecord]
   );
   const seasonBreakdowns: NormalizedSeasonBreakdown[] = useMemo(
-    () => (mergedAnimeRecord ? normalizeDubSeasonBreakdowns(mergedAnimeRecord) : []),
-    [mergedAnimeRecord]
+    () =>
+      mergedAnimeRecord
+        ? normalizeDubSeasonBreakdowns(mergedAnimeRecord, new Date(istNowMs))
+        : [],
+    [mergedAnimeRecord, istNowMs]
   );
   const indianDubCards = useMemo(
     () =>
@@ -3037,6 +3043,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         null,
                                       isComplete: Boolean(seasonLangRow?.isComplete),
                                       availabilityStatus: seasonLangRow?.availabilityStatus,
+                                      liveScheduleStatus: seasonLangRow?.liveScheduleStatus,
                                     });
                               const platformText =
                                 platforms.length > 0
@@ -3046,7 +3053,21 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     : 'OTT not verified';
                               const langKey = language.toLowerCase();
                               const customEvidenceNote = seasonLangRow?.evidenceNote?.trim() || null;
+                              const activeSeasonNum = activeMatrixSeason?.seasonNumber ?? 1;
+                              const totalSeasonsCount = Math.max(1, seasonBreakdowns.length);
                               const matchingAiringPlatformsForLang = airingWatchPlatforms.filter((p) => {
+                                const explicitPlatSeason = extractSeasonNumber(p.seasonLabel || p.label);
+                                if (explicitPlatSeason !== null && explicitPlatSeason !== activeSeasonNum) {
+                                  return false;
+                                }
+                                if (
+                                  explicitPlatSeason === null &&
+                                  totalSeasonsCount > 1 &&
+                                  seasonLangRow?.liveScheduleStatus !== 'airing' &&
+                                  seasonLangRow?.isComplete
+                                ) {
+                                  return false;
+                                }
                                 const langs = filterIndianDubLanguages(p.languages);
                                 if (langs.length === 0) return true;
                                 return langs.some((l) => l.toLowerCase() === langKey);
@@ -3157,11 +3178,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           ? getDubStatusBadgeClasses('Partial')
                                           : badgeInfo.tone === 'ongoing'
                                             ? getDubStatusBadgeClasses('Ongoing')
-                                            : badgeInfo.tone === 'discontinued'
-                                              ? getDubStatusBadgeClasses('Discontinued')
-                                              : badgeInfo.tone === 'announced'
-                                                ? getDubStatusBadgeClasses('Announced')
-                                                : getDubStatusBadgeClasses(fallbackStatus)
+                                            : badgeInfo.tone === 'upcoming'
+                                              ? getDubStatusBadgeClasses('Upcoming')
+                                              : badgeInfo.tone === 'discontinued'
+                                                ? getDubStatusBadgeClasses('Discontinued')
+                                                : badgeInfo.tone === 'announced'
+                                                  ? getDubStatusBadgeClasses('Announced')
+                                                  : getDubStatusBadgeClasses(fallbackStatus)
                                     }`}
                                   >
                                     {badgeInfo.text}

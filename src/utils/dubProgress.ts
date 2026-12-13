@@ -8,13 +8,27 @@
  *   with `episodesDubbed: null` and a clean `'Available'` / `'Verified'` badge.
  */
 
-import { isExcludedLanguage, normalizeLanguageName } from './languages';
+import { filterIndianDubLanguages, isExcludedLanguage, normalizeLanguageName } from './languages';
 import {
   formatSeasonEntryDisplayTitle,
   normalizeSeasonEntryType,
   type SeasonEntryType,
 } from './animeContentType';
-import { normalizeCanonicalOttName } from './ottHub';
+import {
+  normalizeCanonicalOttName,
+  resolveAllPlatformWatchEntries,
+  type ResolvedPlatformWatchEntry,
+} from './ottHub';
+import {
+  getEffectivePlatformStatus,
+  getEffectiveStatus,
+  type EffectiveStatus,
+} from './animeStatus';
+import { extractPersistedCurrentSeason } from './dataNormalization';
+import {
+  extractSeasonNumber,
+  resolveSeasonReleasedEpisodes,
+} from './schedule';
 
 export const CORE_INDIAN_DUB_LANGUAGES = [
   'Hindi',
@@ -1170,12 +1184,15 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
   };
 }
 
+export type LiveDubScheduleStatus = 'airing' | 'upcoming';
+
 export interface NormalizedSeasonLanguageRow {
   language: string;
   dubbedEpisodes: number | null;
   totalEpisodes: number | null;
   isComplete: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
+  liveScheduleStatus?: LiveDubScheduleStatus;
   isVerified?: boolean;
   platformName?: string | null;
   platforms?: string[];
@@ -1198,9 +1215,10 @@ export function formatSeasonDubEpisodeBadge(row: {
   totalEpisodes: number | null;
   isComplete?: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
+  liveScheduleStatus?: LiveDubScheduleStatus;
 }): {
   text: string;
-  tone: 'complete' | 'partial' | 'ongoing' | 'discontinued' | 'announced' | 'available';
+  tone: 'complete' | 'partial' | 'ongoing' | 'upcoming' | 'discontinued' | 'announced' | 'available';
 } {
   const dubbed =
     typeof row.dubbedEpisodes === 'number' && row.dubbedEpisodes >= 0
@@ -1210,6 +1228,39 @@ export function formatSeasonDubEpisodeBadge(row: {
     typeof row.totalEpisodes === 'number' && row.totalEpisodes > 0
       ? row.totalEpisodes
       : null;
+
+  // Live IST schedule state takes precedence when the matched season/platform/language is actively Airing or Upcoming
+  if (row.liveScheduleStatus === 'airing') {
+    if (dubbed !== null && total !== null) {
+      return {
+        text: `${dubbed}/${total} eps · Airing`,
+        tone: 'ongoing',
+      };
+    }
+    if (dubbed !== null && dubbed > 0) {
+      return {
+        text: `${dubbed} eps · Airing`,
+        tone: 'ongoing',
+      };
+    }
+    return {
+      text: 'Airing',
+      tone: 'ongoing',
+    };
+  }
+
+  if (row.liveScheduleStatus === 'upcoming') {
+    if (dubbed !== null && total !== null) {
+      return {
+        text: `${dubbed}/${total} eps · Upcoming`,
+        tone: 'upcoming',
+      };
+    }
+    return {
+      text: 'Upcoming',
+      tone: 'upcoming',
+    };
+  }
 
   // Explicit D1 anime_dub_matrix availability_status formatting
   if (row.availabilityStatus) {
@@ -1319,11 +1370,330 @@ export function formatSeasonDubEpisodeBadge(row: {
   };
 }
 
+interface ClassifiedSchedulePlatformEntry {
+  entry: ResolvedPlatformWatchEntry;
+  effectiveStatus: EffectiveStatus | undefined;
+  canonicalNameLower: string;
+  entryLanguages: string[];
+  explicitSeasonNum: number | null;
+  isSyntheticAnimeFallback?: boolean;
+}
+
+function doesPlatformEntryMatchSeason(
+  explicitSeasonNum: number | null,
+  seasonNumber: number,
+  totalSeasons: number,
+  animeExplicitCurrentSeason: number | null
+): boolean {
+  if (explicitSeasonNum !== null) {
+    return explicitSeasonNum === seasonNumber;
+  }
+  if (totalSeasons <= 1) {
+    return seasonNumber === 1;
+  }
+  if (animeExplicitCurrentSeason !== null) {
+    return seasonNumber === animeExplicitCurrentSeason;
+  }
+  return seasonNumber === totalSeasons;
+}
+
+/**
+ * Synchronizes Seasons & Dubs rows with the same live IST schedule calculation
+ * used by Release Schedule and Watch Progress.
+ */
+export function applyLiveScheduleToDubSeasonBreakdowns(
+  seasons: NormalizedSeasonBreakdown[],
+  anime: Record<string, unknown> | null | undefined,
+  now: Date = new Date()
+): NormalizedSeasonBreakdown[] {
+  if (!anime || typeof anime !== 'object' || seasons.length === 0) {
+    return seasons;
+  }
+
+  const animeObj = anime as Record<string, any>;
+  const rawType = String(animeObj.type ?? animeObj.Type ?? '').trim().toLowerCase();
+  if (rawType === 'movie' || rawType === 'film') {
+    return seasons;
+  }
+
+  const effectiveMainStatus = getEffectiveStatus(animeObj, now);
+  const allPlatforms = resolveAllPlatformWatchEntries(animeObj);
+  const hasExplicitActivePlatform = allPlatforms.some((entry) => {
+    const st = String(entry.status || '').trim().toLowerCase();
+    return st === 'airing' || st === 'ongoing' || st === 'upcoming';
+  });
+
+  const fallbackStatusForUntagged: 'Airing' | 'Upcoming' | undefined =
+    effectiveMainStatus === 'Upcoming'
+      ? 'Upcoming'
+      : !hasExplicitActivePlatform && effectiveMainStatus === 'Airing'
+        ? 'Airing'
+        : undefined;
+
+  const classifiedPlatforms: ClassifiedSchedulePlatformEntry[] = allPlatforms.map((entry) => ({
+    entry,
+    effectiveStatus: getEffectivePlatformStatus(entry, fallbackStatusForUntagged, now, animeObj),
+    canonicalNameLower: (normalizeCanonicalOttName(entry.name) || entry.name).toLowerCase(),
+    entryLanguages: filterIndianDubLanguages(entry.languages).map((l) => l.toLowerCase()),
+    explicitSeasonNum: extractSeasonNumber(entry.seasonLabel || entry.label),
+  }));
+
+  // Legacy anime-level fallback when no structured platform entries exist
+  if (
+    classifiedPlatforms.length === 0 &&
+    (effectiveMainStatus === 'Airing' || effectiveMainStatus === 'Upcoming')
+  ) {
+    const animeLangs = extractLanguageTokens(animeObj.languages).map((l) => l.toLowerCase());
+    const syntheticEntry: ResolvedPlatformWatchEntry = {
+      key: 'anime-level-schedule',
+      name: '',
+      directUrl: null,
+      isTvBroadcast: false,
+      isExplicitTvChannel: false,
+      hasValidUrl: false,
+      status: effectiveMainStatus,
+      languages: animeLangs,
+    };
+    classifiedPlatforms.push({
+      entry: syntheticEntry,
+      effectiveStatus: effectiveMainStatus,
+      canonicalNameLower: '',
+      entryLanguages: animeLangs,
+      explicitSeasonNum: null,
+      isSyntheticAnimeFallback: true,
+    });
+  }
+
+  const activeEntries = classifiedPlatforms.filter(
+    (cp) => cp.effectiveStatus === 'Airing' || cp.effectiveStatus === 'Upcoming'
+  );
+  if (activeEntries.length === 0) {
+    return seasons;
+  }
+
+  const totalSeasons = Math.max(1, seasons.length);
+  const animeExplicitCurrentSeason = extractSeasonNumber(
+    extractPersistedCurrentSeason(animeObj) ?? animeObj.current_season ?? animeObj.season
+  );
+  const animeTotalEpisodes = parsePositiveInt(
+    animeObj.episodes_count ?? animeObj.episodes ?? animeObj.episode_count
+  );
+
+  const computeEntryReleasedForSeason = (
+    cp: ClassifiedSchedulePlatformEntry,
+    seasonNumber: number,
+    seasonTotalEps: number | null
+  ): { status: LiveDubScheduleStatus; released: number } | null => {
+    if (cp.effectiveStatus === 'Upcoming') {
+      const rawStartEp = cp.entry.startEpisode;
+      const startEp =
+        typeof rawStartEp === 'number' && Number.isFinite(rawStartEp) && rawStartEp >= 1
+          ? Math.floor(rawStartEp)
+          : 1;
+      const prePremiere =
+        startEp > 1
+          ? seasonTotalEps !== null
+            ? Math.min(seasonTotalEps, startEp - 1)
+            : startEp - 1
+          : 0;
+      if (seasonTotalEps !== null && prePremiere >= seasonTotalEps) {
+        return null;
+      }
+      return { status: 'upcoming', released: prePremiere };
+    }
+
+    if (cp.effectiveStatus === 'Airing') {
+      const scopedAnime: Record<string, any> = cp.isSyntheticAnimeFallback
+        ? {
+            ...animeObj,
+            status: 'Airing',
+            airing_status: 'Airing',
+            dub_matrix: undefined,
+            dubMatrix: undefined,
+          }
+        : {
+            ...animeObj,
+            status: 'Airing',
+            airing_status: 'Airing',
+            platforms_data: [
+              {
+                ...cp.entry,
+                url: cp.entry.directUrl || '',
+                status: cp.entry.status || 'Airing',
+              },
+            ],
+            streaming_partners: [
+              {
+                ...cp.entry,
+                url: cp.entry.directUrl || '',
+                status: cp.entry.status || 'Airing',
+              },
+            ],
+            dub_matrix: undefined,
+            dubMatrix: undefined,
+          };
+
+      const rel = resolveSeasonReleasedEpisodes({
+        anime: scopedAnime,
+        seasonNumber,
+        totalEpisodes: seasonTotalEps,
+        seasonBreakdown: null,
+        totalSeasons,
+        now,
+      });
+
+      if (
+        !rel.isRestricted ||
+        rel.releasedEpisodes === null ||
+        seasonTotalEps === null ||
+        rel.releasedEpisodes >= seasonTotalEps
+      ) {
+        return null;
+      }
+
+      return { status: 'airing', released: rel.releasedEpisodes };
+    }
+
+    return null;
+  };
+
+  return seasons.map((season) => {
+    const seasonActiveEntries = activeEntries.filter((cp) =>
+      doesPlatformEntryMatchSeason(
+        cp.explicitSeasonNum,
+        season.seasonNumber,
+        totalSeasons,
+        animeExplicitCurrentSeason
+      )
+    );
+    if (seasonActiveEntries.length === 0) {
+      return season;
+    }
+
+    const updatedLanguages = season.languages.map((row) => {
+      // Preserve explicitly discontinued rows
+      if (row.availabilityStatus === 'discontinued') {
+        return row;
+      }
+
+      const langKey = row.language.toLowerCase();
+      const rowPlatforms = mergeCanonicalPlatformLists(row.platforms, row.platformName).map((p) =>
+        p.toLowerCase()
+      );
+
+      // Match active platform entries for this language (and platform, when specified on the row)
+      const matchingActive = seasonActiveEntries.filter((cp) => {
+        const langMatches =
+          cp.entryLanguages.length === 0 || cp.entryLanguages.includes(langKey);
+        if (!langMatches) return false;
+        if (cp.isSyntheticAnimeFallback || rowPlatforms.length === 0 || !cp.canonicalNameLower) {
+          return true;
+        }
+        return rowPlatforms.includes(cp.canonicalNameLower);
+      });
+
+      if (matchingActive.length === 0) {
+        return row;
+      }
+
+      // If a DIFFERENT platform (or explicit same-season Completed entry) already completed this language
+      // in this season, do not downgrade an already-complete multi-platform dub row
+      const hasCompletedSiblingPlatform = classifiedPlatforms.some((cp) => {
+        if (cp.effectiveStatus !== 'Completed') return false;
+        if (
+          !doesPlatformEntryMatchSeason(
+            cp.explicitSeasonNum,
+            season.seasonNumber,
+            totalSeasons,
+            animeExplicitCurrentSeason
+          )
+        ) {
+          return false;
+        }
+        const langMatches =
+          cp.entryLanguages.length === 0 || cp.entryLanguages.includes(langKey);
+        if (!langMatches) return false;
+        // An untagged Completed entry on the same platform (e.g. S1-S2 archive) must NOT mask a season-tagged S3 Airing entry
+        const allActiveAreSeasonTagged = matchingActive.every((a) => a.explicitSeasonNum !== null);
+        if (allActiveAreSeasonTagged && cp.explicitSeasonNum === null) {
+          return false;
+        }
+        const activeNames = new Set(matchingActive.map((a) => a.canonicalNameLower));
+        if (cp.canonicalNameLower && activeNames.has(cp.canonicalNameLower)) {
+          return cp.explicitSeasonNum === season.seasonNumber;
+        }
+        return rowPlatforms.length === 0 || rowPlatforms.includes(cp.canonicalNameLower);
+      });
+
+      if (hasCompletedSiblingPlatform) {
+        return row;
+      }
+
+      // Evaluate live schedule counts for all matching active entries; prefer Airing over Upcoming and highest released count
+      let bestLive: { status: LiveDubScheduleStatus; released: number; total: number | null } | null =
+        null;
+
+      for (const cp of matchingActive) {
+        const resolvedTotal =
+          row.totalEpisodes ??
+          season.totalEpisodes ??
+          cp.entry.episodeCount ??
+          (totalSeasons === 1 ? animeTotalEpisodes : null);
+        const evaluated = computeEntryReleasedForSeason(cp, season.seasonNumber, resolvedTotal);
+        if (!evaluated) continue;
+
+        if (
+          !bestLive ||
+          (bestLive.status === 'upcoming' && evaluated.status === 'airing') ||
+          (bestLive.status === evaluated.status && evaluated.released > bestLive.released)
+        ) {
+          bestLive = {
+            status: evaluated.status,
+            released: evaluated.released,
+            total: resolvedTotal,
+          };
+        }
+      }
+
+      if (!bestLive) {
+        return row;
+      }
+
+      // Preserve explicit admin partial counts if they are already at or below the live released count (never inflate)
+      if (row.availabilityStatus === 'partial') {
+        if (row.dubbedEpisodes === null || row.dubbedEpisodes <= bestLive.released) {
+          return row;
+        }
+        return {
+          ...row,
+          dubbedEpisodes: bestLive.released,
+          totalEpisodes: bestLive.total ?? row.totalEpisodes,
+          isComplete: false,
+        };
+      }
+
+      return {
+        ...row,
+        dubbedEpisodes: bestLive.released,
+        totalEpisodes: bestLive.total ?? row.totalEpisodes,
+        isComplete: false,
+        liveScheduleStatus: bestLive.status,
+      };
+    });
+
+    return {
+      ...season,
+      languages: updatedLanguages,
+    };
+  });
+}
+
 export function normalizeDubSeasonBreakdowns(
-  anime: Record<string, unknown> | null | undefined
+  anime: Record<string, unknown> | null | undefined,
+  now: Date = new Date()
 ): NormalizedSeasonBreakdown[] {
   const breakdown = buildDubProgressBreakdown(anime);
-  return breakdown.seasons.map((s, idx) => ({
+  const normalized: NormalizedSeasonBreakdown[] = breakdown.seasons.map((s, idx) => ({
     seasonNumber: s.seasonNumber ?? idx + 1,
     title: s.seasonKey === 'overall' ? 'Season 1' : s.seasonLabel,
     displayTitle: s.displayTitle ?? null,
@@ -1349,6 +1719,8 @@ export function normalizeDubSeasonBreakdowns(
         evidenceNote: l.evidenceNote ?? null,
       })),
   }));
+
+  return applyLiveScheduleToDubSeasonBreakdowns(normalized, anime, now);
 }
 
 
