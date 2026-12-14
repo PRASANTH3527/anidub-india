@@ -29,6 +29,10 @@ import {
   extractSeasonNumber,
   resolveSeasonReleasedEpisodes,
 } from './schedule';
+import {
+  normalizeSeasonParts,
+  type SeasonPartItem,
+} from './seasonParts';
 
 export const CORE_INDIAN_DUB_LANGUAGES = [
   'Hindi',
@@ -158,6 +162,7 @@ export interface SeasonDubProgress {
   totalEpisodes: number | null;
   hasMatrixRows?: boolean;
   languages: LanguageDubProgress[];
+  parts?: SeasonPartItem[];
 }
 
 export interface DubProgressResult {
@@ -188,6 +193,7 @@ interface RawSeasonDubEntry {
   episodes_count?: number | string | null;
   languages?: Record<string, unknown> | Array<Record<string, unknown> | string> | string;
   dubs?: Record<string, unknown> | Array<Record<string, unknown> | string>;
+  parts?: SeasonPartItem[] | unknown;
 }
 
 function parsePositiveInt(val: unknown): number | null {
@@ -948,6 +954,9 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             sObj.totalEpisodes
         );
 
+        const normalizedParts = normalizeSeasonParts(sObj.parts);
+        const seasonPartsProp = normalizedParts.length > 0 ? { parts: normalizedParts } : {};
+
         const matchingRows = matrixRowsBySeason.get(slotNumber) || [];
         if (matchingRows.length > 0) {
           const { langMap, resolvedSlotTotal } = buildSlotMapFromMatrixRows(
@@ -964,12 +973,27 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             totalEpisodes: resolvedSlotTotal,
             hasMatrixRows: true,
             languages: buildLanguageRows(langMap, resolvedSlotTotal, false),
+            ...seasonPartsProp,
           });
         } else {
           const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
           const sLangMap = sLangsRaw
             ? parseLanguageMap(sLangsRaw, rawSlotTotal)
             : new Map(fallbackBaseLangMap);
+          for (const part of normalizedParts) {
+            for (const partLang of part.languages) {
+              if (!sLangMap.has(partLang)) {
+                sLangMap.set(partLang, {
+                  episodesDubbed: null,
+                  totalEpisodes: rawSlotTotal,
+                  available: true,
+                  verified: false,
+                  platformName: part.platform || null,
+                  platforms: part.platform ? [part.platform] : [],
+                });
+              }
+            }
+          }
           seasonEntries.push({
             seasonKey: `season_${slotNumber}`,
             seasonNumber: slotNumber,
@@ -980,6 +1004,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             totalEpisodes: rawSlotTotal,
             hasMatrixRows: false,
             languages: buildLanguageRows(sLangMap, rawSlotTotal, false),
+            ...seasonPartsProp,
           });
         }
       });
@@ -1061,6 +1086,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count
         );
         const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
+        const matchingRawSeason =
+          Array.isArray(rawSeasons) && rawSeasons[idx] && typeof rawSeasons[idx] === 'object'
+            ? (rawSeasons[idx] as Record<string, unknown>)
+            : null;
+        const normalizedParts = normalizeSeasonParts(s.parts ?? matchingRawSeason?.parts);
         seasonEntries.push({
           seasonKey: `season_${idx + 1}`,
           seasonNumber: idx + 1,
@@ -1075,6 +1105,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             sTotal,
             hasOfficialEvidence || platformHasVerifiedUrl
           ),
+          ...(normalizedParts.length > 0 ? { parts: normalizedParts } : {}),
         });
       });
     } else if (rawDubMatrix && typeof rawDubMatrix === 'object' && !Array.isArray(rawDubMatrix)) {
@@ -1102,7 +1133,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
               ''
           ).trim() ||
             String(obj.entryType ?? obj.entry_type ?? obj.type ?? '').trim() ||
-            parsePositiveInt(obj.releaseYear ?? obj.release_year ?? obj.year)
+            parsePositiveInt(obj.releaseYear ?? obj.release_year ?? obj.year) ||
+            normalizeSeasonParts(obj.parts).length > 0
         );
       });
       if (rawSeasons.length > 1 || hasCustomMeta) {
@@ -1127,10 +1159,25 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           const sTotal = parsePositiveInt(
             sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount
           );
+          const normalizedParts = normalizeSeasonParts(sObj.parts);
           const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
           const sLangMap = sLangsRaw
             ? parseLanguageMap(sLangsRaw, sTotal)
             : new Map(fallbackBaseLangMap);
+          for (const part of normalizedParts) {
+            for (const partLang of part.languages) {
+              if (!sLangMap.has(partLang)) {
+                sLangMap.set(partLang, {
+                  episodesDubbed: null,
+                  totalEpisodes: sTotal,
+                  available: true,
+                  verified: false,
+                  platformName: part.platform || null,
+                  platforms: part.platform ? [part.platform] : [],
+                });
+              }
+            }
+          }
           seasonEntries.push({
             seasonKey: `season_${idx + 1}`,
             seasonNumber: idx + 1,
@@ -1141,6 +1188,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             totalEpisodes: sTotal,
             hasMatrixRows: false,
             languages: buildLanguageRows(sLangMap, sTotal, false),
+            ...(normalizedParts.length > 0 ? { parts: normalizedParts } : {}),
           });
         });
       }
@@ -1208,6 +1256,7 @@ export interface NormalizedSeasonBreakdown {
   totalEpisodes: number | null;
   hasMatrixRows?: boolean;
   languages: NormalizedSeasonLanguageRow[];
+  parts?: SeasonPartItem[];
 }
 
 export function formatSeasonDubEpisodeBadge(row: {
@@ -1749,6 +1798,7 @@ export function normalizeDubSeasonBreakdowns(
         platforms: l.platforms ?? [],
         evidenceNote: l.evidenceNote ?? null,
       })),
+    ...(s.parts && s.parts.length > 0 ? { parts: s.parts } : {}),
   }));
 
   return applyLiveScheduleToDubSeasonBreakdowns(normalized, anime, now);

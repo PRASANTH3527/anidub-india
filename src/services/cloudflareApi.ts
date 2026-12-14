@@ -51,11 +51,30 @@ export interface PartnerEntry {
   deliveryType?: string;
 }
 
+export interface SeasonPartEntry {
+  id: string;
+  partNumber: number;
+  name: string;
+  arcName: string;
+  episodeRange: string;
+  episodes: number | null;
+  platform: string;
+  languages: string[];
+}
+
 export interface MixedEntry {
+  id?: string | number;
   type?: string;
+  entryType?: string;
   name?: string;
+  displayTitle?: string;
+  releaseYear?: number | string | null;
+  seasonNumber?: string | number;
+  label?: string;
   episodes?: number | string | null;
   episodeCount?: number | string | null;
+  languages?: string[];
+  parts?: SeasonPartEntry[];
 }
 
 export interface AnimePayload {

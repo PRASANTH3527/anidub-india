@@ -29,7 +29,13 @@ import {
   formatSeasonDubEpisodeBadge,
   normalizeDubSeasonBreakdowns,
   NormalizedSeasonBreakdown,
+  type NormalizedSeasonLanguageRow,
 } from '../utils/dubProgress';
+import {
+  filterLanguageRowsBySeasonPart,
+  formatSeasonPartPillLabel,
+  formatSeasonPartSummaryText,
+} from '../utils/seasonParts';
 import {
   buildIndianDubIntelligenceCards,
   computeEpisodeProgressStats,
@@ -560,6 +566,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const [selectedProgressSeason, setSelectedProgressSeason] = useState<number>(1);
   const [selectedEpisodeChunkIdx, setSelectedEpisodeChunkIdx] = useState<number>(0);
   const [selectedMatrixSeason, setSelectedMatrixSeason] = useState<number>(1);
+  const [selectedPartId, setSelectedPartId] = useState<string>('all');
   const [isSynopsisExpanded, setIsSynopsisExpanded] = useState(false);
   const [spoilerShieldEnabled, setSpoilerShieldEnabled] = useState<boolean>(() => {
     try {
@@ -690,6 +697,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     setSelectedProgressSeason(1);
     setSelectedEpisodeChunkIdx(0);
     setSelectedMatrixSeason(1);
+    setSelectedPartId('all');
     setIsSynopsisExpanded(false);
     setProgressUndoSnapshot(null);
     setActiveDubLangFilter('All');
@@ -1699,6 +1707,12 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
   const activeMatrixSeason =
     seasonBreakdowns.find((s) => s.seasonNumber === selectedMatrixSeason) || seasonBreakdowns[0];
+  const activeSeasonParts =
+    !isMovie && Array.isArray(activeMatrixSeason?.parts) ? activeMatrixSeason.parts : [];
+  const activeSelectedPart =
+    selectedPartId === 'all'
+      ? null
+      : activeSeasonParts.find((part) => part.id === selectedPartId) || null;
 
   const posterIsPlaceholderLogo =
     !anime.poster || anime.poster === '/logo.png' || anime.poster.endsWith('/logo.png');
@@ -3024,7 +3038,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               key={season.seasonNumber}
                               type="button"
                               data-testid={`season-selector-pill-${season.seasonNumber}`}
-                              onClick={() => setSelectedMatrixSeason(season.seasonNumber)}
+                              onClick={() => {
+                                setSelectedMatrixSeason(season.seasonNumber);
+                                setSelectedPartId('all');
+                              }}
                               className={`min-h-[38px] px-3.5 rounded-[10px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
                                 active
                                   ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
@@ -3071,12 +3088,92 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       </div>
                     )}
 
+                    {/* Dubbed Parts / Story Arcs Breakdown Strip (Only when selected season has parts) */}
+                    {activeSeasonParts.length > 0 && (
+                      <div
+                        data-testid="season-parts-breakdown"
+                        className="rounded-[12px] bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] p-3 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                            Dubbed Parts / Story Arcs
+                          </span>
+                          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-muted)] tabular-nums">
+                            {activeSeasonParts.length}{' '}
+                            {activeSeasonParts.length === 1 ? 'Part' : 'Parts'}
+                          </span>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                          role="group"
+                          aria-label="Season dubbed parts and story arcs"
+                        >
+                          <button
+                            type="button"
+                            data-testid="season-part-pill-all"
+                            aria-pressed={activeSelectedPart === null}
+                            onClick={() => setSelectedPartId('all')}
+                            className={`min-h-[32px] px-3 py-1 rounded-[9px] text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center transition-colors shrink-0 cursor-pointer ${
+                              activeSelectedPart === null
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            All Parts
+                          </button>
+
+                          {activeSeasonParts.map((part, partIdx) => {
+                            const isPartActive = activeSelectedPart?.id === part.id;
+                            return (
+                              <button
+                                key={part.id}
+                                type="button"
+                                data-testid={`season-part-pill-${part.id}`}
+                                aria-pressed={isPartActive}
+                                onClick={() => setSelectedPartId(part.id)}
+                                className={`min-h-[32px] px-3 py-1 rounded-[9px] text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center transition-colors shrink-0 cursor-pointer ${
+                                  isPartActive
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] font-bold'
+                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {formatSeasonPartPillLabel(part, partIdx)}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {activeSelectedPart && (
+                          <div
+                            data-testid="season-part-summary-bar"
+                            className="rounded-[9px] bg-[var(--accent-soft)]/55 border border-[var(--accent-primary)]/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <p className="text-[12px] font-bold text-[var(--text-primary)] leading-snug break-words">
+                              {formatSeasonPartSummaryText(activeSelectedPart)}
+                            </p>
+                            {activeSelectedPart.languages.length > 0 && (
+                              <span className="text-[10.5px] font-bold text-[var(--accent-primary)] shrink-0 tabular-nums">
+                                {activeSelectedPart.languages.length}{' '}
+                                {activeSelectedPart.languages.length === 1 ? 'language' : 'languages'}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Compact 1-Line Language Cards for Active Entry / Movie */}
                     {(() => {
                       const cardByLanguage = new Map(
                         indianDubCards.map((c) => [c.language.toLowerCase(), c])
                       );
-                      const seasonLanguageRows =
+                      const baseSeasonLanguageRows: Array<{
+                        language: string;
+                        platforms: string[];
+                        fallbackStatus: IndianDubStatus;
+                        seasonLangRow: NormalizedSeasonLanguageRow | undefined;
+                      }> =
                         activeMatrixSeason && activeMatrixSeason.languages.length > 0
                           ? activeMatrixSeason.languages.map((seasonLangRow) => {
                               const matchedCard = cardByLanguage.get(
@@ -3106,6 +3203,47 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               fallbackStatus: card.status,
                               seasonLangRow: undefined,
                             }));
+
+                      let seasonLanguageRows = filterLanguageRowsBySeasonPart(
+                        baseSeasonLanguageRows,
+                        activeSelectedPart
+                      );
+
+                      if (activeSelectedPart && activeSelectedPart.languages.length > 0) {
+                        const existingKeys = new Set(
+                          seasonLanguageRows.map((r) => r.language.toLowerCase())
+                        );
+                        const partPlatformList = activeSelectedPart.platform
+                          ? [
+                              normalizeCanonicalOttName(activeSelectedPart.platform) ||
+                                activeSelectedPart.platform,
+                            ]
+                          : [];
+
+                        for (const partLang of activeSelectedPart.languages) {
+                          const key = partLang.toLowerCase();
+                          if (!existingKeys.has(key)) {
+                            existingKeys.add(key);
+                            seasonLanguageRows = [
+                              ...seasonLanguageRows,
+                              {
+                                language: partLang,
+                                platforms: partPlatformList,
+                                fallbackStatus: 'Listed' as IndianDubStatus,
+                                seasonLangRow: undefined,
+                              },
+                            ];
+                          }
+                        }
+
+                        if (partPlatformList.length > 0) {
+                          seasonLanguageRows = seasonLanguageRows.map((row) =>
+                            row.platforms.length > 0
+                              ? row
+                              : { ...row, platforms: partPlatformList }
+                          );
+                        }
+                      }
 
                       if (seasonLanguageRows.length === 0) {
                         return (
@@ -3178,7 +3316,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 <div
                                   key={language}
                                   data-testid={`dub-intel-card-${langKey}`}
-                                  className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3"
+                                  className={`px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-elevated)] border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors ${
+                                    activeSelectedPart
+                                      ? 'border-[var(--accent-primary)]/40'
+                                      : 'border-[var(--border-subtle)]'
+                                  }`}
                                 >
                                   <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                                     <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 text-[13px] font-extrabold flex items-center justify-center shrink-0">

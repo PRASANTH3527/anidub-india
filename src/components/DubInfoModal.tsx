@@ -60,6 +60,12 @@ import {
   toggleStreamingPartnerLanguage,
   stripPartnerRowIdForSave,
 } from '../utils/dubInfoModalPartners';
+import {
+  serializeSeasonPartDrafts,
+  toSeasonPartDrafts,
+  type SeasonPartDraft,
+} from '../utils/seasonParts';
+import { SeasonPartsEditorSection } from './admin/SeasonPartsEditorSection';
 import { useTranslation } from 'react-i18next';
 
 interface DubInfoModalProps {
@@ -188,7 +194,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         displayTitle: '',
         releaseYear: '',
         episodes: '',
-        languages: [] as DubLanguage[]
+        languages: [] as DubLanguage[],
+        parts: [] as SeasonPartDraft[],
       }
     ];
 
@@ -222,7 +229,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         episodes: String(e.episodes !== undefined && e.episodes !== null ? e.episodes : (e.episodeCount !== undefined ? e.episodeCount : 12)),
         languages: (Array.isArray(e.languages) 
           ? e.languages.filter(Boolean)
-          : (typeof e.languages === 'string' ? e.languages.split(',').map((s: string) => s.trim()).filter(Boolean) : [])) as DubLanguage[]
+          : (typeof e.languages === 'string' ? e.languages.split(',').map((s: string) => s.trim()).filter(Boolean) : [])) as DubLanguage[],
+        parts: toSeasonPartDrafts(e.parts),
       }));
     }
 
@@ -242,7 +250,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           displayTitle: '',
           releaseYear: '',
           episodes: String(epCount),
-          languages: defaultLangs
+          languages: defaultLangs,
+          parts: [] as SeasonPartDraft[],
         }));
       }
     }
@@ -255,7 +264,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         displayTitle: '',
         releaseYear: '',
         episodes: rawEp || data.episodes_count ? String(rawEp || data.episodes_count) : '',
-        languages: defaultLangs
+        languages: defaultLangs,
+        parts: [] as SeasonPartDraft[],
       }
     ];
   };
@@ -269,6 +279,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     releaseYear: string;
     episodes: string;
     languages: DubLanguage[];
+    parts: SeasonPartDraft[];
   }[]>(() => parseMixedEntries(initialData));
 
   const seasonDetails = mixedEntries.map(entry => ({
@@ -277,7 +288,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     displayTitle: entry.displayTitle || '',
     releaseYear: entry.releaseYear || '',
     episodeCount: entry.episodes === '' ? '' : Number(entry.episodes) || 0,
-    languages: entry.languages || []
+    languages: entry.languages || [],
+    parts: entry.parts || [],
   }));
 
   const [currentSeason, setCurrentSeason] = useState<string>(() => {
@@ -304,6 +316,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   const hasEditedCurrentSeasonRef = useRef<boolean>(false);
   const hasEditedLiveEpisodeRef = useRef<boolean>(false);
   const hasEditedStreamingPartnersRef = useRef<boolean>(false);
+  const hasEditedMixedEntriesRef = useRef<boolean>(false);
   const touchedPartnerCurrentEpIndicesRef = useRef<Set<number>>(new Set());
 
   // Helper to safely parse and reconstruct streaming partners from initialData across all D1 OTT link columns
@@ -447,6 +460,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       hasEditedCurrentSeasonRef.current = false;
       hasEditedLiveEpisodeRef.current = false;
       hasEditedStreamingPartnersRef.current = false;
+      hasEditedMixedEntriesRef.current = false;
       touchedPartnerCurrentEpIndicesRef.current = new Set();
       setExpandedPartnerDetails({});
 
@@ -499,7 +513,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           displayTitle: '',
           releaseYear: '',
           episodes: '',
-          languages: [] as DubLanguage[]
+          languages: [] as DubLanguage[],
+          parts: [] as SeasonPartDraft[],
         }
       ]);
       setStreamingPartners([createEmptyStreamingPartnerRow()]);
@@ -530,6 +545,19 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           const hydratedPartners = parseStreamingPartners(fullRecord);
           if (hasAuthoritativeHydrated || hydratedPartners.some((p) => Boolean(p.url)) || hydratedPartners.length > 0) {
             setStreamingPartners(hydratedPartners);
+          }
+        }
+
+        if (
+          !hasEditedMixedEntriesRef.current &&
+          (fullRecord.mixed_entries !== undefined || fullRecord.mixedEntries !== undefined)
+        ) {
+          const rawHydratedMixed = fullRecord.mixed_entries ?? fullRecord.mixedEntries;
+          const hasHydratedMixedData =
+            (Array.isArray(rawHydratedMixed) && rawHydratedMixed.length > 0) ||
+            (typeof rawHydratedMixed === 'string' && rawHydratedMixed.trim().startsWith('[') && rawHydratedMixed.trim() !== '[]');
+          if (hasHydratedMixedData) {
+            setMixedEntries(parseMixedEntries(fullRecord));
           }
         }
 
@@ -700,6 +728,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   const addEntry = () => {
+    hasEditedMixedEntriesRef.current = true;
     setMixedEntries(prev => {
       const lastEntry = prev[prev.length - 1];
       let nextNum = '1';
@@ -713,12 +742,14 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         displayTitle: '',
         releaseYear: '',
         episodes: '12',
-        languages: lastEntry?.languages || []
+        languages: lastEntry?.languages || [],
+        parts: [] as SeasonPartDraft[],
       }];
     });
   };
 
   const removeEntry = (index: number) => {
+    hasEditedMixedEntriesRef.current = true;
     setMixedEntries(prev => {
       if (prev.length > 1) {
         return prev.filter((_, i) => i !== index);
@@ -728,6 +759,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   };
 
   const updateEntryField = (index: number, field: string, value: any) => {
+    hasEditedMixedEntriesRef.current = true;
     setMixedEntries(prev => {
       const updated = [...prev];
       if (!updated[index]) return prev;
@@ -743,6 +775,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         updated[index] = { ...updated[index], entryType: value };
       } else if (field === 'languages') {
         updated[index] = { ...updated[index], languages: value };
+      } else if (field === 'parts') {
+        updated[index] = { ...updated[index], parts: value };
       }
       return updated;
     });
@@ -967,7 +1001,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
           Boolean(entry.episodes && String(entry.episodes).trim()) ||
           Boolean(entry.displayTitle && entry.displayTitle.trim()) ||
           Boolean(entry.releaseYear && String(entry.releaseYear).trim()) ||
-          (Array.isArray(entry.languages) && entry.languages.length > 0)
+          (Array.isArray(entry.languages) && entry.languages.length > 0) ||
+          (Array.isArray(entry.parts) && entry.parts.length > 0)
       );
 
       const formattedMixedEntries =
@@ -978,6 +1013,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
               const parsedEntryYear = entry.releaseYear && Number.isFinite(Number(entry.releaseYear))
                 ? Number(entry.releaseYear)
                 : undefined;
+              const cleanParts = serializeSeasonPartDrafts(entry.parts);
               return {
                 id: entry.id,
                 type: normalizedType,
@@ -993,7 +1029,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                 label: entry.seasonNumber || '1',
                 episodes: Number(entry.episodes) || 0,
                 episodeCount: Number(entry.episodes) || 0,
-                languages: entry.languages || derivedGlobalDubs
+                languages: entry.languages || derivedGlobalDubs,
+                ...(cleanParts.length > 0 ? { parts: cleanParts } : {}),
               };
             });
       const episodesPerSeasonStr =
@@ -2116,6 +2153,16 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                             })}
                           </div>
                         </div>
+
+                        {entry.type === 'TV Season' && (
+                          <SeasonPartsEditorSection
+                            seasonIndex={idx}
+                            parts={entry.parts || []}
+                            defaultLanguages={entry.languages || []}
+                            compact
+                            onChange={(nextParts) => updateEntryField(idx, 'parts', nextParts)}
+                          />
+                        )}
                       </div>
                     ))}
                   </div>

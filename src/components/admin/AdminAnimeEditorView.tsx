@@ -52,6 +52,12 @@ import {
 } from '../../utils/dataNormalization';
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { extractEffectiveAiringStartDate, formatShortMonthDay } from '../../utils/animeStatus';
+import {
+  serializeSeasonPartDrafts,
+  toSeasonPartDrafts,
+  type SeasonPartDraft,
+} from '../../utils/seasonParts';
+import { SeasonPartsEditorSection } from './SeasonPartsEditorSection';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
 export interface AdminAnimeEditorViewProps {
@@ -101,6 +107,7 @@ interface SeasonEntryDraft {
   displayTitle: string;
   releaseYear: string;
   episodes: string;
+  parts: SeasonPartDraft[];
 }
 
 const EDITOR_TABS: Array<{ id: AnimeEditorTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -548,6 +555,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           : m.episodeCount !== undefined && m.episodeCount !== null
             ? String(m.episodeCount)
             : '',
+      parts: toSeasonPartDrafts(m.parts),
     });
     let parsedSeasons: SeasonEntryDraft[] = [];
     if (Array.isArray(rawMixed)) {
@@ -908,10 +916,17 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
       }
 
       const normalizedMixed = seasonEntries
-        .filter((s) => s.displayTitle.trim() || s.name.trim() || s.episodes.trim())
+        .filter(
+          (s) =>
+            s.displayTitle.trim() ||
+            s.name.trim() ||
+            s.episodes.trim() ||
+            (Array.isArray(s.parts) && s.parts.length > 0)
+        )
         .map((s, idx) => {
           const normalizedType = normalizeSeasonEntryType(s.type);
           const parsedYear = s.releaseYear.trim() ? Number(s.releaseYear) : null;
+          const cleanParts = serializeSeasonPartDrafts(s.parts);
           return {
             type: normalizedType,
             entryType: normalizedType,
@@ -919,6 +934,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             displayTitle: s.displayTitle.trim() || undefined,
             releaseYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
             episodes: s.episodes.trim() ? Number(s.episodes) : null,
+            ...(cleanParts.length > 0 ? { parts: cleanParts } : {}),
           };
         });
 
@@ -972,6 +988,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         streaming_partners: normalizedPartners,
         platforms_data: normalizedPartners,
         mixed_entries: normalizedMixed,
+        mixedEntries: normalizedMixed,
         is_published: publishLive ? 1 : 0,
         submissionStatus: publishLive ? 'approved' : 'pending',
         approval_status: publishLive ? 'approved' : 'pending',
@@ -2412,6 +2429,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           displayTitle: '',
                           releaseYear: '',
                           episodes: '',
+                          parts: [],
                         },
                       ]);
                       setIsDirty(true);
@@ -2504,6 +2522,20 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+
+                    {normalizeSeasonEntryType(entry.type) === 'TV Season' && (
+                      <SeasonPartsEditorSection
+                        seasonIndex={idx}
+                        parts={entry.parts || []}
+                        defaultLanguages={selectedLanguages}
+                        onChange={(nextParts) => {
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, parts: nextParts } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                      />
+                    )}
                   </div>
                 ))}
 
