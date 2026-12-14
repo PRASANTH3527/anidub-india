@@ -11,6 +11,8 @@ import {
   type VerifiedChatIdentity,
 } from './utils/chatIdentity';
 import { checkWebSocketMessageRateLimit, type RateLimitWindowRecord } from './utils/rateLimiter';
+import { sanitizePlainText, redactErrorForServerLog } from './utils/securitySanitizer';
+import { buildStandardSecurityHeaders } from './server/routes/shared';
 
 export interface ProcessWebSocketMessageResult {
   accepted: boolean;
@@ -47,7 +49,7 @@ export class ChatRoom {
     const resolvedOrigin =
       origin && isApprovedOrigin(origin, this.env)
         ? origin
-        : 'https://anidub-india-a1y.pages.dev';
+        : 'https://anidub.in';
 
     return {
       ...(contentType ? { 'Content-Type': contentType } : {}),
@@ -56,6 +58,7 @@ export class ChatRoom {
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, Upgrade, Connection, x-device-id',
       'Access-Control-Allow-Credentials': 'true',
+      ...buildStandardSecurityHeaders('api'),
     };
   }
 
@@ -210,7 +213,7 @@ export class ChatRoom {
       return { accepted: false, code: 'RATE_LIMITED', error: errMsg };
     }
 
-    const messageText = String(parsed.text || parsed.comment || parsed.message || '').trim();
+    const messageText = sanitizePlainText(parsed.text || parsed.comment || parsed.message || '', 1000);
     if (!messageText) {
       const errMsg = 'Message text cannot be empty.';
       this.sendSocketError(ws, errMsg, 'EMPTY_MESSAGE', parsed.id ?? null);
@@ -234,17 +237,17 @@ export class ChatRoom {
     const verifiedPayload: Record<string, any> = {
       id: parsed.id || `ws_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       user: senderCheck.verifiedUsername,
-      text: messageText.slice(0, 1000),
+      text: messageText,
       timestamp:
         typeof parsed.timestamp === 'string' && parsed.timestamp.trim()
-          ? parsed.timestamp.trim()
+          ? sanitizePlainText(parsed.timestamp, 40)
           : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isReview: Boolean(parsed.isReview || parsed.is_review || parsed.rating),
       rating:
         parsed.rating !== undefined && parsed.rating !== null && !isNaN(Number(parsed.rating))
           ? Number(parsed.rating)
           : null,
-      language: parsed.language ? String(parsed.language).slice(0, 30) : null,
+      language: parsed.language ? sanitizePlainText(parsed.language, 30) : null,
       clerk_user_id: identity.userId,
     };
 
@@ -437,6 +440,12 @@ export class ChatRoom {
 
         const sanitized = {
           ...parsed,
+          text:
+            typeof parsed?.text === 'string'
+              ? sanitizePlainText(parsed.text, 1000)
+              : typeof parsed?.message === 'string'
+                ? sanitizePlainText(parsed.message, 1000)
+                : undefined,
           user: senderCheck.verifiedUsername,
           clerk_user_id: identity!.userId,
         };
@@ -446,7 +455,8 @@ export class ChatRoom {
           headers: jsonCorsHeaders,
         });
       } catch (err: any) {
-        return new Response(JSON.stringify({ ok: false, error: err?.message || 'Broadcast failed' }), {
+        console.error('[ChatRoom.fetch POST]', redactErrorForServerLog(err));
+        return new Response(JSON.stringify({ ok: false, error: 'Internal server error' }), {
           status: 500,
           headers: jsonCorsHeaders,
         });

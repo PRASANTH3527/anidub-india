@@ -35,6 +35,7 @@ import {
 } from '../../utils/slugUtils';
 import {
   D1_DATABASE_ID,
+  buildStandardSecurityHeaders,
   ensureAppSettingsTable,
   formatTelegramApiError,
   getErrorMessage,
@@ -42,6 +43,7 @@ import {
   maskTelegramChatId,
   maskTelegramToken,
   resolveTelegramCredentials,
+  safeInternalErrorResponse,
   type RouteContext,
 } from './shared';
 import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
@@ -351,9 +353,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-        'Cache-Control': 'no-store',
-      });
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-verify-links');
     }
   }
 
@@ -441,13 +441,14 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       return new Response(csvLines.join('\n'), {
         status: 200,
         headers: {
+          ...buildStandardSecurityHeaders('api'),
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="anidub-catalog.csv"',
           'Cache-Control': 'no-store',
         },
       });
     } catch (err) {
-      return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-export-csv');
     }
   }
 
@@ -599,7 +600,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             details: `#${String(row.id)} "${String(row.title || 'Untitled')}" (${String(row.status || 'Airing')})`,
           }));
         }
-      } catch (dbErr) {
+      } catch {
         dbLogs = [
           {
             id: 'd1-err',
@@ -608,7 +609,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             event_type: 'DB_QUERY_ERROR',
             status_code: 500,
             latency_ms: Math.max(1, Date.now() - probeStart),
-            details: getErrorMessage(dbErr),
+            details: 'Database query failed',
           },
         ];
       }
@@ -743,7 +744,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       }
       return jsonResponse({ success: true, results: [], latencyMs: 10 }, 200, request);
     } catch (err) {
-      return jsonResponse({ error: getErrorMessage(err) }, 400, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-db-query');
     }
   }
 
@@ -783,7 +784,11 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       }
       return jsonResponse({ success: true, data: [], total: 0, count: 0 });
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err), data: [], total: 0, count: 0 }, 500);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-pending', {
+        data: [],
+        total: 0,
+        count: 0,
+      });
     }
   }
 
@@ -1282,7 +1287,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-import-csv');
     }
   }
 
@@ -1399,7 +1404,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-approve');
     }
   }
 
@@ -1486,7 +1491,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-reject');
     }
   }
 
@@ -1557,7 +1562,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-normalize-platforms');
     }
   }
 
@@ -1689,11 +1694,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: redactSensitiveTokens(getErrorMessage(err)) },
-          500,
-          request
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-telegram-settings');
       }
     }
 
@@ -1757,11 +1758,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: redactSensitiveTokens(getErrorMessage(err)) },
-          500,
-          request
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-telegram-test');
       }
     }
   }

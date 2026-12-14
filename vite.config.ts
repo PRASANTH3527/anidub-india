@@ -11,14 +11,6 @@ export default defineConfig(({ mode }) => {
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
     process.env.VITE_CLERK_PUBLISHABLE_KEY ||
     '';
-  const adminEmail =
-    env.NEXT_PUBLIC_ADMIN_EMAIL ||
-    env.VITE_ADMIN_EMAIL ||
-    env.ADMIN_EMAIL ||
-    process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
-    process.env.VITE_ADMIN_EMAIL ||
-    process.env.ADMIN_EMAIL ||
-    '';
 
   const devEdgeApiPlugin = {
     name: 'dev-edge-api-bridge',
@@ -70,9 +62,10 @@ export default defineConfig(({ mode }) => {
           const buf = Buffer.from(await fetchRes.arrayBuffer());
           res.end(buf);
         } catch (err: any) {
+          console.error('[dev-edge-api-bridge] Unhandled error:', err?.message || err);
           res.statusCode = 500;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: err?.message || 'Dev Edge API Error' }));
+          res.end(JSON.stringify({ error: 'Internal server error' }));
         }
       });
     },
@@ -83,8 +76,6 @@ export default defineConfig(({ mode }) => {
     define: {
       'process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkPublishableKey),
       'process.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkPublishableKey),
-      'process.env.NEXT_PUBLIC_ADMIN_EMAIL': JSON.stringify(adminEmail),
-      'process.env.VITE_ADMIN_EMAIL': JSON.stringify(adminEmail),
     },
     plugins: [react(), tailwindcss(), devEdgeApiPlugin],
     resolve: {

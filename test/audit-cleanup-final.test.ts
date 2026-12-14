@@ -604,7 +604,7 @@ test('P0-01: /api/progress returns HTTP 500 with actual SQL error when watch_pro
       assert.equal(writeRes.status, 500, `${method} /api/progress must return 500 when watch_progress table is missing`);
       const writeJson: any = await writeRes.json();
       assert.equal(writeJson.success, false);
-      assert.match(String(writeJson.error || ''), /watch_progress/i);
+      assert.equal(writeJson.error, 'Internal server error');
     }
 
     for (const url of ['https://anidub.in/api/progress?animeId=7', 'https://anidub.in/api/progress']) {
@@ -617,7 +617,7 @@ test('P0-01: /api/progress returns HTTP 500 with actual SQL error when watch_pro
       assert.equal(getRes.status, 500, `GET ${url} must return 500 when watch_progress table is missing`);
       const getJson: any = await getRes.json();
       assert.equal(getJson.success, false);
-      assert.match(String(getJson.error || ''), /watch_progress/i);
+      assert.equal(getJson.error, 'Internal server error');
     }
 
     const delRes = await onRequest({
@@ -630,7 +630,7 @@ test('P0-01: /api/progress returns HTTP 500 with actual SQL error when watch_pro
     assert.equal(delRes.status, 500);
     const delJson: any = await delRes.json();
     assert.equal(delJson.success, false);
-    assert.match(String(delJson.error || ''), /watch_progress/i);
+    assert.equal(delJson.error, 'Internal server error');
   } finally {
     sqlite.close();
   }
@@ -672,7 +672,7 @@ test('P0-01: /api/progress returns HTTP 500 with actual SQL error when watch_pro
   assert.equal(ioRes.status, 500);
   const ioJson: any = await ioRes.json();
   assert.equal(ioJson.success, false);
-  assert.equal(ioJson.error, 'D1_ERROR: SQLITE_IOERR disk I/O error');
+  assert.equal(ioJson.error, 'Internal server error');
 
   // 3. Unconfigured DB binding returns 500 (never silent success)
   const noDbEnv = { CLERK_JWT_KEY: publicKey, DB: null as any };

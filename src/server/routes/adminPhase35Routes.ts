@@ -1,10 +1,12 @@
 import { getAdminAuth } from '../../utils/auth';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import {
-  getErrorMessage,
+  safeInternalErrorResponse,
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+
+const SAFE_SQL_IDENTIFIER_RE = /^[a-z_][a-z0-9_]*$/i;
 import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
 import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
@@ -223,8 +225,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       }));
 
       return jsonResponse({ success: true, items }, 200, request, { 'Cache-Control': 'no-store' });
-    } catch (e) {
-      return jsonResponse({ success: true, items: [], warning: getErrorMessage(e) }, 200, request);
+    } catch {
+      return jsonResponse({ success: true, items: [] }, 200, request);
     }
   }
 
@@ -261,7 +263,11 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
 
         // Try restoring using dynamic columns present in payload and anime table
         const tableInfo = await env.DB.prepare(`PRAGMA table_info(anime)`).all<Record<string, unknown>>();
-        const validColumns = new Set((tableInfo.results || []).map((col) => String(col.name)));
+        const validColumns = new Set(
+          (tableInfo.results || [])
+            .map((col) => String(col.name || ''))
+            .filter((name) => SAFE_SQL_IDENTIFIER_RE.test(name))
+        );
 
         const insertCols: string[] = [];
         const insertVals: unknown[] = [];
@@ -429,7 +435,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
-      return jsonResponse({ error: getErrorMessage(e) || 'Failed to restore item' }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-recycle-bin-restore');
     }
   }
 
@@ -471,7 +477,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
 
       return jsonResponse({ success: true, purgedId: binId }, 200, request);
     } catch (e) {
-      return jsonResponse({ error: getErrorMessage(e) || 'Failed to purge item' }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-recycle-bin-purge');
     }
   }
 
@@ -502,8 +508,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       }));
 
       return jsonResponse({ success: true, revisions }, 200, request);
-    } catch (e) {
-      return jsonResponse({ success: true, revisions: [], warning: getErrorMessage(e) }, 200, request);
+    } catch {
+      return jsonResponse({ success: true, revisions: [] }, 200, request);
     }
   }
 
@@ -544,7 +550,11 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
       }
 
       const tableInfo = await env.DB.prepare(`PRAGMA table_info(anime)`).all<Record<string, unknown>>();
-      const validColumns = new Set((tableInfo.results || []).map((col) => String(col.name)));
+      const validColumns = new Set(
+        (tableInfo.results || [])
+          .map((col) => String(col.name || ''))
+          .filter((name) => SAFE_SQL_IDENTIFIER_RE.test(name))
+      );
 
       const updateAssignments: string[] = [];
       const updateVals: unknown[] = [];
@@ -602,7 +612,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
-      return jsonResponse({ error: getErrorMessage(e) || 'Failed to restore revision' }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-anime-revision-restore');
     }
   }
 
@@ -652,7 +662,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
-      return jsonResponse({ error: getErrorMessage(e) || 'Failed to delete dub review' }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-dub-review-delete');
     }
   }
 
@@ -769,12 +779,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         { 'Cache-Control': 'no-store' }
       );
     } catch (e) {
-      return jsonResponse(
-        { success: false, error: redactSensitiveTokens(getErrorMessage(e)) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-imdb-ratings-check');
     }
   }
 
@@ -857,11 +862,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
-      return jsonResponse(
-        { success: false, error: redactSensitiveTokens(getErrorMessage(e)) },
-        500,
-        request
-      );
+      return safeInternalErrorResponse(jsonResponse, request, e, 'admin-imdb-ratings-apply');
     }
   }
 

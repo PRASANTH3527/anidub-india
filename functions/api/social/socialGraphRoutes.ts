@@ -11,6 +11,7 @@ import {
   getErrorMessage,
   withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
+import { sanitizePlainText } from '../../../src/utils/securitySanitizer';
 import {
   computeRankFromXp,
   ensureCommunityPhase1Schema,
@@ -37,10 +38,7 @@ const SQUAD_META: Record<string, { name: string; flair: string; language: string
 const ensuredSocialDbSet = new WeakSet<object>();
 
 function sanitizeSafeText(raw: unknown, maxLen: number): string {
-  return String(raw || '')
-    .replace(/\u0000/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(raw, maxLen);
 }
 
 async function runAtomicBatch(

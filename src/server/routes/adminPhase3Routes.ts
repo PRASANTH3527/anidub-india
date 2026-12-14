@@ -59,10 +59,13 @@ import {
 import {
   getErrorMessage,
   isMissingColumnError,
+  safeInternalErrorResponse,
   type D1DatabaseLike,
   type D1PreparedStatementLike,
   type RouteContext,
 } from './shared';
+
+const ALLOWED_BACKUP_TABLE_SET = new Set<string>(CORE_CONTENT_BACKUP_TABLES);
 
 async function requireStrictAdmin(ctx: RouteContext) {
   const session = await getAdminAuth(ctx.request, ctx.env);
@@ -419,7 +422,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-list');
     }
   }
 
@@ -521,7 +524,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-search');
     }
   }
 
@@ -577,7 +580,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-get');
     }
   }
 
@@ -724,7 +727,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           { 'Cache-Control': 'no-store' }
         );
       }
-      return jsonResponse({ success: false, error: msg }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-add');
     }
   }
 
@@ -830,7 +833,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-reorder');
     }
   }
 
@@ -936,7 +939,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-patch-entry');
     }
   }
 
@@ -1043,7 +1046,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-rename');
     }
   }
 
@@ -1126,7 +1129,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-delete-entry');
     }
   }
 
@@ -1332,7 +1335,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-put');
     }
   }
 
@@ -1399,7 +1402,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-franchises-delete');
     }
   }
 
@@ -1459,7 +1462,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           .catch(() => {});
         invalidateAnalyticsEdgeCache();
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-missing-searches-dismiss');
       }
     }
 
@@ -1735,7 +1738,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-analytics-demand');
     }
   }
 
@@ -1769,7 +1772,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
     if (env.DB) {
       await Promise.all(
-        CORE_CONTENT_BACKUP_TABLES.map(async (table) => {
+        CORE_CONTENT_BACKUP_TABLES.filter((table) => ALLOWED_BACKUP_TABLE_SET.has(table)).map(async (table) => {
           try {
             const row = await env.DB!.prepare(`SELECT COUNT(*) as count FROM ${table}`).first<{
               count: number;
@@ -1809,7 +1812,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         >();
         animeRows = res.results || [];
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-backup-export-csv');
       }
     }
 
@@ -1900,7 +1903,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
 
     if (env.DB) {
       await Promise.all(
-        CORE_CONTENT_BACKUP_TABLES.map(async (table) => {
+        CORE_CONTENT_BACKUP_TABLES.filter((table) => ALLOWED_BACKUP_TABLE_SET.has(table)).map(async (table) => {
           try {
             const res = await env.DB!.prepare(`SELECT * FROM ${table} ORDER BY id ASC`).all<
               Record<string, any>

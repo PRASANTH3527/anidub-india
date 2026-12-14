@@ -90,7 +90,7 @@ test('Step 2.2 API Error Handling: backend D1/handler failures and non-existent 
   assert.equal(getFailRes.status, 500);
   const getFailJson: any = await getFailRes.json();
   assert.equal(getFailJson.success, false);
-  assert.ok(getFailJson.error.includes('D1 connection lost'));
+  assert.equal(getFailJson.error, 'Internal server error');
 
   // DELETE on non-existent ID must return HTTP 404 (not 200)
   const emptyChangeDb = {

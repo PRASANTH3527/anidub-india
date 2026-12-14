@@ -19,7 +19,7 @@ import {
   getAnimeModerationCapabilities,
 } from '../../utils/moderationStatus';
 import {
-  getErrorMessage,
+  safeInternalErrorResponse,
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
@@ -406,12 +406,9 @@ export async function handleCommunityCatalogRoutes(ctx: RouteContext): Promise<R
         { 'Cache-Control': 'public, max-age=15, s-maxage=30' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err), suggestions: [] },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'community-catalog-suggestions', {
+        suggestions: [],
+      });
     }
   }
 
@@ -523,12 +520,7 @@ export async function handleCommunityCatalogRoutes(ctx: RouteContext): Promise<R
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'community-catalog-admin-list');
     }
   }
 
@@ -727,12 +719,7 @@ export async function handleCommunityCatalogRoutes(ctx: RouteContext): Promise<R
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'community-catalog-admin-update');
     }
   }
 
@@ -779,12 +766,7 @@ export async function handleCommunityCatalogRoutes(ctx: RouteContext): Promise<R
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'community-catalog-admin-delete');
     }
   }
 

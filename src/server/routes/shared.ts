@@ -1,5 +1,6 @@
 import { isApprovedOrigin } from '../../utils/auth';
 import type { RateLimitKvLike } from '../../utils/rateLimiter';
+import { redactErrorForServerLog } from '../../utils/securitySanitizer';
 
 export interface D1MetaLike {
   last_row_id?: number;
@@ -58,12 +59,13 @@ export interface CloudflareEnv {
   ANIDUB_CACHE?: KVNamespace | null;
   CHAT_ROOM?: DurableObjectNamespaceLike;
   ADMIN_EMAIL?: string;
+  ADMIN_EMAILS?: string;
+  ADMIN_USER_ID?: string;
+  ADMIN_USER_IDS?: string;
   CLERK_SECRET_KEY?: string;
   CLERK_JWT_KEY?: string;
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
   VITE_CLERK_PUBLISHABLE_KEY?: string;
-  NEXT_PUBLIC_ADMIN_EMAIL?: string;
-  VITE_ADMIN_EMAIL?: string;
   CLERK_AUTHORIZED_PARTIES?: string;
   ALLOWED_ORIGINS?: string;
   IMGBB_API_KEY?: string;
@@ -547,6 +549,57 @@ export async function sendTelegramAlert(
   }
 }
 
+export const API_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+export const PAGE_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self' 'sha256-yyFgEW1EhM+GaTsZEk+v3WdggPh0DesKKuE/nzowdEw=' https://cdn.jsdelivr.net https://*.clerk.accounts.dev https://clerk.anidub-india-a1y.pages.dev https://cdn.protect.clerk.com https://*.clerk.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src 'self' https://*.clerk.accounts.dev https://challenges.cloudflare.com https://www.youtube-nocookie.com https://www.youtube.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+export function buildStandardSecurityHeaders(kind: 'api' | 'page' = 'api'): Record<string, string> {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Content-Security-Policy':
+      kind === 'page' ? PAGE_CONTENT_SECURITY_POLICY : API_CONTENT_SECURITY_POLICY,
+  };
+}
+
+export function withSecurityHeaders(response: Response, kind: 'api' | 'page' = 'page'): Response {
+  const headers = new Headers(response.headers);
+  const defaults = buildStandardSecurityHeaders(kind);
+  for (const [key, value] of Object.entries(defaults)) {
+    if (!headers.has(key)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export function safeInternalErrorResponse(
+  jsonResponse: JsonResponder,
+  request: Request | undefined,
+  err: unknown,
+  contextLabel: string,
+  extraBody?: Record<string, unknown>
+): Response {
+  console.error(`[${contextLabel}]`, redactErrorForServerLog(err));
+  return jsonResponse(
+    {
+      success: false,
+      error: 'Internal server error',
+      ...(extraBody || {}),
+    },
+    500,
+    request,
+    { 'Cache-Control': 'no-store' }
+  );
+}
+
 export function buildJsonResponse(
   data: unknown,
   status = 200,
@@ -565,6 +618,7 @@ export function buildJsonResponse(
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, Upgrade, Connection, x-device-id',
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Origin': resolvedOrigin,
+    ...buildStandardSecurityHeaders('api'),
     ...(extraHeaders || {}),
   };
 

@@ -11,6 +11,7 @@ import {
   unwrapRawD1,
   withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
+import { sanitizePlainText } from '../../../src/utils/securitySanitizer';
 import {
   type ChatReliabilityDeps,
   ensureChatReliabilitySchema,
@@ -41,10 +42,7 @@ export const SUPPORTED_TRANSLATION_LANGS: Record<string, { code: string; label: 
 };
 
 function sanitizeText(raw: unknown, maxLen: number): string {
-  return String(raw || '')
-    .replace(/\u0000/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(raw, maxLen);
 }
 
 export function normalizeTranslationLang(raw: unknown): { code: string; label: string } | null {

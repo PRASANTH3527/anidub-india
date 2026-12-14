@@ -13,6 +13,7 @@ import {
 } from '../utils/seoMeta';
 import { AnimeCard, type AnimeCardData } from './AnimeCard';
 import { SkeletonGrid } from './SkeletonGrid';
+import { safeJsonLdStringify } from '../utils/securitySanitizer';
 
 export interface LanguageLandingViewProps {
   language: string;
@@ -218,7 +219,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
 
   const jsonLd = useMemo(
     () =>
-      JSON.stringify({
+      safeJsonLdStringify({
         '@context': 'https://schema.org',
         '@type': 'CollectionPage',
         name: `Best ${displayLanguage} Dubbed Anime in India`,

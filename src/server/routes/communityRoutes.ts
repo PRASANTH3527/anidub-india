@@ -18,9 +18,11 @@ import {
   ensureAnimeReportsTable,
   getErrorMessage,
   resolveTelegramCredentials,
+  safeInternalErrorResponse,
   sendTelegramAlert,
   type RouteContext,
 } from './shared';
+import { sanitizePlainText, sanitizeSafeHttpUrl } from '../../utils/securitySanitizer';
 
 function parseIssueTypesField(rawIssueTypes: unknown, fallbackIssueType: unknown): string[] {
   if (Array.isArray(rawIssueTypes)) {
@@ -167,7 +169,10 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       if (msg.includes('no such table')) {
         return jsonResponse({ success: true, count: 0, updates: [], data: [] }, 200, request);
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err), updates: [], data: [] }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'dub-updates-get', {
+        updates: [],
+        data: [],
+      });
     }
   }
 
@@ -247,11 +252,12 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           request
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: getErrorMessage(err), hasMore: false, nextBeforeId: null, messages: [], data: [] },
-          500,
-          request
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'chat-get', {
+          hasMore: false,
+          nextBeforeId: null,
+          messages: [],
+          data: [],
+        });
       }
     }
 
@@ -322,7 +328,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           request,
           userId: session.userId,
           messageText: String(rawText),
-          kv: env.RATE_LIMIT_KV ?? null,
+          kv: env.RATE_LIMIT_KV ?? env.ANIDUB_CACHE ?? null,
         });
         const rlHeaders = buildRateLimitHeaders(chatRateLimit);
         if (!chatRateLimit.allowed) {
@@ -338,14 +344,23 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           );
         }
 
-        const cleanUser = senderCheck.verifiedUsername.slice(0, 50);
+        const cleanUser = sanitizePlainText(senderCheck.verifiedUsername, 50) || 'AnimeFan';
         const cleanClerkId = session.userId;
-        const cleanText = String(rawText).slice(0, 1000);
-        const cleanTimestamp = String(timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        const cleanText = sanitizePlainText(rawText, 1000);
+        if (!cleanText) {
+          return jsonResponse({ error: 'Missing message text' }, 400, request, rlHeaders);
+        }
+        const cleanTimestamp = sanitizePlainText(
+          timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          64
+        );
         const cleanRating = rating !== undefined && rating !== null && !isNaN(Number(rating)) ? Number(rating) : null;
-        const cleanLanguage = language || dub_language || dubLanguage ? String(language || dub_language || dubLanguage).slice(0, 30) : null;
+        const cleanLanguage =
+          language || dub_language || dubLanguage
+            ? sanitizePlainText(language || dub_language || dubLanguage, 30) || null
+            : null;
         const cleanIsReview = Boolean(isReview || is_review || cleanRating) ? 1 : 0;
-        const cleanAvatar = avatar || user_avatar || avatar_url ? String(avatar || user_avatar || avatar_url).slice(0, 500) : null;
+        const cleanAvatar = sanitizeSafeHttpUrl(avatar || user_avatar || avatar_url, 500);
 
         if (env.DB) {
           try {
@@ -386,7 +401,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           } catch (insertErr) {
             const errMsg = getErrorMessage(insertErr).toLowerCase();
             if (!errMsg.includes('no such column')) {
-              return jsonResponse({ success: false, error: getErrorMessage(insertErr) || 'Database insert failed' }, 500, request);
+              return safeInternalErrorResponse(jsonResponse, request, insertErr, 'chat-post-insert');
             }
             try {
               const fallbackInsert = await env.DB.prepare(
@@ -396,7 +411,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
                 .run();
               insertedId = fallbackInsert.meta?.last_row_id || Date.now();
             } catch (fbErr) {
-              return jsonResponse({ success: false, error: getErrorMessage(fbErr) || 'Database insert failed' }, 500, request);
+              return safeInternalErrorResponse(jsonResponse, request, fbErr, 'chat-post-fallback');
             }
           }
 
@@ -440,7 +455,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
           rlHeaders
         );
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'chat-post');
       }
     }
   }
@@ -473,7 +488,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
 
       return jsonResponse({ success: true }, 201, request);
     } catch (err) {
-      return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'feedback-post');
     }
   }
 
@@ -542,7 +557,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       }
       return jsonResponse({ feedback: [] }, 200, request);
     } catch (err) {
-      return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'feedback-get');
     }
   }
 
@@ -588,7 +603,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       }
       return jsonResponse({ success: true, id: feedbackId, status: nextStatus }, 200, request);
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'feedback-patch');
     }
   }
 
@@ -612,7 +627,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
       }
       return jsonResponse({ success: true, id: feedbackId }, 200, request);
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'feedback-delete');
     }
   }
 
@@ -633,32 +648,29 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         );
       }
 
-      const animeTitle = String(body.animeTitle || body.anime_title || '').trim().slice(0, 200);
-      const rawField = String(body.field || body.targetField || body.reportField || '')
-        .trim()
-        .slice(0, 150);
-      const rawSeason = String(
-        body.affected_season || body.affectedSeason || body.season || ''
-      )
-        .trim()
-        .slice(0, 80);
-      const rawLanguage = String(
-        body.affected_language || body.affectedLanguage || body.language || ''
-      )
-        .trim()
-        .slice(0, 60);
-      const rawSourceUrl = String(
-        body.official_source_url || body.officialSourceUrl || body.sourceUrl || body.source_url || ''
-      )
-        .trim()
-        .slice(0, 400);
-      const rawIssueType = String(body.issueType || body.issue_type || body.reason || '')
-        .trim()
-        .slice(0, 150);
+      const animeTitle = sanitizePlainText(body.animeTitle || body.anime_title, 200);
+      const rawField = sanitizePlainText(body.field || body.targetField || body.reportField, 150);
+      const rawSeason = sanitizePlainText(
+        body.affected_season || body.affectedSeason || body.season,
+        80
+      );
+      const rawLanguage = sanitizePlainText(
+        body.affected_language || body.affectedLanguage || body.language,
+        60
+      );
+      const rawSourceUrl =
+        sanitizeSafeHttpUrl(
+          body.official_source_url || body.officialSourceUrl || body.sourceUrl || body.source_url,
+          400
+        ) || '';
+      const rawIssueType = sanitizePlainText(body.issueType || body.issue_type || body.reason, 150);
       const issueTypesArray = parseIssueTypesField(
         body.issue_types ?? body.issueTypes,
         rawIssueType || rawField
-      ).slice(0, 10);
+      )
+        .map((item) => sanitizePlainText(item, 80))
+        .filter(Boolean)
+        .slice(0, 10);
       const issueType = (
         rawField
           ? rawIssueType && rawIssueType.toLowerCase() !== rawField.toLowerCase()
@@ -666,12 +678,8 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
             : rawField
           : rawIssueType || issueTypesArray.join('; ')
       ).slice(0, 150);
-      const rawDetails = String(body.details ?? body.description ?? body.notes ?? '')
-        .trim()
-        .slice(0, 500);
-      const rawDesc = String(body.description ?? body.details ?? body.notes ?? '')
-        .trim()
-        .slice(0, 2000);
+      const rawDetails = sanitizePlainText(body.details ?? body.description ?? body.notes, 500);
+      const rawDesc = sanitizePlainText(body.description ?? body.details ?? body.notes, 2000);
       const description = (
         /^\[META\s+/i.test(rawDesc)
           ? rawDesc
@@ -864,12 +872,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'reports-post');
     }
   }
 
@@ -1084,12 +1087,10 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err), reports: [], data: [] },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-reports-get', {
+        reports: [],
+        data: [],
+      });
     }
   }
 
@@ -1217,12 +1218,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-reports-patch');
     }
   }
 
@@ -1304,12 +1300,7 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-reports-delete');
     }
   }
 

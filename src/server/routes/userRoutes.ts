@@ -6,7 +6,8 @@ import {
 } from '../../utils/personalAnimeTracker';
 import { validateServerImageUpload, validateExternalImageUrl } from '../../utils/submissionValidation';
 import { removeCommunityCatalogVote, syncCommunityCatalogVote } from './communityCatalogRoutes';
-import { getErrorMessage, type RouteContext } from './shared';
+import { getErrorMessage, safeInternalErrorResponse, type RouteContext } from './shared';
+import { sanitizePlainText } from '../../utils/securitySanitizer';
 
 const PERSONAL_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -74,7 +75,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
 
       const apiKey = env.IMGBB_API_KEY;
       if (!apiKey) {
-        return jsonResponse({ error: 'Server configuration error: IMGBB_API_KEY environment variable is not set.' }, 500, request);
+        return jsonResponse({ error: 'Image upload service is not configured.' }, 503, request);
       }
 
       const formData = new FormData();
@@ -130,8 +131,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         request
       );
     } catch (err) {
-      const safeMessage = getErrorMessage(err).replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
-      return jsonResponse({ success: false, error: safeMessage }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'upload-post');
     }
   }
 
@@ -152,7 +152,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
       } catch (err) {
         const msg = getErrorMessage(err).toLowerCase();
         if (!msg.includes('no such table')) {
-          return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+          return safeInternalErrorResponse(jsonResponse, request, err, 'user-profile-get');
         }
       }
       return jsonResponse(
@@ -172,7 +172,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
     if (method === 'PUT') {
       try {
         const body = (await request.json()) as Record<string, unknown>;
-        if (!body.username) return jsonResponse({ error: 'Username is required' }, 400, request);
+        const cleanUsername = sanitizePlainText(body.username, 50);
+        if (!cleanUsername) return jsonResponse({ error: 'Username is required' }, 400, request);
+        const cleanBio = sanitizePlainText(body.bio, 500);
         const avatarCheck = validateExternalImageUrl(body.avatar_url, { required: false, fieldName: 'Avatar URL' });
         if (!avatarCheck.ok) {
           return jsonResponse({ error: avatarCheck.error }, 400, request);
@@ -189,17 +191,17 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           )
             .bind(
               userId,
-              String(body.username).trim().slice(0, 50),
+              cleanUsername,
               session.email || `${userId}@clerk.user`,
               safeAvatarUrl.slice(0, 500),
               session.isAdmin ? 'admin' : 'user',
-              String(body.bio || '').slice(0, 500)
+              cleanBio
             )
             .run();
         }
         return jsonResponse({ success: true, userId }, 200, request);
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'user-profile-put');
       }
     }
   }
@@ -239,7 +241,10 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           );
         }
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err), data: [], watchlist: [] }, 500, request, { 'Cache-Control': 'no-store' });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'watchlist-get', {
+          data: [],
+          watchlist: [],
+        });
       }
       return jsonResponse({ data: [], watchlist: [], user_id: session.userId }, 200, request, { 'Cache-Control': 'no-store' });
     }
@@ -273,7 +278,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request, { 'Cache-Control': 'no-store' });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'watchlist-post');
       }
     }
 
@@ -308,7 +313,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request, { 'Cache-Control': 'no-store' });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'watchlist-delete');
       }
     }
 
@@ -383,9 +388,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           'Cache-Control': 'no-store',
         });
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-          'Cache-Control': 'no-store',
-        });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'progress-get');
       }
     }
 
@@ -449,9 +452,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-          'Cache-Control': 'no-store',
-        });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'progress-put');
       }
     }
 
@@ -472,9 +473,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           .run();
         return jsonResponse({ success: true, animeId }, 200, request, { 'Cache-Control': 'no-store' });
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-          'Cache-Control': 'no-store',
-        });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'progress-delete');
       }
     }
 
@@ -520,8 +519,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         if (getErrorMessage(err).toLowerCase().includes('no such table')) {
           return jsonResponse({ success: true, follows: [], data: [] }, 200, request, { 'Cache-Control': 'no-store' });
         }
-        return jsonResponse({ success: false, error: getErrorMessage(err), follows: [], data: [] }, 500, request, {
-          'Cache-Control': 'no-store',
+        return safeInternalErrorResponse(jsonResponse, request, err, 'follows-get', {
+          follows: [],
+          data: [],
         });
       }
     }
@@ -549,9 +549,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           'Cache-Control': 'no-store',
         });
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-          'Cache-Control': 'no-store',
-        });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'follows-post');
       }
     }
 
@@ -578,9 +576,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           'Cache-Control': 'no-store',
         });
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-          'Cache-Control': 'no-store',
-        });
+        return safeInternalErrorResponse(jsonResponse, request, err, 'follows-delete');
       }
     }
 
@@ -634,8 +630,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           'Cache-Control': 'no-store',
         });
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err), alerts: [], unreadCount: 0 }, 500, request, {
-        'Cache-Control': 'no-store',
+      return safeInternalErrorResponse(jsonResponse, request, err, 'alerts-get', {
+        alerts: [],
+        unreadCount: 0,
       });
     }
   }
@@ -670,9 +667,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
       if (getErrorMessage(err).toLowerCase().includes('no such table')) {
         return jsonResponse({ success: true }, 200, request, { 'Cache-Control': 'no-store' });
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-        'Cache-Control': 'no-store',
-      });
+      return safeInternalErrorResponse(jsonResponse, request, err, 'alerts-read-post');
     }
   }
 
@@ -729,12 +724,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: getErrorMessage(err), data: [] },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'personal-anime-get', {
+          data: [],
+        });
       }
     }
 
@@ -814,12 +806,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: getErrorMessage(err) },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'personal-anime-post');
       }
     }
 
@@ -987,12 +974,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: getErrorMessage(err) },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'personal-anime-put');
       }
     }
 
@@ -1043,12 +1025,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { success: false, error: getErrorMessage(err) },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'personal-anime-delete');
       }
     }
 

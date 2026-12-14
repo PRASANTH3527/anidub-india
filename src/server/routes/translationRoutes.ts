@@ -10,7 +10,12 @@ import {
   type AnimeTranslationRecord,
 } from '../../utils/animeTranslations';
 import { recordTranslationVersion } from './adminPhase35Routes';
-import { getErrorMessage, type D1DatabaseLike, type RouteContext } from './shared';
+import {
+  getErrorMessage,
+  safeInternalErrorResponse,
+  type D1DatabaseLike,
+  type RouteContext,
+} from './shared';
 import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
   buildPublicLiveSqlClause,
@@ -738,12 +743,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-auto-synopsis');
     }
   }
 
@@ -774,9 +774,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-        'Cache-Control': 'no-store',
-      });
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-purge-auto');
     }
   }
 
@@ -1008,7 +1006,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-public-synopsis');
     }
   }
 
@@ -1262,7 +1260,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         throw tableErr;
       }
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-public-list');
     }
   }
 
@@ -1383,9 +1381,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-        'Cache-Control': 'no-store',
-      });
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-admin-list');
     }
   }
 
@@ -1564,9 +1560,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
           { 'Cache-Control': 'no-store' }
         );
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
-        'Cache-Control': 'no-store',
-      });
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-admin-upsert');
     }
   }
 
@@ -1655,7 +1649,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
           request
         );
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-admin-status');
     }
   }
 
@@ -1701,7 +1695,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
       if (isMissingTranslationsTableError(err)) {
         return jsonResponse({ success: true, deleted: { anime_id: animeId, locale } }, 200, request);
       }
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'translation-admin-delete');
     }
   }
 

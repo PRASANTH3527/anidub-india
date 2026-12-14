@@ -16,6 +16,7 @@ import {
   withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
 import { sanitizeAndValidateChatMessage } from '../../../src/utils/chatModeration';
+import { sanitizePlainText } from '../../../src/utils/securitySanitizer';
 
 export type DmPermissionLevel = 'everyone' | 'followers_only' | 'nobody';
 export type DmRequestStatus = 'ACCEPTED' | 'PENDING' | 'DECLINED';
@@ -51,12 +52,7 @@ function isValidHandle(handle: string): boolean {
 }
 
 function sanitizeSafeText(value: unknown, maxLen: number): string {
-  return String(value ?? '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(value, maxLen);
 }
 
 // Per-user DM send rate limiting (max 6 messages per 10s, min 800ms between messages)

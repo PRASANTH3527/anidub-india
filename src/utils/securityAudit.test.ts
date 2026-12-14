@@ -471,18 +471,19 @@ test('Security Audit 8: Vite envPrefix, runtime /api/config Clerk fallback, unif
   const roomStatusJson: any = await roomStatusRes.json();
   assert.equal(roomStatusJson.durableObject, 'ChatRoom');
 
-  // Verify VITE_ADMIN_EMAIL and quoted ADMIN_EMAIL in env bindings are resolved
-  assert.equal(getAuthorizedAdminEmail({ VITE_ADMIN_EMAIL: 'vite-admin@anidub.in' }), 'vite-admin@anidub.in');
+  // Verify VITE_ADMIN_EMAIL is strictly ignored on the server while quoted server-only ADMIN_EMAIL is resolved
+  assert.equal(getAuthorizedAdminEmail({ VITE_ADMIN_EMAIL: 'vite-admin@anidub.in' }), '');
   assert.equal(getAuthorizedAdminEmail({ ADMIN_EMAIL: '"quoted-admin@anidub.in"' }), 'quoted-admin@anidub.in');
 
-  // Verify /api/admin/verify returns detailed error when CLERK_SECRET_KEY is missing in env bindings
+  // Verify /api/admin/verify rejects missing auth config without leaking internal env variable names
   const missingKeyRes = await edgeEntryModule.default.fetch(
     new Request('https://anidub.in/api/admin/verify'),
     { DB: null }
   );
   assert.equal(missingKeyRes.status, 401);
   const missingKeyJson: any = await missingKeyRes.json();
-  assert.ok(missingKeyJson.error.includes('Missing CLERK_SECRET_KEY in env bindings'));
+  assert.equal(missingKeyJson.error.includes('CLERK_SECRET_KEY'), false);
+  assert.ok(missingKeyJson.error.length > 0);
 
   // Verify /api/admin/verify returns detailed error when token is missing
   const missingTokenRes = await edgeEntryModule.default.fetch(

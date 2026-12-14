@@ -39,6 +39,7 @@ import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
   getErrorMessage,
   isMissingColumnError,
+  safeInternalErrorResponse,
   upgradeLegacyDubMatrixStatusConstraint,
   type D1DatabaseLike,
   type RouteContext,
@@ -436,11 +437,11 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
               ? await searchAniListCandidates(query)
               : await searchJikanCandidates(query);
           fallbackNotice = `Primary provider (${provider}) timed out or rate-limited; fetched from ${usedProvider}.`;
-        } catch (secondaryErr) {
+        } catch {
           return jsonResponse(
             {
               success: false,
-              error: `External metadata search unavailable (${getErrorMessage(primaryErr)} / ${getErrorMessage(secondaryErr)}).`,
+              error: 'External metadata search is temporarily unavailable. Please try again shortly.',
               candidates: [],
             },
             502,
@@ -463,12 +464,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err), candidates: [] },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-metadata-search', {
+        candidates: [],
+      });
     }
   }
 
@@ -542,12 +540,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err), rows: [] },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-dub-matrix-list', {
+        rows: [],
+      });
     }
   }
 
@@ -727,12 +722,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-dub-matrix-bulk');
     }
   }
 
@@ -812,12 +802,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err), rows: [] },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-anime-dub-matrix-get', {
+        rows: [],
+      });
     }
   }
 
@@ -1112,12 +1099,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-anime-dub-matrix-put');
     }
   }
 
@@ -1252,12 +1234,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-data-health');
     }
   }
 
@@ -1361,7 +1338,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-moderation-inbox');
     }
   }
 
@@ -1427,7 +1404,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         });
       } catch (err) {
         if (!isMissingOpsProTableError(err)) {
-          return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+          return safeInternalErrorResponse(jsonResponse, request, err, 'admin-dub-review-mod');
         }
       }
     }
@@ -1539,7 +1516,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           animeIds: existingRev?.anime_id ? [existingRev.anime_id] : [],
         });
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-review-mod');
       }
     }
 
@@ -1595,7 +1572,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-import-csv-dry-run');
     }
   }
 
@@ -1665,7 +1642,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err), logs: [] }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-activity-logs', {
+        logs: [],
+      });
     }
   }
 
@@ -1826,12 +1805,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        { success: false, error: getErrorMessage(err) },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-community-activity');
     }
   }
 

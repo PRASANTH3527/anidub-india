@@ -9,9 +9,11 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  safeInternalErrorResponse,
   unwrapRawD1,
   withLazySchemaRecovery,
 } from './shared';
+import { sanitizePlainText } from '../../utils/securitySanitizer';
 import {
   computeRankFromXp,
   ensureCommunityPhase1Schema,
@@ -97,10 +99,7 @@ const ensuredPhase2DbSet = new WeakSet<object>();
 const legacyChatSchemaCache = new WeakMap<object, boolean>();
 
 function sanitizeText(raw: unknown, maxLen: number): string {
-  return String(raw || '')
-    .replace(/\u0000/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(raw, maxLen);
 }
 
 function sanitizeRoomId(raw: unknown): string {
@@ -735,12 +734,7 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
           }
         );
       } catch (err) {
-        return jsonResponse(
-          { error: `Failed to load community pulse: ${getErrorMessage(err)}` },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'community-pulse-get');
       }
     }
 

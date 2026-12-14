@@ -67,10 +67,12 @@ import {
 import {
   getErrorMessage,
   isMissingColumnError,
+  safeInternalErrorResponse,
   sendTelegramAlert,
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+import { sanitizePlainText, sanitizeSafeHttpUrl } from '../../utils/securitySanitizer';
 import {
   KV_KEY_CATALOG_INDEX,
   KV_KEY_CATALOG_SUMMARY,
@@ -1004,7 +1006,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-summary');
     }
   }
 
@@ -1136,7 +1138,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err), data: [] }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-schedule', { data: [] });
     }
   }
 
@@ -1376,8 +1378,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
       return jsonResponse({ data: [], total: 0, mode: 'index' }, 200, request);
     } catch (err) {
-      console.error('D1 Catalog Index Error:', err);
-      return jsonResponse({ data: [], total: 0, mode: 'index', error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-index', {
+        data: [],
+        total: 0,
+        mode: 'index',
+      });
     }
   }
 
@@ -1932,25 +1937,17 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             }
           );
         } catch (dbErr) {
-          console.error('D1 Catalog Query Error:', dbErr);
           const errMeta = buildPaginatedMeta(0, page, limit);
-          return jsonResponse(
-            {
-              success: false,
-              error: `Database query failed: ${getErrorMessage(dbErr)}`,
-              data: [],
-              meta: errMeta,
-              pagination: {
-                page: errMeta.currentPage,
-                limit: errMeta.limit,
-                total: 0,
-                totalPages: errMeta.totalPages,
-              },
+          return safeInternalErrorResponse(jsonResponse, request, dbErr, 'anime-catalog', {
+            data: [],
+            meta: errMeta,
+            pagination: {
+              page: errMeta.currentPage,
+              limit: errMeta.limit,
+              total: 0,
+              totalPages: errMeta.totalPages,
             },
-            500,
-            request,
-            { 'Cache-Control': 'no-store' }
-          );
+          });
         }
       }
 
@@ -1973,7 +1970,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       );
     } catch (err) {
-      return jsonResponse({ error: getErrorMessage(err) }, 500);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-catalog-outer');
     }
   }
 
@@ -2345,7 +2342,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-create');
     }
   }
 
@@ -2523,7 +2520,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         request
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'anime-submit');
     }
   }
 
@@ -2794,7 +2791,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           }
         }
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-detail');
       }
 
       return jsonResponse({ error: 'Anime not found' }, 404, request);
@@ -3656,7 +3653,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
           );
         } catch (err) {
-          return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+          return safeInternalErrorResponse(jsonResponse, request, err, 'anime-update');
         }
       }
       return jsonResponse({ success: true, id }, 200, request);
@@ -3714,7 +3711,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
         );
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-delete');
       }
     }
   }
@@ -3742,7 +3739,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           return jsonResponse({ error: 'Authentication required', requiresAuth: true }, 401, request);
         }
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-        const comment = String(body.comment || '').trim();
+        const comment = sanitizePlainText(body.comment || '', 2000);
         const hasRatingInput =
           body.rating !== undefined && body.rating !== null && String(body.rating).trim() !== '';
         const parsedHalfRating = hasRatingInput ? parseHalfPointScore(body.rating) : null;
@@ -3761,11 +3758,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           );
         }
 
-        const cleanUserName = String(body.user_name || session.username || 'Anonymous').slice(0, 50);
-        const cleanUserAvatar = String(body.user_avatar || '').slice(0, 500);
+        const cleanUserName =
+          sanitizePlainText(body.user_name || session.username || 'Anonymous', 50) || 'Anonymous';
+        const cleanUserAvatar = sanitizeSafeHttpUrl(body.user_avatar || '', 500);
         const cleanRating = parsedHalfRating ?? 10;
-        const cleanLanguage = String(body.language || body.dub_language || 'Hindi').trim().slice(0, 40) || 'Hindi';
-        const cleanComment = comment.slice(0, 2000);
+        const cleanLanguage =
+          sanitizePlainText(body.language || body.dub_language || 'Hindi', 40) || 'Hindi';
+        const cleanComment = comment;
         const isSpoilerBool = Boolean(body.spoiler ?? body.spoilers ?? body.is_spoiler ?? body.isSpoiler);
         const isSpoilerInt = isSpoilerBool ? 1 : 0;
         let createdReviewId: number | null = null;
@@ -3834,7 +3833,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           request
         );
       } catch (err) {
-        return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-review-create');
       }
     }
 
@@ -3940,7 +3939,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
         return jsonResponse({ success: true, upvotes: 1, popularity: 1 });
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-upvote');
       }
     }
 
@@ -4020,7 +4019,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
         return jsonResponse({ success: true, likes: 1, likesCount: 1 });
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-like');
       }
     }
   }
@@ -4116,7 +4115,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           request
         );
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-rate-post');
       }
     }
 
@@ -4171,7 +4170,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           request
         );
       } catch (err) {
-        return jsonResponse({ error: getErrorMessage(err) }, 500, request);
+        return safeInternalErrorResponse(jsonResponse, request, err, 'anime-rate-get');
       }
     }
   }

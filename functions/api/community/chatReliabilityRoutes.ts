@@ -12,6 +12,7 @@ import {
   unwrapRawD1,
   withLazySchemaRecovery,
 } from '../../../src/server/routes/shared';
+import { sanitizePlainText } from '../../../src/utils/securitySanitizer';
 import {
   computeRankFromXp,
   ensureCommunityPhase1Schema,
@@ -56,10 +57,7 @@ const ensuredReliabilityDbSet = new WeakSet<object>();
 export const legacyChatSchemaCache = new WeakMap<object, boolean>();
 
 function sanitizeText(raw: unknown, maxLen: number): string {
-  return String(raw || '')
-    .replace(/\u0000/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(raw, maxLen);
 }
 
 export function sanitizeRoomId(raw: unknown): string {

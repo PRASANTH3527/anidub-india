@@ -19,7 +19,6 @@ import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
 } from '../../utils/moderationStatus';
-import { redactSensitiveTokens } from '../../utils/adminLegacyRestore';
 import {
   analyzeD1HealthRows,
   MAX_PROBE_BATCH_SIZE,
@@ -32,7 +31,11 @@ import {
 import { recordAdminActivityLog } from './adminOpsProRoutes';
 import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
 import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
-import { getErrorMessage, type D1DatabaseLike, type RouteContext } from './shared';
+import {
+  safeInternalErrorResponse,
+  type D1DatabaseLike,
+  type RouteContext,
+} from './shared';
 
 async function getAnimeTableColumns(db: D1DatabaseLike): Promise<Set<string>> {
   try {
@@ -144,16 +147,9 @@ export async function handleAdminDiagnosticsRoutes(
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        {
-          success: false,
-          error: redactSensitiveTokens(getErrorMessage(err)),
-          sources,
-        },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-diagnostics-health', {
+        sources,
+      });
     }
   }
 
@@ -235,17 +231,10 @@ export async function handleAdminDiagnosticsRoutes(
         { 'Cache-Control': 'no-store' }
       );
     } catch (err) {
-      return jsonResponse(
-        {
-          success: false,
-          error: redactSensitiveTokens(getErrorMessage(err)),
-          sources,
-          results: [],
-        },
-        500,
-        request,
-        { 'Cache-Control': 'no-store' }
-      );
+      return safeInternalErrorResponse(jsonResponse, request, err, 'admin-diagnostics-probe', {
+        sources,
+        results: [],
+      });
     }
   }
 
@@ -364,14 +353,11 @@ export async function handleAdminDiagnosticsRoutes(
         withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
-      return jsonResponse(
-        {
-          success: false,
-          error: redactSensitiveTokens(getErrorMessage(err)),
-        },
-        500,
+      return safeInternalErrorResponse(
+        jsonResponse,
         request,
-        { 'Cache-Control': 'no-store' }
+        err,
+        'admin-diagnostics-sync-ratings'
       );
     }
   }

@@ -533,4 +533,234 @@ export function checkFreeTierWriteRateLimit(params: {
   };
 }
 
+// ============================================================================
+// Centralized KV-Backed Public Write Rate Limiter (ANIDUB_CACHE / RATE_LIMIT_KV)
+// ============================================================================
+
+export interface PublicWriteRatePolicy {
+  bucket: string;
+  maxPerIp: number;
+  maxPerUser: number;
+  windowMs: number;
+}
+
+const defaultPublicWriteRateStore = new Map<string, RateLimitWindowRecord>();
+
+export function clearPublicWriteRateStore(
+  store: Map<string, RateLimitWindowRecord> = defaultPublicWriteRateStore
+): void {
+  store.clear();
+}
+
+/**
+ * Resolves the appropriate edge rate-limit policy for any public mutating API route.
+ * Returns null for read-only methods, admin routes (already strictly authenticated),
+ * or routes with their own dedicated limiters (`/api/track`).
+ */
+export function resolvePublicWriteRatePolicy(
+  path: string,
+  method: string
+): PublicWriteRatePolicy | null {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  if (upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'OPTIONS') {
+    return null;
+  }
+  if (!path.startsWith('/api/')) return null;
+  if (path.startsWith('/api/admin/')) return null;
+  if (path === '/api/track') return null;
+  if (path === '/api/analytics/event') {
+    return { bucket: 'telemetry', maxPerIp: 60, maxPerUser: 60, windowMs: 60_000 };
+  }
+  if (
+    path === '/api/feedback' ||
+    path === '/api/submit-feedback' ||
+    path === '/api/reports' ||
+    path === '/api/report' ||
+    path === '/api/anime-reports' ||
+    path === '/api/anime/submit' ||
+    path === '/api/community/dub-requests'
+  ) {
+    return { bucket: 'submissions', maxPerIp: 10, maxPerUser: 8, windowMs: 60_000 };
+  }
+  if (
+    path === '/api/chat' ||
+    path === '/api/chat/messages' ||
+    path.startsWith('/api/community/chat') ||
+    path.startsWith('/api/dm') ||
+    path.startsWith('/api/social/dm')
+  ) {
+    return { bucket: 'chat_dm', maxPerIp: 24, maxPerUser: 15, windowMs: 60_000 };
+  }
+  if (
+    path.includes('/reviews') ||
+    path.includes('/dub-reviews') ||
+    path.includes('/user-ratings') ||
+    path === '/api/rate'
+  ) {
+    return { bucket: 'reviews', maxPerIp: 15, maxPerUser: 12, windowMs: 60_000 };
+  }
+  if (path === '/api/upload') {
+    return { bucket: 'upload', maxPerIp: 12, maxPerUser: 10, windowMs: 60_000 };
+  }
+  return { bucket: 'public_write', maxPerIp: 40, maxPerUser: 30, windowMs: 60_000 };
+}
+
+/**
+ * Enforces IP + optional authenticated user rate limits on public write endpoints
+ * using Cloudflare KV (`ANIDUB_CACHE` / `RATE_LIMIT_KV`) with a short TTL and
+ * bounded per-isolate in-memory fallback.
+ */
+export async function enforcePublicWriteRateLimit(params: {
+  request: Request;
+  path: string;
+  method: string;
+  userId?: string | null;
+  kv?: RateLimitKvLike | null;
+  nowMs?: number;
+  store?: Map<string, RateLimitWindowRecord>;
+  overridePolicy?: Partial<PublicWriteRatePolicy>;
+}): Promise<RateLimitCheckResult | null> {
+  const basePolicy = resolvePublicWriteRatePolicy(params.path, params.method);
+  if (!basePolicy) return null;
+
+  const policy: PublicWriteRatePolicy = {
+    ...basePolicy,
+    ...(params.overridePolicy || {}),
+  };
+  const nowMs = params.nowMs ?? Date.now();
+  const clientIp = extractClientIp(params.request);
+  const store = params.store ?? defaultPublicWriteRateStore;
+
+  const ipResult = await checkFixedBucket({
+    bucketKey: `rl:write:${policy.bucket}:ip:${clientIp}`,
+    limit: Math.max(1, policy.maxPerIp),
+    windowMs: Math.max(1000, policy.windowMs),
+    nowMs,
+    kv: params.kv,
+    store,
+  });
+
+  if (!ipResult.allowed) {
+    return {
+      allowed: false,
+      limit: policy.maxPerIp,
+      remaining: 0,
+      resetAtMs: ipResult.resetAtMs,
+      retryAfterSeconds: ipResult.retryAfterSeconds,
+      clientIp,
+    };
+  }
+
+  const cleanUserId = typeof params.userId === 'string' ? params.userId.trim() : '';
+  if (cleanUserId) {
+    const userResult = await checkFixedBucket({
+      bucketKey: `rl:write:${policy.bucket}:uid:${cleanUserId}`,
+      limit: Math.max(1, policy.maxPerUser),
+      windowMs: Math.max(1000, policy.windowMs),
+      nowMs,
+      kv: params.kv,
+      store,
+    });
+    if (!userResult.allowed) {
+      return {
+        allowed: false,
+        limit: policy.maxPerUser,
+        remaining: 0,
+        resetAtMs: userResult.resetAtMs,
+        retryAfterSeconds: userResult.retryAfterSeconds,
+        clientIp,
+      };
+    }
+    return {
+      allowed: true,
+      limit: policy.maxPerUser,
+      remaining: userResult.remaining,
+      resetAtMs: userResult.resetAtMs,
+      retryAfterSeconds: userResult.retryAfterSeconds,
+      clientIp,
+    };
+  }
+
+  return {
+    allowed: true,
+    limit: policy.maxPerIp,
+    remaining: ipResult.remaining,
+    resetAtMs: ipResult.resetAtMs,
+    retryAfterSeconds: ipResult.retryAfterSeconds,
+    clientIp,
+  };
+}
+
+// ============================================================================
+// Malicious Scraper & Automated Bot Protection (User-Agent Guard)
+// ============================================================================
+
+const MALICIOUS_SCRAPER_UA_PATTERN =
+  /\b(sqlmap|nikto|nmap|masscan|zgrab|nuclei|acunetix|netsparker|dirbuster|gobuster|wpscan|havij|nessus|openvas|scrapy|python-requests|python-urllib|aiohttp|go-http-client|libwww-perl|lwp-trivial|httrack|ahrefsbot|semrushbot|mj12bot|dotbot|bytespider|petalbot|gptbot|ccbot|claudebot|amazonbot)\b|wget\//i;
+
+const LEGITIMATE_CRAWLER_UA_PATTERN =
+  /\b(googlebot|bingbot|duckduckbot|applebot|twitterbot|facebookexternalhit|whatsapp|discordbot|telegrambot|slackbot|linkedinbot)\b/i;
+
+const HEAVY_API_PREFIXES = [
+  '/api/anime',
+  '/api/schedule',
+  '/api/community',
+  '/api/dubs',
+  '/api/social',
+  '/api/reviews',
+  '/api/feedback',
+  '/api/reports',
+  '/api/report',
+  '/api/chat',
+  '/api/translate',
+  '/api/search',
+  '/api/upload',
+];
+
+export interface BotCheckResult {
+  blocked: boolean;
+  reason?: string;
+}
+
+/**
+ * Inspects User-Agent and Cloudflare edge headers on heavy & mutating API routes
+ * to block known malicious scrapers/scanners and empty/blank User-Agent probes
+ * without interfering with normal browsers, legitimate search engines, or local unit tests.
+ */
+export function checkBotAbuseRequest(request: Request, path: string): BotCheckResult {
+  if (!path.startsWith('/api/')) return { blocked: false };
+  const method = String(request.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') return { blocked: false };
+
+  const isMutating = method !== 'GET' && method !== 'HEAD';
+  const isHeavyRoute = HEAVY_API_PREFIXES.some((prefix) => path.startsWith(prefix));
+  if (!isMutating && !isHeavyRoute) {
+    return { blocked: false };
+  }
+
+  const rawUa = request.headers.get('user-agent');
+  const trimmedUa = rawUa !== null ? rawUa.trim() : '';
+
+  // Block explicitly blank User-Agent header (`User-Agent: ""`), or missing UA on real Cloudflare edge requests (CF-Ray)
+  const isCloudflareEdge = Boolean(request.headers.get('cf-ray'));
+  if ((rawUa !== null && trimmedUa === '') || (rawUa === null && isCloudflareEdge)) {
+    return { blocked: true, reason: 'missing_user_agent' };
+  }
+
+  if (!trimmedUa) {
+    return { blocked: false };
+  }
+
+  if (LEGITIMATE_CRAWLER_UA_PATTERN.test(trimmedUa)) {
+    return { blocked: false };
+  }
+
+  if (MALICIOUS_SCRAPER_UA_PATTERN.test(trimmedUa)) {
+    return { blocked: true, reason: 'blocked_automated_scraper' };
+  }
+
+  return { blocked: false };
+}
+
+
 

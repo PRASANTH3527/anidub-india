@@ -12,7 +12,12 @@ import {
   formatRelativeTimeAgo,
   type TrafficSourceChannel,
 } from '../../utils/analytics';
-import { getErrorMessage, isMissingColumnError, type RouteContext } from './shared';
+import {
+  getErrorMessage,
+  isMissingColumnError,
+  safeInternalErrorResponse,
+  type RouteContext,
+} from './shared';
 
 export { isAnalyticsBotUserAgent };
 
@@ -520,7 +525,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
       }
 
       const rateLimit = await checkAnalyticsRateLimit(request, {
-        kv: env.RATE_LIMIT_KV ?? null,
+        kv: env.RATE_LIMIT_KV ?? env.ANIDUB_CACHE ?? null,
       });
       const rateLimitHeaders: Record<string, string> = {
         'X-RateLimit-Limit': String(rateLimit.limit),
@@ -919,7 +924,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         rateLimitHeaders
       );
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'analytics-track');
     }
   }
 
@@ -1602,7 +1607,7 @@ export async function handleAnalyticsRoutes(ctx: RouteContext): Promise<Response
         'Cache-Control': 'private, max-age=300',
       });
     } catch (err) {
-      return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);
+      return safeInternalErrorResponse(jsonResponse, request, err, 'analytics-dashboard');
     }
   }
 

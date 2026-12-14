@@ -20,15 +20,10 @@ export const TEMP_BYPASS_ADMIN_AUTH = false;
 
 export interface EnvBindings {
   ADMIN_EMAIL?: string;
-  VITE_ADMIN_EMAIL?: string;
-  NEXT_PUBLIC_ADMIN_EMAIL?: string;
+  ADMIN_EMAILS?: string;
   ADMIN_USER_ID?: string;
   ADMIN_USER_IDS?: string;
-  VITE_ADMIN_USER_ID?: string;
-  NEXT_PUBLIC_ADMIN_USER_ID?: string;
   CLERK_SECRET_KEY?: string;
-  VITE_CLERK_SECRET_KEY?: string;
-  NEXT_PUBLIC_CLERK_SECRET_KEY?: string;
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
   VITE_CLERK_PUBLISHABLE_KEY?: string;
   CLERK_PUBLISHABLE_KEY?: string;
@@ -74,60 +69,47 @@ export function getEnvBinding(key: string, env?: EnvBindings | null): string | u
 }
 
 /**
- * Returns the configured ADMIN_EMAIL from Cloudflare `env` bindings (`env.ADMIN_EMAIL` or `env.VITE_ADMIN_EMAIL` or `env.NEXT_PUBLIC_ADMIN_EMAIL`),
- * falling back to client build-time `import.meta.env` in the browser.
- * Returns '' if not configured (fails closed).
+ * Returns all configured server-side admin email addresses from `ADMIN_EMAIL` and `ADMIN_EMAILS`
+ * (comma-separated). Never reads client-exposed `VITE_*` or `import.meta.env` variables.
  */
-export function getAuthorizedAdminEmail(env?: EnvBindings | null): string {
-  const directBinding =
-    cleanEnvValue(env?.ADMIN_EMAIL) ||
-    cleanEnvValue(env?.VITE_ADMIN_EMAIL) ||
-    cleanEnvValue(env?.NEXT_PUBLIC_ADMIN_EMAIL);
+export function getAuthorizedAdminEmails(env?: EnvBindings | null): string[] {
+  const candidates: Array<string | undefined> = [
+    cleanEnvValue(env?.ADMIN_EMAIL),
+    cleanEnvValue(env?.ADMIN_EMAILS),
+    getEnvBinding('ADMIN_EMAIL', env),
+    getEnvBinding('ADMIN_EMAILS', env),
+  ];
 
-  const serverEnvEmail =
-    directBinding ||
-    getEnvBinding('ADMIN_EMAIL', env) ||
-    getEnvBinding('VITE_ADMIN_EMAIL', env) ||
-    getEnvBinding('NEXT_PUBLIC_ADMIN_EMAIL', env);
-
-  let clientEnvEmail: string | undefined;
-  try {
-    clientEnvEmail =
-      cleanEnvValue((import.meta as any).env?.VITE_ADMIN_EMAIL) ||
-      cleanEnvValue((import.meta as any).env?.NEXT_PUBLIC_ADMIN_EMAIL) ||
-      cleanEnvValue((import.meta as any).env?.ADMIN_EMAIL);
-  } catch {
-    // import.meta.env may not exist in all runtimes
+  const deduped = new Set<string>();
+  for (const raw of candidates) {
+    if (!raw) continue;
+    for (const part of raw.split(',')) {
+      const cleaned = cleanEnvValue(part).toLowerCase();
+      if (cleaned) deduped.add(cleaned);
+    }
   }
-
-  return (serverEnvEmail || clientEnvEmail || '').trim().toLowerCase();
+  return Array.from(deduped);
 }
 
 /**
- * Returns configured Clerk Admin user IDs (`ADMIN_USER_ID`, `ADMIN_USER_IDS`, `VITE_ADMIN_USER_ID`, `NEXT_PUBLIC_ADMIN_USER_ID`).
- * Supports comma-separated lists. Never trusts client-supplied headers.
+ * Returns the primary configured ADMIN_EMAIL from server-only `env` bindings (`ADMIN_EMAIL` / `ADMIN_EMAILS`).
+ * Returns '' if not configured (fails closed).
+ */
+export function getAuthorizedAdminEmail(env?: EnvBindings | null): string {
+  return getAuthorizedAdminEmails(env)[0] || '';
+}
+
+/**
+ * Returns configured server-only Clerk Admin user IDs (`ADMIN_USER_ID`, `ADMIN_USER_IDS`).
+ * Supports comma-separated lists. Never reads client-exposed `VITE_*` variables or client headers.
  */
 export function getAuthorizedAdminUserIds(env?: EnvBindings | null): string[] {
   const candidates: Array<string | undefined> = [
     cleanEnvValue(env?.ADMIN_USER_ID),
     cleanEnvValue(env?.ADMIN_USER_IDS),
-    cleanEnvValue(env?.VITE_ADMIN_USER_ID),
-    cleanEnvValue(env?.NEXT_PUBLIC_ADMIN_USER_ID),
     getEnvBinding('ADMIN_USER_ID', env),
     getEnvBinding('ADMIN_USER_IDS', env),
-    getEnvBinding('VITE_ADMIN_USER_ID', env),
-    getEnvBinding('NEXT_PUBLIC_ADMIN_USER_ID', env),
   ];
-
-  try {
-    candidates.push(
-      cleanEnvValue((import.meta as any).env?.VITE_ADMIN_USER_ID),
-      cleanEnvValue((import.meta as any).env?.NEXT_PUBLIC_ADMIN_USER_ID),
-      cleanEnvValue((import.meta as any).env?.ADMIN_USER_ID)
-    );
-  } catch {
-    // import.meta.env may not exist in all runtimes
-  }
 
   const deduped = new Set<string>();
   for (const raw of candidates) {
@@ -185,14 +167,14 @@ export function hasVerifiedClerkAdminRole(subject?: any): boolean {
 export function isAuthorizedClerkAdmin(subject?: any, env?: EnvBindings | null): boolean {
   if (!subject) return false;
 
-  const authorizedEmail = getAuthorizedAdminEmail(env);
+  const authorizedEmails = getAuthorizedAdminEmails(env);
   const authorizedUserIds = getAuthorizedAdminUserIds(env);
 
   if (typeof subject === 'string') {
     const cleaned = cleanEnvValue(subject);
     if (!cleaned) return false;
     if (authorizedUserIds.includes(cleaned)) return true;
-    return Boolean(authorizedEmail && cleaned.toLowerCase() === authorizedEmail);
+    return authorizedEmails.includes(cleaned.toLowerCase());
   }
 
   if (subject.id === 'guest' || subject.sub === 'guest') return false;
@@ -206,7 +188,7 @@ export function isAuthorizedClerkAdmin(subject?: any, env?: EnvBindings | null):
     return true;
   }
 
-  if (!authorizedEmail) return false;
+  if (authorizedEmails.length === 0) return false;
   if (subject.email_verified === false) return false;
 
   // Clerk User / UserResource shape: require primary email AND verification.status === 'verified'
@@ -227,7 +209,7 @@ export function isAuthorizedClerkAdmin(subject?: any, env?: EnvBindings | null):
 
     const primaryAddress = cleanEnvValue(primaryEntry.emailAddress || primaryEntry.email).toLowerCase();
     const isPrimaryVerified = primaryEntry?.verification?.status === 'verified';
-    return Boolean(primaryAddress && primaryAddress === authorizedEmail && isPrimaryVerified);
+    return Boolean(primaryAddress && authorizedEmails.includes(primaryAddress) && isPrimaryVerified);
   }
 
   // Verified JWT claim / session object shape: require email_verified === true
@@ -241,7 +223,7 @@ export function isAuthorizedClerkAdmin(subject?: any, env?: EnvBindings | null):
 
   const isClaimVerified =
     subject.email_verified === true || subject.verification?.status === 'verified';
-  return Boolean(claimEmail === authorizedEmail && isClaimVerified);
+  return Boolean(authorizedEmails.includes(claimEmail) && isClaimVerified);
 }
 
 /**
@@ -439,10 +421,7 @@ export async function getAuth(req?: any, env?: EnvBindings | null): Promise<Veri
 
   const secretKey =
     cleanEnvValue(resolvedEnv?.CLERK_SECRET_KEY) ||
-    cleanEnvValue(resolvedEnv?.VITE_CLERK_SECRET_KEY) ||
-    cleanEnvValue(resolvedEnv?.NEXT_PUBLIC_CLERK_SECRET_KEY) ||
     getEnvBinding('CLERK_SECRET_KEY', resolvedEnv) ||
-    getEnvBinding('VITE_CLERK_SECRET_KEY', resolvedEnv) ||
     '';
 
   const publishableKey =
@@ -456,23 +435,16 @@ export async function getAuth(req?: any, env?: EnvBindings | null): Promise<Veri
 
   const jwtKey =
     cleanEnvValue(resolvedEnv?.CLERK_JWT_KEY) ||
-    cleanEnvValue(resolvedEnv?.VITE_CLERK_JWT_KEY) ||
     getEnvBinding('CLERK_JWT_KEY', resolvedEnv) ||
     '';
 
-  const configuredAdminEmail = getAuthorizedAdminEmail(resolvedEnv);
+  const configuredAdminEmails = getAuthorizedAdminEmails(resolvedEnv);
 
-  // Strict verification: require CLERK_SECRET_KEY or CLERK_JWT_KEY in env bindings
+  // Strict verification: require server-only CLERK_SECRET_KEY or CLERK_JWT_KEY in env bindings
   if (!secretKey && !jwtKey) {
-    const boundKeys =
-      resolvedEnv && typeof resolvedEnv === 'object'
-        ? Object.keys(resolvedEnv).filter(
-            (k) => resolvedEnv[k] !== undefined && resolvedEnv[k] !== null && resolvedEnv[k] !== ''
-          )
-        : [];
     return {
       ...emptySession,
-      error: `Missing CLERK_SECRET_KEY in env bindings (bound keys: ${boundKeys.length ? boundKeys.join(', ') : 'none'})`,
+      error: 'Authentication service is not configured.',
     };
   }
 
@@ -604,7 +576,7 @@ export async function getAuth(req?: any, env?: EnvBindings | null): Promise<Veri
   const hasClerkAdminRole =
     hasVerifiedClerkAdminRole(clerkUserObj) || hasVerifiedClerkAdminRole(verifiedPayload);
   const matchesAdminEmail = Boolean(
-    configuredAdminEmail && normalizedEmail && normalizedEmail === configuredAdminEmail
+    configuredAdminEmails.length > 0 && normalizedEmail && configuredAdminEmails.includes(normalizedEmail)
   );
   const matchesVerifiedAdminEmail = Boolean(matchesAdminEmail && primaryEmailVerified === true);
   const isAdmin = matchesAdminId || hasClerkAdminRole || matchesVerifiedAdminEmail;
@@ -612,9 +584,9 @@ export async function getAuth(req?: any, env?: EnvBindings | null): Promise<Veri
   let adminError: string | undefined;
   if (!isAdmin) {
     if (matchesAdminEmail && !primaryEmailVerified) {
-      adminError = 'Forbidden: Primary email is not verified (email_verified === true required)';
+      adminError = 'Forbidden: Primary email is not verified.';
     } else if (!normalizedEmail && userLookupError) {
-      adminError = `Unauthorized: Unable to verify Clerk account email (${userLookupError})`;
+      adminError = 'Unauthorized: Unable to verify account identity.';
     } else {
       adminError = 'Forbidden: Unauthorized access';
     }
@@ -747,10 +719,7 @@ export async function verifyChatTokenDirect(
 
   const secretKey =
     cleanEnvValue(env?.CLERK_SECRET_KEY) ||
-    cleanEnvValue(env?.VITE_CLERK_SECRET_KEY) ||
-    cleanEnvValue(env?.NEXT_PUBLIC_CLERK_SECRET_KEY) ||
     getEnvBinding('CLERK_SECRET_KEY', env) ||
-    getEnvBinding('VITE_CLERK_SECRET_KEY', env) ||
     '';
 
   const publishableKey =
@@ -764,14 +733,13 @@ export async function verifyChatTokenDirect(
 
   const jwtKey =
     cleanEnvValue(env?.CLERK_JWT_KEY) ||
-    cleanEnvValue(env?.VITE_CLERK_JWT_KEY) ||
     getEnvBinding('CLERK_JWT_KEY', env) ||
     '';
 
   if (!secretKey && !jwtKey) {
     return {
       ...emptySession,
-      error: 'Missing CLERK_SECRET_KEY in env bindings',
+      error: 'Authentication service is not configured.',
     };
   }
 
@@ -804,7 +772,7 @@ export async function verifyChatTokenDirect(
 
   const userId = verifiedPayload.sub.trim();
   const sessionId = typeof verifiedPayload.sid === 'string' ? verifiedPayload.sid : null;
-  const configuredAdminEmail = getAuthorizedAdminEmail(env);
+  const configuredAdminEmails = getAuthorizedAdminEmails(env);
 
   const clerkClient = secretKey
     ? createClerkClient({
@@ -860,9 +828,9 @@ export async function verifyChatTokenDirect(
     (userId && authorizedUserIds.includes(userId)) ||
       hasVerifiedClerkAdminRole(clerkUserObj) ||
       hasVerifiedClerkAdminRole(verifiedPayload) ||
-      (configuredAdminEmail &&
+      (configuredAdminEmails.length > 0 &&
         normalizedEmail &&
-        normalizedEmail === configuredAdminEmail &&
+        configuredAdminEmails.includes(normalizedEmail) &&
         primaryEmailVerified === true)
   );
 
@@ -977,14 +945,25 @@ export function validateAndRateLimitFeedback(
 
   // 3. Malicious script / XSS / SQLi pattern check before stripping tags
   const combinedRaw = `${rawName} ${rawEmail} ${rawMessage}`;
-  if (/<\s*script|javascript:|onerror\s*=|onload\s*=|union\s+select|drop\s+table/i.test(combinedRaw)) {
+  if (
+    /<\s*(?:script|iframe|object|embed|svg|math)\b|(?:javascript|vbscript|data)\s*:|\bon[a-z]+\s*=|union\s+select|drop\s+table/i.test(
+      combinedRaw
+    )
+  ) {
     return { ok: false, status: 400, error: 'Invalid characters or script content detected.' };
   }
 
-  // 4. Sanitize HTML tags & normalize whitespace
-  const cleanMessage = rawMessage.replace(/<[^>]*>/g, '').trim();
-  const cleanName = (rawName.replace(/<[^>]*>/g, '').trim() || 'Anonymous');
-  const cleanEmail = rawEmail.replace(/<[^>]*>/g, '').trim();
+  // 4. Sanitize HTML tags, residual angle brackets, and control chars
+  const stripHtmlAndControls = (value: string): string =>
+    value
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/[<>]/g, '')
+      .trim();
+
+  const cleanMessage = stripHtmlAndControls(rawMessage);
+  const cleanName = stripHtmlAndControls(rawName) || 'Anonymous';
+  const cleanEmail = stripHtmlAndControls(rawEmail);
 
   // 5. Length & format validation
   if (cleanMessage.length < 5) {

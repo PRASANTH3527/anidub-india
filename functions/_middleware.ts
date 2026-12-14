@@ -3,6 +3,7 @@ import {
   type HTMLRewriterConstructorLike,
   resolveAnimeSeoResponse,
 } from '../src/utils/seoMeta';
+import { withSecurityHeaders } from '../src/server/routes/shared';
 
 export interface PagesMiddlewareContext {
   request: Request;
@@ -58,7 +59,9 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
 
   const animeRouteMatch = pathname.match(/^\/anime\/([^/]+)\/?$/i);
   if (!animeRouteMatch) {
-    return next();
+    const res = await next();
+    const contentType = res.headers.get('content-type') || '';
+    return contentType.includes('text/html') ? withSecurityHeaders(res, 'page') : res;
   }
 
   let baseHtmlResponse: Response | null = null;
@@ -94,7 +97,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
 
   // Avoid duplicate rewriting if downstream route handler (`functions/anime/[id].ts`) already rewrote the HTML
   if (baseHtmlResponse.headers.get('X-AniDub-Seo') === '1') {
-    return baseHtmlResponse;
+    return withSecurityHeaders(baseHtmlResponse, 'page');
   }
 
   let idOrSlug = '';
@@ -105,18 +108,19 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
   }
 
   if (!idOrSlug) {
-    return baseHtmlResponse;
+    return withSecurityHeaders(baseHtmlResponse, 'page');
   }
 
   try {
-    return await resolveAnimeSeoResponse({
+    const seoRes = await resolveAnimeSeoResponse({
       request,
       db: env?.DB ?? null,
       idOrSlug,
       baseHtmlResponse,
       RewriterCtor,
     });
+    return withSecurityHeaders(seoRes, 'page');
   } catch {
-    return baseHtmlResponse;
+    return withSecurityHeaders(baseHtmlResponse, 'page');
   }
 }

@@ -14,7 +14,11 @@ import {
   resolveDubHubSeoResponse,
 } from './utils/dubHubs';
 
-import type { KVNamespace } from './server/routes/shared';
+import {
+  buildStandardSecurityHeaders,
+  withSecurityHeaders,
+  type KVNamespace,
+} from './server/routes/shared';
 
 export { ChatRoom };
 
@@ -41,7 +45,7 @@ function getEdgeCorsHeaders(request: Request, env: EdgeEnv): Record<string, stri
   const resolvedOrigin =
     origin && isApprovedOrigin(origin, env)
       ? origin
-      : 'https://anidub-india-a1y.pages.dev';
+      : 'https://anidub.in';
 
   return {
     Vary: 'Origin',
@@ -49,6 +53,7 @@ function getEdgeCorsHeaders(request: Request, env: EdgeEnv): Record<string, stri
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, Upgrade, Connection, x-device-id',
     'Access-Control-Allow-Credentials': 'true',
+    ...buildStandardSecurityHeaders('api'),
   };
 }
 
@@ -88,6 +93,7 @@ export default {
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'public, max-age=3600',
+          ...buildStandardSecurityHeaders('api'),
         },
       });
     }
@@ -121,14 +127,17 @@ export default {
         ).trim();
         const baseRes = await fetchIndexHtml();
         try {
-          return await resolveAnimeSeoResponse({
-            request,
-            db: env.DB ?? null,
-            idOrSlug,
-            baseHtmlResponse: baseRes,
-          });
+          return withSecurityHeaders(
+            await resolveAnimeSeoResponse({
+              request,
+              db: env.DB ?? null,
+              idOrSlug,
+              baseHtmlResponse: baseRes,
+            }),
+            'page'
+          );
         } catch {
-          return baseRes;
+          return withSecurityHeaders(baseRes, 'page');
         }
       }
 
@@ -137,13 +146,16 @@ export default {
         if (parsedLang) {
           const baseRes = await fetchIndexHtml();
           try {
-            return resolveLanguageSeoResponse({
-              request,
-              languageSlug: parsedLang.slug,
-              baseHtmlResponse: baseRes,
-            });
+            return withSecurityHeaders(
+              resolveLanguageSeoResponse({
+                request,
+                languageSlug: parsedLang.slug,
+                baseHtmlResponse: baseRes,
+              }),
+              'page'
+            );
           } catch {
-            return baseRes;
+            return withSecurityHeaders(baseRes, 'page');
           }
         }
       }
@@ -151,13 +163,16 @@ export default {
       if (isGetOrHead && parseDubHubPath(url.pathname)) {
         const baseRes = await fetchIndexHtml();
         try {
-          return await resolveDubHubSeoResponse({
-            request,
-            db: env.DB ?? null,
-            baseHtmlResponse: baseRes,
-          });
+          return withSecurityHeaders(
+            await resolveDubHubSeoResponse({
+              request,
+              db: env.DB ?? null,
+              baseHtmlResponse: baseRes,
+            }),
+            'page'
+          );
         } catch {
-          return baseRes;
+          return withSecurityHeaders(baseRes, 'page');
         }
       }
 
@@ -166,13 +181,17 @@ export default {
         try {
           const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');
           const routeMeta = buildRouteSeoMeta(url.pathname, url.origin, requestedLocale);
-          return applySeoMetaWithHtmlRewriter(baseRes, routeMeta);
+          return withSecurityHeaders(applySeoMetaWithHtmlRewriter(baseRes, routeMeta), 'page');
         } catch {
-          return baseRes;
+          return withSecurityHeaders(baseRes, 'page');
         }
       }
 
-      return env.ASSETS.fetch(request);
+      const assetResponse = await env.ASSETS.fetch(request);
+      const assetContentType = assetResponse.headers.get('content-type') || '';
+      return assetContentType.includes('text/html')
+        ? withSecurityHeaders(assetResponse, 'page')
+        : assetResponse;
     }
 
     return new Response(JSON.stringify({ ok: false, error: 'Static assets binding (ASSETS) is not configured.' }), {

@@ -8,6 +8,8 @@
  * - Strict YouTube official trailer parsing & privacy-enhanced embed URL construction
  */
 
+import { sanitizePlainText } from './securitySanitizer';
+
 export interface DubReviewScores {
   voice_acting: number;
   voice_casting: number;
@@ -442,7 +444,7 @@ export function validateDubReviewPayload(input: Record<string, unknown>): {
   ok: false;
   error: string;
 } {
-  const dubLanguage = String(input.dub_language || '').trim();
+  const dubLanguage = sanitizePlainText(input.dub_language, 40);
   if (!dubLanguage || dubLanguage.length > 40) {
     return { ok: false, error: 'Please select a valid dub language.' };
   }
@@ -470,10 +472,11 @@ export function validateDubReviewPayload(input: Record<string, unknown>): {
   const emotional_delivery = parseScore(input.emotional_delivery, 'Emotional Delivery');
   if (typeof emotional_delivery === 'string') return { ok: false, error: emotional_delivery };
 
-  const rawText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
-  if (rawText.length > 2000) {
+  const rawInputText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
+  if (rawInputText.length > 2000) {
     return { ok: false, error: 'Review text must be 2000 characters or fewer.' };
   }
+  const rawText = sanitizePlainText(rawInputText, 2000);
 
   const autoSpoiler = rawText.length > 0 && /spoiler|dies|death|ending|betray|final boss/i.test(rawText);
   const hasSpoilers = Boolean(input.has_spoilers) || autoSpoiler ? 1 : 0;
@@ -776,10 +779,11 @@ export function validateAnimeUserRatingPayload(input: Record<string, unknown>): 
     return { ok: false, error: 'Rating must be between 1 and 10 in 0.5 increments.' };
   }
 
-  const rawText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
-  if (rawText.length > 2000) {
+  const rawInputText = typeof input.review_text === 'string' ? input.review_text.trim() : '';
+  if (rawInputText.length > 2000) {
     return { ok: false, error: 'Review text must be 2000 characters or fewer.' };
   }
+  const rawText = sanitizePlainText(rawInputText, 2000);
 
   const autoSpoiler = rawText.length > 0 && /spoiler|dies|death|ending|betray|final boss/i.test(rawText);
   const hasSpoilers = Boolean(input.has_spoilers) || autoSpoiler ? 1 : 0;

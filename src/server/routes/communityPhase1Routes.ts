@@ -9,8 +9,10 @@ import {
   type D1PreparedStatementLike,
   type RouteContext,
   getErrorMessage,
+  safeInternalErrorResponse,
   withLazySchemaRecovery,
 } from './shared';
+import { sanitizePlainText } from '../../utils/securitySanitizer';
 import {
   createSocialNotification,
   notifyHandleMentions,
@@ -86,10 +88,7 @@ export function isValidHandle(handle: string): boolean {
 }
 
 function sanitizeSafeText(raw: unknown, maxLen: number): string {
-  return String(raw || '')
-    .replace(/\u0000/g, '')
-    .trim()
-    .slice(0, maxLen);
+  return sanitizePlainText(raw, maxLen);
 }
 
 function sanitizeSafeUrl(raw: unknown): string | null {
@@ -1217,12 +1216,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           { 'Cache-Control': 'no-store' }
         );
       } catch (err) {
-        return jsonResponse(
-          { error: `Failed to load profile: ${getErrorMessage(err)}` },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'profiles-get');
       }
     }
 
@@ -1465,12 +1459,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
             { 'Cache-Control': 'no-store' }
           );
         }
-        return jsonResponse(
-          { error: `Failed to update profile: ${getErrorMessage(err)}` },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'profiles-me-put');
       }
     }
 
@@ -2063,12 +2052,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           rows = res?.results || [];
         }
       } catch (err) {
-        return jsonResponse(
-          { error: `Failed to fetch community posts: ${getErrorMessage(err)}` },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'community-posts-get');
       }
 
       // Filter out blocked/muted authors, private authors whom viewer doesn't follow, and apply feed filter
@@ -2891,12 +2875,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
           rows = res?.results || [];
         }
       } catch (err) {
-        return jsonResponse(
-          { error: `Failed to fetch dub requests: ${getErrorMessage(err)}` },
-          500,
-          request,
-          { 'Cache-Control': 'no-store' }
-        );
+        return safeInternalErrorResponse(jsonResponse, request, err, 'dub-requests-get');
       }
 
       const upvotedIds = new Set<string>();
