@@ -7,9 +7,12 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   createEmptySeasonPartDraft,
   filterLanguageRowsBySeasonPart,
+  formatSeasonPartBadgeText,
+  formatSeasonPartCardNote,
   formatSeasonPartPillLabel,
   formatSeasonPartSummaryText,
   normalizeSeasonParts,
+  resolvePartLanguageCardMetadata,
   serializeSeasonPartDrafts,
   toSeasonPartDrafts,
   type SeasonPartItem,
@@ -181,6 +184,40 @@ test('seasonParts utilities normalize, format pills/summaries, filter languages,
   assert.deepEqual(nextDraft.languages, ['Tamil']);
   const serialized = serializeSeasonPartDrafts(drafts);
   assert.deepEqual(serialized, parts);
+
+  // Per-part language card metadata overrides
+  assert.equal(formatSeasonPartCardNote(parts[0]), 'Part 1: East Blue (Ep 1-61)');
+  assert.equal(formatSeasonPartBadgeText(parts[0]), '61/61 eps • Part 1');
+  assert.deepEqual(resolvePartLanguageCardMetadata(parts[0]), {
+    platformText: 'Netflix',
+    noteText: 'Part 1: East Blue (Ep 1-61)',
+    badgeText: '61/61 eps • Part 1',
+    badgeTone: 'complete',
+  });
+  assert.deepEqual(resolvePartLanguageCardMetadata(parts[2]), {
+    platformText: 'Crunchyroll',
+    noteText: 'Part 3: Egghead (Ep 1089-1155)',
+    badgeText: '67/67 eps • Part 3',
+    badgeTone: 'complete',
+  });
+  assert.deepEqual(
+    resolvePartLanguageCardMetadata({
+      id: 'part-fallback',
+      partNumber: 4,
+      name: 'Part 4',
+      arcName: 'Elbaf',
+      episodeRange: '',
+      episodes: null,
+      platform: '',
+      languages: ['Hindi'],
+    }),
+    {
+      platformText: null,
+      noteText: 'Part 4: Elbaf',
+      badgeText: 'Part 4',
+      badgeTone: 'complete',
+    }
+  );
 });
 
 test('dubProgress preserves parts on single-season and multi-season mixed_entries while leaving seasons without parts untouched', () => {
@@ -309,6 +346,7 @@ test('Public Detail Page and Admin Editors wire Season Parts / Story Arcs UI cle
   assert.ok(detailSrc.includes('data-testid="season-part-pill-all"'));
   assert.ok(detailSrc.includes('data-testid="season-part-summary-bar"'));
   assert.ok(detailSrc.includes('filterLanguageRowsBySeasonPart'));
+  assert.ok(detailSrc.includes('resolvePartLanguageCardMetadata'));
 
   const editorSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/admin/AdminAnimeEditorView.tsx'),

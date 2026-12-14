@@ -35,6 +35,7 @@ import {
   filterLanguageRowsBySeasonPart,
   formatSeasonPartPillLabel,
   formatSeasonPartSummaryText,
+  resolvePartLanguageCardMetadata,
 } from '../utils/seasonParts';
 import {
   buildIndianDubIntelligenceCards,
@@ -3105,7 +3106,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </div>
 
                         <div
-                          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 py-0.5 snap-x snap-mandatory scroll-smooth touch-pan-x"
                           role="group"
                           aria-label="Season dubbed parts and story arcs"
                         >
@@ -3113,14 +3114,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             type="button"
                             data-testid="season-part-pill-all"
                             aria-pressed={activeSelectedPart === null}
-                            onClick={() => setSelectedPartId('all')}
-                            className={`min-h-[32px] px-3 py-1 rounded-[9px] text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center transition-colors shrink-0 cursor-pointer ${
+                            onClick={(e) => {
+                              setSelectedPartId('all');
+                              e.currentTarget.scrollIntoView({
+                                behavior: 'smooth',
+                                inline: 'nearest',
+                                block: 'nearest',
+                              });
+                            }}
+                            className={`min-h-[34px] px-3 py-1 rounded-[9px] text-[11.5px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all shrink-0 snap-start cursor-pointer ${
                               activeSelectedPart === null
-                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25 shadow-sm'
                                 : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
                             }`}
                           >
-                            All Parts
+                            {activeSelectedPart === null && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-current opacity-90 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>All Parts</span>
                           </button>
 
                           {activeSeasonParts.map((part, partIdx) => {
@@ -3131,14 +3145,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 type="button"
                                 data-testid={`season-part-pill-${part.id}`}
                                 aria-pressed={isPartActive}
-                                onClick={() => setSelectedPartId(part.id)}
-                                className={`min-h-[32px] px-3 py-1 rounded-[9px] text-[11.5px] font-semibold whitespace-nowrap border inline-flex items-center transition-colors shrink-0 cursor-pointer ${
+                                onClick={(e) => {
+                                  setSelectedPartId(part.id);
+                                  e.currentTarget.scrollIntoView({
+                                    behavior: 'smooth',
+                                    inline: 'nearest',
+                                    block: 'nearest',
+                                  });
+                                }}
+                                className={`min-h-[34px] px-3 py-1 rounded-[9px] text-[11.5px] whitespace-nowrap border inline-flex items-center gap-1.5 transition-all shrink-0 snap-start cursor-pointer ${
                                   isPartActive
-                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] font-bold'
-                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] font-bold ring-2 ring-[var(--accent-primary)]/25 shadow-sm'
+                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] font-semibold hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)]'
                                 }`}
                               >
-                                {formatSeasonPartPillLabel(part, partIdx)}
+                                {isPartActive && (
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full bg-current opacity-90 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{formatSeasonPartPillLabel(part, partIdx)}</span>
                               </button>
                             );
                           })}
@@ -3265,8 +3292,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     seasonLangRow.availabilityStatus === 'discontinued' ||
                                     seasonLangRow.availabilityStatus === 'announced')
                               );
-                              const badgeInfo =
-                                isMovie && !seasonLangRow?.availabilityStatus
+                              const partOverride = activeSelectedPart
+                                ? resolvePartLanguageCardMetadata(activeSelectedPart)
+                                : null;
+                              const badgeInfo = partOverride
+                                ? {
+                                    text: partOverride.badgeText,
+                                    tone: partOverride.badgeTone,
+                                  }
+                                : isMovie && !seasonLangRow?.availabilityStatus
                                   ? { text: 'Available', tone: 'available' as const }
                                   : formatSeasonDubEpisodeBadge({
                                       dubbedEpisodes: seasonLangRow?.dubbedEpisodes ?? null,
@@ -3278,39 +3312,46 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                       availabilityStatus: seasonLangRow?.availabilityStatus,
                                       liveScheduleStatus: seasonLangRow?.liveScheduleStatus,
                                     });
-                              const platformText =
-                                platforms.length > 0
+                              const platformText = partOverride?.platformText
+                                ? partOverride.platformText
+                                : platforms.length > 0
                                   ? platforms.join(', ')
                                   : verifiedPlatforms.length > 0
                                     ? verifiedPlatforms.join(', ')
                                     : 'OTT not verified';
                               const langKey = language.toLowerCase();
-                              const customEvidenceNote = seasonLangRow?.evidenceNote?.trim() || null;
+                              const customEvidenceNote = partOverride
+                                ? partOverride.noteText
+                                : seasonLangRow?.evidenceNote?.trim() || null;
                               const activeSeasonNum = activeMatrixSeason?.seasonNumber ?? 1;
                               const totalSeasonsCount = Math.max(1, seasonBreakdowns.length);
-                              const matchingAiringPlatformsForLang = airingWatchPlatforms.filter((p) => {
-                                const explicitPlatSeason = extractSeasonNumber(p.seasonLabel || p.label);
-                                if (explicitPlatSeason !== null && explicitPlatSeason !== activeSeasonNum) {
-                                  return false;
-                                }
-                                if (
-                                  explicitPlatSeason === null &&
-                                  totalSeasonsCount > 1 &&
-                                  seasonLangRow?.liveScheduleStatus !== 'airing' &&
-                                  seasonLangRow?.isComplete
-                                ) {
-                                  return false;
-                                }
-                                const langs = filterIndianDubLanguages(p.languages);
-                                if (langs.length === 0) return true;
-                                return langs.some((l) => l.toLowerCase() === langKey);
-                              });
-                              const matchingPartialPlatformsForLang = resolvedWatchPlatforms.filter((p) => {
-                                if (p.status !== 'Partial') return false;
-                                const langs = filterIndianDubLanguages(p.languages);
-                                if (langs.length === 0) return true;
-                                return langs.some((l) => l.toLowerCase() === langKey);
-                              });
+                              const matchingAiringPlatformsForLang = partOverride
+                                ? []
+                                : airingWatchPlatforms.filter((p) => {
+                                    const explicitPlatSeason = extractSeasonNumber(p.seasonLabel || p.label);
+                                    if (explicitPlatSeason !== null && explicitPlatSeason !== activeSeasonNum) {
+                                      return false;
+                                    }
+                                    if (
+                                      explicitPlatSeason === null &&
+                                      totalSeasonsCount > 1 &&
+                                      seasonLangRow?.liveScheduleStatus !== 'airing' &&
+                                      seasonLangRow?.isComplete
+                                    ) {
+                                      return false;
+                                    }
+                                    const langs = filterIndianDubLanguages(p.languages);
+                                    if (langs.length === 0) return true;
+                                    return langs.some((l) => l.toLowerCase() === langKey);
+                                  });
+                              const matchingPartialPlatformsForLang = partOverride
+                                ? []
+                                : resolvedWatchPlatforms.filter((p) => {
+                                    if (p.status !== 'Partial') return false;
+                                    const langs = filterIndianDubLanguages(p.languages);
+                                    if (langs.length === 0) return true;
+                                    return langs.some((l) => l.toLowerCase() === langKey);
+                                  });
 
                               return (
                                 <div

@@ -184,6 +184,40 @@ export function formatSeasonPartSummaryText(part: SeasonPartItem): string {
   return formatSeasonPartSummarySegments(part).join(' • ');
 }
 
+export interface PartLanguageCardMetadata {
+  platformText: string | null;
+  noteText: string;
+  badgeText: string;
+  badgeTone: 'complete';
+}
+
+export function formatSeasonPartCardNote(part: SeasonPartItem): string {
+  return formatSeasonPartPillLabel(part);
+}
+
+export function formatSeasonPartBadgeText(part: SeasonPartItem): string {
+  const partLabel = part.name.trim() || `Part ${part.partNumber}`;
+  const epsCount =
+    typeof part.episodes === 'number' && Number.isFinite(part.episodes) && part.episodes > 0
+      ? Math.floor(part.episodes)
+      : null;
+  if (epsCount !== null) {
+    return `${epsCount}/${epsCount} eps • ${partLabel}`;
+  }
+  return partLabel;
+}
+
+export function resolvePartLanguageCardMetadata(
+  part: SeasonPartItem
+): PartLanguageCardMetadata {
+  return {
+    platformText: part.platform.trim() || null,
+    noteText: formatSeasonPartCardNote(part),
+    badgeText: formatSeasonPartBadgeText(part),
+    badgeTone: 'complete',
+  };
+}
+
 export function filterLanguageRowsBySeasonPart<T extends { language: string }>(
   rows: T[],
   selectedPart: SeasonPartItem | null
