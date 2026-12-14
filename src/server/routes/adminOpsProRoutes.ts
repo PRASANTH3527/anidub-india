@@ -43,6 +43,8 @@ import {
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
   buildPendingModerationSqlClause,
   buildPublicLiveSqlClause,
@@ -708,6 +710,11 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: Array.from(affectedAnimeIds),
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -717,7 +724,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse(
@@ -1086,6 +1093,11 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [animeId],
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -1097,7 +1109,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse(
@@ -1372,8 +1384,16 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     const hasSpoilers =
       body.has_spoilers !== undefined ? (Boolean(body.has_spoilers) ? 1 : 0) : undefined;
 
+    let kvInvalidated = false;
     if (env.DB) {
       try {
+        const existingDubRev = await env.DB.prepare(
+          'SELECT anime_id FROM dub_reviews WHERE id = ? LIMIT 1'
+        )
+          .bind(revId)
+          .first<{ anime_id?: string | number | null }>()
+          .catch(() => null);
+
         if (rawStatus !== undefined && hasSpoilers !== undefined) {
           await env.DB.prepare(
             "UPDATE dub_reviews SET status = ?, has_spoilers = ?, updated_at = datetime('now') WHERE id = ?"
@@ -1402,6 +1422,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           entity_id: revId,
           summary: `Updated 5-slider dub review #${revId} (${rawStatus ? `status=${rawStatus}` : ''}${hasSpoilers !== undefined ? ` spoilers=${Boolean(hasSpoilers)}` : ''}).`,
         });
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: existingDubRev?.anime_id ? [existingDubRev.anime_id] : [],
+        });
       } catch (err) {
         if (!isMissingOpsProTableError(err)) {
           return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1418,7 +1441,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
       },
       200,
       request,
-      { 'Cache-Control': 'no-store' }
+      withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
     );
   }
 
@@ -1430,6 +1453,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     const revId = Number(genReviewModMatch[1]);
     if (method === 'DELETE') {
       let recycleBinId: number | null = null;
+      let kvInvalidated = false;
       if (env.DB) {
         const existingRev = await env.DB.prepare(
           'SELECT id, anime_id, user_id, user_name, user_avatar, rating, language, comment, created_at FROM reviews WHERE id = ?'
@@ -1460,16 +1484,32 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           entity_id: revId,
           summary: `Soft-deleted general community review #${revId} into Recycle Bin.`,
         });
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: existingRev?.anime_id ? [existingRev.anime_id as string | number] : [],
+        });
       }
-      return jsonResponse({ success: true, id: revId, deleted: true, recycleBinId }, 200, request);
+      return jsonResponse(
+        { success: true, id: revId, deleted: true, recycleBinId },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     }
 
     const body = (await request.json().catch(() => ({}))) as Record<string, any>;
     const isSpoiler = body.is_spoiler !== undefined ? (Boolean(body.is_spoiler) ? 1 : 0) : undefined;
     const status = body.status ? String(body.status).trim().toLowerCase() : undefined;
 
+    let kvInvalidated = false;
     if (env.DB) {
       try {
+        const existingRev = await env.DB.prepare(
+          'SELECT anime_id FROM reviews WHERE id = ? LIMIT 1'
+        )
+          .bind(revId)
+          .first<{ anime_id?: string | number | null }>()
+          .catch(() => null);
+
         if (isSpoiler !== undefined) {
           await env.DB.prepare('UPDATE reviews SET is_spoiler = ? WHERE id = ?')
             .bind(isSpoiler, revId)
@@ -1495,6 +1535,9 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
           entity_id: revId,
           summary: `Moderated general review #${revId} (${status ? `status=${status}` : ''}${isSpoiler !== undefined ? ` spoiler=${Boolean(isSpoiler)}` : ''}).`,
         });
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: existingRev?.anime_id ? [existingRev.anime_id] : [],
+        });
       } catch (err) {
         return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
       }
@@ -1509,7 +1552,7 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
       },
       200,
       request,
-      { 'Cache-Control': 'no-store' }
+      withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
     );
   }
 

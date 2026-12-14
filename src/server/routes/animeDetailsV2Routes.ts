@@ -40,6 +40,7 @@ import { parseLanguageArray } from '../../types';
 import { syncAnimeUserRatingAggregates } from '../../utils/moderationStatus';
 import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
 import { getErrorMessage, type RouteContext } from './shared';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 
 async function resolveCanonicalAnimeId(
   db: RouteContext['env']['DB'],
@@ -441,6 +442,8 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         .bind(animeId, auth.session.userId, dub_language)
         .first();
 
+      await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+
       return jsonResponse(
         {
           success: true,
@@ -503,7 +506,9 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         );
       }
 
+      const animeId = await resolveCanonicalAnimeId(env.DB, decodeURIComponent(deleteReviewMatch[1]).trim());
       await env.DB.prepare('DELETE FROM dub_reviews WHERE id = ?').bind(reviewId).run();
+      await invalidateAnimeKvCache(env, { animeIds: [animeId] });
       return jsonResponse({ success: true, deletedId: reviewId }, 200, request, {
         'Cache-Control': 'no-store',
       });
@@ -652,6 +657,7 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         syncAnimeUserRatingAggregates(env.DB, animeId),
       ]);
       invalidatePublicCatalogMemoryCaches(env.DB);
+      await invalidateAnimeKvCache(env, { animeIds: [animeId] });
 
       return jsonResponse(
         {
@@ -707,6 +713,7 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         syncAnimeUserRatingAggregates(env.DB, animeId),
       ]);
       invalidatePublicCatalogMemoryCaches(env.DB);
+      await invalidateAnimeKvCache(env, { animeIds: [animeId] });
 
       return jsonResponse(
         {
@@ -765,6 +772,7 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         syncAnimeUserRatingAggregates(env.DB, animeId),
       ]);
       invalidatePublicCatalogMemoryCaches(env.DB);
+      await invalidateAnimeKvCache(env, { animeIds: [animeId] });
 
       return jsonResponse(
         {
@@ -920,9 +928,15 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         .bind(franchiseKey, animeId, relationLabel, watchOrder, note)
         .run();
 
-      return jsonResponse({ success: true, franchiseKey, anime_id: animeId, watch_order: watchOrder }, 200, request, {
-        'Cache-Control': 'no-store',
-      });
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+
+      return jsonResponse(
+        { success: true, franchiseKey, anime_id: animeId, watch_order: watchOrder },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       if (isMissingDetailsV2TableError(err)) {
         return jsonResponse({ success: false, tableReady: false, error: 'Migration 003 required.' }, 503, request);
@@ -948,7 +962,14 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
       )
         .bind(franchiseKey, animeId)
         .run();
-      return jsonResponse({ success: true }, 200, request, { 'Cache-Control': 'no-store' });
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+      return jsonResponse(
+        { success: true },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       if (isMissingDetailsV2TableError(err)) {
         return jsonResponse({ success: false, tableReady: false, error: 'Migration 003 required.' }, 503, request);
@@ -1085,6 +1106,8 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         )
         .run();
 
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+
       return jsonResponse(
         {
           success: true,
@@ -1092,7 +1115,7 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
         },
         201,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       if (isMissingDetailsV2TableError(err)) {
@@ -1111,10 +1134,22 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
 
     const castId = Number(adminCastDelMatch[1]);
     try {
+      const existingCast = await env.DB.prepare(
+        'SELECT anime_id FROM anime_cast_entries WHERE id = ? LIMIT 1'
+      )
+        .bind(castId)
+        .first<{ anime_id?: string | number | null }>()
+        .catch(() => null);
       await env.DB.prepare('DELETE FROM anime_cast_entries WHERE id = ?').bind(castId).run();
-      return jsonResponse({ success: true, deletedId: castId }, 200, request, {
-        'Cache-Control': 'no-store',
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: existingCast?.anime_id ? [existingCast.anime_id] : [],
       });
+      return jsonResponse(
+        { success: true, deletedId: castId },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       if (isMissingDetailsV2TableError(err)) {
         return jsonResponse({ success: false, tableReady: false, error: 'Migration 003 required.' }, 503, request);

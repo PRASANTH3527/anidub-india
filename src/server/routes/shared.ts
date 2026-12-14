@@ -40,8 +40,22 @@ export interface DurableObjectNamespaceLike {
   get: (id: unknown) => { fetch: (request: Request) => Promise<Response> };
 }
 
+export interface KVNamespacePutOptions {
+  expiration?: number;
+  expirationTtl?: number;
+  metadata?: unknown;
+}
+
+export interface KVNamespace {
+  get<T = unknown>(key: string, type: 'json'): Promise<T | null>;
+  get(key: string, type?: 'text'): Promise<string | null>;
+  put(key: string, value: string, options?: KVNamespacePutOptions): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 export interface CloudflareEnv {
   DB: D1DatabaseLike | null;
+  ANIDUB_CACHE?: KVNamespace | null;
   CHAT_ROOM?: DurableObjectNamespaceLike;
   ADMIN_EMAIL?: string;
   CLERK_SECRET_KEY?: string;

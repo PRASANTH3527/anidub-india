@@ -30,6 +30,8 @@ import {
   type DiagnosticsScope,
 } from '../../utils/imdbDiagnostics';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
+import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import { getErrorMessage, type D1DatabaseLike, type RouteContext } from './shared';
 
 async function getAnimeTableColumns(db: D1DatabaseLike): Promise<Set<string>> {
@@ -338,6 +340,7 @@ export async function handleAdminDiagnosticsRoutes(
         }
       }
 
+      let kvInvalidated = false;
       if (updatedIds.length > 0) {
         await recordAdminActivityLog(env.DB, {
           actor_email: adminActor,
@@ -346,6 +349,8 @@ export async function handleAdminDiagnosticsRoutes(
           entity_id: updatedIds.join(','),
           summary: `Synced ${updatedIds.length} live rating(s) via IMDb/TMDB/TVMaze diagnostics`,
         });
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: updatedIds });
       }
 
       return jsonResponse(
@@ -356,7 +361,7 @@ export async function handleAdminDiagnosticsRoutes(
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse(

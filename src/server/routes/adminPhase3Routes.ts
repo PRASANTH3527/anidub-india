@@ -43,6 +43,8 @@ import {
   normalizeMissingSearchQuery,
 } from '../../utils/analytics';
 import { recordAdminActivityLog } from './adminOpsProRoutes';
+import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import { archiveEntityToRecycleBin } from './adminPhase35Routes';
 import {
   getLightweightCatalogLookup,
@@ -696,6 +698,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         diff_json: d,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: entries.map((e) => e.anime_id),
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -705,7 +712,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         201,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       const msg = getErrorMessage(err);
@@ -806,6 +813,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         diff_json: { franchiseKey, orderedKeys },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: entries.map((e) => e.anime_id),
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -815,7 +827,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -907,6 +919,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         diff_json: { relation_label: nextRelation, note: nextNote },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: entries.map((e) => e.anime_id),
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -916,7 +933,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1008,6 +1025,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         diff_json: { oldFranchiseKey: oldKey, franchiseKey: nextKey },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: entries.map((e) => e.anime_id),
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -1018,7 +1040,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1083,6 +1105,14 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         summary: `Removed entry ${targetId} from franchise "${franchiseKey}" and re-sequenced watch order.`,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [
+          ...entries.map((e) => e.anime_id),
+          existingFr?.anime_id ? String(existingFr.anime_id) : targetId,
+        ],
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -1093,7 +1123,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1217,6 +1247,14 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           diff_json: { franchiseKey, entries: validatedList },
         });
 
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        const kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: [
+            ...validatedList.map((e) => e.anime_id),
+            ...(existingRes.results || []).map((r) => r.anime_id),
+          ],
+        });
+
         return jsonResponse(
           {
             success: true,
@@ -1225,7 +1263,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
           },
           200,
           request,
-          { 'Cache-Control': 'no-store' }
+          withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
         );
       }
 
@@ -1279,6 +1317,11 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         diff_json: d,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [d.anime_id, ...existingEntries.map((e) => e.anime_id)],
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -1286,7 +1329,7 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1344,11 +1387,16 @@ export async function handleAdminPhase3Routes(ctx: RouteContext): Promise<Respon
         summary: `Soft-deleted anime #${animeId} from franchise "${franchiseKey}" into Recycle Bin.`,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [animeId],
+      });
+
       return jsonResponse(
         { success: true, franchiseKey, deletedAnimeId: animeId, recycleBinId },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);

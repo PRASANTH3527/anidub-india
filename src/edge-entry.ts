@@ -14,10 +14,13 @@ import {
   resolveDubHubSeoResponse,
 } from './utils/dubHubs';
 
+import type { KVNamespace } from './server/routes/shared';
+
 export { ChatRoom };
 
 interface EdgeEnv {
   DB: any;
+  ANIDUB_CACHE?: KVNamespace | null;
   CHAT_ROOM?: any;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   [key: string]: any;

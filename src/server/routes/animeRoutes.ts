@@ -71,6 +71,17 @@ import {
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+import {
+  KV_KEY_CATALOG_INDEX,
+  KV_KEY_CATALOG_SUMMARY,
+  KV_KEY_SCHEDULE,
+  getAnimeDetailKvKey,
+  getCatalogKvKey,
+  invalidateAnimeKvCache,
+  kvGetJson,
+  kvPutJson,
+  withCacheInvalidatedHeader,
+} from '../utils/kvCache';
 
 import {
   BASE_PUBLISHED_CLAUSE,
@@ -955,24 +966,41 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           request
         );
       }
+      const bypassSummaryCache = url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
+      if (!bypassSummaryCache) {
+        const cachedSummary = await kvGetJson<Record<string, unknown>>(env, KV_KEY_CATALOG_SUMMARY);
+        if (cachedSummary) {
+          return jsonResponse(cachedSummary, 200, request, {
+            'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+            'X-Cache': 'HIT',
+          });
+        }
+      }
       const summary = await computeCatalogSummary(env.DB, false, 0);
-      return jsonResponse(
-        {
-          success: true,
-          summary: summary || {
-            totalAnime: 0,
-            totalVotes: 0,
-            airingCount: 0,
-            totalLanguages: 0,
-            languagesList: [],
-            languagesString: '',
-            languageFilters: [],
-          },
+      const summaryPayload = {
+        success: true,
+        summary: summary || {
+          totalAnime: 0,
+          totalVotes: 0,
+          airingCount: 0,
+          totalLanguages: 0,
+          languagesList: [],
+          languagesString: '',
+          languageFilters: [],
         },
+      };
+      if (!bypassSummaryCache) {
+        await kvPutJson(env, KV_KEY_CATALOG_SUMMARY, summaryPayload);
+      }
+      return jsonResponse(
+        summaryPayload,
         200,
         request,
         {
-          'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': bypassSummaryCache
+            ? 'no-store'
+            : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+          ...(!bypassSummaryCache ? { 'X-Cache': 'MISS' } : {}),
         }
       );
     } catch (err) {
@@ -985,6 +1013,16 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
     try {
       if (!env.DB) {
         return jsonResponse({ success: true, count: 0, data: [] }, 200, request);
+      }
+      const bypassScheduleCache = url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
+      if (!bypassScheduleCache) {
+        const cachedSchedule = await kvGetJson<Record<string, unknown>>(env, KV_KEY_SCHEDULE);
+        if (cachedSchedule) {
+          return jsonResponse(cachedSchedule, 200, request, {
+            'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+            'X-Cache': 'HIT',
+          });
+        }
       }
       const scheduleCaps = await getAnimeModerationCapabilities(env.DB);
       const scheduleLiveClause = buildPublicLiveSqlClause(scheduleCaps);
@@ -1078,16 +1116,23 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               : null);
           return Boolean(upcomingStart && upcomingStart <= weekEndIso);
         });
+      const schedulePayload = {
+        success: true,
+        count: results.length,
+        data: results,
+      };
+      if (!bypassScheduleCache) {
+        await kvPutJson(env, KV_KEY_SCHEDULE, schedulePayload);
+      }
       return jsonResponse(
-        {
-          success: true,
-          count: results.length,
-          data: results,
-        },
+        schedulePayload,
         200,
         request,
         {
-          'Cache-Control': 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+          'Cache-Control': bypassScheduleCache
+            ? 'no-store'
+            : 'public, max-age=20, s-maxage=60, stale-while-revalidate=120',
+          ...(!bypassScheduleCache ? { 'X-Cache': 'MISS' } : {}),
         }
       );
     } catch (err) {
@@ -1108,21 +1153,34 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       if (env.DB) {
         const bypassIndexCache = url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
         const dbObj = env.DB as unknown as object;
-        if (!bypassIndexCache && dbObj && typeof dbObj === 'object') {
-          const cachedIdx = catalogIndexCacheByDb.get(dbObj);
-          if (cachedIdx && Date.now() < cachedIdx.expiresAt) {
-            return jsonResponse(
-              {
-                data: cachedIdx.data,
-                total: cachedIdx.data.length,
-                mode: 'index',
-              },
-              200,
-              request,
-              {
-                'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
-              }
+        if (!bypassIndexCache) {
+          if (env.ANIDUB_CACHE) {
+            const cachedIndexPayload = await kvGetJson<Record<string, unknown>>(
+              env,
+              KV_KEY_CATALOG_INDEX
             );
+            if (cachedIndexPayload) {
+              return jsonResponse(cachedIndexPayload, 200, request, {
+                'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+                'X-Cache': 'HIT',
+              });
+            }
+          } else if (dbObj && typeof dbObj === 'object') {
+            const cachedIdx = catalogIndexCacheByDb.get(dbObj);
+            if (cachedIdx && Date.now() < cachedIdx.expiresAt) {
+              return jsonResponse(
+                {
+                  data: cachedIdx.data,
+                  total: cachedIdx.data.length,
+                  mode: 'index',
+                },
+                200,
+                request,
+                {
+                  'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+                }
+              );
+            }
           }
         }
 
@@ -1286,6 +1344,12 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           })
           .sort((a, b) => compareAnimeByExploreSort(a, b, 'default'));
 
+        const indexPayload = {
+          data: lightweight,
+          total: lightweight.length,
+          mode: 'index',
+        };
+
         if (dbObj && typeof dbObj === 'object') {
           catalogIndexCacheByDb.set(dbObj, {
             expiresAt: Date.now() + PUBLIC_CATALOG_MEMORY_TTL_MS,
@@ -1293,18 +1357,19 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           });
         }
 
+        if (!bypassIndexCache) {
+          await kvPutJson(env, KV_KEY_CATALOG_INDEX, indexPayload);
+        }
+
         return jsonResponse(
-          {
-            data: lightweight,
-            total: lightweight.length,
-            mode: 'index',
-          },
+          indexPayload,
           200,
           request,
           {
             'Cache-Control': bypassIndexCache
               ? 'no-store'
               : 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+            ...(!bypassIndexCache ? { 'X-Cache': 'MISS' } : {}),
           }
         );
       }
@@ -1399,7 +1464,49 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           ? languageNameToCode(language).toLowerCase()
           : '';
 
+      const wantsSummary =
+        url.searchParams.get('include_summary') === '1' ||
+        url.searchParams.get('include_summary') === 'true' ||
+        url.searchParams.get('includeSummary') === '1' ||
+        url.searchParams.get('includeSummary') === 'true';
+      const localeParam = normalizeTranslationLocale(
+        url.searchParams.get('locale') || url.searchParams.get('lang')
+      );
+      const bypassCatalogCache =
+        includePending || adminCatalog || url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
+
+      const isUnfilteredPublicCatalog =
+        !bypassCatalogCache &&
+        idsParam === null &&
+        (!genre || genre === 'All' || genre === 'All Genres') &&
+        (!language || language === 'All' || language === 'All Languages') &&
+        (!platform || platform === 'All' || platform === 'All Platforms') &&
+        (!platformsParam || !platformsParam.trim()) &&
+        (!animeType || animeType === 'All' || animeType === 'All Types') &&
+        (!status || status === 'All' || status === 'All Status') &&
+        (!episodeLength || episodeLength === 'any') &&
+        !(Number.isFinite(minRating) && minRating > 0) &&
+        !fullyDubbed &&
+        !verifiedOnly &&
+        !freeLegal &&
+        !tvBroadcast &&
+        !search &&
+        sort === 'default' &&
+        (!localeParam || localeParam === 'en');
+      const catalogKvKey = isUnfilteredPublicCatalog
+        ? getCatalogKvKey(page, limit, wantsSummary)
+        : null;
+
       if (env.DB) {
+        if (catalogKvKey) {
+          const cachedCatalog = await kvGetJson<Record<string, unknown>>(env, catalogKvKey);
+          if (cachedCatalog) {
+            return jsonResponse(cachedCatalog, 200, request, {
+              'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=300',
+              'X-Cache': 'HIT',
+            });
+          }
+        }
         try {
           const catalogCaps = await getAnimeModerationCapabilities(env.DB);
           const basePublishedClause = buildPublicLiveSqlClause(catalogCaps);
@@ -1646,8 +1753,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             orderSql = 'ORDER BY COALESCE(popularity, 0) DESC, LOWER(title) ASC, id DESC';
           }
 
-          const localeParam = normalizeTranslationLocale(url.searchParams.get('locale') || url.searchParams.get('lang'));
-
           let totalItems = 0;
           let meta = buildPaginatedMeta(0, page, limit);
           let results: Record<string, unknown>[] = [];
@@ -1794,37 +1899,36 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             }
           }
 
-          const wantsSummary =
-            url.searchParams.get('include_summary') === '1' ||
-            url.searchParams.get('include_summary') === 'true' ||
-            url.searchParams.get('includeSummary') === '1' ||
-            url.searchParams.get('includeSummary') === 'true';
-
           let summary: Record<string, unknown> | undefined;
           if (wantsSummary) {
             summary = await computeCatalogSummary(env.DB, includePending, totalItems, adminCatalog);
           }
 
-          const bypassCatalogCache =
-            includePending || adminCatalog || url.searchParams.has('_t') || url.searchParams.get('fresh') === '1';
-          return jsonResponse(
-            {
-              data: results,
-              meta,
-              pagination: {
-                page: meta.currentPage,
-                limit: meta.limit,
-                total: meta.totalItems,
-                totalPages: meta.totalPages,
-              },
-              ...(summary ? { summary } : {}),
+          const catalogPayload = {
+            data: results,
+            meta,
+            pagination: {
+              page: meta.currentPage,
+              limit: meta.limit,
+              total: meta.totalItems,
+              totalPages: meta.totalPages,
             },
+            ...(summary ? { summary } : {}),
+          };
+
+          if (catalogKvKey) {
+            await kvPutJson(env, catalogKvKey, catalogPayload);
+          }
+
+          return jsonResponse(
+            catalogPayload,
             200,
             request,
             {
               'Cache-Control': bypassCatalogCache
                 ? 'no-store'
                 : 'public, max-age=60, s-maxage=120, stale-while-revalidate=300',
+              ...(catalogKvKey ? { 'X-Cache': 'MISS' } : {}),
             }
           );
         } catch (dbErr) {
@@ -2211,6 +2315,13 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         },
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: createdId ? [createdId] : [],
+        slugs: [resolvedSlug],
+        resolveFromDb: false,
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -2229,7 +2340,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           streaming_partners: normalizedPartners,
           watch_providers: normalizedPartners,
         },
-        201
+        201,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -2423,6 +2536,28 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         if (env.DB) {
           const session = await getAuth(request, env);
           const cleanLookup = decodeURIComponent(id).trim();
+          const detailLocaleParam = normalizeTranslationLocale(
+            url.searchParams.get('locale') || url.searchParams.get('lang')
+          );
+          const isPublicDetailKvCacheable =
+            !session.isAdmin &&
+            !url.searchParams.get('fresh') &&
+            !url.searchParams.has('_t') &&
+            (!detailLocaleParam || detailLocaleParam === 'en');
+
+          if (isPublicDetailKvCacheable && cleanLookup) {
+            const cachedDetail = await kvGetJson<Record<string, unknown>>(
+              env,
+              getAnimeDetailKvKey(cleanLookup)
+            );
+            if (cachedDetail) {
+              return jsonResponse(cachedDetail, 200, request, {
+                'Cache-Control': 'no-cache',
+                'X-Cache': 'HIT',
+              });
+            }
+          }
+
           const detailCaps = await getAnimeModerationCapabilities(env.DB);
           const detailLiveClause = buildPublicLiveSqlClause(detailCaps);
           const primaryQuery = session.isAdmin
@@ -2594,7 +2729,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               (typeof anime.created_at === 'string' && anime.created_at.trim()) ||
               null;
 
-            const localeParam = normalizeTranslationLocale(url.searchParams.get('locale') || url.searchParams.get('lang'));
+            const localeParam = detailLocaleParam;
             let publishedTranslation = null;
             if (localeParam && localeParam !== 'en') {
               const trMap = await fetchPublishedTranslationsMap(env.DB, [String(anime.id)], localeParam);
@@ -2631,12 +2766,29 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                 ? mergePublishedTranslation(basePayload, publishedTranslation, localeParam)
                 : basePayload;
 
+            if (isPublicDetailKvCacheable) {
+              const keysToStore = new Set<string>();
+              if (anime.id !== undefined && anime.id !== null && String(anime.id).trim()) {
+                keysToStore.add(getAnimeDetailKvKey(String(anime.id)));
+              }
+              if (typeof anime.slug === 'string' && anime.slug.trim()) {
+                keysToStore.add(getAnimeDetailKvKey(anime.slug));
+              }
+              if (cleanLookup) {
+                keysToStore.add(getAnimeDetailKvKey(cleanLookup));
+              }
+              await Promise.all(
+                Array.from(keysToStore).map((k) => kvPutJson(env, k, finalPayload))
+              );
+            }
+
             return jsonResponse(
               finalPayload,
               200,
               request,
               {
                 'Cache-Control': url.searchParams.get('fresh') ? 'no-store' : 'no-cache',
+                ...(isPublicDetailKvCacheable ? { 'X-Cache': 'MISS' } : {}),
               }
             );
           }
@@ -3452,6 +3604,24 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             ? updatedOfficialSourceUrl
             : String(updatedRecordSnapshot?.official_source_url || '');
 
+          invalidatePublicCatalogMemoryCaches(env.DB);
+          const kvInvalidated = await invalidateAnimeKvCache(env, {
+            animeIds: [
+              id,
+              existingRecordBeforeUpdate?.id as string | number | undefined,
+              updatedRecordSnapshot?.id as string | number | undefined,
+            ],
+            slugs: [
+              typeof existingRecordBeforeUpdate?.slug === 'string'
+                ? existingRecordBeforeUpdate.slug
+                : null,
+              typeof updatedRecordSnapshot?.slug === 'string'
+                ? updatedRecordSnapshot.slug
+                : null,
+            ],
+            resolveFromDb: false,
+          });
+
           return jsonResponse(
             {
               success: true,
@@ -3483,7 +3653,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             },
             200,
             request,
-            { 'Cache-Control': 'no-store' }
+            withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
           );
         } catch (err) {
           return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -3502,6 +3672,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       }
       try {
         let recycleBinId: number | null = null;
+        let kvInvalidated = false;
         if (env.DB) {
           const existingRow = await env.DB.prepare('SELECT * FROM anime WHERE id = ? OR slug = ? LIMIT 1')
             .bind(id, id)
@@ -3529,8 +3700,19 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             entity_id: String(existingRow.id ?? id),
             summary: `Soft-deleted anime #${existingRow.id ?? id}${existingRow?.title ? ` ("${String(existingRow.title)}")` : ''} into Recycle Bin`,
           });
+          invalidatePublicCatalogMemoryCaches(env.DB);
+          kvInvalidated = await invalidateAnimeKvCache(env, {
+            animeIds: [id, existingRow.id as string | number | undefined],
+            slugs: [typeof existingRow.slug === 'string' ? existingRow.slug : null],
+            resolveFromDb: false,
+          });
         }
-        return jsonResponse({ success: true, id, recycleBinId }, 200, request);
+        return jsonResponse(
+          { success: true, id, recycleBinId },
+          200,
+          request,
+          withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+        );
       } catch (err) {
         return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
       }
@@ -3627,6 +3809,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               createdReviewId = Number(ins.meta?.last_row_id || 0) || null;
             }
           }
+          invalidatePublicCatalogMemoryCaches(env.DB);
+          await invalidateAnimeKvCache(env, { animeIds: [numericId || id] });
         }
         return jsonResponse(
           {
@@ -3743,6 +3927,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const updated = await env.DB.prepare('SELECT upvotes, popularity FROM anime WHERE id = ?').bind(numericId).first();
           const newUpvotes = updated?.upvotes ?? updated?.popularity ?? 1;
 
+          invalidatePublicCatalogMemoryCaches(env.DB);
+          await invalidateAnimeKvCache(env, { animeIds: [numericId] });
+
           return jsonResponse({
             success: true,
             upvotes: newUpvotes,
@@ -3820,6 +4007,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const updated = await env.DB.prepare('SELECT likes, likesCount FROM anime WHERE id = ?').bind(numericId).first();
           const newLikes = updated?.likes ?? updated?.likesCount ?? 1;
 
+          invalidatePublicCatalogMemoryCaches(env.DB);
+          await invalidateAnimeKvCache(env, { animeIds: [numericId] });
+
           return jsonResponse({
             success: true,
             likes: newLikes,
@@ -3889,6 +4079,7 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
           await syncAnimeUserRatingAggregates(env.DB, animeId);
           invalidatePublicCatalogMemoryCaches(env.DB);
+          await invalidateAnimeKvCache(env, { animeIds: [animeId] });
 
           return jsonResponse(
             {

@@ -472,6 +472,9 @@ export async function withEdgeCache(
         }
         const hitHeaders = new Headers(cachedRes.headers);
         hitHeaders.set('X-AniDub-Cache', 'HIT');
+        if (hitHeaders.has('X-Cache')) {
+          hitHeaders.set('X-Cache', 'HIT');
+        }
         return new Response(request.method === 'HEAD' ? null : cachedRes.body, {
           status: cachedRes.status,
           statusText: cachedRes.statusText,
@@ -484,6 +487,9 @@ export async function withEdgeCache(
         if (Date.now() <= entry.expiresAt) {
           const hitHeaders = new Headers(entry.headers);
           hitHeaders.set('X-AniDub-Cache', 'HIT');
+          if (hitHeaders.has('X-Cache')) {
+            hitHeaders.set('X-Cache', 'HIT');
+          }
           const cachedEtag = hitHeaders.get('ETag');
           if (etagMatches(ifNoneMatch, cachedEtag)) {
             return createNotModifiedResponse(hitHeaders, 'HIT');

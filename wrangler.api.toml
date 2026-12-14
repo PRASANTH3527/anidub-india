@@ -17,3 +17,8 @@ class_name = "ChatRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
+
+[[kv_namespaces]]
+binding = "ANIDUB_CACHE"
+id = "778011cb068b41589fdfe205f3be4fdc"
+

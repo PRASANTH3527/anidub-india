@@ -5,6 +5,8 @@ import {
   type D1DatabaseLike,
   type RouteContext,
 } from './shared';
+import { invalidatePublicCatalogMemoryCaches } from './animeRoutes';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
   RecycleBinEntityType,
   buildRecycleBinArchiveEntry,
@@ -405,6 +407,16 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         summary: `Restored ${entityType} #${binRow.entity_id} (${binRow.title || 'item'}) from Recycle Bin`,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [
+          entityType === 'anime'
+            ? (binRow.entity_id as string | number | undefined)
+            : (payload.anime_id as string | number | undefined),
+        ],
+        slugs: [typeof payload.slug === 'string' ? payload.slug : null],
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -413,7 +425,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           entity_id: binRow.entity_id,
         },
         200,
-        request
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
       return jsonResponse({ error: getErrorMessage(e) || 'Failed to restore item' }, 500, request);
@@ -569,6 +582,15 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         summary: `Restored anime #${animeId} (${snap.title}) to revision #${revisionId}`,
       });
 
+      invalidatePublicCatalogMemoryCaches(env.DB);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: [animeId],
+        slugs: [
+          typeof currentAnime?.slug === 'string' ? currentAnime.slug : null,
+          typeof updatedAnime?.slug === 'string' ? updatedAnime.slug : null,
+        ],
+      });
+
       return jsonResponse(
         {
           success: true,
@@ -576,7 +598,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           anime: updatedAnime,
         },
         200,
-        request
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
       return jsonResponse({ error: getErrorMessage(e) || 'Failed to restore revision' }, 500, request);
@@ -618,7 +641,16 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         summary: `Soft-deleted dub review #${dubReviewId} into Recycle Bin`,
       });
 
-      return jsonResponse({ success: true, recycleBinId }, 200, request);
+      const kvInvalidated = await invalidateAnimeKvCache(env, {
+        animeIds: existing.anime_id ? [existing.anime_id as string | number] : [],
+      });
+
+      return jsonResponse(
+        { success: true, recycleBinId },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (e) {
       return jsonResponse({ error: getErrorMessage(e) || 'Failed to delete dub review' }, 500, request);
     }
@@ -799,6 +831,7 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
         updatedIds.push(animeId);
       }
 
+      let kvInvalidated = false;
       if (updatedIds.length > 0) {
         await recordAdminActivityLog(env.DB, {
           actor_email: adminActor,
@@ -806,6 +839,10 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           entity_type: 'anime',
           entity_id: updatedIds.join(','),
           summary: `Synced verified external ratings for ${updatedIds.length} anime title(s)`,
+        });
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: updatedIds,
         });
       }
 
@@ -816,7 +853,8 @@ export async function handleAdminPhase35Routes(ctx: RouteContext): Promise<Respo
           updatedIds,
         },
         200,
-        request
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (e) {
       return jsonResponse(

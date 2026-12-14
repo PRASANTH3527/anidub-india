@@ -33,6 +33,7 @@ import { handleAnimeDetailsV2Routes } from '../../src/server/routes/animeDetails
 import { handleTranslationRoutes } from '../../src/server/routes/translationRoutes';
 import { handleAnalyticsRoutes } from '../../src/server/routes/analyticsRoutes';
 import { purgePublicCaches, withEdgeCache } from './_utils/edgeCache';
+import { invalidateAnimeKvCache } from '../../src/server/utils/kvCache';
 
 const ROUTE_HANDLERS = [
   handleAdminDiagnosticsRoutes,
@@ -102,6 +103,18 @@ export const onRequest: PagesFunction<CloudflareEnvInput> = async (context) => {
         waitUntil,
       };
 
+      const NON_MUTATING_ADMIN_PATHS = new Set([
+        '/api/admin/verify',
+        '/api/admin/login',
+        '/api/admin/logout',
+        '/api/admin/check-links',
+        '/api/admin/import-csv/dry-run',
+        '/api/admin/imdb-ratings/check',
+        '/api/admin/diagnostics/probe',
+        '/api/admin/backup/validate',
+        '/api/admin/activity-logs',
+      ]);
+
       for (const handler of ROUTE_HANDLERS) {
         const response = await handler(routeContext);
         if (response) {
@@ -110,6 +123,7 @@ export const onRequest: PagesFunction<CloudflareEnvInput> = async (context) => {
             method !== 'HEAD' &&
             response.status >= 200 &&
             response.status < 300 &&
+            !NON_MUTATING_ADMIN_PATHS.has(path) &&
             (path.startsWith('/api/anime') ||
               path.startsWith('/api/admin') ||
               path.startsWith('/api/community') ||
@@ -117,6 +131,28 @@ export const onRequest: PagesFunction<CloudflareEnvInput> = async (context) => {
               path.startsWith('/api/rate'))
           ) {
             await purgePublicCaches(url.origin, [path], { waitUntil, scopeKey: env.DB });
+            const alreadyInvalidated = response.headers.get('X-Cache-Invalidated') === 'true';
+            if (
+              !alreadyInvalidated &&
+              (path.startsWith('/api/anime') ||
+                path.startsWith('/api/admin') ||
+                path.startsWith('/api/reviews') ||
+                path.startsWith('/api/rate'))
+            ) {
+              const idMatch = path.match(/\/api\/(?:admin\/)?anime\/([0-9a-zA-Z_-]+)/);
+              const kvInvalidated = await invalidateAnimeKvCache(env, {
+                animeIds: idMatch?.[1] ? [decodeURIComponent(idMatch[1])] : [],
+              });
+              if (kvInvalidated && path.startsWith('/api/admin')) {
+                const headers = new Headers(response.headers);
+                headers.set('X-Cache-Invalidated', 'true');
+                return new Response(response.body, {
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers,
+                });
+              }
+            }
           }
           return response;
         }

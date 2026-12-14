@@ -44,6 +44,7 @@ import {
   resolveTelegramCredentials,
   type RouteContext,
 } from './shared';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
   buildAdminCatalogSqlClause,
   buildPendingModerationSqlClause,
@@ -51,7 +52,11 @@ import {
   getAnimeModerationCapabilities,
   resolveSafeApprovalStatus,
 } from '../../utils/moderationStatus';
-import { removeAnimeFacets, syncAnimeFacets } from './animeRoutes';
+import {
+  invalidatePublicCatalogMemoryCaches,
+  removeAnimeFacets,
+  syncAnimeFacets,
+} from './animeRoutes';
 
 interface CsvImportRow {
   [key: string]: unknown;
@@ -1248,23 +1253,34 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       const resolvedTotalRows =
         preParsedTotalRows > 0 ? preParsedTotalRows : rows.length + preParsedInvalidRows;
 
-      return jsonResponse({
-        success: true,
-        totalRows: resolvedTotalRows,
-        addedToPending: insertedCount,
-        skippedDuplicates: skippedTitles.length,
-        duplicateTitles: skippedTitles,
-        invalidRows: totalInvalidRows,
-        errors: rowErrors,
-        imported: insertedCount,
-        count: insertedCount,
-        insertedCount,
-        skippedCount,
-        skippedTitles,
-        duplicates: skippedTitles,
-        addedTitles,
-        message: `Upload complete: ${insertedCount} added to pending queue, ${skippedCount} duplicate titles skipped.`,
-      });
+      let kvInvalidated = false;
+      if (insertedCount > 0) {
+        if (env.DB) invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env);
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          totalRows: resolvedTotalRows,
+          addedToPending: insertedCount,
+          skippedDuplicates: skippedTitles.length,
+          duplicateTitles: skippedTitles,
+          invalidRows: totalInvalidRows,
+          errors: rowErrors,
+          imported: insertedCount,
+          count: insertedCount,
+          insertedCount,
+          skippedCount,
+          skippedTitles,
+          duplicates: skippedTitles,
+          addedTitles,
+          message: `Upload complete: ${insertedCount} added to pending queue, ${skippedCount} duplicate titles skipped.`,
+        },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500);
     }
@@ -1287,6 +1303,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       const targetStatus = resolveSafeApprovalStatus(body.status || body.airing_status, body.type);
       const isNonAiringApprove =
         targetStatus.toLowerCase().includes('complete') || targetStatus.toLowerCase().includes('upcoming');
+      let kvInvalidated = false;
       if (env.DB) {
         const approveCaps = await getAnimeModerationCapabilities(env.DB);
         const setParts: string[] = ['status = ?'];
@@ -1364,6 +1381,8 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           entity_id: id,
           summary: `Approved pending anime #${id} and published with status "${targetStatus}".`,
         });
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [id] });
       }
       return jsonResponse(
         {
@@ -1377,7 +1396,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
@@ -1400,6 +1419,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
       const reasonPreset = typeof body.reasonPreset === 'string' ? body.reasonPreset.trim() : null;
       const moderatorNote = typeof body.moderatorNote === 'string' ? body.moderatorNote.trim() : null;
       let recycleBinId: number | null = null;
+      let kvInvalidated = false;
 
       if (env.DB) {
         const existingPending = await env.DB.prepare('SELECT * FROM anime WHERE id = ? LIMIT 1')
@@ -1452,8 +1472,19 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             recycleBinId,
           },
         });
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: [id, existingPending.id as string | number | undefined],
+          slugs: [typeof existingPending.slug === 'string' ? existingPending.slug : null],
+          resolveFromDb: false,
+        });
       }
-      return jsonResponse({ success: true, id, recycleBinId, reasonPreset, moderatorNote }, 200, request);
+      return jsonResponse(
+        { success: true, id, recycleBinId, reasonPreset, moderatorNote },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);
     }
@@ -1483,6 +1514,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
 
       let updatedCount = 0;
       let unchangedCount = 0;
+      const updatedIds: Array<number | string> = [];
       const updatedSamples: Array<{ id: number | string; before: string; after: string }> = [];
 
       for (const row of rows) {
@@ -1495,12 +1527,21 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         if (normalized !== currentPlatform) {
           await env.DB.prepare('UPDATE anime SET platform = ? WHERE id = ?').bind(normalized, row.id).run();
           updatedCount++;
+          updatedIds.push(row.id);
           if (updatedSamples.length < 50) {
             updatedSamples.push({ id: row.id, before: currentPlatform, after: normalized });
           }
         } else {
           unchangedCount++;
         }
+      }
+
+      let kvInvalidated = false;
+      if (updatedCount > 0) {
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        kvInvalidated = await invalidateAnimeKvCache(env, {
+          animeIds: updatedIds,
+        });
       }
 
       return jsonResponse(
@@ -1512,7 +1553,8 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           updatedSamples,
         },
         200,
-        request
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request);

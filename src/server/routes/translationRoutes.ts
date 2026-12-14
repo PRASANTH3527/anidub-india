@@ -11,6 +11,7 @@ import {
 } from '../../utils/animeTranslations';
 import { recordTranslationVersion } from './adminPhase35Routes';
 import { getErrorMessage, type D1DatabaseLike, type RouteContext } from './shared';
+import { invalidateAnimeKvCache, withCacheInvalidatedHeader } from '../utils/kvCache';
 import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
@@ -760,6 +761,8 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         "DELETE FROM anime_synopsis_translations WHERE source = 'auto'"
       ).run();
 
+      const kvInvalidated = await invalidateAnimeKvCache(env);
+
       return jsonResponse(
         {
           success: true,
@@ -768,7 +771,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       return jsonResponse({ success: false, error: getErrorMessage(err) }, 500, request, {
@@ -1140,6 +1143,8 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         .run();
     } catch {}
 
+    const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [canonicalId] });
+
     return jsonResponse(
       {
         success: true,
@@ -1150,7 +1155,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
       },
       200,
       request,
-      { 'Cache-Control': 'no-store' }
+      withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
     );
   }
 
@@ -1528,6 +1533,8 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         .bind(canonicalAnimeId, locale)
         .first();
 
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [canonicalAnimeId] });
+
       return jsonResponse(
         {
           success: true,
@@ -1541,7 +1548,7 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       if (isMissingTranslationsTableError(err)) {
@@ -1628,9 +1635,14 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
         .bind(animeId, locale)
         .first();
 
-      return jsonResponse({ success: true, translation: updated }, 200, request, {
-        'Cache-Control': 'no-store',
-      });
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+
+      return jsonResponse(
+        { success: true, translation: updated },
+        200,
+        request,
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+      );
     } catch (err) {
       if (isMissingTranslationsTableError(err)) {
         return jsonResponse(
@@ -1677,11 +1689,13 @@ export async function handleTranslationRoutes(ctx: RouteContext): Promise<Respon
           .run();
       } catch {}
 
+      const kvInvalidated = await invalidateAnimeKvCache(env, { animeIds: [animeId] });
+
       return jsonResponse(
         { success: true, deleted: { anime_id: animeId, locale } },
         200,
         request,
-        { 'Cache-Control': 'no-store' }
+        withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
       );
     } catch (err) {
       if (isMissingTranslationsTableError(err)) {
