@@ -62,6 +62,10 @@ import { recordSoftFilterAffinity, type ExploreActiveFilters } from '../utils/ta
 import { useVoiceSearch } from '../hooks/useVoiceSearch';
 import { VoiceVisualizer } from './VoiceVisualizer';
 import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
+import {
+  isPurelyUpcomingAnime,
+  shouldExcludePurelyUpcomingForStatusFilter,
+} from '../utils/animeStatus';
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 import { ContinueWatchingStrip } from './ContinueWatchingStrip';
@@ -504,9 +508,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   // Seed rawAnimeList from parent catalogList only while initial fetch is pending and local list is empty
   useEffect(() => {
     if (catalogList && catalogList.length > 0 && rawAnimeList.length === 0 && catalogStatus === 'loading') {
-      setRawAnimeList(deduplicateAnimeById([], catalogList.slice(0, CATALOG_PAGE_SIZE)));
+      const seedCandidates = shouldExcludePurelyUpcomingForStatusFilter(selectedStatus)
+        ? catalogList.filter((item) => !isPurelyUpcomingAnime(item))
+        : catalogList;
+      setRawAnimeList(deduplicateAnimeById([], seedCandidates.slice(0, CATALOG_PAGE_SIZE)));
     }
-  }, [catalogList, rawAnimeList.length, catalogStatus, CATALOG_PAGE_SIZE]);
+  }, [catalogList, rawAnimeList.length, catalogStatus, CATALOG_PAGE_SIZE, selectedStatus]);
 
   // Recent searches (account-scoped)
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
@@ -1175,8 +1182,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     if (catalogSummary?.languageFilters && catalogSummary.languageFilters.length > 0) {
       return catalogSummary.languageFilters;
     }
-    return computeDynamicLanguageFilters(catalogList && catalogList.length > 0 ? catalogList : rawAnimeList);
-  }, [catalogSummary, catalogList, rawAnimeList]);
+    const fallbackSource = catalogList && catalogList.length > 0 ? catalogList : rawAnimeList;
+    const filteredFallback = shouldExcludePurelyUpcomingForStatusFilter(selectedStatus)
+      ? fallbackSource.filter((item) => !isPurelyUpcomingAnime(item))
+      : fallbackSource;
+    return computeDynamicLanguageFilters(filteredFallback);
+  }, [catalogSummary, catalogList, rawAnimeList, selectedStatus]);
 
   // Single-row ordered language rail: All, Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali (+ any additional backend languages)
   const languageRailPills = useMemo(() => {
@@ -1255,7 +1266,46 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     return FEATURED_PLATFORMS;
   }, [isAllPlatformsExpanded, selectedPlatform]);
 
-  const totalCatalogCount = Math.max(paginationMeta.totalItems, displayedAnime.length);
+  const totalCatalogCount = useMemo(() => {
+    if (paginationMeta.totalItems > 0) {
+      return Math.max(paginationMeta.totalItems, displayedAnime.length);
+    }
+    const isUnfilteredDefaultCatalog =
+      shouldExcludePurelyUpcomingForStatusFilter(selectedStatus) &&
+      !normalizedApiSearch &&
+      selectedLanguage === 'All' &&
+      selectedGenre === 'All Genres' &&
+      selectedPlatform === 'All Platforms' &&
+      selectedType === 'All Types' &&
+      episodeLength === 'any' &&
+      minRating === 0 &&
+      !fullyDubbedOnly &&
+      !verifiedOnly &&
+      !freeLegalOnly &&
+      !tvBroadcastOnly &&
+      activeSubscriptionPlatforms.length === 0;
+    if (isUnfilteredDefaultCatalog && catalogSummary && catalogSummary.totalAnime > 0) {
+      return Math.max(catalogSummary.totalAnime, displayedAnime.length);
+    }
+    return displayedAnime.length;
+  }, [
+    paginationMeta.totalItems,
+    displayedAnime.length,
+    selectedStatus,
+    normalizedApiSearch,
+    selectedLanguage,
+    selectedGenre,
+    selectedPlatform,
+    selectedType,
+    episodeLength,
+    minRating,
+    fullyDubbedOnly,
+    verifiedOnly,
+    freeLegalOnly,
+    tvBroadcastOnly,
+    activeSubscriptionPlatforms.length,
+    catalogSummary,
+  ]);
 
   const activeAdvancedFilterCount = useMemo(() => {
     return [

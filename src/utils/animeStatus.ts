@@ -46,6 +46,8 @@ export interface AnimeStatusInput extends ModerationRecordLike {
   streamingPartners?: unknown;
   airing_platforms?: unknown;
   finale_date_ist?: string | null;
+  dub_matrix?: unknown;
+  dubMatrix?: unknown;
 }
 
 export interface FinaleCompletionStatus {
@@ -1584,3 +1586,216 @@ export function filterCatalogByStatus<T extends AnimeStatusInput>(
     (item) => getEffectiveStatus(item, nowIST) === targetCanonical
   );
 }
+
+export interface DubMatrixAvailabilityLike {
+  availability_status?: string | null;
+  availabilityStatus?: string | null;
+  dubbed_episodes?: unknown;
+  dubbedEpisodes?: unknown;
+}
+
+function classifyMixedEntryReleaseToken(raw: unknown): 'released' | 'upcoming' | null {
+  const token = String(raw ?? '').trim().toLowerCase();
+  if (!token) return null;
+  if (
+    token === 'completed' ||
+    token === 'complete' ||
+    token === 'finished' ||
+    token === 'ended' ||
+    token === 'ongoing' ||
+    token === 'airing' ||
+    token === 'simulcast' ||
+    token === 'releasing' ||
+    token === 'released' ||
+    token === 'partial' ||
+    token.includes('complete') ||
+    token.includes('finished') ||
+    token.includes('ongoing') ||
+    token.includes('airing') ||
+    token.includes('simulcast') ||
+    token.includes('released')
+  ) {
+    return 'released';
+  }
+  if (
+    token === 'upcoming' ||
+    token === 'announced' ||
+    token === 'scheduled' ||
+    token === 'tba' ||
+    token === 'tbd' ||
+    token.includes('upcoming') ||
+    token.includes('not yet aired') ||
+    token.includes('announced')
+  ) {
+    return 'upcoming';
+  }
+  return null;
+}
+
+function parseMixedEntryPositiveReleasedCount(rec: Record<string, unknown>): boolean {
+  const releasedFields = [
+    rec.releasedEpisodes,
+    rec.released_episodes,
+    rec.dubbedEpisodes,
+    rec.dubbed_episodes,
+    rec.liveEpisode,
+    rec.live_episode,
+    rec.currentEpisode,
+    rec.current_episode,
+    rec.airedEpisodes,
+    rec.aired_episodes,
+  ];
+  return releasedFields.some((val) => {
+    const parsed = parsePositiveInt(val);
+    return parsed !== null && parsed > 0;
+  });
+}
+
+/**
+ * Returns true if `mixedEntries` / `mixed_entries` contains at least one already-released
+ * season, movie, OVA, special, or story part (status Completed/Ongoing/Airing/Partial/Released,
+ * or explicit released/dubbed/live episodes > 0, or an earlier multi-season entry with episodes > 0
+ * alongside an explicitly upcoming later season).
+ */
+export function hasReleasedMixedEntry(rawMixedEntries: unknown): boolean {
+  if (!rawMixedEntries) return false;
+  let parsed: unknown = rawMixedEntries;
+  if (typeof parsed === 'string') {
+    const trimmed = parsed.trim();
+    if (!trimmed.startsWith('[')) return false;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return false;
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return false;
+
+  const entries = parsed.filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object'
+  );
+  if (entries.length === 0) return false;
+
+  let hasExplicitUpcomingEntry = false;
+  let hasUnmarkedPositiveEpisodeEntry = false;
+
+  for (const entry of entries) {
+    const statusClass = classifyMixedEntryReleaseToken(
+      entry.status ??
+        entry.airing_status ??
+        entry.airingStatus ??
+        entry.release_status ??
+        entry.releaseStatus
+    );
+
+    if (statusClass === 'released') {
+      return true;
+    }
+    if (parseMixedEntryPositiveReleasedCount(entry)) {
+      return true;
+    }
+
+    if (Array.isArray(entry.parts)) {
+      for (const part of entry.parts) {
+        if (!part || typeof part !== 'object') continue;
+        const partRec = part as Record<string, unknown>;
+        const partStatus = classifyMixedEntryReleaseToken(
+          partRec.status ?? partRec.airing_status ?? partRec.release_status
+        );
+        if (partStatus === 'released' || parseMixedEntryPositiveReleasedCount(partRec)) {
+          return true;
+        }
+      }
+    }
+
+    if (statusClass === 'upcoming') {
+      hasExplicitUpcomingEntry = true;
+    } else if (statusClass === null) {
+      const plannedEps = parsePositiveInt(
+        entry.episodes ?? entry.episodeCount ?? entry.total_episodes ?? entry.totalEpisodes
+      );
+      if (plannedEps !== null && plannedEps > 0) {
+        hasUnmarkedPositiveEpisodeEntry = true;
+      }
+    }
+  }
+
+  // Multi-season legacy rows where an earlier season has episodes > 0 (without an explicit status tag)
+  // while a newer season entry is explicitly tagged Upcoming -> earlier season is already released.
+  if (entries.length > 1 && hasExplicitUpcomingEntry && hasUnmarkedPositiveEpisodeEntry) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Returns true if `anime_dub_matrix` contains at least one row with
+ * `availability_status IN ('complete', 'partial')` and `dubbed_episodes > 0`.
+ */
+export function hasReleasedDubMatrixRow(rawDubMatrix: unknown): boolean {
+  if (!Array.isArray(rawDubMatrix) || rawDubMatrix.length === 0) return false;
+  for (const row of rawDubMatrix) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as DubMatrixAvailabilityLike & Record<string, unknown>;
+    const availability = String(rec.availability_status ?? rec.availabilityStatus ?? '')
+      .trim()
+      .toLowerCase();
+    if (availability !== 'complete' && availability !== 'partial' && availability !== 'completed') {
+      continue;
+    }
+    const dubbedEps = Number(rec.dubbed_episodes ?? rec.dubbedEpisodes ?? 0);
+    if (Number.isFinite(dubbedEps) && dubbedEps > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Determines whether an anime title is **purely Upcoming** and therefore excluded from
+ * the default main catalog listing & total count.
+ *
+ * A title is purely Upcoming ONLY when:
+ * 1. Its effective/canonical status is `'Upcoming'` (and no platform is actively airing), AND
+ * 2. `mixedEntries` / `mixed_entries` has NO already-released/completed/ongoing season or entry
+ *    (and no released episodes > 0), AND
+ * 3. `anime_dub_matrix` has NO row with `availability_status IN ('complete', 'partial')`
+ *    and `dubbed_episodes > 0`.
+ */
+export function isPurelyUpcomingAnime(
+  anime?: (AnimeStatusInput & Record<string, unknown>) | null,
+  dubMatrixRows?: DubMatrixAvailabilityLike[] | null,
+  nowIST?: Date | string | null
+): boolean {
+  if (!anime || typeof anime !== 'object') return false;
+  if (isPendingSubmission(anime)) return false;
+
+  if (getEffectiveStatus(anime, nowIST) !== 'Upcoming') {
+    return false;
+  }
+  if (hasAnyPlatformAiring(anime, nowIST)) {
+    return false;
+  }
+  if (hasReleasedMixedEntry(anime.mixed_entries ?? anime.mixedEntries)) {
+    return false;
+  }
+  const matrixToCheck =
+    dubMatrixRows !== undefined ? dubMatrixRows : (anime.dub_matrix ?? anime.dubMatrix);
+  if (hasReleasedDubMatrixRow(matrixToCheck)) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Returns true when the catalog status filter is the default "all" view where purely
+ * Upcoming titles should be excluded from both items and total count.
+ * Returns false when the user explicitly filters by `Upcoming` (or another specific status).
+ */
+export function shouldExcludePurelyUpcomingForStatusFilter(statusFilter?: string | null): boolean {
+  const token = String(statusFilter ?? '').trim().toLowerCase();
+  return !token || token === 'all' || token === 'all status' || token === 'all statuses';
+}
+

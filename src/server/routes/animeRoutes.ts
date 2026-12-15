@@ -41,6 +41,7 @@ import {
   isPendingSubmission,
   normalizeAnimeStatusFields,
   resolveCanonicalAnimeStatus,
+  shouldExcludePurelyUpcomingForStatusFilter,
 } from '../../utils/animeStatus';
 import {
   FREE_LEGAL_PLATFORM_PATTERNS,
@@ -93,6 +94,7 @@ import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
   syncAnimeUserRatingAggregates,
+  type AnimeModerationSchemaCapabilities,
 } from '../../utils/moderationStatus';
 
 export { BASE_PUBLISHED_CLAUSE };
@@ -249,6 +251,98 @@ export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
     franchiseLinksCacheByDb.delete(db);
     catalogIndexCacheByDb.delete(db);
   }
+}
+
+/**
+ * Builds a single zero-extra-query SQL WHERE predicate that excludes **purely Upcoming**
+ * anime from the default public catalog and summary counts while keeping:
+ * - All Completed / Ongoing / Airing titles
+ * - Any Upcoming-tagged title that has an already-released/completed/ongoing entry or
+ *   released episodes > 0 in `mixed_entries`
+ * - Any Upcoming-tagged title that has a row in `anime_dub_matrix` with
+ *   `availability_status IN ('complete', 'partial', 'completed')` and `dubbed_episodes > 0`
+ * - Any Upcoming-tagged title whose platform entry is actively airing or has already
+ *   reached its IST `airingStartDate`.
+ *
+ * Short-circuits immediately (`NOT upcoming OR ...`) for non-upcoming rows and adapts
+ * cleanly to minimal test schemas via cached `PRAGMA table_info` capabilities.
+ */
+export function buildExcludePurelyUpcomingSqlClause(
+  caps?: AnimeModerationSchemaCapabilities | null
+): string {
+  const isUpcomingExpr =
+    caps?.hasAiringStatus === false
+      ? "(LOWER(COALESCE(status, '')) LIKE '%upcoming%')"
+      : SQL_IS_CANONICAL_UPCOMING;
+
+  const includeBranches: string[] = [`NOT (${isUpcomingExpr})`];
+
+  if (caps?.hasPlatformsData) {
+    includeBranches.push(SQL_HAS_PLATFORM_AIRING);
+    includeBranches.push(
+      `(json_valid(COALESCE(platforms_data, '')) = 1 AND json_type(platforms_data) = 'array' AND EXISTS (
+        SELECT 1 FROM json_each(platforms_data) jp
+        WHERE TRIM(COALESCE(json_extract(jp.value, '$.airingStartDate'), json_extract(jp.value, '$.airing_start_date'), '')) != ''
+          AND substr(TRIM(COALESCE(json_extract(jp.value, '$.airingStartDate'), json_extract(jp.value, '$.airing_start_date'), '')), 1, 10) <= date('now', '+330 minutes')
+      ))`
+    );
+  }
+
+  if (caps?.hasMixedEntries) {
+    includeBranches.push(
+      `(json_valid(COALESCE(mixed_entries, '')) = 1 AND json_type(mixed_entries) = 'array' AND (
+        EXISTS (
+          SELECT 1 FROM json_each(mixed_entries) je
+          WHERE LOWER(COALESCE(
+            json_extract(je.value, '$.status'),
+            json_extract(je.value, '$.airing_status'),
+            json_extract(je.value, '$.airingStatus'),
+            json_extract(je.value, '$.release_status'),
+            json_extract(je.value, '$.releaseStatus'),
+            ''
+          )) IN ('completed', 'complete', 'finished', 'ended', 'ongoing', 'airing', 'simulcast', 'releasing', 'released', 'partial')
+          OR CAST(COALESCE(
+            json_extract(je.value, '$.releasedEpisodes'),
+            json_extract(je.value, '$.released_episodes'),
+            json_extract(je.value, '$.dubbedEpisodes'),
+            json_extract(je.value, '$.dubbed_episodes'),
+            json_extract(je.value, '$.liveEpisode'),
+            json_extract(je.value, '$.live_episode'),
+            json_extract(je.value, '$.currentEpisode'),
+            json_extract(je.value, '$.current_episode'),
+            json_extract(je.value, '$.airedEpisodes'),
+            json_extract(je.value, '$.aired_episodes'),
+            0
+          ) AS INTEGER) > 0
+        )
+        OR (
+          json_array_length(mixed_entries) > 1
+          AND EXISTS (
+            SELECT 1 FROM json_each(mixed_entries) je_up
+            WHERE LOWER(COALESCE(json_extract(je_up.value, '$.status'), json_extract(je_up.value, '$.airing_status'), '')) LIKE '%upcoming%'
+          )
+          AND EXISTS (
+            SELECT 1 FROM json_each(mixed_entries) je_prev
+            WHERE TRIM(COALESCE(json_extract(je_prev.value, '$.status'), json_extract(je_prev.value, '$.airing_status'), '')) = ''
+              AND CAST(COALESCE(json_extract(je_prev.value, '$.episodes'), json_extract(je_prev.value, '$.episodeCount'), json_extract(je_prev.value, '$.total_episodes'), 0) AS INTEGER) > 0
+          )
+        )
+      ))`
+    );
+  }
+
+  if (caps?.hasDubMatrixTable) {
+    includeBranches.push(
+      `EXISTS (
+        SELECT 1 FROM anime_dub_matrix m
+        WHERE m.anime_id = CAST(anime.id AS TEXT)
+          AND LOWER(COALESCE(m.availability_status, '')) IN ('complete', 'partial', 'completed')
+          AND COALESCE(m.dubbed_episodes, 0) > 0
+      )`
+    );
+  }
+
+  return `(${includeBranches.join(' OR ')})`;
 }
 
 const AUTO_COMPLETE_DB_SYNC_INTERVAL_MS = 15 * 60 * 1000; // Max once per 15 minutes per worker isolate
@@ -861,7 +955,7 @@ export async function computeCatalogSummary(
       ? `WHERE ${adminCatalogClause}`
       : includePending
         ? ''
-        : `WHERE ${publicLiveClause}`;
+        : `WHERE ${publicLiveClause} AND ${buildExcludePurelyUpcomingSqlClause(caps)}`;
     let aggRes: Record<string, unknown> | null = null;
     try {
       aggRes = await db
@@ -902,7 +996,7 @@ export async function computeCatalogSummary(
     const languageFilters = computeDynamicLanguageFilters(langEntries);
 
     const summaryPayload: Record<string, unknown> = {
-      totalAnime: Number(aggRes?.totalAnime) || fallbackTotalItems,
+      totalAnime: aggRes ? Number(aggRes.totalAnime ?? 0) : fallbackTotalItems,
       totalVotes: Number(aggRes?.totalVotes) || 0,
       airingCount: Number(aggRes?.airingCount) || 0,
       totalLanguages: languagesList.length,
@@ -1651,6 +1745,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               whereClauses.push("(LOWER(COALESCE(airing_status, '')) = ? OR LOWER(COALESCE(status, '')) = ?)");
               params.push(normStatus, normStatus);
             }
+          } else if (!adminCatalog && !includePending && shouldExcludePurelyUpcomingForStatusFilter(status)) {
+            whereClauses.push(buildExcludePurelyUpcomingSqlClause(catalogCaps));
           }
 
           if (episodeLength && episodeLength !== 'any') {

@@ -35,6 +35,9 @@ export interface AnimeModerationSchemaCapabilities {
   hasIsPublished: boolean;
   hasUserRatingAvg?: boolean;
   hasUserRatingCount?: boolean;
+  hasMixedEntries?: boolean;
+  hasPlatformsData?: boolean;
+  hasDubMatrixTable?: boolean;
 }
 
 const DEFAULT_CAPABILITIES: AnimeModerationSchemaCapabilities = {
@@ -48,6 +51,9 @@ const DEFAULT_CAPABILITIES: AnimeModerationSchemaCapabilities = {
   hasIsPublished: true,
   hasUserRatingAvg: true,
   hasUserRatingCount: true,
+  hasMixedEntries: false,
+  hasPlatformsData: false,
+  hasDubMatrixTable: false,
 };
 
 const schemaCapabilitiesCache = new WeakMap<object, AnimeModerationSchemaCapabilities>();
@@ -94,6 +100,16 @@ export async function getAnimeModerationCapabilities(
         .filter(Boolean)
     );
 
+    let hasDubMatrixTable = false;
+    try {
+      const matInfo = await db
+        .prepare('PRAGMA table_info(anime_dub_matrix)')
+        .all<{ name?: string }>();
+      hasDubMatrixTable = Array.isArray(matInfo?.results) && matInfo.results.length > 0;
+    } catch {
+      hasDubMatrixTable = false;
+    }
+
     const caps: AnimeModerationSchemaCapabilities = {
       hasSubmissionStatus: colSet.has('submissionstatus'),
       hasApprovalStatus: colSet.has('approval_status'),
@@ -105,6 +121,9 @@ export async function getAnimeModerationCapabilities(
       hasIsPublished: colSet.has('is_published'),
       hasUserRatingAvg: colSet.has('user_rating_avg'),
       hasUserRatingCount: colSet.has('user_rating_count'),
+      hasMixedEntries: colSet.has('mixed_entries'),
+      hasPlatformsData: colSet.has('platforms_data'),
+      hasDubMatrixTable,
     };
     schemaCapabilitiesCache.set(db, caps);
     return caps;
