@@ -1799,3 +1799,82 @@ export function shouldExcludePurelyUpcomingForStatusFilter(statusFilter?: string
   return !token || token === 'all' || token === 'all status' || token === 'all statuses';
 }
 
+export interface ExploreDisplayCountsInput {
+  loadedCount: number;
+  paginationTotal?: number | null;
+  catalogCount?: number | null;
+  summaryCatalogCount?: number | null;
+  hasActiveSearch?: boolean;
+  selectedStatus?: string | null;
+  isUnfilteredDefaultCatalog?: boolean;
+}
+
+export interface ExploreDisplayCountsResult {
+  displayedShownCount: number;
+  displayedTotalCount: number;
+  paginationTotal: number;
+  usedCatalogCount: boolean;
+}
+
+/**
+ * Computes the Explore page display counts (`Showing X of Y titles` / `N matches`)
+ * while keeping `paginationTotal` separate for pagination / Load More.
+ *
+ * - Default Explore view (no active search AND `Upcoming` status filter NOT selected):
+ *   displays `catalogCount` (excluding purely Upcoming titles) as the total, clamping X <= Y.
+ * - Active search OR explicit `Upcoming` status filter:
+ *   displays `paginationTotal` (the actual matching count including purely Upcoming titles)
+ *   so searching an upcoming anime never shows `0 matches`.
+ */
+export function resolveExploreDisplayCounts(
+  input: ExploreDisplayCountsInput
+): ExploreDisplayCountsResult {
+  const loaded = Math.max(0, Math.floor(Number(input.loadedCount) || 0));
+  const rawPaginationTotal = Number(input.paginationTotal);
+  const paginationTotal =
+    Number.isFinite(rawPaginationTotal) && rawPaginationTotal >= 0
+      ? Math.max(Math.floor(rawPaginationTotal), loaded)
+      : loaded;
+
+  const isExplicitUpcoming =
+    String(input.selectedStatus ?? '').trim().toLowerCase() === 'upcoming';
+  const usePaginationTotal = Boolean(input.hasActiveSearch) || isExplicitUpcoming;
+
+  if (usePaginationTotal) {
+    return {
+      displayedShownCount: loaded,
+      displayedTotalCount: paginationTotal,
+      paginationTotal,
+      usedCatalogCount: false,
+    };
+  }
+
+  const rawCatalogCount =
+    input.catalogCount !== undefined && input.catalogCount !== null
+      ? Number(input.catalogCount)
+      : input.isUnfilteredDefaultCatalog &&
+          input.summaryCatalogCount !== undefined &&
+          input.summaryCatalogCount !== null
+        ? Number(input.summaryCatalogCount)
+        : NaN;
+
+  if (Number.isFinite(rawCatalogCount) && rawCatalogCount > 0) {
+    const cleanCatalogCount = Math.floor(rawCatalogCount);
+    return {
+      displayedShownCount: Math.min(loaded, cleanCatalogCount),
+      displayedTotalCount: cleanCatalogCount,
+      paginationTotal,
+      usedCatalogCount: true,
+    };
+  }
+
+  // Fallback when all matching items for a narrow filter are purely upcoming (`catalogCount === 0` with `loaded > 0`)
+  return {
+    displayedShownCount: loaded,
+    displayedTotalCount: paginationTotal,
+    paginationTotal,
+    usedCatalogCount: false,
+  };
+}
+
+

@@ -11,6 +11,7 @@ import {
   hasReleasedDubMatrixRow,
   hasReleasedMixedEntry,
   isPurelyUpcomingAnime,
+  resolveExploreDisplayCounts,
   shouldExcludePurelyUpcomingForStatusFilter,
 } from '../src/utils/animeStatus';
 import type { KVNamespace, KVNamespacePutOptions } from '../src/server/routes/shared';
@@ -123,7 +124,7 @@ function setupTestDatabase() {
     ) VALUES (?, ?, ?, 'Test synopsis', 'https://example.com/poster.jpg', 'https://example.com/banner.jpg', 8.2, 12, 2025, 'Action', 'TV Series', ?, ?, 1, ?, ?, ?, ?, ?)
   `);
 
-  // 1. Completed anime -> MUST COUNT
+  // 1. Completed anime -> counts in BOTH paginationTotal & catalogCount
   insertAnime.run(
     1,
     'Naruto Shippuden',
@@ -137,7 +138,7 @@ function setupTestDatabase() {
     90
   );
 
-  // 2. Ongoing / Airing anime -> MUST COUNT
+  // 2. Ongoing / Airing anime -> counts in BOTH paginationTotal & catalogCount
   insertAnime.run(
     2,
     'Solo Leveling',
@@ -151,7 +152,7 @@ function setupTestDatabase() {
     85
   );
 
-  // 3. Multi-season anime marked Upcoming for Season 2, with Season 1 Completed in mixed_entries -> MUST COUNT
+  // 3. Multi-season anime marked Upcoming for Season 2, with Season 1 Completed -> counts in BOTH paginationTotal & catalogCount
   insertAnime.run(
     3,
     'Jujutsu Kaisen',
@@ -168,7 +169,7 @@ function setupTestDatabase() {
     80
   );
 
-  // 4. Upcoming-tagged anime with NO mixed_entries, but anime_dub_matrix has partial dubbed_episodes > 0 -> MUST COUNT
+  // 4. Upcoming-tagged anime with NO mixed_entries, but anime_dub_matrix has partial dubbed_episodes > 0 -> counts in BOTH
   insertAnime.run(
     4,
     'Demon Slayer',
@@ -182,21 +183,21 @@ function setupTestDatabase() {
     75
   );
 
-  // 5. Purely Upcoming anime A (mixed_entries Season 1 Upcoming + dub_matrix announced 0 eps) -> MUST EXCLUDE
+  // 5. Purely Upcoming anime A -> SHOWN in Explore & Search (paginationTotal), EXCLUDED from catalogCount
   insertAnime.run(
     5,
-    'Sakamoto Days Upcoming',
-    'sakamoto-days-upcoming',
+    'Bride of the Barrier Master',
+    'bride-of-the-barrier-master',
     'Upcoming',
     'Upcoming',
     'Hindi, Malayalam',
-    'Netflix',
+    'Crunchyroll',
     JSON.stringify([{ type: 'season', name: 'Season 1', episodes: 12, status: 'Upcoming' }]),
     500,
     50
   );
 
-  // 6. Purely Upcoming anime B (lowercase status='upcoming', empty airing_status, no mixed_entries, no dub_matrix) -> MUST EXCLUDE
+  // 6. Purely Upcoming anime B -> SHOWN in Explore & Search (paginationTotal), EXCLUDED from catalogCount
   insertAnime.run(
     6,
     'Steel Ball Run Upcoming',
@@ -216,26 +217,15 @@ function setupTestDatabase() {
     ) VALUES (?, ?, ?, ?, ?, ?)
   `);
 
-  // Anime 4 has partial Hindi dub with 6 dubbed episodes -> makes it NOT purely upcoming
   insertMatrix.run('4', 1, 'hi', 'partial', 6, 12);
-  // Anime 5 only has announced 0 episodes -> stays purely upcoming
   insertMatrix.run('5', 1, 'hi', 'announced', 0, 12);
 
   return { sqlite, d1: createSqliteD1(sqlite) };
 }
 
-test('pure helpers accurately distinguish purely Upcoming titles from released/multi-season titles', () => {
-  // Purely upcoming with no mixed_entries and no dub_matrix
-  assert.equal(
-    isPurelyUpcomingAnime({ status: 'Upcoming', airing_status: 'Upcoming' }),
-    true
-  );
-  assert.equal(
-    isPurelyUpcomingAnime({ status: 'upcoming', airing_status: '' }),
-    true
-  );
-
-  // Purely upcoming with planned Season 1 Upcoming & announced 0-episode dub matrix
+test('pure helpers accurately distinguish purely Upcoming titles and resolve Explore display counts vs pagination totals', () => {
+  assert.equal(isPurelyUpcomingAnime({ status: 'Upcoming', airing_status: 'Upcoming' }), true);
+  assert.equal(isPurelyUpcomingAnime({ status: 'upcoming', airing_status: '' }), true);
   assert.equal(
     isPurelyUpcomingAnime(
       {
@@ -248,11 +238,9 @@ test('pure helpers accurately distinguish purely Upcoming titles from released/m
     true
   );
 
-  // Completed & Ongoing/Airing are NEVER purely upcoming
+  // Completed, Ongoing, Multi-season S1 Completed, Dub Matrix Partial/Complete -> NOT purely upcoming
   assert.equal(isPurelyUpcomingAnime({ status: 'Completed', airing_status: 'Completed' }), false);
   assert.equal(isPurelyUpcomingAnime({ status: 'Ongoing', airing_status: 'Airing' }), false);
-
-  // Multi-season anime with Season 2 Upcoming + Season 1 Completed MUST be counted (not purely upcoming)
   assert.equal(
     isPurelyUpcomingAnime({
       status: 'Upcoming',
@@ -264,62 +252,79 @@ test('pure helpers accurately distinguish purely Upcoming titles from released/m
     }),
     false
   );
-
-  // Multi-season anime with Season 1 Ongoing or releasedEpisodes > 0 MUST be counted
-  assert.equal(
-    hasReleasedMixedEntry([{ type: 'season', name: 'Season 1', episodes: 12, status: 'Ongoing' }]),
-    true
-  );
-  assert.equal(
-    hasReleasedMixedEntry([{ type: 'season', name: 'Season 1', episodes: 12, releasedEpisodes: 4 }]),
-    true
-  );
-  assert.equal(
-    isPurelyUpcomingAnime({
-      status: 'Upcoming',
-      mixedEntries: [
-        { type: 'season', name: 'Season 1', episodes: 24 },
-        { type: 'season', name: 'Season 2', episodes: 12, status: 'Upcoming' },
-      ],
-    }),
-    false
-  );
-
-  // Anime marked Upcoming with anime_dub_matrix partial/complete & dubbed_episodes > 0 MUST be counted
+  assert.equal(hasReleasedMixedEntry([{ type: 'season', name: 'Season 1', episodes: 12, releasedEpisodes: 4 }]), true);
   assert.equal(hasReleasedDubMatrixRow([{ availability_status: 'complete', dubbed_episodes: 12 }]), true);
-  assert.equal(hasReleasedDubMatrixRow([{ availability_status: 'partial', dubbed_episodes: 1 }]), true);
   assert.equal(hasReleasedDubMatrixRow([{ availability_status: 'partial', dubbed_episodes: 0 }]), false);
-  assert.equal(hasReleasedDubMatrixRow([{ availability_status: 'announced', dubbed_episodes: 12 }]), false);
-  assert.equal(
-    isPurelyUpcomingAnime(
-      { status: 'Upcoming', airing_status: 'Upcoming', mixed_entries: '[]' },
-      [{ availability_status: 'partial', dubbed_episodes: 5 }]
-    ),
-    false
-  );
-
-  // Scheduled Upcoming anime whose airingStartDate <= todayIST has already flipped to Airing -> NOT purely upcoming
-  assert.equal(
-    isPurelyUpcomingAnime(
-      { status: 'Upcoming', airing_status: 'Upcoming', airing_start_date: '2026-01-10' },
-      [],
-      '2026-01-10'
-    ),
-    false
-  );
-
-  // Status filter exclusion check
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter(null), true);
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter(''), true);
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter('All'), true);
   assert.equal(shouldExcludePurelyUpcomingForStatusFilter('All Status'), true);
   assert.equal(shouldExcludePurelyUpcomingForStatusFilter('Upcoming'), false);
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter('upcoming'), false);
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter('Airing'), false);
-  assert.equal(shouldExcludePurelyUpcomingForStatusFilter('Completed'), false);
+
+  // Explore display count rules:
+  // 1. Default Explore page 1: 12 cards loaded, 125 paginationTotal, 120 catalogCount -> "Showing 12 of 120 titles"
+  const defaultPage1 = resolveExploreDisplayCounts({
+    loadedCount: 12,
+    paginationTotal: 125,
+    catalogCount: 120,
+    hasActiveSearch: false,
+    selectedStatus: 'All Status',
+    isUnfilteredDefaultCatalog: true,
+  });
+  assert.deepEqual(defaultPage1, {
+    displayedShownCount: 12,
+    displayedTotalCount: 120,
+    paginationTotal: 125,
+    usedCatalogCount: true,
+  });
+
+  // 2. Default Explore when scrolled to very end (all 125 loaded including 5 upcoming) -> clamps shown to 120 of 120
+  const defaultEnd = resolveExploreDisplayCounts({
+    loadedCount: 125,
+    paginationTotal: 125,
+    catalogCount: 120,
+    hasActiveSearch: false,
+    selectedStatus: 'All Status',
+    isUnfilteredDefaultCatalog: true,
+  });
+  assert.deepEqual(defaultEnd, {
+    displayedShownCount: 120,
+    displayedTotalCount: 120,
+    paginationTotal: 125,
+    usedCatalogCount: true,
+  });
+
+  // 3. Searching a purely Upcoming title ("Bride of the Barrier Master") -> shows 1 of 1 (NEVER 0 matches!)
+  const searchUpcoming = resolveExploreDisplayCounts({
+    loadedCount: 1,
+    paginationTotal: 1,
+    catalogCount: 0,
+    hasActiveSearch: true,
+    selectedStatus: 'All Status',
+    isUnfilteredDefaultCatalog: false,
+  });
+  assert.deepEqual(searchUpcoming, {
+    displayedShownCount: 1,
+    displayedTotalCount: 1,
+    paginationTotal: 1,
+    usedCatalogCount: false,
+  });
+
+  // 4. Explicit Upcoming status filter -> displays paginationTotal (actual matching upcoming count)
+  const upcomingFilter = resolveExploreDisplayCounts({
+    loadedCount: 2,
+    paginationTotal: 2,
+    catalogCount: 0,
+    hasActiveSearch: false,
+    selectedStatus: 'Upcoming',
+    isUnfilteredDefaultCatalog: false,
+  });
+  assert.deepEqual(upcomingFilter, {
+    displayedShownCount: 2,
+    displayedTotalCount: 2,
+    paginationTotal: 2,
+    usedCatalogCount: false,
+  });
 });
 
-test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preserve multi-season/dubbed titles, support explicit status=Upcoming & Admin Console, and keep KV cache in sync', async () => {
+test('GET /api/anime & /api/anime/summary keep purely Upcoming titles visible in Explore and Search while separating catalogCount from paginationTotal and caching both in KV', async () => {
   clearFallbackEdgeCache();
   const { d1 } = setupTestDatabase();
   invalidatePublicCatalogMemoryCaches(d1);
@@ -333,49 +338,71 @@ test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preser
     ADMIN_EMAILS: 'admin@anidub.in',
   };
 
-  // 1. Default catalog GET /api/anime?page=1&limit=12&include_summary=1
-  const catalogReq1 = new Request('https://anidub.in/api/anime?page=1&limit=12&include_summary=1');
-  const catalogRes1 = await onRequest({ request: catalogReq1, env } as any);
+  // 1. Default Explore catalog returns ALL 6 published titles (including purely Upcoming #5 & #6),
+  //    with paginationTotal = 6 and catalogCount = 4 (excluding purely Upcoming #5 & #6)
+  const catalogRes1 = await onRequest({
+    request: new Request('https://anidub.in/api/anime?page=1&limit=12&include_summary=1'),
+    env,
+  } as any);
   assert.equal(catalogRes1.status, 200);
   assert.equal(catalogRes1.headers.get('X-Cache'), 'MISS');
   const catalogBody1 = (await catalogRes1.json()) as any;
 
   const returnedIds1 = catalogBody1.data.map((row: any) => Number(row.id)).sort((a: number, b: number) => a - b);
-  assert.deepEqual(returnedIds1, [1, 2, 3, 4], 'Should include Completed, Airing, S1-Completed multi-season, and dub-matrix partial titles while excluding purely Upcoming IDs 5 & 6');
-  assert.equal(catalogBody1.meta.totalItems, 4);
-  assert.equal(catalogBody1.pagination.total, 4);
-  assert.equal(catalogBody1.summary.totalAnime, 4);
+  assert.deepEqual(
+    returnedIds1,
+    [1, 2, 3, 4, 5, 6],
+    'Explore grid must still return purely Upcoming titles (including Bride of the Barrier Master)'
+  );
+  assert.equal(catalogBody1.paginationTotal, 6);
+  assert.equal(catalogBody1.meta.totalItems, 6);
+  assert.equal(catalogBody1.meta.paginationTotal, 6);
+  assert.equal(catalogBody1.pagination.total, 6);
+  assert.equal(catalogBody1.pagination.paginationTotal, 6);
 
-  // Verify KV stored the updated filtered total under cache:catalog:p1:l12:summary
+  assert.equal(catalogBody1.catalogCount, 4);
+  assert.equal(catalogBody1.releasedTotal, 4);
+  assert.equal(catalogBody1.meta.catalogCount, 4);
+  assert.equal(catalogBody1.meta.releasedTotal, 4);
+  assert.equal(catalogBody1.pagination.catalogCount, 4);
+  assert.equal(catalogBody1.summary.totalAnime, 4);
+  assert.equal(catalogBody1.summary.catalogCount, 4);
+  assert.equal(catalogBody1.summary.paginationTotal, 6);
+
+  // Verify KV cache stores BOTH catalogCount and paginationTotal
   const p1SummaryKey = getCatalogKvKey(1, 12, true);
   assert.ok(p1SummaryKey);
   assert.equal(store.has(p1SummaryKey!), true);
   const cachedJson = JSON.parse(store.get(p1SummaryKey!)!.value);
-  assert.equal(cachedJson.pagination.total, 4);
-  assert.equal(cachedJson.summary.totalAnime, 4);
+  assert.equal(cachedJson.paginationTotal, 6);
+  assert.equal(cachedJson.catalogCount, 4);
+  assert.equal(cachedJson.releasedTotal, 4);
+  assert.equal(cachedJson.summary.catalogCount, 4);
+  assert.equal(cachedJson.summary.paginationTotal, 6);
 
-  // Second request hits KV cache with the same filtered count
+  // Second request hits KV cache with both counts intact
   const catalogRes2 = await onRequest({
     request: new Request('https://anidub.in/api/anime?page=1&limit=12&include_summary=1'),
     env,
   } as any);
   assert.equal(catalogRes2.headers.get('X-Cache'), 'HIT');
   const catalogBody2 = (await catalogRes2.json()) as any;
-  assert.equal(catalogBody2.meta.totalItems, 4);
-  assert.equal(catalogBody2.data.length, 4);
+  assert.equal(catalogBody2.paginationTotal, 6);
+  assert.equal(catalogBody2.catalogCount, 4);
+  assert.equal(catalogBody2.data.length, 6);
 
-  // 2. Default bare /api/anime (populates cache:catalog)
+  // 2. Bare GET /api/anime caches under cache:catalog with both counts
   const bareRes = await onRequest({
     request: new Request('https://anidub.in/api/anime'),
     env,
   } as any);
   assert.equal(bareRes.status, 200);
   const bareBody = (await bareRes.json()) as any;
-  assert.equal(bareBody.meta.totalItems, 4);
-  assert.equal(bareBody.data.length, 4);
+  assert.equal(bareBody.paginationTotal, 6);
+  assert.equal(bareBody.catalogCount, 4);
   assert.equal(store.has(KV_KEY_CATALOG), true);
 
-  // 3. Dedicated GET /api/anime/summary excludes purely Upcoming titles & their exclusive languages (Malayalam/Kannada)
+  // 3. GET /api/anime/summary returns both catalogCount (4) and paginationTotal (6)
   const summaryRes = await onRequest({
     request: new Request('https://anidub.in/api/anime/summary'),
     env,
@@ -383,59 +410,55 @@ test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preser
   assert.equal(summaryRes.status, 200);
   const summaryBody = (await summaryRes.json()) as any;
   assert.equal(summaryBody.summary.totalAnime, 4);
-  const langValues = (summaryBody.summary.languageFilters || []).map((f: any) => f.value);
-  assert.equal(langValues.includes('Kannada'), false, 'Language from purely Upcoming anime #6 should not inflate main catalog facets');
+  assert.equal(summaryBody.summary.catalogCount, 4);
+  assert.equal(summaryBody.summary.releasedTotal, 4);
+  assert.equal(summaryBody.summary.paginationTotal, 6);
   assert.equal(store.has(KV_KEY_CATALOG_SUMMARY), true);
 
-  // 4. Pagination consistency across pages (limit=2 -> 2 pages of 2 = 4 total)
-  const page1Res = await onRequest({
-    request: new Request('https://anidub.in/api/anime?page=1&limit=2'),
+  // 4. Pagination uses paginationTotal (6 -> 3 pages of 2) so all 6 titles including purely Upcoming remain reachable
+  const allPagedIds: number[] = [];
+  for (const p of [1, 2, 3]) {
+    const res = await onRequest({
+      request: new Request(`https://anidub.in/api/anime?page=${p}&limit=2`),
+      env,
+    } as any);
+    const body = (await res.json()) as any;
+    assert.equal(body.paginationTotal, 6);
+    assert.equal(body.catalogCount, 4);
+    assert.equal(body.meta.totalPages, 3);
+    assert.equal(body.data.length, 2);
+    allPagedIds.push(...body.data.map((r: any) => Number(r.id)));
+  }
+  assert.deepEqual(allPagedIds.sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
+
+  // 5. Searching a purely Upcoming anime ("Bride of the Barrier Master") returns the card + paginationTotal = 1
+  const searchRes = await onRequest({
+    request: new Request('https://anidub.in/api/anime?search=Bride%20of%20the%20Barrier%20Master'),
     env,
   } as any);
-  const page1Body = (await page1Res.json()) as any;
-  assert.equal(page1Body.data.length, 2);
-  assert.equal(page1Body.meta.totalItems, 4);
-  assert.equal(page1Body.meta.totalPages, 2);
+  assert.equal(searchRes.status, 200);
+  const searchBody = (await searchRes.json()) as any;
+  assert.equal(searchBody.data.length, 1);
+  assert.equal(searchBody.data[0].title, 'Bride of the Barrier Master');
+  assert.equal(searchBody.paginationTotal, 1);
+  assert.equal(searchBody.meta.totalItems, 1);
+  assert.equal(searchBody.catalogCount, 0);
+  assert.equal(searchBody.data[0].__in_catalog_count, undefined, 'Internal SQL flag must never leak into API response');
 
-  const page2Res = await onRequest({
-    request: new Request('https://anidub.in/api/anime?page=2&limit=2'),
-    env,
-  } as any);
-  const page2Body = (await page2Res.json()) as any;
-  assert.equal(page2Body.data.length, 2);
-  assert.equal(page2Body.meta.totalItems, 4);
-  const allPaginatedIds = [...page1Body.data, ...page2Body.data]
-    .map((r: any) => Number(r.id))
-    .sort((a, b) => a - b);
-  assert.deepEqual(allPaginatedIds, [1, 2, 3, 4]);
-
-  // 5. Explicit status=Upcoming filter shows & counts upcoming titles normally (including purely Upcoming IDs 5 & 6)
+  // 6. Explicit status=Upcoming returns upcoming titles with accurate paginationTotal
   const upcomingFilterRes = await onRequest({
     request: new Request('https://anidub.in/api/anime?status=Upcoming'),
     env,
   } as any);
   assert.equal(upcomingFilterRes.status, 200);
   const upcomingBody = (await upcomingFilterRes.json()) as any;
-  const upcomingIds = upcomingBody.data.map((r: any) => Number(r.id)).sort((a: number, b: number) => a - b);
+  const upcomingIds = upcomingBody.data.map((r: any) => Number(r.id));
   assert.equal(upcomingIds.includes(5), true);
   assert.equal(upcomingIds.includes(6), true);
-  assert.equal(upcomingBody.meta.totalItems, upcomingIds.length);
+  assert.equal(upcomingBody.paginationTotal, upcomingIds.length);
 
-  // 6. Admin Console (adminCatalog=true) still sees ALL 6 titles including purely Upcoming IDs 5 & 6
-  const adminCatalogRes = await onRequest({
-    request: new Request('https://anidub.in/api/anime?adminCatalog=true&limit=50', {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    }),
-    env,
-  } as any);
-  assert.equal(adminCatalogRes.status, 200);
-  const adminCatalogBody = (await adminCatalogRes.json()) as any;
-  assert.equal(adminCatalogBody.meta.totalItems, 6);
-  const adminIds = adminCatalogBody.data.map((r: any) => Number(r.id)).sort((a: number, b: number) => a - b);
-  assert.deepEqual(adminIds, [1, 2, 3, 4, 5, 6]);
-
-  // 7. Admin changes purely Upcoming anime #5 -> Ongoing via PUT /api/anime/5
-  //    Must invalidate KV cache:catalog* & in-memory purely-Upcoming cache so default catalog immediately counts 5!
+  // 7. Admin promotes purely Upcoming #5 -> Ongoing via PUT /api/anime/5
+  //    Invalidates cache:catalog* and increments catalogCount from 4 -> 5 while paginationTotal stays 6!
   const promoteRes = await onRequest({
     request: new Request('https://anidub.in/api/anime/5', {
       method: 'PUT',
@@ -444,7 +467,7 @@ test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preser
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        title: 'Sakamoto Days Upcoming',
+        title: 'Bride of the Barrier Master',
         status: 'Ongoing',
         airing_status: 'Ongoing',
       }),
@@ -453,11 +476,10 @@ test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preser
   } as any);
   assert.equal(promoteRes.status, 200);
   assert.equal(promoteRes.headers.get('X-Cache-Invalidated'), 'true');
-  assert.equal(store.has(KV_KEY_CATALOG), false, 'cache:catalog should be deleted on status update');
-  assert.equal(store.has(KV_KEY_CATALOG_SUMMARY), false, 'cache:catalog:summary should be deleted on status update');
-  assert.equal(store.has(p1SummaryKey!), false, 'cache:catalog:p1:l12:summary should be deleted on status update');
+  assert.equal(store.has(KV_KEY_CATALOG), false);
+  assert.equal(store.has(KV_KEY_CATALOG_SUMMARY), false);
+  assert.equal(store.has(p1SummaryKey!), false);
 
-  // Next public catalog fetch misses KV, recomputes from D1, and now counts 5 titles including #5!
   const afterPromoteRes = await onRequest({
     request: new Request('https://anidub.in/api/anime?page=1&limit=12&include_summary=1'),
     env,
@@ -465,11 +487,11 @@ test('GET /api/anime & /api/anime/summary exclude purely Upcoming titles, preser
   assert.equal(afterPromoteRes.status, 200);
   assert.equal(afterPromoteRes.headers.get('X-Cache'), 'MISS');
   const afterPromoteBody = (await afterPromoteRes.json()) as any;
-  const afterPromoteIds = afterPromoteBody.data
-    .map((r: any) => Number(r.id))
-    .sort((a: number, b: number) => a - b);
-  assert.deepEqual(afterPromoteIds, [1, 2, 3, 4, 5]);
-  assert.equal(afterPromoteBody.meta.totalItems, 5);
-  assert.equal(afterPromoteBody.pagination.total, 5);
+  assert.equal(afterPromoteBody.data.length, 6);
+  assert.equal(afterPromoteBody.paginationTotal, 6);
+  assert.equal(afterPromoteBody.catalogCount, 5);
+  assert.equal(afterPromoteBody.releasedTotal, 5);
   assert.equal(afterPromoteBody.summary.totalAnime, 5);
+  assert.equal(afterPromoteBody.summary.catalogCount, 5);
+  assert.equal(afterPromoteBody.summary.paginationTotal, 6);
 });

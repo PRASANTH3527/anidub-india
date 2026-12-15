@@ -406,6 +406,9 @@ export interface CatalogMeta {
   currentPage: number;
   totalPages: number;
   totalItems: number;
+  paginationTotal?: number;
+  catalogCount?: number;
+  releasedTotal?: number;
   limit: number;
   hasNextPage: boolean;
   hasPrevPage: boolean;
@@ -413,6 +416,9 @@ export interface CatalogMeta {
 
 export interface CatalogSummary {
   totalAnime: number;
+  catalogCount?: number;
+  releasedTotal?: number;
+  paginationTotal?: number;
   totalVotes: number;
   totalLanguages: number;
   airingCount?: number;
@@ -836,13 +842,34 @@ class CloudflareApiService {
 
       const currentPage = Number(rawMeta.currentPage ?? rawPag.page ?? requestedPage) || 1;
       const totalItems = Number(rawMeta.totalItems ?? rawPag.total ?? data.length) || 0;
+      const paginationTotal =
+        Number(json?.paginationTotal ?? rawMeta.paginationTotal ?? rawPag.paginationTotal ?? totalItems) || 0;
+      const rawCatalogCount =
+        json?.catalogCount ??
+        rawMeta.catalogCount ??
+        rawPag.catalogCount ??
+        json?.releasedTotal ??
+        rawMeta.releasedTotal ??
+        rawPag.releasedTotal;
+      const catalogCount =
+        rawCatalogCount !== undefined &&
+        rawCatalogCount !== null &&
+        Number.isFinite(Number(rawCatalogCount))
+          ? Math.max(0, Number(rawCatalogCount))
+          : paginationTotal;
       const resolvedLimit = Number(rawMeta.limit ?? rawPag.limit ?? requestedLimit) || requestedLimit;
-      const totalPages = Math.max(1, Number(rawMeta.totalPages ?? rawPag.totalPages ?? Math.ceil(totalItems / resolvedLimit)) || 1);
+      const totalPages = Math.max(
+        1,
+        Number(rawMeta.totalPages ?? rawPag.totalPages ?? Math.ceil(paginationTotal / resolvedLimit)) || 1
+      );
 
       const meta: CatalogMeta = {
         currentPage,
         totalPages,
-        totalItems,
+        totalItems: paginationTotal,
+        paginationTotal,
+        catalogCount,
+        releasedTotal: catalogCount,
         limit: resolvedLimit,
         hasNextPage: rawMeta.hasNextPage !== undefined ? Boolean(rawMeta.hasNextPage) : currentPage < totalPages,
         hasPrevPage: rawMeta.hasPrevPage !== undefined ? Boolean(rawMeta.hasPrevPage) : currentPage > 1,
@@ -856,6 +883,9 @@ class CloudflareApiService {
         meta,
         summary: (json?.summary || null) as CatalogSummary | null,
         total: meta.totalItems,
+        paginationTotal,
+        catalogCount,
+        releasedTotal: catalogCount,
         page: meta.currentPage,
         totalPages: meta.totalPages,
       };

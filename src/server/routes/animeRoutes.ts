@@ -41,7 +41,6 @@ import {
   isPendingSubmission,
   normalizeAnimeStatusFields,
   resolveCanonicalAnimeStatus,
-  shouldExcludePurelyUpcomingForStatusFilter,
 } from '../../utils/animeStatus';
 import {
   FREE_LEGAL_PLATFORM_PATTERNS,
@@ -951,17 +950,19 @@ export async function computeCatalogSummary(
     const caps = await getAnimeModerationCapabilities(db);
     const publicLiveClause = buildPublicLiveSqlClause(caps);
     const adminCatalogClause = buildAdminCatalogSqlClause(caps);
+    const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(caps);
     const summaryWhere = adminCatalog
       ? `WHERE ${adminCatalogClause}`
       : includePending
         ? ''
-        : `WHERE ${publicLiveClause} AND ${buildExcludePurelyUpcomingSqlClause(caps)}`;
+        : `WHERE ${publicLiveClause}`;
     let aggRes: Record<string, unknown> | null = null;
     try {
       aggRes = await db
         .prepare(
           `SELECT
-            COUNT(*) as totalAnime,
+            COUNT(*) as paginationTotal,
+            COALESCE(SUM(CASE WHEN ${nonPurelyUpcomingClause} THEN 1 ELSE 0 END), 0) as catalogCount,
             COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
             COALESCE(SUM(CASE
               WHEN ${SQL_IS_EFFECTIVELY_AIRING}
@@ -975,7 +976,8 @@ export async function computeCatalogSummary(
       aggRes = await db
         .prepare(
           `SELECT
-            COUNT(*) as totalAnime,
+            COUNT(*) as paginationTotal,
+            COUNT(*) as catalogCount,
             COALESCE(SUM(MAX(0, CASE WHEN upvotes > 0 THEN upvotes ELSE COALESCE(popularity, 0) END)), 0) as totalVotes,
             COALESCE(SUM(CASE
               WHEN ${SQL_IS_CANONICAL_AIRING}
@@ -995,8 +997,19 @@ export async function computeCatalogSummary(
     const languagesList = extractUniqueLanguagesFromAnimeList(langEntries);
     const languageFilters = computeDynamicLanguageFilters(langEntries);
 
+    const paginationTotal = aggRes
+      ? Number(aggRes.paginationTotal ?? aggRes.totalAnime ?? 0)
+      : fallbackTotalItems;
+    const catalogCount =
+      aggRes && aggRes.catalogCount !== undefined && aggRes.catalogCount !== null
+        ? Number(aggRes.catalogCount)
+        : paginationTotal;
+
     const summaryPayload: Record<string, unknown> = {
-      totalAnime: aggRes ? Number(aggRes.totalAnime ?? 0) : fallbackTotalItems,
+      totalAnime: adminCatalog || includePending ? paginationTotal : catalogCount,
+      catalogCount,
+      releasedTotal: catalogCount,
+      paginationTotal,
       totalVotes: Number(aggRes?.totalVotes) || 0,
       airingCount: Number(aggRes?.airingCount) || 0,
       totalLanguages: languagesList.length,
@@ -1050,6 +1063,9 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             success: true,
             summary: {
               totalAnime: 0,
+              catalogCount: 0,
+              releasedTotal: 0,
+              paginationTotal: 0,
               totalVotes: 0,
               airingCount: 0,
               totalLanguages: 0,
@@ -1745,8 +1761,6 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               whereClauses.push("(LOWER(COALESCE(airing_status, '')) = ? OR LOWER(COALESCE(status, '')) = ?)");
               params.push(normStatus, normStatus);
             }
-          } else if (!adminCatalog && !includePending && shouldExcludePurelyUpcomingForStatusFilter(status)) {
-            whereClauses.push(buildExcludePurelyUpcomingSqlClause(catalogCaps));
           }
 
           if (episodeLength && episodeLength !== 'any') {
@@ -1854,17 +1868,19 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             orderSql = 'ORDER BY COALESCE(popularity, 0) DESC, LOWER(title) ASC, id DESC';
           }
 
+          const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(catalogCaps);
           let totalItems = 0;
+          let catalogCount = 0;
           let meta = buildPaginatedMeta(0, page, limit);
           let results: Record<string, unknown>[] = [];
 
           if (search) {
             // 100% Automatic Full-Catalog Search: evaluate all rows matching the non-search filters
-            // using scoreAnimeMatch / rankAnimeSearchResults across the entire published catalog.
+            // (including purely Upcoming titles) using scoreAnimeMatch / rankAnimeSearchResults.
             let candidateRows: Record<string, unknown>[] = [];
             try {
               const allCandidatesRes = await env.DB.prepare(
-                `SELECT * FROM anime ${whereSql} ${orderSql} LIMIT 500`
+                `SELECT anime.*, CASE WHEN ${nonPurelyUpcomingClause} THEN 1 ELSE 0 END AS __in_catalog_count FROM anime ${whereSql} ${orderSql} LIMIT 500`
               )
                 .bind(...params)
                 .all();
@@ -1894,7 +1910,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             await syncAutoCompletedAnimeRowsToDb(env.DB, candidateRows, catalogSearchNow);
 
             const normalizedCandidates = candidateRows.map((row) => {
-              const { last_verified_date: _ignoredLastVerified, ...cleanRow } = row;
+              const {
+                last_verified_date: _ignoredLastVerified,
+                __in_catalog_count: rawInCatalogCount,
+                ...cleanRow
+              } = row;
               const canonicalRow = normalizeAnimeStatusFields(cleanRow, catalogSearchNow);
               const parsedPartners = resolveAnimeStreamingPartners(canonicalRow, {
                 defaultWhenEmpty: false,
@@ -1921,8 +1941,14 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
                       watch_providers: parsedPartners,
                     };
               const hydratedRow = hydratePersistedAiringFields(baseRow);
-              if (!localeParam || localeParam === 'en') return hydratedRow;
-              return mergePublishedTranslation(hydratedRow, translationsByAnimeId.get(String(row.id)), localeParam);
+              const localizedRow =
+                !localeParam || localeParam === 'en'
+                  ? hydratedRow
+                  : mergePublishedTranslation(hydratedRow, translationsByAnimeId.get(String(row.id)), localeParam);
+              return {
+                ...localizedRow,
+                __in_catalog_count: rawInCatalogCount,
+              };
             });
 
             const ranked = rankAnimeSearchResults(
@@ -1931,11 +1957,35 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               { sort }
             );
             totalItems = ranked.length;
+            catalogCount = ranked.reduce((sum, row) => {
+              const flag = (row as Record<string, unknown>).__in_catalog_count;
+              if (flag === undefined || flag === null) return sum + 1;
+              return sum + (Number(flag) ? 1 : 0);
+            }, 0);
             meta = buildPaginatedMeta(totalItems, page, limit);
-            results = ranked.slice(offset, offset + limit);
+            results = ranked.slice(offset, offset + limit).map((row) => {
+              const { __in_catalog_count: _stripFlag, ...cleanResult } = row as Record<string, unknown>;
+              return cleanResult;
+            });
           } else {
-            const countRes = await env.DB.prepare(`SELECT COUNT(*) as total FROM anime ${whereSql}`).bind(...params).first();
-            totalItems = countRes ? Number(countRes.total) : 0;
+            let countRes: Record<string, unknown> | null = null;
+            try {
+              countRes = await env.DB.prepare(
+                `SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN ${nonPurelyUpcomingClause} THEN 1 ELSE 0 END), 0) as catalogCount FROM anime ${whereSql}`
+              )
+                .bind(...params)
+                .first();
+            } catch (countErr) {
+              if (!isMissingColumnError(countErr)) throw countErr;
+              countRes = await env.DB.prepare(`SELECT COUNT(*) as total FROM anime ${whereSql}`)
+                .bind(...params)
+                .first();
+            }
+            totalItems = countRes ? Number(countRes.total ?? 0) : 0;
+            catalogCount =
+              countRes && countRes.catalogCount !== undefined && countRes.catalogCount !== null
+                ? Number(countRes.catalogCount)
+                : totalItems;
             meta = buildPaginatedMeta(totalItems, page, limit);
 
             if (totalItems > 0) {
@@ -2005,13 +2055,26 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             summary = await computeCatalogSummary(env.DB, includePending, totalItems, adminCatalog);
           }
 
+          const enrichedMeta = {
+            ...meta,
+            paginationTotal: totalItems,
+            catalogCount,
+            releasedTotal: catalogCount,
+          };
+
           const catalogPayload = {
             data: results,
-            meta,
+            paginationTotal: totalItems,
+            catalogCount,
+            releasedTotal: catalogCount,
+            meta: enrichedMeta,
             pagination: {
               page: meta.currentPage,
               limit: meta.limit,
               total: meta.totalItems,
+              paginationTotal: totalItems,
+              catalogCount,
+              releasedTotal: catalogCount,
               totalPages: meta.totalPages,
             },
             ...(summary ? { summary } : {}),
@@ -2036,11 +2099,22 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           const errMeta = buildPaginatedMeta(0, page, limit);
           return safeInternalErrorResponse(jsonResponse, request, dbErr, 'anime-catalog', {
             data: [],
-            meta: errMeta,
+            paginationTotal: 0,
+            catalogCount: 0,
+            releasedTotal: 0,
+            meta: {
+              ...errMeta,
+              paginationTotal: 0,
+              catalogCount: 0,
+              releasedTotal: 0,
+            },
             pagination: {
               page: errMeta.currentPage,
               limit: errMeta.limit,
               total: 0,
+              paginationTotal: 0,
+              catalogCount: 0,
+              releasedTotal: 0,
               totalPages: errMeta.totalPages,
             },
           });
