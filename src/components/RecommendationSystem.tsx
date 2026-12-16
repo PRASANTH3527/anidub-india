@@ -10,6 +10,7 @@ import { PlatformIcon } from './PlatformIcons';
 import { OptimizedImage } from './OptimizedImage';
 import { EmptyState } from './ui/EclipseState';
 import { useTranslation } from 'react-i18next';
+import { getEffectiveStatus, isEffectivelyAiring } from '../utils/animeStatus';
 
 export interface RecommendationSystemProps {
   animeList?: any[];
@@ -52,6 +53,7 @@ export const RecommendationSystem: React.FC<RecommendationSystemProps> = ({
   const [selectedLanguage, setSelectedLanguage] = useState<string>('All');
   const [selectedGenre, setSelectedGenre] = useState<string>('All');
   const [selectedLength, setSelectedLength] = useState<string>('any');
+  const [selectedStatus, setSelectedStatus] = useState<'All' | 'Airing' | 'Completed' | 'Upcoming'>('All');
 
   const watchlistIds = useMemo(() => new Set(watchlist.map((item) => String(item.id))), [watchlist]);
 
@@ -90,6 +92,14 @@ export const RecommendationSystem: React.FC<RecommendationSystemProps> = ({
         if (selectedLength === 'medium' && (eps < 14 || eps > 26)) return false;
         if (selectedLength === 'long' && eps < 27) return false;
       }
+      if (selectedStatus !== 'All') {
+        const statusInput = anime as unknown as Record<string, unknown>;
+        if (selectedStatus === 'Airing') {
+          if (!isEffectivelyAiring(statusInput)) return false;
+        } else if (getEffectiveStatus(statusInput) !== selectedStatus) {
+          return false;
+        }
+      }
       return true;
     });
 
@@ -109,12 +119,13 @@ export const RecommendationSystem: React.FC<RecommendationSystemProps> = ({
       })
       .sort((a, b) => b.matchScore - a.matchScore)
       .slice(0, 12);
-  }, [animeList, selectedLanguage, selectedGenre, selectedLength, userPreferences, watchlistIds]);
+  }, [animeList, selectedLanguage, selectedGenre, selectedLength, selectedStatus, userPreferences, watchlistIds]);
 
   const handleResetFilters = () => {
     setSelectedLanguage('All');
     setSelectedGenre('All');
     setSelectedLength('any');
+    setSelectedStatus('All');
   };
 
   return (
@@ -142,7 +153,7 @@ export const RecommendationSystem: React.FC<RecommendationSystemProps> = ({
               <Globe className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span>Dub Language</span>
             </span>
-            {(selectedLanguage !== 'All' || selectedGenre !== 'All' || selectedLength !== 'any') && (
+            {(selectedLanguage !== 'All' || selectedGenre !== 'All' || selectedLength !== 'any' || selectedStatus !== 'All') && (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -227,6 +238,34 @@ export const RecommendationSystem: React.FC<RecommendationSystemProps> = ({
                 );
               })}
             </div>
+          </div>
+        </div>
+
+        {/* Release Status Pills */}
+        <div className="pt-3 border-t border-[var(--border-subtle)]">
+          <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block mb-2">
+            Release Status
+          </span>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {(['All', 'Airing', 'Completed', 'Upcoming'] as const).map((statusOpt) => {
+              const active = selectedStatus === statusOpt;
+              return (
+                <button
+                  key={statusOpt}
+                  type="button"
+                  data-testid={`matchmaker-status-pill-${statusOpt.toLowerCase()}`}
+                  aria-pressed={active}
+                  onClick={() => setSelectedStatus(statusOpt)}
+                  className={`min-h-[44px] px-3.5 rounded-[12px] text-[13px] font-semibold whitespace-nowrap border transition-all duration-180 cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {statusOpt}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

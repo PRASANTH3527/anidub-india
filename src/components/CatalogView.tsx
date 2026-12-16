@@ -1748,7 +1748,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   </div>
                 </section>
 
-                {/* 1b. ESSENTIAL FILTERS (4 core format & broadcast filters inside modal only) */}
+                {/* 1b. ESSENTIAL FILTERS (core format, release & broadcast filters inside modal) */}
                 <section
                   data-testid="essential-filters-section"
                   className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]"
@@ -1762,6 +1762,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         id: 'tv-series',
                         label: 'TV Series',
                         active: selectedType === 'TV Series',
+                        spanFull: false,
                         onToggle: () =>
                           setSelectedType((prev) => (prev === 'TV Series' ? 'All Types' : 'TV Series')),
                       },
@@ -1769,6 +1770,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         id: 'movies',
                         label: 'Movies',
                         active: selectedType === 'Movie',
+                        spanFull: false,
                         onToggle: () =>
                           setSelectedType((prev) => (prev === 'Movie' ? 'All Types' : 'Movie')),
                       },
@@ -1776,6 +1778,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         id: 'free-official-streaming',
                         label: 'Free Official Streaming',
                         active: freeLegalOnly,
+                        spanFull: false,
                         onToggle: () =>
                           setFreeLegalOnly((prev) => {
                             const next = !prev;
@@ -1787,12 +1790,21 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         id: 'tv-broadcast-only',
                         label: 'TV Broadcast Only',
                         active: tvBroadcastOnly,
+                        spanFull: false,
                         onToggle: () =>
                           setTvBroadcastOnly((prev) => {
                             const next = !prev;
                             if (next) setFreeLegalOnly(false);
                             return next;
                           }),
+                      },
+                      {
+                        id: 'upcoming',
+                        label: t('explore:filterSheet.statuses.upcoming', 'Upcoming'),
+                        active: selectedStatus === 'Upcoming',
+                        spanFull: true,
+                        onToggle: () =>
+                          setSelectedStatus((prev) => (prev === 'Upcoming' ? 'All Status' : 'Upcoming')),
                       },
                     ].map((opt) => (
                       <button
@@ -1802,6 +1814,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         aria-pressed={opt.active}
                         onClick={opt.onToggle}
                         className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 text-center ${
+                          opt.spanFull ? 'col-span-2' : ''
+                        } ${
                           opt.active
                             ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1945,6 +1959,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           <button
                             key={`status_pill_${statusOpt}`}
                             type="button"
+                            data-testid={`release-status-pill-${statusOpt.toLowerCase().replace(/\s+/g, '-')}`}
                             onClick={() => setSelectedStatus(statusOpt)}
                             aria-pressed={active}
                             className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${

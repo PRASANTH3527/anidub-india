@@ -12,6 +12,7 @@ import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
 } from './moderationStatus';
+import { getEffectiveStatus, isEffectivelyAiring } from './animeStatus';
 
 export interface DubHubPlatformMeta {
   slug: string;
@@ -402,12 +403,17 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
   options?: {
     sortBy?: DubHubSortBy;
     mediaType?: DubHubMediaType;
+    upcomingOnly?: boolean;
+    status?: 'ALL' | 'AIRING' | 'COMPLETED' | 'UPCOMING' | string;
     searchQuery?: string;
   }
 ): T[] {
   if (!Array.isArray(catalog)) return [];
   const sortBy = options?.sortBy || 'rating';
   const mediaType = options?.mediaType || 'ALL';
+  const rawStatus = options?.upcomingOnly
+    ? 'upcoming'
+    : String(options?.status || '').trim().toLowerCase();
   const q = String(options?.searchQuery || '').trim().toLowerCase();
 
   const filtered = catalog.filter((anime) => {
@@ -449,6 +455,17 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
     } else if (mediaType === 'TV') {
       const t = String(anime.type || '').toLowerCase();
       if (t.includes('movie') || t.includes('film')) return false;
+    }
+
+    // 4b. Release Status / Upcoming Filter
+    if (rawStatus && rawStatus !== 'all' && rawStatus !== 'all status') {
+      if (rawStatus === 'upcoming') {
+        if (getEffectiveStatus(anime) !== 'Upcoming') return false;
+      } else if (rawStatus === 'airing' || rawStatus === 'ongoing') {
+        if (!isEffectivelyAiring(anime)) return false;
+      } else if (rawStatus === 'completed' || rawStatus === 'finished') {
+        if (getEffectiveStatus(anime) !== 'Completed') return false;
+      }
     }
 
     // 5. Optional Search Query

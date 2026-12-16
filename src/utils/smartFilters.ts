@@ -4,7 +4,13 @@
  * and mirrors the server-side SQL filter parameters on `/api/anime`.
  */
 
-import { resolveCanonicalAnimeStatus, isPendingSubmission } from './animeStatus';
+import {
+  resolveCanonicalAnimeStatus,
+  isPendingSubmission,
+  getEffectiveStatus,
+  isEffectivelyAiring,
+  shouldExcludePurelyUpcomingForStatusFilter,
+} from './animeStatus';
 import { resolveAnimeContentMode } from './animeContentType';
 import { isFreeLegalStreaming, isTvBroadcastOnly, matchesSelectedPlatforms } from './ottHub';
 import { normalizeLanguageName } from './languages';
@@ -29,6 +35,7 @@ export const EPISODE_LENGTH_OPTIONS: EpisodeLengthOption[] = [
 
 export interface SmartFilterOptions {
   type?: string;
+  status?: string;
   episodeLength?: EpisodeLengthBucket | string;
   minRating?: number;
   fullyDubbedOnly?: boolean;
@@ -248,11 +255,28 @@ export function applySmartFilters<
   const hasTypeFilter = Boolean(rawTypeFilter && rawTypeFilter !== 'All' && rawTypeFilter !== 'All Types');
   const targetMode = hasTypeFilter ? resolveAnimeContentMode({ type: rawTypeFilter }) : null;
 
+  const targetStatusRaw = String(options.status || '').trim();
+  const hasStatusFilter =
+    Boolean(targetStatusRaw) && !shouldExcludePurelyUpcomingForStatusFilter(targetStatusRaw);
+  const targetStatusLower = targetStatusRaw.toLowerCase();
+
   return items.filter((anime) => {
     if (!anime || isPendingSubmission(anime)) return false;
 
     if (hasTypeFilter && targetMode) {
       if (resolveAnimeContentMode(anime) !== targetMode) return false;
+    }
+
+    if (hasStatusFilter) {
+      if (targetStatusLower === 'airing' || targetStatusLower === 'ongoing' || targetStatusLower === 'simulcast') {
+        if (!isEffectivelyAiring(anime)) return false;
+      } else if (targetStatusLower === 'upcoming') {
+        if (getEffectiveStatus(anime) !== 'Upcoming') return false;
+      } else if (targetStatusLower === 'completed' || targetStatusLower === 'finished') {
+        if (getEffectiveStatus(anime) !== 'Completed') return false;
+      } else if (getEffectiveStatus(anime).toLowerCase() !== targetStatusLower) {
+        return false;
+      }
     }
 
     if (epBucket !== 'any') {

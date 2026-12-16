@@ -79,6 +79,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('All Platforms');
+  const [selectedStatus, setSelectedStatus] = useState('All Status');
   const [selectedSort, setSelectedSort] = useState('default');
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -97,6 +98,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
     setSearchQuery('');
     setDebouncedSearch('');
     setSelectedPlatform('All Platforms');
+    setSelectedStatus('All Status');
   }, [displayLanguage]);
 
   useEffect(() => {
@@ -108,7 +110,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, selectedPlatform, selectedSort]);
+  }, [debouncedSearch, selectedPlatform, selectedStatus, selectedSort]);
 
   const loadLanguageCatalog = useCallback(async () => {
     setLoading(true);
@@ -118,6 +120,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
         limit: PAGE_SIZE,
         language: displayLanguage,
         platform: selectedPlatform,
+        status: selectedStatus,
         search: debouncedSearch,
         sort: selectedSort,
       });
@@ -173,6 +176,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
       const filtered = filterAndSortCatalog(matchingLanguage, {
         language: displayLanguage,
         platform: selectedPlatform === 'All Platforms' ? 'All' : selectedPlatform,
+        status: selectedStatus,
         search: debouncedSearch,
         sort: selectedSort,
       });
@@ -210,6 +214,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
     debouncedSearch,
     displayLanguage,
     selectedPlatform,
+    selectedStatus,
     selectedSort,
   ]);
 
@@ -338,7 +343,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
 
       {/* Filter & Sort Controls */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-        <div className="md:col-span-6 relative">
+        <div className="md:col-span-4 relative">
           <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -372,6 +377,21 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
                 {plat}
               </option>
             ))}
+          </select>
+        </div>
+
+        <div className="md:col-span-2">
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            data-testid="language-landing-status-filter"
+            aria-label="Filter by release status"
+            className="w-full bg-[#121827] border border-neutral-800 focus:border-purple-500 rounded-xl px-3.5 py-2.5 text-sm text-neutral-200 outline-none cursor-pointer"
+          >
+            <option value="All Status">All Status</option>
+            <option value="Airing">Airing</option>
+            <option value="Completed">Completed</option>
+            <option value="Upcoming">Upcoming</option>
           </select>
         </div>
 
@@ -409,22 +429,23 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-neutral-800 bg-[#111726] p-10 text-center space-y-4">
           <h2 className="text-lg font-bold text-white">
-            {searchQuery || selectedPlatform !== 'All Platforms'
+            {searchQuery || selectedPlatform !== 'All Platforms' || selectedStatus !== 'All Status'
               ? `No ${displayLanguage} dubbed titles matched these filters`
               : `No ${displayLanguage} dubbed titles listed yet`}
           </h2>
           <p className="text-sm text-neutral-400 max-w-md mx-auto">
-            {searchQuery || selectedPlatform !== 'All Platforms'
-              ? 'Try clearing your search or switching to another streaming platform or regional dub language.'
+            {searchQuery || selectedPlatform !== 'All Platforms' || selectedStatus !== 'All Status'
+              ? 'Try clearing your search or switching to another status, streaming platform, or regional dub language.'
               : `Explore the full catalog or switch to another Indian regional audio dub below.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            {(searchQuery || selectedPlatform !== 'All Platforms') && (
+            {(searchQuery || selectedPlatform !== 'All Platforms' || selectedStatus !== 'All Status') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedPlatform('All Platforms');
+                  setSelectedStatus('All Status');
                 }}
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition-colors cursor-pointer"
               >

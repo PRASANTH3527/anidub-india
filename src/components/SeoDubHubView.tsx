@@ -65,6 +65,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   const toast = useToast();
   const [sortBy, setSortBy] = useState<DubHubSortBy>('rating');
   const [mediaType, setMediaType] = useState<DubHubMediaType>('ALL');
+  const [upcomingOnly, setUpcomingOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteHubItems, setRemoteHubItems] = useState<any[]>([]);
 
@@ -77,9 +78,10 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     onUnsupported: (msg) => toast.info('Voice Search', msg),
   });
 
-  // Reset search when route changes and dynamically update document.title + meta description
+  // Reset search & filters when route changes and dynamically update document.title + meta description
   useEffect(() => {
     setSearchQuery('');
+    setUpcomingOnly(false);
     const origin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
@@ -98,6 +100,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           limit: 48,
           language: hubRoute.languageLabel || undefined,
           platform: hubRoute.canonicalPlatform || undefined,
+          status: upcomingOnly ? 'Upcoming' : undefined,
         });
         if (!cancelled && Array.isArray(res?.data) && res.data.length > 0) {
           setRemoteHubItems(res.data);
@@ -109,7 +112,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform]);
+  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform, upcomingOnly]);
 
   const combinedSourceCatalog = useMemo(() => {
     const byId = new Map<string, any>();
@@ -128,9 +131,10 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     return filterCatalogForDubHub(combinedSourceCatalog, hubRoute, {
       sortBy,
       mediaType,
+      upcomingOnly,
       searchQuery,
     });
-  }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, searchQuery]);
+  }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, upcomingOnly, searchQuery]);
 
   const heroTitle = useMemo(() => {
     if (hubRoute.kind === 'free') {
@@ -438,6 +442,21 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             ))}
           </div>
 
+          {/* Upcoming Toggle Filter */}
+          <button
+            type="button"
+            data-testid="hub-filter-upcoming"
+            aria-pressed={upcomingOnly}
+            onClick={() => setUpcomingOnly((prev) => !prev)}
+            className={`min-h-[34px] px-3 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              upcomingOnly
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+            }`}
+          >
+            Upcoming
+          </button>
+
           {/* Sort Chips (Top Rated / Newest / Popular) */}
           <div className="inline-flex items-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5">
             {(
@@ -505,11 +524,12 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            {(mediaType !== 'ALL' || searchQuery) && (
+            {(mediaType !== 'ALL' || upcomingOnly || searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
                   setMediaType('ALL');
+                  setUpcomingOnly(false);
                   setSearchQuery('');
                 }}
                 className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
