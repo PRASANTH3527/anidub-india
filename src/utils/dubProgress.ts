@@ -22,6 +22,7 @@ import {
 import {
   getEffectivePlatformStatus,
   getEffectiveStatus,
+  hasReleasedMixedEntry,
   type EffectiveStatus,
 } from './animeStatus';
 import { extractPersistedCurrentSeason } from './dataNormalization';
@@ -159,6 +160,8 @@ export interface SeasonDubProgress {
   displayTitle?: string | null;
   entryType?: SeasonEntryType | null;
   releaseYear?: number | null;
+  releaseDate?: string | null;
+  isUpcoming?: boolean;
   totalEpisodes: number | null;
   hasMatrixRows?: boolean;
   languages: LanguageDubProgress[];
@@ -177,6 +180,7 @@ interface RawSeasonDubEntry {
   season?: number | string;
   name?: string;
   label?: string;
+  title?: string;
   displayTitle?: string;
   display_title?: string;
   arcName?: string;
@@ -184,9 +188,20 @@ interface RawSeasonDubEntry {
   entryType?: string;
   entry_type?: string;
   type?: string;
+  status?: string;
+  airing_status?: string;
+  airingStatus?: string;
+  release_status?: string;
+  releaseStatus?: string;
   releaseYear?: number | string | null;
   release_year?: number | string | null;
   year?: number | string | null;
+  releaseDate?: string | null;
+  release_date?: string | null;
+  airingStartDate?: string | null;
+  airing_start_date?: string | null;
+  premiereDate?: string | null;
+  premiere_date?: string | null;
   total_episodes?: number | string | null;
   totalEpisodes?: number | string | null;
   episodes?: number | string | null;
@@ -194,6 +209,207 @@ interface RawSeasonDubEntry {
   languages?: Record<string, unknown> | Array<Record<string, unknown> | string> | string;
   dubs?: Record<string, unknown> | Array<Record<string, unknown> | string>;
   parts?: SeasonPartItem[] | unknown;
+}
+
+/**
+ * Strips redundant "(Upcoming)", "[Upcoming]", or "- Upcoming" markers from a season
+ * display label when the UI already renders a dedicated Upcoming badge.
+ */
+export function stripUpcomingSeasonMarker(
+  rawTitle: string | null | undefined,
+  fallbackSeasonNumber?: number
+): string {
+  const original = String(rawTitle || '').trim();
+  if (!original) {
+    return fallbackSeasonNumber ? `Season ${fallbackSeasonNumber}` : '';
+  }
+  const stripped = original
+    .replace(/\s*[\(\[]\s*upcoming\s*[\)\]]\s*/gi, ' ')
+    .replace(/\s*[-–—:|•]\s*upcoming\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stripped) {
+    return stripped;
+  }
+  return fallbackSeasonNumber ? `Season ${fallbackSeasonNumber}` : original;
+}
+
+export function extractSeasonReleaseDate(
+  entry: Record<string, unknown> | null | undefined
+): string | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const candidates = [
+    entry.releaseDate,
+    entry.release_date,
+    entry.airingStartDate,
+    entry.airing_start_date,
+    entry.premiereDate,
+    entry.premiere_date,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'string') {
+      const trimmed = cand.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
+export function formatUpcomingSeasonHelperText(
+  season: { releaseDate?: string | null; releaseYear?: number | null } | null | undefined
+): string {
+  const rawDate = typeof season?.releaseDate === 'string' ? season.releaseDate.trim() : '';
+  if (rawDate) {
+    const isoMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoMatch) {
+      const parsed = new Date(
+        Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+      );
+      if (!Number.isNaN(parsed.getTime())) {
+        const formatted = parsed.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        });
+        return `Announced • Release date: ${formatted}`;
+      }
+    }
+    return `Announced • Release date: ${rawDate}`;
+  }
+
+  const releaseYear =
+    typeof season?.releaseYear === 'number' && Number.isFinite(season.releaseYear) && season.releaseYear > 0
+      ? Math.floor(season.releaseYear)
+      : null;
+  if (releaseYear) {
+    return `Announced • Expected ${releaseYear}`;
+  }
+
+  return 'Announced • Release date TBA';
+}
+
+export function isUpcomingSeasonEntry(params: {
+  entry?: Record<string, unknown> | null;
+  parentAnime?: Record<string, unknown> | null;
+  seasonNumber?: number;
+  totalSeasonsCount?: number;
+  hasReleasedSiblings?: boolean;
+  seasonMatrixRows?: RawD1DubMatrixRow[];
+  totalEpisodes?: number | null;
+  now?: Date;
+}): boolean {
+  const {
+    entry,
+    parentAnime,
+    totalSeasonsCount = 1,
+    hasReleasedSiblings = false,
+    seasonMatrixRows = [],
+    totalEpisodes = null,
+    now = new Date(),
+  } = params;
+
+  if (entry && typeof entry === 'object') {
+    const statusToken = String(
+      entry.status ??
+        entry.airing_status ??
+        entry.airingStatus ??
+        entry.release_status ??
+        entry.releaseStatus ??
+        ''
+    )
+      .trim()
+      .toLowerCase();
+
+    if (statusToken.includes('upcoming')) {
+      return true;
+    }
+    if (
+      statusToken === 'completed' ||
+      statusToken === 'finished' ||
+      statusToken === 'released' ||
+      statusToken === 'airing' ||
+      statusToken === 'ongoing'
+    ) {
+      return false;
+    }
+
+    const nameCandidates = [
+      entry.name,
+      entry.title,
+      entry.displayTitle,
+      entry.display_title,
+      entry.arcName,
+      entry.arc_name,
+      entry.label,
+    ];
+    for (const cand of nameCandidates) {
+      if (typeof cand === 'string' && cand.toLowerCase().includes('upcoming')) {
+        return true;
+      }
+    }
+
+    const positiveReleasedFields = [
+      entry.releasedEpisodes,
+      entry.released_episodes,
+      entry.airedEpisodes,
+      entry.aired_episodes,
+      entry.liveEpisode,
+      entry.live_episode,
+      entry.currentEpisode,
+      entry.current_episode,
+      entry.dubbedEpisodes,
+      entry.dubbed_episodes,
+    ];
+    if (positiveReleasedFields.some((val) => parsePositiveInt(val) !== null)) {
+      return false;
+    }
+  }
+
+  if (!parentAnime || typeof parentAnime !== 'object') {
+    return false;
+  }
+
+  const parentRawStatus = String(
+    parentAnime.airing_status ?? parentAnime.airingStatus ?? parentAnime.status ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  const parentEffectiveStatus = getEffectiveStatus(parentAnime as Record<string, any>, now);
+  const isParentUpcoming =
+    parentEffectiveStatus === 'Upcoming' || parentRawStatus === 'upcoming';
+
+  if (!isParentUpcoming) {
+    return false;
+  }
+
+  const hasPositiveMatrixRelease = seasonMatrixRows.some((row) => {
+    const avail = String(row.availability_status || '').trim().toLowerCase();
+    if (avail !== 'complete' && avail !== 'partial' && avail !== 'ongoing') return false;
+    const dubbed = parsePositiveInt(
+      row.dubbed_episodes ?? row.episodes_dubbed ?? row.episodesDubbed
+    );
+    return dubbed !== null && dubbed > 0;
+  });
+
+  if (totalSeasonsCount > 1 && (hasReleasedSiblings || (totalEpisodes !== null && totalEpisodes > 0) || hasPositiveMatrixRelease)) {
+    return false;
+  }
+
+  const parentReleasedPositive = [
+    parentAnime.released_episodes,
+    parentAnime.releasedEpisodes,
+    parentAnime.live_episode,
+    parentAnime.liveEpisode,
+    parentAnime.current_episode,
+    parentAnime.currentEpisode,
+  ].some((val) => parsePositiveInt(val) !== null);
+
+  if (parentReleasedPositive) {
+    return false;
+  }
+
+  return true;
 }
 
 function parsePositiveInt(val: unknown): number | null {
@@ -744,6 +960,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
   const rawSeasons = safeJsonParse(
     anime.seasons ?? anime.mixed_entries ?? anime.mixedEntries ?? anime.seasonsList
   );
+  const hasReleasedMixedSiblings = hasReleasedMixedEntry(rawSeasons);
   const seasonEntries: SeasonDubProgress[] = [];
 
   if (isD1DubMatrixRowArray(rawDubMatrix)) {
@@ -934,7 +1151,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           sObj.entryType || sObj.entry_type || sObj.type
             ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
             : null;
-        const customDisplayTitle =
+        const rawCustomDisplayTitle =
           String(
             sObj.displayTitle ??
               sObj.display_title ??
@@ -944,8 +1161,9 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
               sObj.name ??
               ''
           ).trim() || null;
-        const seasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
+        const rawSeasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
         const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
+        const releaseDate = extractSeasonReleaseDate(sObj);
         const rawSlotTotal = parsePositiveInt(
           sObj.episodes ??
             sObj.episode_count ??
@@ -958,6 +1176,23 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         const seasonPartsProp = normalizedParts.length > 0 ? { parts: normalizedParts } : {};
 
         const matchingRows = matrixRowsBySeason.get(slotNumber) || [];
+        const isUpcoming = isUpcomingSeasonEntry({
+          entry: sObj,
+          parentAnime: anime,
+          seasonNumber: slotNumber,
+          totalSeasonsCount: rawSeasons.length,
+          hasReleasedSiblings: hasReleasedMixedSiblings,
+          seasonMatrixRows: matchingRows,
+          totalEpisodes: rawSlotTotal,
+        });
+        const customDisplayTitle =
+          rawCustomDisplayTitle && isUpcoming
+            ? stripUpcomingSeasonMarker(rawCustomDisplayTitle, slotNumber) || null
+            : rawCustomDisplayTitle;
+        const seasonLabel = isUpcoming
+          ? stripUpcomingSeasonMarker(rawSeasonLabel, slotNumber)
+          : rawSeasonLabel;
+
         if (matchingRows.length > 0) {
           const { langMap, resolvedSlotTotal } = buildSlotMapFromMatrixRows(
             matchingRows,
@@ -970,6 +1205,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             displayTitle: customDisplayTitle,
             entryType,
             releaseYear,
+            releaseDate,
+            isUpcoming,
             totalEpisodes: resolvedSlotTotal,
             hasMatrixRows: true,
             languages: buildLanguageRows(langMap, resolvedSlotTotal, false),
@@ -1001,6 +1238,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             displayTitle: customDisplayTitle,
             entryType,
             releaseYear,
+            releaseDate,
+            isUpcoming,
             totalEpisodes: rawSlotTotal,
             hasMatrixRows: false,
             languages: buildLanguageRows(sLangMap, rawSlotTotal, false),
@@ -1016,6 +1255,14 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
       const rows = matrixRowsBySeason.get(sNum) || [];
       const fallbackSlotTotal = sortedMatrixSeasons.length === 1 ? totalEpisodes : null;
       const { langMap, resolvedSlotTotal } = buildSlotMapFromMatrixRows(rows, fallbackSlotTotal);
+      const isUpcoming = isUpcomingSeasonEntry({
+        parentAnime: anime,
+        seasonNumber: sNum,
+        totalSeasonsCount: sortedMatrixSeasons.length,
+        hasReleasedSiblings: false,
+        seasonMatrixRows: rows,
+        totalEpisodes: resolvedSlotTotal,
+      });
       seasonEntries.push({
         seasonKey: `season_${sNum}`,
         seasonNumber: sNum,
@@ -1023,6 +1270,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         displayTitle: null,
         entryType: 'TV Season',
         releaseYear: null,
+        releaseDate: sortedMatrixSeasons.length === 1 ? extractSeasonReleaseDate(anime) : null,
+        isUpcoming,
         totalEpisodes: resolvedSlotTotal,
         hasMatrixRows: true,
         languages: buildLanguageRows(langMap, resolvedSlotTotal, false),
@@ -1076,15 +1325,31 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           s.entryType || s.entry_type || s.type
             ? normalizeSeasonEntryType(s.entryType ?? s.entry_type ?? s.type)
             : null;
-        const customDisplayTitle =
+        const rawCustomDisplayTitle =
           String(
             s.displayTitle ?? s.display_title ?? s.arcName ?? s.arc_name ?? ''
           ).trim() || null;
-        const seasonLabel = formatSeasonEntryDisplayTitle(s, idx);
+        const rawSeasonLabel = formatSeasonEntryDisplayTitle(s, idx);
         const releaseYear = parsePositiveInt(s.releaseYear ?? s.release_year ?? s.year);
+        const releaseDate = extractSeasonReleaseDate(s as Record<string, unknown>);
         const sTotal = parsePositiveInt(
           s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count
         );
+        const isUpcoming = isUpcomingSeasonEntry({
+          entry: s as Record<string, unknown>,
+          parentAnime: anime,
+          seasonNumber: idx + 1,
+          totalSeasonsCount: dubMatrixSeasons.length,
+          hasReleasedSiblings: hasReleasedMixedSiblings,
+          totalEpisodes: sTotal,
+        });
+        const customDisplayTitle =
+          rawCustomDisplayTitle && isUpcoming
+            ? stripUpcomingSeasonMarker(rawCustomDisplayTitle, idx + 1) || null
+            : rawCustomDisplayTitle;
+        const seasonLabel = isUpcoming
+          ? stripUpcomingSeasonMarker(rawSeasonLabel, idx + 1)
+          : rawSeasonLabel;
         const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
         const matchingRawSeason =
           Array.isArray(rawSeasons) && rawSeasons[idx] && typeof rawSeasons[idx] === 'object'
@@ -1098,6 +1363,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           displayTitle: customDisplayTitle,
           entryType,
           releaseYear,
+          releaseDate,
+          isUpcoming,
           totalEpisodes: sTotal,
           hasMatrixRows: true,
           languages: buildLanguageRows(
@@ -1133,7 +1400,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
               ''
           ).trim() ||
             String(obj.entryType ?? obj.entry_type ?? obj.type ?? '').trim() ||
+            String(
+              obj.status ?? obj.airing_status ?? obj.airingStatus ?? obj.release_status ?? ''
+            ).trim() ||
             parsePositiveInt(obj.releaseYear ?? obj.release_year ?? obj.year) ||
+            extractSeasonReleaseDate(obj) ||
             normalizeSeasonParts(obj.parts).length > 0
         );
       });
@@ -1145,7 +1416,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             sObj.entryType || sObj.entry_type || sObj.type
               ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
               : null;
-          const customDisplayTitle =
+          const rawCustomDisplayTitle =
             String(
               sObj.displayTitle ??
                 sObj.display_title ??
@@ -1154,11 +1425,27 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
                 sObj.title ??
                 ''
             ).trim() || null;
-          const seasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
+          const rawSeasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
           const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
+          const releaseDate = extractSeasonReleaseDate(sObj);
           const sTotal = parsePositiveInt(
             sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount
           );
+          const isUpcoming = isUpcomingSeasonEntry({
+            entry: sObj,
+            parentAnime: anime,
+            seasonNumber: idx + 1,
+            totalSeasonsCount: rawSeasons.length,
+            hasReleasedSiblings: hasReleasedMixedSiblings,
+            totalEpisodes: sTotal,
+          });
+          const customDisplayTitle =
+            rawCustomDisplayTitle && isUpcoming
+              ? stripUpcomingSeasonMarker(rawCustomDisplayTitle, idx + 1) || null
+              : rawCustomDisplayTitle;
+          const seasonLabel = isUpcoming
+            ? stripUpcomingSeasonMarker(rawSeasonLabel, idx + 1)
+            : rawSeasonLabel;
           const normalizedParts = normalizeSeasonParts(sObj.parts);
           const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
           const sLangMap = sLangsRaw
@@ -1185,6 +1472,8 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             displayTitle: customDisplayTitle,
             entryType,
             releaseYear,
+            releaseDate,
+            isUpcoming,
             totalEpisodes: sTotal,
             hasMatrixRows: false,
             languages: buildLanguageRows(sLangMap, sTotal, false),
@@ -1195,20 +1484,42 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     }
   }
 
+  const overallIsUpcoming = isUpcomingSeasonEntry({
+    parentAnime: anime,
+    seasonNumber: 1,
+    totalSeasonsCount: 1,
+    hasReleasedSiblings: hasReleasedMixedSiblings,
+    totalEpisodes,
+  });
+  const overallReleaseYear = parsePositiveInt(anime.release_year ?? anime.releaseYear ?? anime.year);
+  const overallReleaseDate = extractSeasonReleaseDate(anime);
+
   const overall: SeasonDubProgress = {
     seasonKey: 'overall',
     seasonLabel: 'Overview',
+    releaseYear: overallReleaseYear,
+    releaseDate: overallReleaseDate,
+    isUpcoming: overallIsUpcoming,
     totalEpisodes,
     hasMatrixRows: isD1DubMatrixRowArray(rawDubMatrix),
     languages: buildLanguageRows(baseLangMap, totalEpisodes, false),
   };
+
+  const allEntriesUpcomingWithoutTotal =
+    seasonEntries.length > 0 &&
+    seasonEntries.every((s) => s.isUpcoming) &&
+    !overall.totalEpisodes;
 
   if (seasonEntries.length > 1) {
     return {
       seasons: seasonEntries,
       hasMultipleSeasons: true,
       overall,
-      overallBadgeText: overall.totalEpisodes ? `${overall.totalEpisodes} total episodes` : 'Episode count not verified',
+      overallBadgeText: overall.totalEpisodes
+        ? `${overall.totalEpisodes} total episodes`
+        : allEntriesUpcomingWithoutTotal
+          ? 'Upcoming • Episodes TBA'
+          : 'Episode count not verified',
       statusLabel: `${seasonEntries.length} Seasons`,
     };
   }
@@ -1218,7 +1529,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
       seasons: seasonEntries,
       hasMultipleSeasons: false,
       overall: seasonEntries[0],
-      overallBadgeText: seasonEntries[0].totalEpisodes ? `${seasonEntries[0].totalEpisodes} episodes` : 'Episode count not verified',
+      overallBadgeText: seasonEntries[0].totalEpisodes
+        ? `${seasonEntries[0].totalEpisodes} episodes`
+        : seasonEntries[0].isUpcoming
+          ? 'Upcoming • Episodes TBA'
+          : 'Episode count not verified',
       statusLabel: seasonEntries[0].seasonLabel,
     };
   }
@@ -1227,7 +1542,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     seasons: [overall],
     hasMultipleSeasons: false,
     overall,
-    overallBadgeText: overall.totalEpisodes ? `${overall.totalEpisodes} episodes` : 'Episode count not verified',
+    overallBadgeText: overall.totalEpisodes
+      ? `${overall.totalEpisodes} episodes`
+      : overall.isUpcoming
+        ? 'Upcoming • Episodes TBA'
+        : 'Episode count not verified',
     statusLabel: 'Regional Dub Guide',
   };
 }
@@ -1253,6 +1572,8 @@ export interface NormalizedSeasonBreakdown {
   displayTitle?: string | null;
   entryType?: SeasonEntryType | null;
   releaseYear?: number | null;
+  releaseDate?: string | null;
+  isUpcoming?: boolean;
   totalEpisodes: number | null;
   hasMatrixRows?: boolean;
   languages: NormalizedSeasonLanguageRow[];
@@ -1265,6 +1586,7 @@ export function formatSeasonDubEpisodeBadge(row: {
   isComplete?: boolean;
   availabilityStatus?: DubMatrixAvailabilityStatus;
   liveScheduleStatus?: LiveDubScheduleStatus;
+  seasonIsUpcoming?: boolean;
 }): {
   text: string;
   tone: 'complete' | 'partial' | 'ongoing' | 'upcoming' | 'discontinued' | 'announced' | 'available';
@@ -1306,7 +1628,26 @@ export function formatSeasonDubEpisodeBadge(row: {
       };
     }
     return {
-      text: 'Upcoming',
+      text: row.seasonIsUpcoming ? 'Upcoming • Dub TBA' : 'Upcoming',
+      tone: 'upcoming',
+    };
+  }
+
+  // Upcoming season without positive dubbed_episodes in anime_dub_matrix:
+  // never show misleading green "Available" / "Complete Dub" badges.
+  if (
+    row.seasonIsUpcoming &&
+    row.availabilityStatus !== 'discontinued' &&
+    !(dubbed !== null && dubbed > 0)
+  ) {
+    if (dubbed === 0 && total !== null) {
+      return {
+        text: `0/${total} eps · Upcoming`,
+        tone: 'upcoming',
+      };
+    }
+    return {
+      text: 'Upcoming • Dub TBA',
       tone: 'upcoming',
     };
   }
@@ -1779,6 +2120,8 @@ export function normalizeDubSeasonBreakdowns(
     displayTitle: s.displayTitle ?? null,
     entryType: s.entryType ?? null,
     releaseYear: s.releaseYear ?? null,
+    releaseDate: s.releaseDate ?? null,
+    isUpcoming: Boolean(s.isUpcoming),
     totalEpisodes: s.totalEpisodes,
     hasMatrixRows: Boolean(s.hasMatrixRows),
     languages: s.languages

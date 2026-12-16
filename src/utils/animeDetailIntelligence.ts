@@ -8,9 +8,61 @@
  */
 
 import type { Anime, WatchlistStatus } from '../types';
-import type { DubProgressResult } from './dubProgress';
+import {
+  formatUpcomingSeasonHelperText,
+  type DubProgressResult,
+  type NormalizedSeasonBreakdown,
+} from './dubProgress';
 import { isNonIndianDubLanguage } from './languages';
 import { normalizeCanonicalOttName } from './ottHub';
+
+export interface WatchProgressSeasonState {
+  maxEpisodes: number | null;
+  isUpcoming: boolean;
+  isDisabledUpcoming: boolean;
+  releaseHelperText: string | null;
+}
+
+/**
+ * Resolves trackable episode limits and upcoming-season guard state for the Watch Progress tab.
+ * Never falls back to parent `anime.episodesCount` when the selected season is Upcoming
+ * or part of a multi-season series with unverified/0 episode count.
+ */
+export function resolveWatchProgressSeasonState(params: {
+  currentSeasonObj?: Pick<
+    NormalizedSeasonBreakdown,
+    'totalEpisodes' | 'isUpcoming' | 'releaseDate' | 'releaseYear'
+  > | null;
+  seasonCount: number;
+  animeEpisodesCount?: number | null;
+}): WatchProgressSeasonState {
+  const { currentSeasonObj, seasonCount, animeEpisodesCount } = params;
+  const isUpcoming = Boolean(currentSeasonObj?.isUpcoming);
+
+  const maxEpisodes =
+    currentSeasonObj &&
+    typeof currentSeasonObj.totalEpisodes === 'number' &&
+    currentSeasonObj.totalEpisodes > 0
+      ? currentSeasonObj.totalEpisodes
+      : !isUpcoming &&
+          seasonCount <= 1 &&
+          typeof animeEpisodesCount === 'number' &&
+          animeEpisodesCount > 0
+        ? animeEpisodesCount
+        : null;
+
+  const isDisabledUpcoming = isUpcoming && (!maxEpisodes || maxEpisodes <= 0);
+  const releaseHelperText = isUpcoming
+    ? formatUpcomingSeasonHelperText(currentSeasonObj)
+    : null;
+
+  return {
+    maxEpisodes,
+    isUpcoming,
+    isDisabledUpcoming,
+    releaseHelperText,
+  };
+}
 
 export const DUB_SCRIPT_BADGES: Record<string, string> = {
   Tamil: 'த',

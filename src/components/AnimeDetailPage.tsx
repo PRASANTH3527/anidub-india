@@ -27,8 +27,10 @@ import { OptimizedImage } from './OptimizedImage';
 import {
   buildDubProgressBreakdown,
   formatSeasonDubEpisodeBadge,
+  formatUpcomingSeasonHelperText,
   normalizeDubSeasonBreakdowns,
   NormalizedSeasonBreakdown,
+  stripUpcomingSeasonMarker,
   type NormalizedSeasonLanguageRow,
 } from '../utils/dubProgress';
 import {
@@ -48,6 +50,7 @@ import {
   readPersonalWatchStatus,
   readStoredWatchedEpisodesBySeason,
   resolveSingleHeroRating,
+  resolveWatchProgressSeasonState,
   shouldResetDetailTabOnPropChange,
   toggleEpisodeNumber,
   writePersonalWatchStatus,
@@ -960,12 +963,12 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
   const currentSeasonObj =
     seasonBreakdowns.find((s) => s.seasonNumber === selectedProgressSeason) || seasonBreakdowns[0];
-  const currentSeasonMaxEpisodes =
-    currentSeasonObj && currentSeasonObj.totalEpisodes && currentSeasonObj.totalEpisodes > 0
-      ? currentSeasonObj.totalEpisodes
-      : anime.episodesCount && anime.episodesCount > 0
-        ? anime.episodesCount
-        : null;
+  const progressSeasonState = resolveWatchProgressSeasonState({
+    currentSeasonObj,
+    seasonCount: seasonBreakdowns.length,
+    animeEpisodesCount: anime.episodesCount,
+  });
+  const currentSeasonMaxEpisodes = progressSeasonState.maxEpisodes;
 
   const istNowDate = new Date(istNowMs);
 
@@ -973,12 +976,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     const sObj =
       seasonBreakdowns.find((s) => s.seasonNumber === seasonNum) ||
       (seasonNum === 1 ? seasonBreakdowns[0] : undefined);
-    const sTotal =
-      sObj && sObj.totalEpisodes && sObj.totalEpisodes > 0
-        ? sObj.totalEpisodes
-        : seasonNum === 1 && anime.episodesCount && anime.episodesCount > 0
-          ? anime.episodesCount
-          : null;
+    const sState = resolveWatchProgressSeasonState({
+      currentSeasonObj: sObj,
+      seasonCount: seasonBreakdowns.length,
+      animeEpisodesCount: seasonNum === 1 ? anime.episodesCount : null,
+    });
+    if (sState.isDisabledUpcoming) {
+      return 0;
+    }
+    const sTotal = sState.maxEpisodes;
     const rel = resolveSeasonReleasedEpisodes({
       anime: mergedAnimeRecord,
       seasonNumber: seasonNum,
@@ -987,6 +993,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       totalSeasons: Math.max(1, seasonBreakdowns.length),
       now: istNowDate,
     });
+    if (sObj?.isUpcoming && !rel.isRestricted) {
+      return 0;
+    }
     return rel.isRestricted ? rel.releasedEpisodes : sTotal;
   };
 
@@ -1003,7 +1012,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     return clamped;
   };
 
-  const seasonReleaseInfo = resolveSeasonReleasedEpisodes({
+  const rawSeasonReleaseInfo = resolveSeasonReleasedEpisodes({
     anime: mergedAnimeRecord,
     seasonNumber: selectedProgressSeason,
     totalEpisodes: currentSeasonMaxEpisodes,
@@ -1011,10 +1020,23 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     totalSeasons: Math.max(1, seasonBreakdowns.length),
     now: istNowDate,
   });
+  const seasonReleaseInfo =
+    currentSeasonObj?.isUpcoming && !rawSeasonReleaseInfo.isRestricted
+      ? {
+          ...rawSeasonReleaseInfo,
+          releasedEpisodes: 0,
+          isRestricted: Boolean(currentSeasonMaxEpisodes && currentSeasonMaxEpisodes > 0),
+          helperText:
+            progressSeasonState.releaseHelperText ||
+            'Upcoming • Episodes unlock on premiere',
+        }
+      : rawSeasonReleaseInfo;
 
-  const currentSeasonTrackableMax = seasonReleaseInfo.isRestricted
-    ? seasonReleaseInfo.releasedEpisodes
-    : currentSeasonMaxEpisodes;
+  const currentSeasonTrackableMax = progressSeasonState.isDisabledUpcoming
+    ? 0
+    : seasonReleaseInfo.isRestricted
+      ? seasonReleaseInfo.releasedEpisodes
+      : currentSeasonMaxEpisodes;
 
   const rawCurrentSeasonWatchedList = watchedEpisodesBySeason[selectedProgressSeason] || [];
   const currentSeasonWatchedList =
@@ -3028,8 +3050,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         {seasonBreakdowns.map((season) => {
                           const active =
                             season.seasonNumber === (activeMatrixSeason?.seasonNumber ?? 1);
-                          const displayLabel =
+                          const rawDisplayLabel =
                             season.displayTitle || season.title || `Season ${season.seasonNumber}`;
+                          const displayLabel = season.isUpcoming
+                            ? stripUpcomingSeasonMarker(rawDisplayLabel, season.seasonNumber)
+                            : rawDisplayLabel;
                           const showEntryTypeBadge =
                             Boolean(season.entryType) &&
                             season.entryType !== 'TV Season' &&
@@ -3072,16 +3097,34 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   {season.releaseYear}
                                 </span>
                               )}
+                              {season.isUpcoming && (
+                                <span
+                                  data-testid={`season-upcoming-badge-${season.seasonNumber}`}
+                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold border ${
+                                    active
+                                      ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
+                                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                  }`}
+                                >
+                                  Upcoming
+                                </span>
+                              )}
                               <span
+                                data-testid={`season-ep-count-${season.seasonNumber}`}
                                 className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold tabular-nums ${
                                   active
                                     ? 'bg-black/15 text-[var(--accent-on-primary)]'
-                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                                    : season.isUpcoming &&
+                                        (!season.totalEpisodes || season.totalEpisodes <= 0)
+                                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                                 }`}
                               >
                                 {season.totalEpisodes && season.totalEpisodes > 0
                                   ? `${season.totalEpisodes} eps`
-                                  : LEGACY_UNVERIFIED_COUNT_FALLBACK}
+                                  : season.isUpcoming
+                                    ? 'TBA'
+                                    : LEGACY_UNVERIFIED_COUNT_FALLBACK}
                               </span>
                             </button>
                           );
@@ -3284,8 +3327,17 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         <div className="space-y-2">
                           {seasonLanguageRows.map(
                             ({ language, platforms, fallbackStatus, seasonLangRow }) => {
+                              const hasPositiveMatrixDubbed = Boolean(
+                                typeof seasonLangRow?.dubbedEpisodes === 'number' &&
+                                  seasonLangRow.dubbedEpisodes > 0 &&
+                                  seasonLangRow.liveScheduleStatus !== 'upcoming'
+                              );
+                              const isUpcomingUnverifiedDub = Boolean(
+                                activeMatrixSeason?.isUpcoming && !hasPositiveMatrixDubbed
+                              );
                               const isVerifiedMatrixRow = Boolean(
-                                seasonLangRow?.isVerified &&
+                                !isUpcomingUnverifiedDub &&
+                                  seasonLangRow?.isVerified &&
                                   (seasonLangRow.availabilityStatus === 'complete' ||
                                     seasonLangRow.availabilityStatus === 'partial' ||
                                     seasonLangRow.availabilityStatus === 'ongoing' ||
@@ -3301,7 +3353,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     tone: partOverride.badgeTone,
                                   }
                                 : isMovie && !seasonLangRow?.availabilityStatus
-                                  ? { text: 'Available', tone: 'available' as const }
+                                  ? activeMatrixSeason?.isUpcoming
+                                    ? { text: 'Upcoming • Dub TBA', tone: 'upcoming' as const }
+                                    : { text: 'Available', tone: 'available' as const }
                                   : formatSeasonDubEpisodeBadge({
                                       dubbedEpisodes: seasonLangRow?.dubbedEpisodes ?? null,
                                       totalEpisodes:
@@ -3311,6 +3365,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                       isComplete: Boolean(seasonLangRow?.isComplete),
                                       availabilityStatus: seasonLangRow?.availabilityStatus,
                                       liveScheduleStatus: seasonLangRow?.liveScheduleStatus,
+                                      seasonIsUpcoming: Boolean(activeMatrixSeason?.isUpcoming),
                                     });
                               const platformText = partOverride?.platformText
                                 ? partOverride.platformText
@@ -3318,11 +3373,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   ? platforms.join(', ')
                                   : verifiedPlatforms.length > 0
                                     ? verifiedPlatforms.join(', ')
-                                    : 'OTT not verified';
+                                    : isUpcomingUnverifiedDub
+                                      ? 'OTT TBA'
+                                      : 'OTT not verified';
                               const langKey = language.toLowerCase();
                               const customEvidenceNote = partOverride
                                 ? partOverride.noteText
-                                : seasonLangRow?.evidenceNote?.trim() || null;
+                                : seasonLangRow?.evidenceNote?.trim() ||
+                                  (isUpcomingUnverifiedDub
+                                    ? formatUpcomingSeasonHelperText(activeMatrixSeason)
+                                    : null);
                               const activeSeasonNum = activeMatrixSeason?.seasonNumber ?? 1;
                               const totalSeasonsCount = Math.max(1, seasonBreakdowns.length);
                               const matchingAiringPlatformsForLang = partOverride
@@ -3553,292 +3613,361 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     </div>
                   ) : (
                     <>
-                      {/* Compact Top Header Card: Status Dropdown + Visual Progress Bar + +1 Watched + Mark Season Watched */}
-                      <div className="p-3.5 sm:p-4 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2.5">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-primary)]">
-                              <Compass className="w-3.5 h-3.5 shrink-0" />
-                              <span data-testid="continue-watching-indicator" className="truncate">
-                                {episodeStats.isCompleted
-                                  ? `${currentSeasonObj?.displayTitle || currentSeasonObj?.title || `Season ${selectedProgressSeason}`} Completed`
-                                  : seasonReleaseInfo.isRestricted && allReleasedWatched
-                                    ? seasonReleaseInfo.releasedEpisodes === 0
-                                      ? 'No episodes released yet'
-                                      : `Caught up (${seasonReleaseInfo.releasedEpisodes}/${currentSeasonMaxEpisodes} released)`
-                                    : episodeStats.nextEpisode
-                                      ? `Next: Episode ${episodeStats.nextEpisode}`
-                                      : currentSeasonObj?.displayTitle ||
-                                        currentSeasonObj?.title ||
-                                        `Season ${selectedProgressSeason}`}
-                              </span>
-                            </div>
-                            <div
-                              data-testid="progress-watched-summary"
-                              className="text-[18px] sm:text-[20px] font-extrabold text-[var(--text-primary)] tabular-nums mt-0.5"
-                            >
-                              {episodeStats.watchedCount} /{' '}
-                              {currentSeasonMaxEpisodes !== null ? currentSeasonMaxEpisodes : '?'}{' '}
-                              Episodes
-                              {currentSeasonMaxEpisodes !== null && (
-                                <span className="ml-1.5 text-[13px] font-bold text-[var(--accent-primary)]">
-                                  • {episodeStats.percent}%
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <select
-                            id="progress-personal-status-select"
-                            aria-label="Personal watchlist status"
-                            data-testid="personal-watch-status-select"
-                            value={personalWatchStatus}
-                            onChange={(e) =>
-                              handlePersonalStatusChange(e.target.value as WatchlistStatus)
-                            }
-                            className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
-                          >
-                            {statusOptions.map((st) => (
-                              <option key={st} value={st}>
-                                {getLocalizedStatusLabel(st)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {currentSeasonMaxEpisodes !== null && (
-                          <div className="h-2 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all duration-300"
-                              style={{
-                                width: `${episodeStats.percent}%`,
-                                backgroundColor: episodeStats.isCompleted
-                                  ? '#34D399'
-                                  : 'var(--accent-primary)',
-                              }}
-                            />
-                          </div>
-                        )}
-
-                        {/* Quick Action Buttons: +1 Watched (Ep N) + Mark Season/Released Watched + Undo/Reset */}
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          {!episodeStats.isCompleted &&
-                            !(seasonReleaseInfo.isRestricted && allReleasedWatched) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPlusOnePopped(true);
-                                  handleIncrementNextEpisode();
-                                }}
-                                onAnimationEnd={() => setPlusOnePopped(false)}
-                                data-testid="plus-one-watched-btn"
-                                className={`min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
-                                  plusOnePopped ? 'animate-micro-pop' : ''
-                                }`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>
-                                  {episodeStats.nextEpisode
-                                    ? `+1 Watched (Ep ${episodeStats.nextEpisode})`
-                                    : '+1 Watched'}
-                                </span>
-                              </button>
-                            )}
-
-                          {currentSeasonMaxEpisodes !== null && currentSeasonMaxEpisodes > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleMarkAllWatched}
-                              data-testid="mark-all-watched-btn"
-                              disabled={
-                                episodeStats.isCompleted ||
-                                (seasonReleaseInfo.isRestricted && allReleasedWatched)
-                              }
-                              className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              <CheckCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                              <span>
-                                {seasonReleaseInfo.isRestricted
-                                  ? 'Mark Released Watched'
-                                  : 'Mark Season Watched'}
-                              </span>
-                            </button>
-                          )}
-
-                          {progressUndoSnapshot && (
-                            <button
-                              type="button"
-                              onClick={handleUndoProgress}
-                              data-testid="undo-progress-btn"
-                              className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                              <span>Undo</span>
-                            </button>
-                          )}
-
-                          {episodeStats.watchedCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleResetSeasonProgress}
-                              data-testid="reset-progress-btn"
-                              className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Reset</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
                       {/* Compact Season / Arc Pills (when multi-season data exists) */}
                       {seasonBreakdowns.length > 1 && (
                         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                          {seasonBreakdowns.map((s) => (
-                            <button
-                              key={s.seasonNumber}
-                              type="button"
-                              onClick={() => {
-                                setSelectedProgressSeason(s.seasonNumber);
-                                setSelectedEpisodeChunkIdx(0);
-                              }}
-                              className={`min-h-[36px] px-3 rounded-[9px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
-                                selectedProgressSeason === s.seasonNumber
-                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              <span>{s.displayTitle || s.title || `Season ${s.seasonNumber}`}</span>
-                              {s.entryType && s.entryType !== 'TV Season' && (
-                                <span className="text-[10px] opacity-80">• {s.entryType}</span>
-                              )}
-                            </button>
-                          ))}
+                          {seasonBreakdowns.map((s) => {
+                            const isProgressActive = selectedProgressSeason === s.seasonNumber;
+                            const rawProgressLabel =
+                              s.displayTitle || s.title || `Season ${s.seasonNumber}`;
+                            const cleanProgressLabel = s.isUpcoming
+                              ? stripUpcomingSeasonMarker(rawProgressLabel, s.seasonNumber)
+                              : rawProgressLabel;
+                            return (
+                              <button
+                                key={s.seasonNumber}
+                                type="button"
+                                data-testid={`progress-season-pill-${s.seasonNumber}`}
+                                onClick={() => {
+                                  setSelectedProgressSeason(s.seasonNumber);
+                                  setSelectedEpisodeChunkIdx(0);
+                                }}
+                                className={`min-h-[36px] px-3 rounded-[9px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                                  isProgressActive
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <span>{cleanProgressLabel}</span>
+                                {s.entryType && s.entryType !== 'TV Season' && (
+                                  <span className="text-[10px] opacity-80">• {s.entryType}</span>
+                                )}
+                                {s.isUpcoming && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
+                                      isProgressActive
+                                        ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                    }`}
+                                  >
+                                    Upcoming
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
 
-                      {/* Interactive Numbered Episode Grid + Range Chunk Pills (1-50, 51-100...) */}
-                      {currentSeasonMaxEpisodes !== null &&
-                      currentSeasonMaxEpisodes > 0 &&
-                      activeEpisodeRange ? (
-                        <div className="space-y-3">
-                          {seasonReleaseInfo.isRestricted && seasonReleaseInfo.helperText && (
-                            <div
-                              data-testid="released-episodes-helper"
-                              className="flex items-center gap-1.5 px-3 py-2 rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)]"
-                            >
-                              <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                              <span>{seasonReleaseInfo.helperText}</span>
+                      {progressSeasonState.isDisabledUpcoming ? (
+                        <div
+                          data-testid="upcoming-season-progress-disabled"
+                          aria-disabled="true"
+                          className="p-4 sm:p-5 rounded-[12px] bg-[var(--bg-elevated)] border border-amber-500/30 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded-[6px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 text-[10.5px] font-bold shrink-0">
+                                Upcoming
+                              </span>
+                              <span className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                                {stripUpcomingSeasonMarker(
+                                  currentSeasonObj?.displayTitle ||
+                                    currentSeasonObj?.title ||
+                                    `Season ${selectedProgressSeason}`,
+                                  selectedProgressSeason
+                                )}
+                              </span>
+                              {currentSeasonObj?.releaseYear && (
+                                <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums shrink-0">
+                                  • {currentSeasonObj.releaseYear}
+                                </span>
+                              )}
                             </div>
-                          )}
-
-                          {episodeRanges.length > 1 && (
-                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                              {episodeRanges.map((chunk) => (
-                                <button
-                                  key={chunk.label}
-                                  type="button"
-                                  onClick={() => setSelectedEpisodeChunkIdx(chunk.index)}
-                                  className={`min-h-[34px] px-3 rounded-[8px] text-[12px] font-bold tabular-nums border whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
-                                    activeEpisodeRange.index === chunk.index
-                                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
-                                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  {chunk.label}
-                                </button>
-                              ))}
+                            <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-bold text-[var(--text-muted)]">
+                              Episodes TBA
+                            </span>
+                          </div>
+                          <div className="flex items-start gap-2.5 pt-0.5">
+                            <Lock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div className="space-y-1 min-w-0">
+                              <div className="text-[15px] font-extrabold text-[var(--text-primary)]">
+                                Coming Soon (Upcoming)
+                              </div>
+                              <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                                {progressSeasonState.releaseHelperText ||
+                                  'Announced • Release date TBA'}{' '}
+                                — Episode progress logging will unlock once episodes begin airing.
+                              </p>
                             </div>
-                          )}
-
-                          <div
-                            data-testid="episode-grid"
-                            className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2"
-                          >
-                            {Array.from(
-                              { length: activeEpisodeRange.end - activeEpisodeRange.start + 1 },
-                              (_, idx) => activeEpisodeRange.start + idx
-                            ).map((epNum) => {
-                              const isLocked =
-                                seasonReleaseInfo.isRestricted &&
-                                seasonReleaseInfo.releasedEpisodes !== null &&
-                                epNum > seasonReleaseInfo.releasedEpisodes;
-                              const isWatched = !isLocked && currentSeasonWatchedList.includes(epNum);
-                              const isNext = !isLocked && !isWatched && episodeStats.nextEpisode === epNum;
-                              const lockTitle =
-                                isLocked &&
-                                seasonReleaseInfo.nextUnlockEpisode === epNum &&
-                                seasonReleaseInfo.nextUnlockLabel
-                                  ? `Unlocks ${seasonReleaseInfo.nextUnlockLabel}`
-                                  : isLocked
-                                    ? 'Episode not released yet'
-                                    : undefined;
-                              return (
-                                <button
-                                  key={epNum}
-                                  type="button"
-                                  disabled={isLocked}
-                                  data-testid={`episode-cell-${epNum}`}
-                                  data-locked={isLocked ? 'true' : 'false'}
-                                  aria-pressed={isLocked ? undefined : isWatched}
-                                  aria-label={
-                                    isLocked
-                                      ? `Episode ${epNum} locked (unreleased)`
-                                      : `Episode ${epNum}${isWatched ? ' watched' : ''}`
-                                  }
-                                  title={lockTitle}
-                                  onClick={() => {
-                                    if (!isLocked) handleToggleEpisode(epNum);
-                                  }}
-                                  className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-transform duration-150 tab-pill-transition ${
-                                    isLocked
-                                      ? 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)] opacity-45 cursor-not-allowed'
-                                      : isWatched
-                                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs active:scale-[0.97] cursor-pointer'
-                                        : isNext
-                                          ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/60 active:scale-[0.97] cursor-pointer'
-                                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 active:scale-[0.97] cursor-pointer'
-                                  }`}
-                                >
-                                  {isLocked ? (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <span>{epNum}</span>
-                                      <Lock className="w-2.5 h-2.5 opacity-75 shrink-0" aria-hidden="true" />
-                                    </span>
-                                  ) : (
-                                    epNum
-                                  )}
-                                </button>
-                              );
-                            })}
                           </div>
                         </div>
                       ) : (
-                        /* Honest Fallback Stepper when total episode count is unverified */
-                        <div className="p-3.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
-                          <p className="text-[12px] text-[var(--text-secondary)]">
-                            Episode count not verified yet. Use quick counters to log watched episodes.
-                          </p>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              aria-label="Decrease watched episodes"
-                              onClick={() => handleStepEpisodeCount(episodeStats.watchedCount - 1)}
-                              disabled={episodeStats.watchedCount <= 0}
-                              className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Increase watched episodes"
-                              onClick={() => handleStepEpisodeCount(episodeStats.watchedCount + 1)}
-                              className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
+                        <>
+                          {/* Compact Top Header Card: Status Dropdown + Visual Progress Bar + +1 Watched + Mark Season Watched */}
+                          <div className="p-3.5 sm:p-4 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2.5">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-primary)]">
+                                  <Compass className="w-3.5 h-3.5 shrink-0" />
+                                  <span data-testid="continue-watching-indicator" className="truncate">
+                                    {episodeStats.isCompleted
+                                      ? `${currentSeasonObj?.displayTitle || currentSeasonObj?.title || `Season ${selectedProgressSeason}`} Completed`
+                                      : seasonReleaseInfo.isRestricted && allReleasedWatched
+                                        ? seasonReleaseInfo.releasedEpisodes === 0
+                                          ? 'No episodes released yet'
+                                          : `Caught up (${seasonReleaseInfo.releasedEpisodes}/${currentSeasonMaxEpisodes} released)`
+                                        : episodeStats.nextEpisode
+                                          ? `Next: Episode ${episodeStats.nextEpisode}`
+                                          : currentSeasonObj?.displayTitle ||
+                                            currentSeasonObj?.title ||
+                                            `Season ${selectedProgressSeason}`}
+                                  </span>
+                                </div>
+                                <div
+                                  data-testid="progress-watched-summary"
+                                  className="text-[18px] sm:text-[20px] font-extrabold text-[var(--text-primary)] tabular-nums mt-0.5"
+                                >
+                                  {episodeStats.watchedCount} /{' '}
+                                  {currentSeasonMaxEpisodes !== null ? currentSeasonMaxEpisodes : '?'}{' '}
+                                  Episodes
+                                  {currentSeasonMaxEpisodes !== null && (
+                                    <span className="ml-1.5 text-[13px] font-bold text-[var(--accent-primary)]">
+                                      • {episodeStats.percent}%
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <select
+                                id="progress-personal-status-select"
+                                aria-label="Personal watchlist status"
+                                data-testid="personal-watch-status-select"
+                                value={personalWatchStatus}
+                                onChange={(e) =>
+                                  handlePersonalStatusChange(e.target.value as WatchlistStatus)
+                                }
+                                className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
+                              >
+                                {statusOptions.map((st) => (
+                                  <option key={st} value={st}>
+                                    {getLocalizedStatusLabel(st)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {currentSeasonMaxEpisodes !== null && (
+                              <div className="h-2 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{
+                                    width: `${episodeStats.percent}%`,
+                                    backgroundColor: episodeStats.isCompleted
+                                      ? '#34D399'
+                                      : 'var(--accent-primary)',
+                                  }}
+                                />
+                              </div>
+                            )}
+
+                            {/* Quick Action Buttons: +1 Watched (Ep N) + Mark Season/Released Watched + Undo/Reset */}
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {!episodeStats.isCompleted &&
+                                !(seasonReleaseInfo.isRestricted && allReleasedWatched) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPlusOnePopped(true);
+                                      handleIncrementNextEpisode();
+                                    }}
+                                    onAnimationEnd={() => setPlusOnePopped(false)}
+                                    data-testid="plus-one-watched-btn"
+                                    className={`min-h-[38px] px-3.5 rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                                      plusOnePopped ? 'animate-micro-pop' : ''
+                                    }`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>
+                                      {episodeStats.nextEpisode
+                                        ? `+1 Watched (Ep ${episodeStats.nextEpisode})`
+                                        : '+1 Watched'}
+                                    </span>
+                                  </button>
+                                )}
+
+                              {currentSeasonMaxEpisodes !== null && currentSeasonMaxEpisodes > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleMarkAllWatched}
+                                  data-testid="mark-all-watched-btn"
+                                  disabled={
+                                    episodeStats.isCompleted ||
+                                    (seasonReleaseInfo.isRestricted && allReleasedWatched)
+                                  }
+                                  className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <CheckCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                  <span>
+                                    {seasonReleaseInfo.isRestricted
+                                      ? 'Mark Released Watched'
+                                      : 'Mark Season Watched'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {progressUndoSnapshot && (
+                                <button
+                                  type="button"
+                                  onClick={handleUndoProgress}
+                                  data-testid="undo-progress-btn"
+                                  className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                  <span>Undo</span>
+                                </button>
+                              )}
+
+                              {episodeStats.watchedCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleResetSeasonProgress}
+                                  data-testid="reset-progress-btn"
+                                  className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Reset</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
+
+                          {/* Interactive Numbered Episode Grid + Range Chunk Pills (1-50, 51-100...) */}
+                          {currentSeasonMaxEpisodes !== null &&
+                          currentSeasonMaxEpisodes > 0 &&
+                          activeEpisodeRange ? (
+                            <div className="space-y-3">
+                              {seasonReleaseInfo.isRestricted && seasonReleaseInfo.helperText && (
+                                <div
+                                  data-testid="released-episodes-helper"
+                                  className="flex items-center gap-1.5 px-3 py-2 rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)]"
+                                >
+                                  <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                                  <span>{seasonReleaseInfo.helperText}</span>
+                                </div>
+                              )}
+
+                              {episodeRanges.length > 1 && (
+                                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                                  {episodeRanges.map((chunk) => (
+                                    <button
+                                      key={chunk.label}
+                                      type="button"
+                                      onClick={() => setSelectedEpisodeChunkIdx(chunk.index)}
+                                      className={`min-h-[34px] px-3 rounded-[8px] text-[12px] font-bold tabular-nums border whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
+                                        activeEpisodeRange.index === chunk.index
+                                          ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      {chunk.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div
+                                data-testid="episode-grid"
+                                className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2"
+                              >
+                                {Array.from(
+                                  { length: activeEpisodeRange.end - activeEpisodeRange.start + 1 },
+                                  (_, idx) => activeEpisodeRange.start + idx
+                                ).map((epNum) => {
+                                  const isLocked =
+                                    seasonReleaseInfo.isRestricted &&
+                                    seasonReleaseInfo.releasedEpisodes !== null &&
+                                    epNum > seasonReleaseInfo.releasedEpisodes;
+                                  const isWatched =
+                                    !isLocked && currentSeasonWatchedList.includes(epNum);
+                                  const isNext =
+                                    !isLocked && !isWatched && episodeStats.nextEpisode === epNum;
+                                  const lockTitle =
+                                    isLocked &&
+                                    seasonReleaseInfo.nextUnlockEpisode === epNum &&
+                                    seasonReleaseInfo.nextUnlockLabel
+                                      ? `Unlocks ${seasonReleaseInfo.nextUnlockLabel}`
+                                      : isLocked
+                                        ? 'Episode not released yet'
+                                        : undefined;
+                                  return (
+                                    <button
+                                      key={epNum}
+                                      type="button"
+                                      disabled={isLocked}
+                                      data-testid={`episode-cell-${epNum}`}
+                                      data-locked={isLocked ? 'true' : 'false'}
+                                      aria-pressed={isLocked ? undefined : isWatched}
+                                      aria-label={
+                                        isLocked
+                                          ? `Episode ${epNum} locked (unreleased)`
+                                          : `Episode ${epNum}${isWatched ? ' watched' : ''}`
+                                      }
+                                      title={lockTitle}
+                                      onClick={() => {
+                                        if (!isLocked) handleToggleEpisode(epNum);
+                                      }}
+                                      className={`min-h-[42px] min-w-[42px] rounded-[10px] text-[13px] font-bold tabular-nums border flex items-center justify-center transition-transform duration-150 tab-pill-transition ${
+                                        isLocked
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)] opacity-45 cursor-not-allowed'
+                                          : isWatched
+                                            ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)] shadow-xs active:scale-[0.97] cursor-pointer'
+                                            : isNext
+                                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/60 active:scale-[0.97] cursor-pointer'
+                                              : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 active:scale-[0.97] cursor-pointer'
+                                      }`}
+                                    >
+                                      {isLocked ? (
+                                        <span className="inline-flex items-center gap-0.5">
+                                          <span>{epNum}</span>
+                                          <Lock className="w-2.5 h-2.5 opacity-75 shrink-0" aria-hidden="true" />
+                                        </span>
+                                      ) : (
+                                        epNum
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : (
+                            /* Honest Fallback Stepper when total episode count is unverified */
+                            <div className="p-3.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                              <p className="text-[12px] text-[var(--text-secondary)]">
+                                Episode count not verified yet. Use quick counters to log watched episodes.
+                              </p>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  aria-label="Decrease watched episodes"
+                                  onClick={() => handleStepEpisodeCount(episodeStats.watchedCount - 1)}
+                                  disabled={episodeStats.watchedCount <= 0}
+                                  className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-primary)] border border-[var(--border-subtle)] flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Minus className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Increase watched episodes"
+                                  onClick={() => handleStepEpisodeCount(episodeStats.watchedCount + 1)}
+                                  className="min-h-[38px] min-w-[38px] rounded-[9px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Plus className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
                     </>
                   )}
