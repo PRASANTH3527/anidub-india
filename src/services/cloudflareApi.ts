@@ -66,9 +66,11 @@ export interface MixedEntry {
   id?: string | number;
   type?: string;
   entryType?: string;
+  status?: string;
   name?: string;
   displayTitle?: string;
   releaseYear?: number | string | null;
+  year?: number | string | null;
   seasonNumber?: string | number;
   label?: string;
   episodes?: number | string | null;

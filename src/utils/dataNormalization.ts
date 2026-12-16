@@ -177,6 +177,14 @@ export function parseOptionalEpisodesCount(
     let total = 0;
     let hasPositive = false;
     for (const entry of mixedEntries) {
+      const entryStatus = String(
+        (entry as Record<string, unknown>)?.status ??
+          (entry as Record<string, unknown>)?.airing_status ??
+          ''
+      )
+        .trim()
+        .toLowerCase();
+      if (entryStatus.includes('upcoming')) continue;
       const epRaw = entry?.episodes ?? entry?.episodeCount;
       if (epRaw === null || epRaw === undefined || String(epRaw).trim() === '') continue;
       const epNum = Number(epRaw);
@@ -2084,12 +2092,27 @@ export function stampAiringDetailsIntoJsonFields<T extends Record<string, unknow
       }
 
       if (matchIdx === -1) {
-        // Default to the last TV Season entry (or last entry overall)
+        // Default to the last non-upcoming TV Season entry (or last non-upcoming entry, then last entry overall)
         for (let i = mixedEntries.length - 1; i >= 0; i--) {
           const entryType = String(mixedEntries[i].type ?? mixedEntries[i].entryType ?? 'TV Season').toLowerCase();
-          if (!entryType.includes('movie') && !entryType.includes('ova') && !entryType.includes('special')) {
+          const entryStatus = String(mixedEntries[i].status ?? mixedEntries[i].airing_status ?? '').toLowerCase();
+          if (
+            !entryStatus.includes('upcoming') &&
+            !entryType.includes('movie') &&
+            !entryType.includes('ova') &&
+            !entryType.includes('special')
+          ) {
             matchIdx = i;
             break;
+          }
+        }
+        if (matchIdx === -1) {
+          for (let i = mixedEntries.length - 1; i >= 0; i--) {
+            const entryType = String(mixedEntries[i].type ?? mixedEntries[i].entryType ?? 'TV Season').toLowerCase();
+            if (!entryType.includes('movie') && !entryType.includes('ova') && !entryType.includes('special')) {
+              matchIdx = i;
+              break;
+            }
           }
         }
         if (matchIdx === -1) {

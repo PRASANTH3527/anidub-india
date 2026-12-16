@@ -2069,12 +2069,36 @@ export function buildAutoSyncDubMatrixRows(
     }
   }
 
-  const slotSpecs: Array<{ seasonNumber: number; languageCodes: string[]; seasonEpisodes: number }> = [];
+  const slotSpecs: Array<{
+    seasonNumber: number;
+    languageCodes: string[];
+    seasonEpisodes: number;
+    isCompleted: boolean;
+  }> = [];
 
   if (Array.isArray(rawMixed) && rawMixed.length > 0) {
     rawMixed.forEach((entry, idx) => {
       if (!entry || typeof entry !== 'object') return;
       const eObj = entry as Record<string, unknown>;
+      const entryStatusLower = String(
+        eObj.status ?? eObj.airing_status ?? eObj.airingStatus ?? eObj.release_status ?? eObj.releaseStatus ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      const entryNameLower = String(
+        eObj.name ?? eObj.displayTitle ?? eObj.display_title ?? eObj.title ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      const isEntryUpcoming =
+        entryStatusLower.includes('upcoming') ||
+        entryStatusLower === 'announced' ||
+        entryStatusLower === 'tba' ||
+        entryNameLower.includes('upcoming');
+
+      // Never auto-sync Upcoming seasons into anime_dub_matrix as fake 1/1 Complete/Partial rows.
+      if (isEntryUpcoming) return;
+
       const entryLangs = extractIndianDubLanguageCodes(
         eObj.languages ?? eObj.dub_languages ?? eObj.dubs
       );
@@ -2090,19 +2114,28 @@ export function buildAutoSyncDubMatrixRows(
         1,
         parsedEntryEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
       );
+      const isSlotCompleted =
+        completedStatuses.has(entryStatusLower) || entryStatusLower === 'released'
+          ? true
+          : entryStatusLower.includes('airing') ||
+              entryStatusLower.includes('ongoing') ||
+              entryStatusLower.includes('simulcast')
+            ? false
+            : isCompletedOrMovie;
+
       slotSpecs.push({
         seasonNumber: idx + 1,
         languageCodes,
         seasonEpisodes,
+        isCompleted: isSlotCompleted,
       });
     });
-  }
-
-  if (slotSpecs.length === 0) {
+  } else {
     slotSpecs.push({
       seasonNumber: 1,
       languageCodes: topLangCodes,
       seasonEpisodes: Math.max(1, topEpisodes),
+      isCompleted: isCompletedOrMovie,
     });
   }
 
@@ -2111,10 +2144,10 @@ export function buildAutoSyncDubMatrixRows(
 
   for (const slot of slotSpecs) {
     const totalEpisodes = Math.max(1, slot.seasonEpisodes);
-    const availabilityStatus: 'complete' | 'partial' = isCompletedOrMovie
+    const availabilityStatus: 'complete' | 'partial' = slot.isCompleted
       ? 'complete'
       : 'partial';
-    const dubbedEpisodes: number | null = isCompletedOrMovie ? totalEpisodes : null;
+    const dubbedEpisodes: number | null = slot.isCompleted ? totalEpisodes : null;
 
     for (const langCode of slot.languageCodes) {
       const uniqueKey = `${animeId}::${slot.seasonNumber}::${langCode}::${platformName}`;
