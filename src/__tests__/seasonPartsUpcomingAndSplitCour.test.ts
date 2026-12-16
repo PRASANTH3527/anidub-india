@@ -13,6 +13,7 @@ import {
   toSeasonPartDrafts,
 } from '../utils/seasonParts';
 import {
+  computeEpisodesPerSeasonString,
   computeTotalReleasedEpisodesFromMixedEntries,
   parseEditableMixedEntries,
   serializeEditableMixedEntries,
@@ -207,9 +208,9 @@ test('resolvePartLanguageCardMetadata returns amber Upcoming • TBA / OTT TBA f
 
   const p2Meta = resolvePartLanguageCardMetadata(part2);
   assert.equal(p2Meta.badgeTone, 'upcoming');
-  assert.equal(p2Meta.badgeText, 'Upcoming • TBA');
+  assert.equal(p2Meta.badgeText, 'Upcoming • Dub TBA');
   assert.equal(p2Meta.platformText, 'OTT TBA');
-  assert.ok(p2Meta.noteText.includes('Expected 2027'));
+  assert.equal(p2Meta.noteText, 'Announced • Expected 2027');
 });
 
 test('resolveWatchProgressSeasonState excludes 0-episode Upcoming parts when selected while preserving released Part 1 logging', () => {
@@ -413,3 +414,205 @@ test('Separate split-cour TV Season cards sharing seasonNumber keep distinct ent
     );
   }
 });
+
+test('Multi-platform part drafts serialize platforms[] and exclude anticipated Upcoming part counts while preserving One Piece totals', () => {
+  const drafts = toSeasonPartDrafts([
+    {
+      id: 'p1',
+      partNumber: 1,
+      name: 'Part 1',
+      arcName: 'Opening Cour',
+      episodeRange: '1-13',
+      episodes: 13,
+      platform: 'Crunchyroll, Netflix',
+      languages: ['Hindi', 'Tamil'],
+      status: 'Completed',
+      year: 2025,
+    },
+    {
+      id: 'p2',
+      partNumber: 2,
+      name: 'Part 2',
+      arcName: 'Second Cour',
+      episodeRange: '',
+      episodes: 12,
+      platform: 'Prime Video',
+      languages: ['Hindi', 'Tamil', 'Telugu'],
+      status: 'Upcoming',
+      year: 2027,
+    },
+    {
+      id: 'p3',
+      partNumber: 3,
+      name: 'Part 3',
+      arcName: 'Final Cour',
+      episodeRange: '14-25',
+      episodes: 12,
+      platform: 'Crunchyroll',
+      languages: ['Hindi', 'Tamil'],
+      status: 'Completed',
+      year: 2026,
+    },
+  ]);
+
+  const serializedParts = serializeSeasonPartDrafts(drafts);
+  assert.deepEqual(serializedParts[0].platforms, ['Crunchyroll', 'Netflix']);
+  assert.equal(serializedParts[0].platform, 'Crunchyroll, Netflix');
+
+  const mixedEntries = [
+    {
+      id: 's3',
+      type: 'TV Season',
+      seasonNumber: '3',
+      status: 'Completed',
+      // Even if raw entry.episodes reflects allPartsSum (13+12+12=37), Upcoming Part 2 (12) must be excluded -> 25
+      episodes: 37,
+      parts: serializedParts,
+    },
+  ];
+  assert.equal(computeTotalReleasedEpisodesFromMixedEntries(mixedEntries), 25);
+  assert.equal(computeEpisodesPerSeasonString(mixedEntries), '25');
+
+  // One Piece case: no upcoming parts, entry.episodes (1180) > sum of partial parts (61+72=133) stays 1180
+  const onePieceMixed = [
+    {
+      id: 'op-s1',
+      type: 'TV Season',
+      seasonNumber: '1',
+      status: 'Airing',
+      episodes: 1180,
+      parts: [
+        { name: 'Part 1', episodes: 61, status: 'Completed' },
+        { name: 'Part 2', episodes: 72, status: 'Completed' },
+      ],
+    },
+  ];
+  assert.equal(computeTotalReleasedEpisodesFromMixedEntries(onePieceMixed), 1180);
+});
+
+test('Single Season 3 with nested Part 1 (1-13), Part 2 (Upcoming), and Part 3 (14-25) keeps one season tab, preserves Upcoming-only Telugu, and scopes Watch Progress Ep 14-25', () => {
+  const nestedMultiPartAnime = {
+    id: 999888,
+    title: 'Multi Part Single Tab Series',
+    type: 'TV Series',
+    status: 'Completed',
+    airing_status: 'Completed',
+    episodes_count: 50,
+    platform: 'Crunchyroll',
+    languages: 'Hindi, Tamil',
+    mixed_entries: [
+      { id: 's1', type: 'TV Season', seasonNumber: '1', episodes: 13, status: 'Completed' },
+      { id: 's2', type: 'TV Season', seasonNumber: '2', episodes: 12, status: 'Completed' },
+      {
+        id: 's3',
+        type: 'TV Season',
+        seasonNumber: '3',
+        displayTitle: 'Season 3',
+        episodes: 25,
+        status: 'Completed',
+        year: 2026,
+        languages: ['Hindi', 'Tamil'],
+        parts: [
+          {
+            id: 's3-p1',
+            partNumber: 1,
+            name: 'Part 1',
+            arcName: 'Cour 1',
+            episodeRange: '1-13',
+            episodes: 13,
+            platform: 'Crunchyroll',
+            languages: ['Hindi', 'Tamil'],
+            status: 'Completed',
+            year: 2025,
+          },
+          {
+            id: 's3-p2',
+            partNumber: 2,
+            name: 'Part 2',
+            arcName: 'Upcoming Cour',
+            episodes: 0,
+            platform: '',
+            languages: ['Hindi', 'Tamil', 'Telugu'],
+            status: 'Upcoming',
+            year: 2027,
+          },
+          {
+            id: 's3-p3',
+            partNumber: 3,
+            name: 'Part 3',
+            arcName: 'Cour 3',
+            episodeRange: '14-25',
+            episodes: 12,
+            platform: 'Crunchyroll, Netflix',
+            languages: ['Hindi', 'Tamil'],
+            status: 'Completed',
+            year: 2026,
+          },
+        ],
+      },
+    ],
+    dub_matrix: [
+      {
+        season_number: 3,
+        language_code: 'hi',
+        platform_name: 'Crunchyroll',
+        dubbed_episodes: 25,
+        total_episodes: 25,
+        availability_status: 'complete',
+      },
+      {
+        season_number: 3,
+        language_code: 'ta',
+        platform_name: 'Crunchyroll',
+        dubbed_episodes: 25,
+        total_episodes: 25,
+        availability_status: 'complete',
+      },
+    ],
+  };
+
+  const seasons = normalizeDubSeasonBreakdowns(nestedMultiPartAnime);
+  // Exactly 3 season tabs (ONE Season 3 tab, never duplicate tabs)
+  assert.equal(seasons.length, 3);
+  const s3 = seasons[2];
+  assert.equal(s3.isUpcoming, false);
+  assert.equal(s3.totalEpisodes, 25);
+  assert.equal(s3.parts?.length, 3);
+
+  // Upcoming-only Telugu from Part 2 is preserved in s3.languages without marking Hindi/Tamil Upcoming
+  const teluguRow = s3.languages.find((l) => l.language === 'Telugu');
+  assert.ok(teluguRow);
+  assert.equal(teluguRow.dubbedEpisodes, null);
+
+  // Watch Progress state checks
+  const allState = resolveWatchProgressSeasonState({
+    currentSeasonObj: s3,
+    seasonCount: 3,
+    animeEpisodesCount: 50,
+    selectedPartId: 'all',
+  });
+  assert.equal(allState.maxEpisodes, 25);
+  assert.equal(allState.isDisabledUpcoming, false);
+
+  const part2State = resolveWatchProgressSeasonState({
+    currentSeasonObj: s3,
+    seasonCount: 3,
+    animeEpisodesCount: 50,
+    selectedPartId: 's3-p2',
+  });
+  assert.equal(part2State.isUpcoming, true);
+  assert.equal(part2State.isDisabledUpcoming, true);
+  assert.equal(part2State.releaseHelperText, 'Announced • Expected 2027');
+
+  const part3State = resolveWatchProgressSeasonState({
+    currentSeasonObj: s3,
+    seasonCount: 3,
+    animeEpisodesCount: 50,
+    selectedPartId: 's3-p3',
+  });
+  assert.equal(part3State.isDisabledUpcoming, false);
+  assert.equal(part3State.maxEpisodes, 12);
+  assert.equal(part3State.episodeRangeStart, 14);
+  assert.equal(part3State.episodeRangeEnd, 25);
+});
+

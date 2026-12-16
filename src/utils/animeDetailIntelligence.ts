@@ -19,6 +19,7 @@ import {
   computeReleasedEpisodesFromSeasonParts,
   isUpcomingSeasonPart,
   isWatchProgressPartDisabled,
+  parseSeasonPartEpisodeRange,
   type SeasonPartItem,
 } from './seasonParts';
 
@@ -27,6 +28,8 @@ export interface WatchProgressSeasonState {
   isUpcoming: boolean;
   isDisabledUpcoming: boolean;
   releaseHelperText: string | null;
+  episodeRangeStart?: number | null;
+  episodeRangeEnd?: number | null;
 }
 
 /**
@@ -52,10 +55,14 @@ export function resolveWatchProgressSeasonState(params: {
 
   if (selectedPart) {
     const partIsUpcoming = isUpcomingSeasonPart(selectedPart);
+    const parsedRange = parseSeasonPartEpisodeRange(
+      selectedPart.episodeRange,
+      selectedPart.episodes
+    );
     const partEpisodes =
       typeof selectedPart.episodes === 'number' && selectedPart.episodes > 0
         ? selectedPart.episodes
-        : null;
+        : parsedRange?.count ?? null;
     const partDisabled = isWatchProgressPartDisabled(selectedPart);
     const partHelperText = partIsUpcoming
       ? typeof selectedPart.year === 'number' && selectedPart.year > 0
@@ -67,6 +74,17 @@ export function resolveWatchProgressSeasonState(params: {
       isUpcoming: partIsUpcoming,
       isDisabledUpcoming: partDisabled,
       releaseHelperText: partHelperText,
+      ...(!partDisabled && parsedRange
+        ? {
+            episodeRangeStart: parsedRange.start,
+            episodeRangeEnd:
+              partEpisodes !== null && parsedRange.count === partEpisodes
+                ? parsedRange.end
+                : partEpisodes !== null
+                  ? parsedRange.start + partEpisodes - 1
+                  : parsedRange.end,
+          }
+        : {}),
     };
   }
 
@@ -74,20 +92,30 @@ export function resolveWatchProgressSeasonState(params: {
     seasonParts.length > 0 && seasonParts.every((part) => isWatchProgressPartDisabled(part));
   const isUpcoming = Boolean(currentSeasonObj?.isUpcoming) || allPartsUpcomingDisabled;
   const partsReleasedFallback = computeReleasedEpisodesFromSeasonParts(seasonParts);
+  const allPartsSum = seasonParts.reduce(
+    (acc, p) => acc + (typeof p.episodes === 'number' && p.episodes > 0 ? p.episodes : 0),
+    0
+  );
+  const hasUpcomingParts = seasonParts.some((p) => isUpcomingSeasonPart(p));
 
   const maxEpisodes =
-    currentSeasonObj &&
-    typeof currentSeasonObj.totalEpisodes === 'number' &&
-    currentSeasonObj.totalEpisodes > 0
-      ? currentSeasonObj.totalEpisodes
-      : partsReleasedFallback !== null && partsReleasedFallback > 0
-        ? partsReleasedFallback
-        : !isUpcoming &&
-            seasonCount <= 1 &&
-            typeof animeEpisodesCount === 'number' &&
-            animeEpisodesCount > 0
-          ? animeEpisodesCount
-          : null;
+    hasUpcomingParts &&
+    partsReleasedFallback !== null &&
+    partsReleasedFallback > 0 &&
+    (!currentSeasonObj?.totalEpisodes || currentSeasonObj.totalEpisodes === allPartsSum)
+      ? partsReleasedFallback
+      : currentSeasonObj &&
+          typeof currentSeasonObj.totalEpisodes === 'number' &&
+          currentSeasonObj.totalEpisodes > 0
+        ? currentSeasonObj.totalEpisodes
+        : partsReleasedFallback !== null && partsReleasedFallback > 0
+          ? partsReleasedFallback
+          : !isUpcoming &&
+              seasonCount <= 1 &&
+              typeof animeEpisodesCount === 'number' &&
+              animeEpisodesCount > 0
+            ? animeEpisodesCount
+            : null;
 
   const isDisabledUpcoming = isUpcoming && (!maxEpisodes || maxEpisodes <= 0);
   const releaseHelperText = isUpcoming

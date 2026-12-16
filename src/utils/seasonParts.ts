@@ -16,6 +16,7 @@ export interface SeasonPartItem {
   episodeRange: string;
   episodes: number | null;
   platform: string;
+  platforms?: string[];
   languages: string[];
   status?: SeasonPartStatus;
   year?: number | null;
@@ -152,6 +153,33 @@ export function normalizePartLanguages(raw: unknown): string[] {
   return unique;
 }
 
+export function normalizePartPlatforms(raw: unknown): string[] {
+  if (!raw) return [];
+  const tokens: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        tokens.push(...item.split(/[,|]+/));
+      }
+    }
+  } else if (typeof raw === 'string') {
+    tokens.push(...raw.split(/[,|]+/));
+  }
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(trimmed);
+    }
+  }
+  return unique;
+}
+
 export function formatEpisodeRangeDisplay(rawRange: string | null | undefined): string {
   const clean = String(rawRange || '').trim();
   if (!clean) return '';
@@ -162,6 +190,26 @@ export function formatEpisodeRangeDisplay(rawRange: string | null | undefined): 
     return `Ep ${clean.replace(/\s*[-–—]\s*/g, '-')}`;
   }
   return clean;
+}
+
+export function parseSeasonPartEpisodeRange(
+  rawRange: string | null | undefined,
+  fallbackCount?: number | null
+): { start: number; end: number; count: number } | null {
+  const clean = String(rawRange || '').trim();
+  const match = clean.match(/(\d+)\s*[-–—]\s*(\d+)/);
+  if (match) {
+    const start = Math.floor(Number(match[1]));
+    const end = Math.floor(Number(match[2]));
+    if (Number.isFinite(start) && Number.isFinite(end) && start >= 1 && end >= start) {
+      return { start, end, count: end - start + 1 };
+    }
+  }
+  if (typeof fallbackCount === 'number' && Number.isFinite(fallbackCount) && fallbackCount > 0) {
+    const count = Math.floor(fallbackCount);
+    return { start: 1, end: count, count };
+  }
+  return null;
 }
 
 export function normalizeSeasonParts(rawParts: unknown): SeasonPartItem[] {
@@ -194,7 +242,10 @@ export function normalizeSeasonParts(rawParts: unknown): SeasonPartItem[] {
     );
     const episodes = parsePartEpisodes(rawEpVal, status === 'Upcoming');
     const year = parsePartYear(obj.year ?? obj.releaseYear ?? obj.release_year);
-    const platform = String(obj.platform ?? obj.platformName ?? obj.platform_name ?? '').trim();
+    const parsedPlatforms = normalizePartPlatforms(
+      obj.platforms ?? obj.platform ?? obj.platformName ?? obj.platform_name
+    );
+    const platform = parsedPlatforms.join(', ');
     const languages = normalizePartLanguages(obj.languages);
 
     const hasMeaningfulData = Boolean(
@@ -224,6 +275,7 @@ export function normalizeSeasonParts(rawParts: unknown): SeasonPartItem[] {
       episodeRange,
       episodes,
       platform,
+      ...(parsedPlatforms.length > 0 ? { platforms: parsedPlatforms } : {}),
       languages,
       status,
       ...(year !== null ? { year } : {}),
@@ -327,7 +379,7 @@ export function formatSeasonPartBadgeText(part: SeasonPartItem): string {
       ? Math.floor(part.episodes)
       : null;
   if (isUpcomingSeasonPart(part)) {
-    return epsCount !== null ? `0/${epsCount} eps · Upcoming` : 'Upcoming • TBA';
+    return 'Upcoming • Dub TBA';
   }
   if (part.status === 'Airing') {
     return epsCount !== null ? `${epsCount} eps · Airing • ${partLabel}` : `Airing • ${partLabel}`;
@@ -342,13 +394,14 @@ export function resolvePartLanguageCardMetadata(
   part: SeasonPartItem
 ): PartLanguageCardMetadata {
   if (isUpcomingSeasonPart(part)) {
-    const baseNote = formatSeasonPartCardNote(part);
     const yearNote =
-      typeof part.year === 'number' && part.year > 0 ? `Expected ${part.year}` : 'Release TBA';
+      typeof part.year === 'number' && part.year > 0
+        ? `Announced • Expected ${Math.floor(part.year)}`
+        : 'Announced • Release TBA';
     return {
       platformText: part.platform.trim() || 'OTT TBA',
-      noteText: `${baseNote} • ${yearNote}`,
-      badgeText: formatSeasonPartBadgeText(part),
+      noteText: yearNote,
+      badgeText: 'Upcoming • Dub TBA',
       badgeTone: 'upcoming',
     };
   }
@@ -460,7 +513,8 @@ export function serializeSeasonPartDrafts(drafts: SeasonPartDraft[] | undefined)
     const parsedYear = parsePartYear(draft.year);
     const parsedRawEpisodes = parsePartEpisodes(draft.episodes, status === 'Upcoming');
     const episodes = status === 'Upcoming' ? (parsedRawEpisodes ?? 0) : parsedRawEpisodes;
-    const platform = String(draft.platform || '').trim();
+    const parsedPlatforms = normalizePartPlatforms(draft.platform);
+    const platform = parsedPlatforms.join(', ');
     const languages = normalizePartLanguages(draft.languages);
 
     const hasMeaningfulContent = Boolean(
@@ -489,6 +543,7 @@ export function serializeSeasonPartDrafts(drafts: SeasonPartDraft[] | undefined)
       episodeRange,
       episodes,
       platform,
+      platforms: parsedPlatforms,
       languages,
       status,
       ...(parsedYear !== null ? { year: parsedYear, releaseYear: parsedYear } : {}),

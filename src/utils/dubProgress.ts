@@ -1219,9 +1219,21 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           totalEpisodes: rawExplicitTotal,
         });
 
+        const releasedFromParts = !isUpcomingPrecheck
+          ? computeReleasedEpisodesFromSeasonParts(normalizedParts)
+          : null;
+        const allPartsSum = normalizedParts.reduce(
+          (acc, p) => acc + (typeof p.episodes === 'number' && p.episodes > 0 ? p.episodes : 0),
+          0
+        );
+        const hasUpcomingNestedParts = normalizedParts.some((p) => isUpcomingSeasonPart(p));
         const rawSlotTotal =
-          rawExplicitTotal ??
-          (!isUpcomingPrecheck ? computeReleasedEpisodesFromSeasonParts(normalizedParts) : null);
+          hasUpcomingNestedParts &&
+          releasedFromParts !== null &&
+          releasedFromParts > 0 &&
+          (rawExplicitTotal === null || rawExplicitTotal === allPartsSum)
+            ? releasedFromParts
+            : rawExplicitTotal ?? releasedFromParts;
 
         const sharesSeasonNumWithSibling =
           explicitSeasonNum !== null && (explicitSeasonCounts.get(explicitSeasonNum) || 0) > 1;
@@ -1277,6 +1289,25 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             matchingRows,
             rawSlotTotal ?? (rawSeasons.length === 1 ? totalEpisodes : null)
           );
+          for (const part of normalizedParts) {
+            const partPlatList = part.platforms && part.platforms.length > 0
+              ? part.platforms
+              : part.platform
+                ? [part.platform]
+                : [];
+            for (const partLang of part.languages) {
+              if (!langMap.has(partLang)) {
+                langMap.set(partLang, {
+                  episodesDubbed: null,
+                  totalEpisodes: resolvedSlotTotal,
+                  available: true,
+                  verified: false,
+                  platformName: partPlatList.length > 0 ? partPlatList.join(', ') : null,
+                  platforms: partPlatList,
+                });
+              }
+            }
+          }
           seasonEntries.push({
             entryKey,
             seasonKey: `season_${slotNumber}`,

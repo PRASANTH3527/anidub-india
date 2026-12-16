@@ -222,6 +222,67 @@ export function parseEditableMixedEntries(
   ];
 }
 
+function resolveEntryReleasedEpisodes(entry: {
+  status?: unknown;
+  episodes?: unknown;
+  episodeCount?: unknown;
+  parts?: ReadonlyArray<{
+    status?: unknown;
+    name?: unknown;
+    arcName?: unknown;
+    episodes?: unknown;
+    episodeCount?: unknown;
+  }>;
+}): number {
+  const statusLower = String(entry.status ?? '').trim().toLowerCase();
+  if (statusLower.includes('upcoming')) return 0;
+
+  let releasedFromParts = 0;
+  let allFromParts = 0;
+  let hasUpcomingParts = false;
+
+  if (Array.isArray(entry.parts) && entry.parts.length > 0) {
+    for (const part of entry.parts) {
+      if (!part) continue;
+      const partStatus = String(part.status ?? '').trim().toLowerCase();
+      const partName = String(part.name ?? '').trim().toLowerCase();
+      const partArc = String(part.arcName ?? '').trim().toLowerCase();
+      const isPartUpcoming =
+        partStatus.includes('upcoming') ||
+        partStatus === 'announced' ||
+        partStatus === 'tba' ||
+        partName.includes('upcoming') ||
+        partArc.includes('upcoming');
+      const rawPartCount = part.episodeCount !== undefined ? part.episodeCount : part.episodes;
+      const pNum =
+        rawPartCount !== '' && rawPartCount !== null && rawPartCount !== undefined
+          ? Number(rawPartCount)
+          : NaN;
+      const cleanPartEp = Number.isFinite(pNum) && pNum > 0 ? Math.floor(pNum) : 0;
+      allFromParts += cleanPartEp;
+      if (isPartUpcoming) {
+        hasUpcomingParts = true;
+      } else {
+        releasedFromParts += cleanPartEp;
+      }
+    }
+  }
+
+  const rawCount = entry.episodeCount !== undefined ? entry.episodeCount : entry.episodes;
+  const num =
+    rawCount !== '' && rawCount !== null && rawCount !== undefined ? Number(rawCount) : NaN;
+  const cleanEntryEp = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+
+  if (hasUpcomingParts && releasedFromParts > 0) {
+    if (cleanEntryEp <= 0 || cleanEntryEp === allFromParts) {
+      return releasedFromParts;
+    }
+  }
+
+  if (cleanEntryEp > 0) return cleanEntryEp;
+  return releasedFromParts;
+}
+
 export function computeTotalReleasedEpisodesFromMixedEntries(
   entries: ReadonlyArray<{
     status?: unknown;
@@ -229,6 +290,8 @@ export function computeTotalReleasedEpisodesFromMixedEntries(
     episodeCount?: unknown;
     parts?: ReadonlyArray<{
       status?: unknown;
+      name?: unknown;
+      arcName?: unknown;
       episodes?: unknown;
       episodeCount?: unknown;
     }>;
@@ -238,48 +301,27 @@ export function computeTotalReleasedEpisodesFromMixedEntries(
   let total = 0;
   for (const entry of entries) {
     if (!entry) continue;
-    const statusLower = String(entry.status ?? '').trim().toLowerCase();
-    if (statusLower.includes('upcoming')) continue;
-    const rawCount = entry.episodeCount !== undefined ? entry.episodeCount : entry.episodes;
-    const num =
-      rawCount !== '' && rawCount !== null && rawCount !== undefined ? Number(rawCount) : NaN;
-    if (Number.isFinite(num) && num > 0) {
-      total += Math.floor(num);
-      continue;
-    }
-    if (Array.isArray(entry.parts) && entry.parts.length > 0) {
-      for (const part of entry.parts) {
-        if (!part) continue;
-        const partStatus = String(part.status ?? '').trim().toLowerCase();
-        if (partStatus.includes('upcoming')) continue;
-        const rawPartCount = part.episodeCount !== undefined ? part.episodeCount : part.episodes;
-        const pNum =
-          rawPartCount !== '' && rawPartCount !== null && rawPartCount !== undefined
-            ? Number(rawPartCount)
-            : NaN;
-        if (Number.isFinite(pNum) && pNum > 0) {
-          total += Math.floor(pNum);
-        }
-      }
-    }
+    total += resolveEntryReleasedEpisodes(entry);
   }
   return total;
 }
 
 export function computeEpisodesPerSeasonString(
   entries: ReadonlyArray<{
+    status?: unknown;
     episodes?: unknown;
     episodeCount?: unknown;
+    parts?: ReadonlyArray<{
+      status?: unknown;
+      name?: unknown;
+      arcName?: unknown;
+      episodes?: unknown;
+      episodeCount?: unknown;
+    }>;
   }>
 ): string {
   if (!Array.isArray(entries) || entries.length === 0) return '';
-  return entries
-    .map((entry) => {
-      const raw = entry?.episodes !== undefined && entry?.episodes !== '' ? entry.episodes : entry?.episodeCount;
-      const num = Number(raw);
-      return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
-    })
-    .join('|');
+  return entries.map((entry) => (entry ? resolveEntryReleasedEpisodes(entry) : 0)).join('|');
 }
 
 export function serializeEditableMixedEntries(

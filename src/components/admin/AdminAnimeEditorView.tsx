@@ -57,6 +57,12 @@ import {
   toSeasonPartDrafts,
   type SeasonPartDraft,
 } from '../../utils/seasonParts';
+import {
+  EDITABLE_SEASON_STATUS_OPTIONS,
+  computeEpisodesPerSeasonString,
+  computeTotalReleasedEpisodesFromMixedEntries,
+  normalizeEditableSeasonStatus,
+} from '../../utils/mixedEntriesEditor';
 import { SeasonPartsEditorSection } from './SeasonPartsEditorSection';
 import { OFFICIAL_INDIAN_LANGUAGES } from './types';
 
@@ -110,6 +116,7 @@ interface SeasonEntryDraft {
   displayTitle: string;
   releaseYear: string;
   episodes: string;
+  languages?: string[];
   parts: SeasonPartDraft[];
 }
 
@@ -540,32 +547,48 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
     setPartners(parsedPartners);
 
     const rawMixed = src.mixed_entries || src.mixedEntries || [];
-    const mapSeasonDraft = (m: any): SeasonEntryDraft => ({
-      id: m.id,
-      seasonNumber:
-        m.seasonNumber !== undefined && m.seasonNumber !== null
-          ? String(m.seasonNumber)
-          : undefined,
-      status: typeof m.status === 'string' && m.status.trim() ? m.status.trim() : undefined,
-      type: normalizeSeasonEntryType(m.entryType || m.entry_type || m.type || 'TV Season'),
-      name: String(m.name || m.label || '').trim(),
-      displayTitle: String(m.displayTitle || m.display_title || m.arcName || m.arc_name || '').trim(),
-      releaseYear:
-        m.releaseYear !== undefined && m.releaseYear !== null
-          ? String(m.releaseYear)
-          : m.release_year !== undefined && m.release_year !== null
-            ? String(m.release_year)
-            : m.year !== undefined && m.year !== null
-              ? String(m.year)
-              : '',
-      episodes:
+    const mapSeasonDraft = (m: any): SeasonEntryDraft => {
+      const rawEp =
         m.episodes !== undefined && m.episodes !== null
-          ? String(m.episodes)
+          ? m.episodes
           : m.episodeCount !== undefined && m.episodeCount !== null
-            ? String(m.episodeCount)
-            : '',
-      parts: toSeasonPartDrafts(m.parts),
-    });
+            ? m.episodeCount
+            : undefined;
+      return {
+        id: m.id,
+        seasonNumber:
+          m.seasonNumber !== undefined && m.seasonNumber !== null
+            ? String(m.seasonNumber)
+            : undefined,
+        status: normalizeEditableSeasonStatus(
+          m.status ?? m.airing_status ?? m.airingStatus,
+          {
+            name: m.name,
+            displayTitle: m.displayTitle ?? m.display_title ?? m.arcName ?? m.arc_name,
+            episodes: rawEp,
+            parentStatus: src.status ?? src.airing_status,
+          }
+        ),
+        type: normalizeSeasonEntryType(m.entryType || m.entry_type || m.type || 'TV Season'),
+        name: String(m.name || m.label || '').trim(),
+        displayTitle: String(m.displayTitle || m.display_title || m.arcName || m.arc_name || '').trim(),
+        releaseYear:
+          m.releaseYear !== undefined && m.releaseYear !== null
+            ? String(m.releaseYear)
+            : m.release_year !== undefined && m.release_year !== null
+              ? String(m.release_year)
+              : m.year !== undefined && m.year !== null
+                ? String(m.year)
+                : '',
+        episodes: rawEp !== undefined ? String(rawEp) : '',
+        languages: Array.isArray(m.languages)
+          ? m.languages.filter((l: unknown): l is string => typeof l === 'string' && Boolean(l.trim()))
+          : typeof m.languages === 'string' && m.languages.trim()
+            ? m.languages.split(',').map((s: string) => s.trim()).filter(Boolean)
+            : undefined,
+        parts: toSeasonPartDrafts(m.parts),
+      };
+    };
     let parsedSeasons: SeasonEntryDraft[] = [];
     if (Array.isArray(rawMixed)) {
       parsedSeasons = rawMixed.map(mapSeasonDraft);
@@ -930,25 +953,57 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             s.displayTitle.trim() ||
             s.name.trim() ||
             s.episodes.trim() ||
+            s.status === 'Upcoming' ||
             (Array.isArray(s.parts) && s.parts.length > 0)
         )
         .map((s, idx) => {
           const normalizedType = normalizeSeasonEntryType(s.type);
           const parsedYear = s.releaseYear.trim() ? Number(s.releaseYear) : null;
           const cleanParts = serializeSeasonPartDrafts(s.parts);
+          const entryStatus = normalizeEditableSeasonStatus(s.status, {
+            name: s.name,
+            displayTitle: s.displayTitle,
+            episodes: s.episodes,
+          });
+          const parsedEpisodes =
+            s.episodes.trim() !== '' && Number.isFinite(Number(s.episodes))
+              ? Math.max(0, Math.floor(Number(s.episodes)))
+              : entryStatus === 'Upcoming'
+                ? 0
+                : null;
           return {
             ...(s.id !== undefined ? { id: s.id } : {}),
             ...(s.seasonNumber ? { seasonNumber: s.seasonNumber } : {}),
-            ...(s.status ? { status: s.status } : {}),
+            status: entryStatus,
             type: normalizedType,
             entryType: normalizedType,
             name: s.name.trim() || s.displayTitle.trim() || `Season ${idx + 1}`,
             displayTitle: s.displayTitle.trim() || undefined,
             releaseYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
-            episodes: s.episodes.trim() ? Number(s.episodes) : null,
+            episodes: parsedEpisodes,
+            ...(Array.isArray(s.languages) && s.languages.length > 0
+              ? { languages: s.languages }
+              : {}),
             ...(cleanParts.length > 0 ? { parts: cleanParts } : {}),
           };
         });
+
+      const releasedFromMixed = computeTotalReleasedEpisodesFromMixedEntries(normalizedMixed);
+      const hasUpcomingInMixed = normalizedMixed.some(
+        (s) =>
+          s.status === 'Upcoming' ||
+          (Array.isArray(s.parts) && s.parts.some((p) => p.status === 'Upcoming'))
+      );
+      const resolvedEpisodesCount =
+        episodesCount.trim() === ''
+          ? releasedFromMixed > 0
+            ? releasedFromMixed
+            : null
+          : hasUpcomingInMixed && releasedFromMixed > 0
+            ? releasedFromMixed
+            : Number(episodesCount);
+      const resolvedEpisodesPerSeason =
+        normalizedMixed.length > 0 ? computeEpisodesPerSeasonString(normalizedMixed) : undefined;
 
       const payload: Record<string, any> = {
         title: title.trim(),
@@ -971,7 +1026,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
         studio: studio.trim() || 'Unknown Studio',
         rating: rating.trim() ? Number(rating) : 8.5,
         genres: genres.length > 0 ? genres.join(', ') : 'Action',
-        episodes_count: episodesCount.trim() !== '' ? Number(episodesCount) : null,
+        episodes_count: resolvedEpisodesCount,
+        ...(resolvedEpisodesPerSeason ? { episodes_per_season: resolvedEpisodesPerSeason } : {}),
         season_episode_count: seasonEpisodeCount.trim() || undefined,
         broadcast_day:
           airingStatus === 'Airing' || airingStatus === 'Upcoming'
@@ -2437,6 +2493,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         ...prev,
                         {
                           type: 'TV Season',
+                          status: 'Completed',
                           name: `Season ${prev.length + 1}`,
                           displayTitle: '',
                           releaseYear: '',
@@ -2453,7 +2510,13 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                   </button>
                 </div>
 
-                {seasonEntries.map((entry, idx) => (
+                {seasonEntries.map((entry, idx) => {
+                  const entryStatus = normalizeEditableSeasonStatus(entry.status, {
+                    name: entry.name,
+                    displayTitle: entry.displayTitle,
+                    episodes: entry.episodes,
+                  });
+                  return (
                   <div
                     key={idx}
                     className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5"
@@ -2469,7 +2532,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           );
                           setIsDirty(true);
                         }}
-                        className="sm:col-span-3 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                       >
                         {SEASON_ENTRY_TYPE_OPTIONS.map((opt) => (
                           <option key={opt} value={opt}>
@@ -2489,7 +2552,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           setIsDirty(true);
                         }}
                         placeholder="Custom Display Title / Arc Name (optional)"
-                        className="sm:col-span-4 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        className="sm:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                       />
                       <input
                         type="number"
@@ -2519,9 +2582,34 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                           );
                           setIsDirty(true);
                         }}
-                        placeholder="Episodes"
+                        placeholder={entryStatus === 'Upcoming' ? 'TBA (0)' : 'Episodes'}
                         className="sm:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                       />
+                      <select
+                        aria-label={`Entry ${idx + 1} status`}
+                        data-testid={`editor-entry-status-${idx}`}
+                        value={entryStatus}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSeasonEntries((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, status: val } : s))
+                          );
+                          setIsDirty(true);
+                        }}
+                        className={`sm:col-span-2 min-h-[40px] px-2.5 rounded-lg border text-xs font-bold cursor-pointer outline-none ${
+                          entryStatus === 'Upcoming'
+                            ? 'bg-amber-500/15 border-amber-500/45 text-amber-700 dark:text-amber-300'
+                            : entryStatus === 'Airing'
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {EDITABLE_SEASON_STATUS_OPTIONS.map((statusOpt) => (
+                          <option key={statusOpt} value={statusOpt}>
+                            {statusOpt}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         onClick={() => {
@@ -2535,11 +2623,23 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       </button>
                     </div>
 
+                    {entryStatus === 'Upcoming' && (
+                      <div
+                        data-testid={`editor-entry-upcoming-hint-${idx}`}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2"
+                      >
+                        <span>Upcoming season · Episodes optional (TBA)</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-extrabold uppercase tracking-wide">
+                          TBA
+                        </span>
+                      </div>
+                    )}
+
                     {normalizeSeasonEntryType(entry.type) === 'TV Season' && (
                       <SeasonPartsEditorSection
                         seasonIndex={idx}
                         parts={entry.parts || []}
-                        defaultLanguages={selectedLanguages}
+                        defaultLanguages={entry.languages && entry.languages.length > 0 ? entry.languages : selectedLanguages}
                         onChange={(nextParts) => {
                           setSeasonEntries((prev) =>
                             prev.map((s, i) => (i === idx ? { ...s, parts: nextParts } : s))
@@ -2549,7 +2649,8 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                       />
                     )}
                   </div>
-                ))}
+                  );
+                })}
 
                 {crossFieldWarnings.filter((w) => w.tab === 'seasons').length > 0 && (
                   <div

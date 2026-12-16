@@ -1770,12 +1770,36 @@ export function deriveSeasonEpisodeCountSummary(entries: MixedEntryLike[]): stri
     else if (rawType.includes('special')) specials += 1;
     else seasons += 1;
 
+    const rawStatusLower = String((entry as any).status ?? '').trim().toLowerCase();
+    if (rawStatusLower.includes('upcoming')) continue;
+
+    const rawParts = Array.isArray((entry as any).parts) ? ((entry as any).parts as any[]) : [];
+    let releasedFromParts = 0;
+    let allFromParts = 0;
+    let hasUpcomingParts = false;
+    for (const part of rawParts) {
+      if (!part) continue;
+      const pStatus = String(part.status ?? '').trim().toLowerCase();
+      const pName = String(part.name ?? '').trim().toLowerCase();
+      const pUpcoming = pStatus.includes('upcoming') || pName.includes('upcoming');
+      const pRaw = part.episodes ?? part.episodeCount;
+      const pNum = pRaw !== null && pRaw !== undefined && String(pRaw).trim() !== '' ? Number(pRaw) : NaN;
+      const cleanP = Number.isFinite(pNum) && pNum > 0 ? Math.floor(pNum) : 0;
+      allFromParts += cleanP;
+      if (pUpcoming) hasUpcomingParts = true;
+      else releasedFromParts += cleanP;
+    }
+
     const epRaw = entry.episodes ?? entry.episodeCount;
-    if (epRaw !== null && epRaw !== undefined && String(epRaw).trim() !== '') {
-      const epNum = Number(epRaw);
-      if (Number.isFinite(epNum) && epNum > 0) {
-        totalEpisodes += Math.floor(epNum);
-      }
+    const epNum =
+      epRaw !== null && epRaw !== undefined && String(epRaw).trim() !== '' ? Number(epRaw) : NaN;
+    const cleanEntryEp = Number.isFinite(epNum) && epNum > 0 ? Math.floor(epNum) : 0;
+    if (hasUpcomingParts && releasedFromParts > 0 && (cleanEntryEp <= 0 || cleanEntryEp === allFromParts)) {
+      totalEpisodes += releasedFromParts;
+    } else if (cleanEntryEp > 0) {
+      totalEpisodes += cleanEntryEp;
+    } else if (releasedFromParts > 0) {
+      totalEpisodes += releasedFromParts;
     }
   }
 

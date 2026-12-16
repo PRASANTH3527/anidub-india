@@ -58,6 +58,7 @@ import {
   toggleEpisodeNumber,
   writePersonalWatchStatus,
   writeStoredWatchedEpisodesBySeason,
+  type EpisodeRangeChunk,
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
 import { extractSeasonNumber, resolveSeasonReleasedEpisodes } from '../utils/schedule';
@@ -1045,10 +1046,26 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     return clamped;
   };
 
+  const hasExplicitPartRange = Boolean(
+    activeProgressPart &&
+      !progressSeasonState.isDisabledUpcoming &&
+      typeof progressSeasonState.episodeRangeStart === 'number' &&
+      typeof progressSeasonState.episodeRangeEnd === 'number' &&
+      progressSeasonState.episodeRangeEnd >= progressSeasonState.episodeRangeStart
+  );
+  const progressRangeStart = hasExplicitPartRange
+    ? (progressSeasonState.episodeRangeStart as number)
+    : 1;
+  const progressRangeEnd = hasExplicitPartRange
+    ? (progressSeasonState.episodeRangeEnd as number)
+    : currentSeasonMaxEpisodes;
+
   const rawSeasonReleaseInfo = resolveSeasonReleasedEpisodes({
     anime: mergedAnimeRecord,
     seasonNumber: selectedProgressSeason,
-    totalEpisodes: currentSeasonMaxEpisodes,
+    totalEpisodes: hasExplicitPartRange
+      ? (currentSeasonObj?.totalEpisodes ?? progressRangeEnd)
+      : currentSeasonMaxEpisodes,
     seasonBreakdown: currentSeasonObj || null,
     totalSeasons: Math.max(1, seasonBreakdowns.length),
     now: istNowDate,
@@ -1065,38 +1082,86 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }
       : rawSeasonReleaseInfo;
 
+  const seasonLevelMaxEpisodes =
+    hasExplicitPartRange && progressRangeEnd !== null
+      ? Math.max(currentSeasonObj?.totalEpisodes ?? 0, progressRangeEnd)
+      : currentSeasonMaxEpisodes;
+
   const currentSeasonTrackableMax = progressSeasonState.isDisabledUpcoming
     ? 0
     : seasonReleaseInfo.isRestricted
       ? seasonReleaseInfo.releasedEpisodes
-      : currentSeasonMaxEpisodes;
+      : seasonLevelMaxEpisodes;
+
+  const partTrackableCount =
+    hasExplicitPartRange && progressRangeEnd !== null
+      ? progressSeasonState.isDisabledUpcoming
+        ? 0
+        : currentSeasonTrackableMax !== null
+          ? Math.max(0, Math.min(progressRangeEnd, currentSeasonTrackableMax) - progressRangeStart + 1)
+          : currentSeasonMaxEpisodes
+      : currentSeasonTrackableMax;
 
   const rawCurrentSeasonWatchedList = watchedEpisodesBySeason[selectedProgressSeason] || [];
-  const currentSeasonWatchedList =
+  const seasonNormalizedWatchedList =
     currentSeasonTrackableMax === 0
       ? []
       : normalizeWatchedEpisodeList(rawCurrentSeasonWatchedList, currentSeasonTrackableMax);
+  const currentSeasonWatchedList =
+    hasExplicitPartRange && progressRangeEnd !== null
+      ? seasonNormalizedWatchedList.filter(
+          (ep) => ep >= progressRangeStart && ep <= progressRangeEnd
+        )
+      : seasonNormalizedWatchedList;
 
-  const episodeStats = computeEpisodeProgressStats(
-    currentSeasonWatchedList,
+  const rawEpisodeStats = computeEpisodeProgressStats(
+    hasExplicitPartRange
+      ? currentSeasonWatchedList.map((ep) => ep - progressRangeStart + 1)
+      : currentSeasonWatchedList,
     currentSeasonMaxEpisodes,
-    currentSeasonTrackableMax
+    partTrackableCount
   );
+  const episodeStats =
+    hasExplicitPartRange && rawEpisodeStats.nextEpisode !== null
+      ? {
+          ...rawEpisodeStats,
+          nextEpisode: rawEpisodeStats.nextEpisode + progressRangeStart - 1,
+        }
+      : rawEpisodeStats;
   const allReleasedWatched =
     seasonReleaseInfo.isRestricted &&
-    seasonReleaseInfo.releasedEpisodes !== null &&
-    (seasonReleaseInfo.releasedEpisodes === 0 ||
-      episodeStats.watchedCount >= seasonReleaseInfo.releasedEpisodes);
+    partTrackableCount !== null &&
+    (partTrackableCount === 0 || episodeStats.watchedCount >= partTrackableCount);
 
-  const episodeRanges =
-    currentSeasonMaxEpisodes && currentSeasonMaxEpisodes > 50
+  const episodeRanges: EpisodeRangeChunk[] = (() => {
+    if (hasExplicitPartRange && progressRangeEnd !== null) {
+      const span = progressRangeEnd - progressRangeStart + 1;
+      if (span <= 50) return [];
+      const chunks: EpisodeRangeChunk[] = [];
+      let idx = 0;
+      for (let start = progressRangeStart; start <= progressRangeEnd; start += 50) {
+        const end = Math.min(progressRangeEnd, start + 49);
+        chunks.push({ index: idx, start, end, label: `${start}–${end}` });
+        idx += 1;
+      }
+      return chunks;
+    }
+    return currentSeasonMaxEpisodes && currentSeasonMaxEpisodes > 50
       ? getEpisodeRanges(currentSeasonMaxEpisodes, 50)
       : [];
+  })();
   const activeEpisodeRange =
     episodeRanges[selectedEpisodeChunkIdx] ||
-    (currentSeasonMaxEpisodes
-      ? { index: 0, start: 1, end: currentSeasonMaxEpisodes, label: `1–${currentSeasonMaxEpisodes}` }
-      : null);
+    (hasExplicitPartRange && progressRangeEnd !== null
+      ? {
+          index: 0,
+          start: progressRangeStart,
+          end: progressRangeEnd,
+          label: `${progressRangeStart}–${progressRangeEnd}`,
+        }
+      : currentSeasonMaxEpisodes
+        ? { index: 0, start: 1, end: currentSeasonMaxEpisodes, label: `1–${currentSeasonMaxEpisodes}` }
+        : null);
 
   const persistWatchedBySeason = async (
     nextBySeason: Record<number, number[]>,
@@ -1134,7 +1199,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       return;
     }
     const nextSeasonList = toggleEpisodeNumber(
-      currentSeasonWatchedList,
+      seasonNormalizedWatchedList,
       episodeNumber,
       currentSeasonTrackableMax
     );
@@ -1142,13 +1207,24 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       ...watchedEpisodesBySeason,
       [selectedProgressSeason]: nextSeasonList,
     };
+    const scopedNextList =
+      hasExplicitPartRange && progressRangeEnd !== null
+        ? nextSeasonList
+            .filter((ep) => ep >= progressRangeStart && ep <= progressRangeEnd)
+            .map((ep) => ep - progressRangeStart + 1)
+        : nextSeasonList;
     const nextStats = computeEpisodeProgressStats(
-      nextSeasonList,
+      scopedNextList,
       currentSeasonMaxEpisodes,
-      currentSeasonTrackableMax
+      partTrackableCount
     );
     let nextStatus = personalWatchStatus;
-    if (nextStats.isCompleted && !seasonReleaseInfo.isRestricted && seasonBreakdowns.length <= 1) {
+    if (
+      !activeProgressPart &&
+      nextStats.isCompleted &&
+      !seasonReleaseInfo.isRestricted &&
+      seasonBreakdowns.length <= 1
+    ) {
       nextStatus = 'Completed';
       setPersonalWatchStatus('Completed');
       writePersonalWatchStatus(anime.id, 'Completed', typeof window !== 'undefined' ? window.localStorage : null);
@@ -1182,24 +1258,38 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     if (episodeStats.nextEpisode) {
       handleToggleEpisode(episodeStats.nextEpisode);
       onShowToast?.(`Marked Episode ${episodeStats.nextEpisode} as watched`, 'success');
-    } else if (!seasonReleaseInfo.isRestricted) {
+    } else if (!seasonReleaseInfo.isRestricted && !hasExplicitPartRange) {
       handleStepEpisodeCount(episodeStats.watchedCount + 1);
     }
   };
 
   const handleMarkAllWatched = () => {
-    const targetEpisodeCap = seasonReleaseInfo.isRestricted
-      ? seasonReleaseInfo.releasedEpisodes
-      : currentSeasonMaxEpisodes;
-    if (!targetEpisodeCap || targetEpisodeCap <= 0) return;
+    let nextList: number[] = [];
+    if (hasExplicitPartRange && progressRangeEnd !== null) {
+      const upperBound =
+        currentSeasonTrackableMax !== null
+          ? Math.min(progressRangeEnd, currentSeasonTrackableMax)
+          : progressRangeEnd;
+      if (upperBound < progressRangeStart) return;
+      const merged = new Set(seasonNormalizedWatchedList);
+      for (let ep = progressRangeStart; ep <= upperBound; ep += 1) {
+        merged.add(ep);
+      }
+      nextList = Array.from(merged).sort((a, b) => a - b);
+    } else {
+      const targetEpisodeCap = seasonReleaseInfo.isRestricted
+        ? seasonReleaseInfo.releasedEpisodes
+        : currentSeasonMaxEpisodes;
+      if (!targetEpisodeCap || targetEpisodeCap <= 0) return;
+      nextList = markAllEpisodesWatched(targetEpisodeCap);
+    }
 
-    const nextList = markAllEpisodesWatched(targetEpisodeCap);
     const nextBySeason = {
       ...watchedEpisodesBySeason,
       [selectedProgressSeason]: nextList,
     };
     let nextStatus = personalWatchStatus;
-    if (!seasonReleaseInfo.isRestricted && seasonBreakdowns.length <= 1) {
+    if (!activeProgressPart && !seasonReleaseInfo.isRestricted && seasonBreakdowns.length <= 1) {
       nextStatus = 'Completed';
       setPersonalWatchStatus('Completed');
       writePersonalWatchStatus(anime.id, 'Completed', typeof window !== 'undefined' ? window.localStorage : null);
@@ -1215,20 +1305,37 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     }
     void persistWatchedBySeason(nextBySeason, true, nextStatus);
     onShowToast?.(
-      seasonReleaseInfo.isRestricted
-        ? `Marked ${targetEpisodeCap} released episode${targetEpisodeCap === 1 ? '' : 's'} as watched`
-        : `Marked Season ${selectedProgressSeason} as watched`,
+      hasExplicitPartRange && progressRangeEnd !== null
+        ? `Marked ${activeProgressPart?.name || 'Part'} (${progressRangeStart}–${
+            currentSeasonTrackableMax !== null
+              ? Math.min(progressRangeEnd, currentSeasonTrackableMax)
+              : progressRangeEnd
+          }) as watched`
+        : seasonReleaseInfo.isRestricted
+          ? `Marked ${seasonReleaseInfo.releasedEpisodes} released episode${seasonReleaseInfo.releasedEpisodes === 1 ? '' : 's'} as watched`
+          : `Marked Season ${selectedProgressSeason} as watched`,
       'success'
     );
   };
 
   const handleResetSeasonProgress = () => {
+    const nextList =
+      hasExplicitPartRange && progressRangeEnd !== null
+        ? seasonNormalizedWatchedList.filter(
+            (ep) => ep < progressRangeStart || ep > progressRangeEnd
+          )
+        : [];
     const nextBySeason = {
       ...watchedEpisodesBySeason,
-      [selectedProgressSeason]: [],
+      [selectedProgressSeason]: nextList,
     };
     void persistWatchedBySeason(nextBySeason, true);
-    onShowToast?.(`Reset Season ${selectedProgressSeason} progress`, 'info');
+    onShowToast?.(
+      hasExplicitPartRange && activeProgressPart
+        ? `Reset ${activeProgressPart.name} progress`
+        : `Reset Season ${selectedProgressSeason} progress`,
+      'info'
+    );
   };
 
   const handleUndoProgress = () => {
@@ -3178,6 +3285,20 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     ? 'TBA'
                                     : LEGACY_UNVERIFIED_COUNT_FALLBACK}
                               </span>
+                              {!season.isUpcoming &&
+                                Array.isArray(season.parts) &&
+                                season.parts.some((part) => isUpcomingSeasonPart(part)) && (
+                                  <span
+                                    data-testid={`season-nested-upcoming-badge-${pillIdSuffix}`}
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
+                                      active
+                                        ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                    }`}
+                                  >
+                                    + Upcoming
+                                  </span>
+                                )}
                             </button>
                           );
                         })}
@@ -3388,12 +3509,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         const existingKeys = new Set(
                           seasonLanguageRows.map((r) => r.language.toLowerCase())
                         );
-                        const partPlatformList = activeSelectedPart.platform
-                          ? [
-                              normalizeCanonicalOttName(activeSelectedPart.platform) ||
-                                activeSelectedPart.platform,
-                            ]
-                          : [];
+                        const partPlatformList =
+                          Array.isArray(activeSelectedPart.platforms) &&
+                          activeSelectedPart.platforms.length > 0
+                            ? activeSelectedPart.platforms
+                                .map((p) => normalizeCanonicalOttName(p) || p.trim())
+                                .filter(Boolean)
+                            : activeSelectedPart.platform
+                              ? activeSelectedPart.platform
+                                  .split(/[,|]+/)
+                                  .map((p) => normalizeCanonicalOttName(p) || p.trim())
+                                  .filter(Boolean)
+                              : [];
 
                         for (const partLang of activeSelectedPart.languages) {
                           const key = partLang.toLowerCase();
@@ -3446,11 +3573,23 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   !isUpcomingSeasonPart(p) &&
                                   p.languages.some((l) => l.toLowerCase() === langKey)
                               );
-                              const langInAnyUpcomingPart = activeSeasonParts.some(
+                              const upcomingPartsForLang = activeSeasonParts.filter(
                                 (p) =>
                                   isUpcomingSeasonPart(p) &&
                                   p.languages.some((l) => l.toLowerCase() === langKey)
                               );
+                              const langInAnyUpcomingPart = upcomingPartsForLang.length > 0;
+                              const upcomingPartsSummary =
+                                upcomingPartsForLang.length > 0
+                                  ? upcomingPartsForLang
+                                      .map((p) => {
+                                        const cleanName = stripUpcomingPartMarker(p.name) || p.name;
+                                        return typeof p.year === 'number' && p.year > 0
+                                          ? `${cleanName} (Expected ${p.year})`
+                                          : cleanName;
+                                      })
+                                      .join(', ')
+                                  : '';
                               const onlyInUpcomingPart =
                                 !activeSelectedPart &&
                                 activeSeasonParts.length > 0 &&
@@ -3508,9 +3647,20 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     : isUpcomingUnverifiedDub
                                       ? 'OTT TBA'
                                       : 'OTT not verified';
+                              const onlyUpcomingPartNote = onlyInUpcomingPart
+                                ? `Upcoming in ${upcomingPartsSummary} • Dub TBA`
+                                : null;
+                              const dualPartUpcomingNote =
+                                !activeSelectedPart &&
+                                !onlyInUpcomingPart &&
+                                langInAnyReleasedPart &&
+                                upcomingPartsForLang.length > 0
+                                  ? `Also announced for upcoming ${upcomingPartsSummary}`
+                                  : null;
                               const customEvidenceNote = partOverride
                                 ? partOverride.noteText
-                                : seasonLangRow?.evidenceNote?.trim() ||
+                                : onlyUpcomingPartNote ||
+                                  seasonLangRow?.evidenceNote?.trim() ||
                                   (isUpcomingUnverifiedDub
                                     ? formatUpcomingSeasonHelperText(activeMatrixSeason)
                                     : null);
@@ -3585,6 +3735,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug break-words"
                                         >
                                           {customEvidenceNote}
+                                        </p>
+                                      )}
+                                      {dualPartUpcomingNote && (
+                                        <p
+                                          data-testid={`dub-upcoming-part-note-${langKey}`}
+                                          className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5 leading-snug break-words"
+                                        >
+                                          {dualPartUpcomingNote}
                                         </p>
                                       )}
                                       {matchingAiringPlatformsForLang.length > 0 && (
@@ -3946,7 +4104,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   <Compass className="w-3.5 h-3.5 shrink-0" />
                                   <span data-testid="continue-watching-indicator" className="truncate">
                                     {episodeStats.isCompleted
-                                      ? `${currentSeasonObj?.displayTitle || currentSeasonObj?.title || `Season ${selectedProgressSeason}`} Completed`
+                                      ? activeProgressPart
+                                        ? `${activeProgressPart.name} Completed`
+                                        : `${currentSeasonObj?.displayTitle || currentSeasonObj?.title || `Season ${selectedProgressSeason}`} Completed`
                                       : seasonReleaseInfo.isRestricted && allReleasedWatched
                                         ? seasonReleaseInfo.releasedEpisodes === 0
                                           ? 'No episodes released yet'
@@ -4045,7 +4205,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   <span>
                                     {seasonReleaseInfo.isRestricted
                                       ? 'Mark Released Watched'
-                                      : 'Mark Season Watched'}
+                                      : activeProgressPart
+                                        ? 'Mark Part Watched'
+                                        : 'Mark Season Watched'}
                                   </span>
                                 </button>
                               )}

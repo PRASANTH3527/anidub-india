@@ -173,10 +173,10 @@ export const SeasonPartsEditorSection: React.FC<SeasonPartsEditorSectionProps> =
                 <input
                   type="text"
                   list={datalistId}
-                  aria-label={`Season ${seasonIndex + 1} Part ${partIdx + 1} platform`}
+                  aria-label={`Season ${seasonIndex + 1} Part ${partIdx + 1} platforms`}
                   value={part.platform}
                   onChange={(e) => handleUpdatePart(partIdx, 'platform', e.target.value)}
-                  placeholder="Platform (e.g. Crunchyroll)"
+                  placeholder="Platforms (e.g. Crunchyroll, Netflix)"
                   className={`${compact ? '' : 'sm:col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]`}
                 />
                 <input
