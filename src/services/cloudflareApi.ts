@@ -60,6 +60,9 @@ export interface SeasonPartEntry {
   episodes: number | null;
   platform: string;
   languages: string[];
+  status?: string;
+  year?: number | null;
+  releaseYear?: number | null;
 }
 
 export interface MixedEntry {

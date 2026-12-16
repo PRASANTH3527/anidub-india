@@ -31,6 +31,8 @@ import {
   resolveSeasonReleasedEpisodes,
 } from './schedule';
 import {
+  computeReleasedEpisodesFromSeasonParts,
+  isUpcomingSeasonPart,
   normalizeSeasonParts,
   type SeasonPartItem,
 } from './seasonParts';
@@ -154,6 +156,7 @@ export interface LanguageDubProgress {
 }
 
 export interface SeasonDubProgress {
+  entryKey?: string;
   seasonKey: string;
   seasonNumber?: number;
   seasonLabel: string;
@@ -363,6 +366,11 @@ export function isUpcomingSeasonEntry(params: {
     ];
     if (positiveReleasedFields.some((val) => parsePositiveInt(val) !== null)) {
       return false;
+    }
+
+    const entryParts = normalizeSeasonParts(entry.parts);
+    if (entryParts.length > 0 && entryParts.every((part) => isUpcomingSeasonPart(part))) {
+      return true;
     }
   }
 
@@ -1140,13 +1148,39 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     };
 
     const coveredSeasons = new Set<number>();
+    const claimedMatrixSeasonNumbers = new Set<number>();
+    const usedEntryKeys = new Set<string>();
+    const makeUniqueEntryKey = (rawId: unknown, slotNum: number): string => {
+      const cleaned = String(rawId ?? '').trim();
+      let candidate = cleaned && !usedEntryKeys.has(cleaned) ? cleaned : `season_${slotNum}`;
+      if (usedEntryKeys.has(candidate)) {
+        candidate = `${candidate}_${slotNum}`;
+      }
+      while (usedEntryKeys.has(candidate)) {
+        candidate = `${candidate}_dup`;
+      }
+      usedEntryKeys.add(candidate);
+      return candidate;
+    };
 
     if (Array.isArray(rawSeasons) && rawSeasons.length > 0) {
+      const explicitSeasonCounts = new Map<number, number>();
+      for (const rawItem of rawSeasons) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const itemRec = rawItem as Record<string, unknown>;
+        const expNum = parsePositiveInt(itemRec.seasonNumber ?? itemRec.season);
+        if (expNum !== null) {
+          explicitSeasonCounts.set(expNum, (explicitSeasonCounts.get(expNum) || 0) + 1);
+        }
+      }
+
       rawSeasons.forEach((entry: unknown, idx: number) => {
         const slotNumber = idx + 1;
         coveredSeasons.add(slotNumber);
         const sObj =
           entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+        const entryKey = makeUniqueEntryKey(sObj.id, slotNumber);
+        const explicitSeasonNum = parsePositiveInt(sObj.seasonNumber ?? sObj.season);
         const entryType =
           sObj.entryType || sObj.entry_type || sObj.type
             ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
@@ -1164,7 +1198,10 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         const rawSeasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
         const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
         const releaseDate = extractSeasonReleaseDate(sObj);
-        const rawSlotTotal = parsePositiveInt(
+        const normalizedParts = normalizeSeasonParts(sObj.parts);
+        const seasonPartsProp = normalizedParts.length > 0 ? { parts: normalizedParts } : {};
+
+        const rawExplicitTotal = parsePositiveInt(
           sObj.episodes ??
             sObj.episode_count ??
             sObj.episodeCount ??
@@ -1172,10 +1209,52 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             sObj.totalEpisodes
         );
 
-        const normalizedParts = normalizeSeasonParts(sObj.parts);
-        const seasonPartsProp = normalizedParts.length > 0 ? { parts: normalizedParts } : {};
+        const isUpcomingPrecheck = isUpcomingSeasonEntry({
+          entry: sObj,
+          parentAnime: anime,
+          seasonNumber: slotNumber,
+          totalSeasonsCount: rawSeasons.length,
+          hasReleasedSiblings: hasReleasedMixedSiblings,
+          seasonMatrixRows: [],
+          totalEpisodes: rawExplicitTotal,
+        });
 
-        const matchingRows = matrixRowsBySeason.get(slotNumber) || [];
+        const rawSlotTotal =
+          rawExplicitTotal ??
+          (!isUpcomingPrecheck ? computeReleasedEpisodesFromSeasonParts(normalizedParts) : null);
+
+        const sharesSeasonNumWithSibling =
+          explicitSeasonNum !== null && (explicitSeasonCounts.get(explicitSeasonNum) || 0) > 1;
+
+        let matchingRows: RawD1DubMatrixRow[] = [];
+        if (!isUpcomingPrecheck) {
+          const directRows = matrixRowsBySeason.get(slotNumber) || [];
+          if (directRows.length > 0) {
+            matchingRows = directRows;
+            claimedMatrixSeasonNumbers.add(slotNumber);
+          } else if (
+            explicitSeasonNum !== null &&
+            !claimedMatrixSeasonNumbers.has(explicitSeasonNum)
+          ) {
+            const explicitRows = matrixRowsBySeason.get(explicitSeasonNum) || [];
+            if (explicitRows.length > 0) {
+              matchingRows = explicitRows;
+              claimedMatrixSeasonNumbers.add(explicitSeasonNum);
+              coveredSeasons.add(explicitSeasonNum);
+            }
+          }
+        } else if (!sharesSeasonNumWithSibling) {
+          const directRows = matrixRowsBySeason.get(slotNumber) || [];
+          // For Upcoming entries with TBA (0/null) episodes, ignore stale complete/partial rows
+          matchingRows =
+            rawSlotTotal === null
+              ? directRows.filter((r) => {
+                  const avail = String(r.availability_status || '').trim().toLowerCase();
+                  return avail === 'announced' || avail === 'unverified';
+                })
+              : directRows;
+        }
+
         const isUpcoming = isUpcomingSeasonEntry({
           entry: sObj,
           parentAnime: anime,
@@ -1199,6 +1278,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             rawSlotTotal ?? (rawSeasons.length === 1 ? totalEpisodes : null)
           );
           seasonEntries.push({
+            entryKey,
             seasonKey: `season_${slotNumber}`,
             seasonNumber: slotNumber,
             seasonLabel,
@@ -1232,6 +1312,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             }
           }
           seasonEntries.push({
+            entryKey,
             seasonKey: `season_${slotNumber}`,
             seasonNumber: slotNumber,
             seasonLabel,
@@ -1264,6 +1345,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         totalEpisodes: resolvedSlotTotal,
       });
       seasonEntries.push({
+        entryKey: makeUniqueEntryKey(undefined, sNum),
         seasonKey: `season_${sNum}`,
         seasonNumber: sNum,
         seasonLabel: `Season ${sNum}`,
@@ -1409,9 +1491,17 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         );
       });
       if (rawSeasons.length > 1 || hasCustomMeta) {
+        const usedFallbackEntryKeys = new Set<string>();
         rawSeasons.forEach((entry: unknown, idx: number) => {
           if (!entry || typeof entry !== 'object') return;
           const sObj = entry as Record<string, unknown>;
+          const rawId = String(sObj.id ?? '').trim();
+          let entryKey =
+            rawId && !usedFallbackEntryKeys.has(rawId) ? rawId : `season_${idx + 1}`;
+          if (usedFallbackEntryKeys.has(entryKey)) {
+            entryKey = `${entryKey}_${idx + 1}`;
+          }
+          usedFallbackEntryKeys.add(entryKey);
           const entryType =
             sObj.entryType || sObj.entry_type || sObj.type
               ? normalizeSeasonEntryType(sObj.entryType ?? sObj.entry_type ?? sObj.type)
@@ -1423,12 +1513,14 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
                 sObj.arcName ??
                 sObj.arc_name ??
                 sObj.title ??
+                sObj.name ??
                 ''
             ).trim() || null;
           const rawSeasonLabel = formatSeasonEntryDisplayTitle(sObj, idx);
           const releaseYear = parsePositiveInt(sObj.releaseYear ?? sObj.release_year ?? sObj.year);
           const releaseDate = extractSeasonReleaseDate(sObj);
-          const sTotal = parsePositiveInt(
+          const normalizedParts = normalizeSeasonParts(sObj.parts);
+          const rawExplicitTotal = parsePositiveInt(
             sObj.episodes ?? sObj.episode_count ?? sObj.episodeCount
           );
           const isUpcoming = isUpcomingSeasonEntry({
@@ -1437,8 +1529,11 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             seasonNumber: idx + 1,
             totalSeasonsCount: rawSeasons.length,
             hasReleasedSiblings: hasReleasedMixedSiblings,
-            totalEpisodes: sTotal,
+            totalEpisodes: rawExplicitTotal,
           });
+          const sTotal =
+            rawExplicitTotal ??
+            (!isUpcoming ? computeReleasedEpisodesFromSeasonParts(normalizedParts) : null);
           const customDisplayTitle =
             rawCustomDisplayTitle && isUpcoming
               ? stripUpcomingSeasonMarker(rawCustomDisplayTitle, idx + 1) || null
@@ -1446,7 +1541,6 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           const seasonLabel = isUpcoming
             ? stripUpcomingSeasonMarker(rawSeasonLabel, idx + 1)
             : rawSeasonLabel;
-          const normalizedParts = normalizeSeasonParts(sObj.parts);
           const sLangsRaw = sObj.dub_matrix ?? sObj.languages;
           const sLangMap = sLangsRaw
             ? parseLanguageMap(sLangsRaw, sTotal)
@@ -1466,6 +1560,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             }
           }
           seasonEntries.push({
+            entryKey,
             seasonKey: `season_${idx + 1}`,
             seasonNumber: idx + 1,
             seasonLabel,
@@ -1567,6 +1662,7 @@ export interface NormalizedSeasonLanguageRow {
 }
 
 export interface NormalizedSeasonBreakdown {
+  entryKey?: string;
   seasonNumber: number;
   title: string;
   displayTitle?: string | null;
@@ -2115,6 +2211,7 @@ export function normalizeDubSeasonBreakdowns(
 ): NormalizedSeasonBreakdown[] {
   const breakdown = buildDubProgressBreakdown(anime);
   const normalized: NormalizedSeasonBreakdown[] = breakdown.seasons.map((s, idx) => ({
+    entryKey: s.entryKey ?? s.seasonKey ?? `season_${s.seasonNumber ?? idx + 1}`,
     seasonNumber: s.seasonNumber ?? idx + 1,
     title: s.seasonKey === 'overall' ? 'Season 1' : s.seasonLabel,
     displayTitle: s.displayTitle ?? null,

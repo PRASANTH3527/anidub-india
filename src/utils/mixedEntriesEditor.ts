@@ -227,6 +227,11 @@ export function computeTotalReleasedEpisodesFromMixedEntries(
     status?: unknown;
     episodes?: unknown;
     episodeCount?: unknown;
+    parts?: ReadonlyArray<{
+      status?: unknown;
+      episodes?: unknown;
+      episodeCount?: unknown;
+    }>;
   }>
 ): number {
   if (!Array.isArray(entries) || entries.length === 0) return 0;
@@ -236,10 +241,26 @@ export function computeTotalReleasedEpisodesFromMixedEntries(
     const statusLower = String(entry.status ?? '').trim().toLowerCase();
     if (statusLower.includes('upcoming')) continue;
     const rawCount = entry.episodeCount !== undefined ? entry.episodeCount : entry.episodes;
-    if (rawCount === '' || rawCount === null || rawCount === undefined) continue;
-    const num = Number(rawCount);
+    const num =
+      rawCount !== '' && rawCount !== null && rawCount !== undefined ? Number(rawCount) : NaN;
     if (Number.isFinite(num) && num > 0) {
       total += Math.floor(num);
+      continue;
+    }
+    if (Array.isArray(entry.parts) && entry.parts.length > 0) {
+      for (const part of entry.parts) {
+        if (!part) continue;
+        const partStatus = String(part.status ?? '').trim().toLowerCase();
+        if (partStatus.includes('upcoming')) continue;
+        const rawPartCount = part.episodeCount !== undefined ? part.episodeCount : part.episodes;
+        const pNum =
+          rawPartCount !== '' && rawPartCount !== null && rawPartCount !== undefined
+            ? Number(rawPartCount)
+            : NaN;
+        if (Number.isFinite(pNum) && pNum > 0) {
+          total += Math.floor(pNum);
+        }
+      }
     }
   }
   return total;

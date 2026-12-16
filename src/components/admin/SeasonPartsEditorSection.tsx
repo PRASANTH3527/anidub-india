@@ -1,8 +1,10 @@
 import React from 'react';
 import { Layers, Trash2 } from 'lucide-react';
 import {
+  SEASON_PART_STATUS_OPTIONS,
   createEmptySeasonPartDraft,
   type SeasonPartDraft,
+  type SeasonPartStatus,
 } from '../../utils/seasonParts';
 
 const PART_LANGUAGE_OPTIONS = [
@@ -63,9 +65,13 @@ export const SeasonPartsEditorSection: React.FC<SeasonPartsEditorSectionProps> =
     value: string | string[]
   ) => {
     onChange(
-      parts.map((part, idx) =>
-        idx === partIdx ? { ...part, [field]: value } : part
-      )
+      parts.map((part, idx) => {
+        if (idx !== partIdx) return part;
+        if (field === 'status') {
+          return { ...part, status: value as SeasonPartStatus };
+        }
+        return { ...part, [field]: value };
+      })
     );
   };
 
@@ -157,10 +163,11 @@ export const SeasonPartsEditorSection: React.FC<SeasonPartsEditorSectionProps> =
                 <input
                   type="number"
                   min={0}
+                  data-testid={`season-${seasonIndex}-part-episodes-${partIdx}`}
                   aria-label={`Season ${seasonIndex + 1} Part ${partIdx + 1} episodes`}
                   value={part.episodes}
                   onChange={(e) => handleUpdatePart(partIdx, 'episodes', e.target.value)}
-                  placeholder="Episodes"
+                  placeholder={part.status === 'Upcoming' ? 'TBA (0)' : 'Episodes'}
                   className={`${compact ? '' : 'sm:col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]`}
                 />
                 <input
@@ -170,9 +177,49 @@ export const SeasonPartsEditorSection: React.FC<SeasonPartsEditorSectionProps> =
                   value={part.platform}
                   onChange={(e) => handleUpdatePart(partIdx, 'platform', e.target.value)}
                   placeholder="Platform (e.g. Crunchyroll)"
-                  className={`${compact ? 'sm:col-span-2' : 'sm:col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]`}
+                  className={`${compact ? '' : 'sm:col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]`}
                 />
+                <input
+                  type="number"
+                  min={1950}
+                  max={2100}
+                  data-testid={`season-${seasonIndex}-part-year-${partIdx}`}
+                  aria-label={`Season ${seasonIndex + 1} Part ${partIdx + 1} year`}
+                  value={part.year ?? ''}
+                  onChange={(e) => handleUpdatePart(partIdx, 'year', e.target.value)}
+                  placeholder="Year (opt)"
+                  className={`${compact ? '' : 'sm:col-span-3'} min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]`}
+                />
+                <select
+                  data-testid={`season-${seasonIndex}-part-status-${partIdx}`}
+                  aria-label={`Season ${seasonIndex + 1} Part ${partIdx + 1} status`}
+                  value={part.status || 'Completed'}
+                  onChange={(e) => handleUpdatePart(partIdx, 'status', e.target.value)}
+                  className={`${compact ? 'sm:col-span-2' : 'sm:col-span-3'} min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold outline-none cursor-pointer focus:border-[var(--accent-primary)] ${
+                    part.status === 'Upcoming'
+                      ? 'bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                      : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  {SEASON_PART_STATUS_OPTIONS.map((statusOpt) => (
+                    <option key={statusOpt} value={statusOpt}>
+                      {statusOpt}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              {part.status === 'Upcoming' && (
+                <div
+                  data-testid={`season-${seasonIndex}-part-upcoming-hint-${partIdx}`}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2"
+                >
+                  <span>Upcoming part · Episodes optional (TBA)</span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-extrabold uppercase tracking-wide">
+                    TBA
+                  </span>
+                </div>
+              )}
 
               <div>
                 <span className="text-[10px] font-bold text-[var(--text-secondary)] uppercase tracking-wider block mb-1">

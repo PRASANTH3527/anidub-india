@@ -15,6 +15,12 @@ import {
 } from './dubProgress';
 import { isNonIndianDubLanguage } from './languages';
 import { normalizeCanonicalOttName } from './ottHub';
+import {
+  computeReleasedEpisodesFromSeasonParts,
+  isUpcomingSeasonPart,
+  isWatchProgressPartDisabled,
+  type SeasonPartItem,
+} from './seasonParts';
 
 export interface WatchProgressSeasonState {
   maxEpisodes: number | null;
@@ -31,25 +37,57 @@ export interface WatchProgressSeasonState {
 export function resolveWatchProgressSeasonState(params: {
   currentSeasonObj?: Pick<
     NormalizedSeasonBreakdown,
-    'totalEpisodes' | 'isUpcoming' | 'releaseDate' | 'releaseYear'
+    'totalEpisodes' | 'isUpcoming' | 'releaseDate' | 'releaseYear' | 'parts'
   > | null;
   seasonCount: number;
   animeEpisodesCount?: number | null;
+  selectedPartId?: string;
 }): WatchProgressSeasonState {
-  const { currentSeasonObj, seasonCount, animeEpisodesCount } = params;
-  const isUpcoming = Boolean(currentSeasonObj?.isUpcoming);
+  const { currentSeasonObj, seasonCount, animeEpisodesCount, selectedPartId } = params;
+  const seasonParts = Array.isArray(currentSeasonObj?.parts) ? currentSeasonObj.parts : [];
+  const selectedPart =
+    selectedPartId && selectedPartId !== 'all'
+      ? seasonParts.find((part) => part.id === selectedPartId) || null
+      : null;
+
+  if (selectedPart) {
+    const partIsUpcoming = isUpcomingSeasonPart(selectedPart);
+    const partEpisodes =
+      typeof selectedPart.episodes === 'number' && selectedPart.episodes > 0
+        ? selectedPart.episodes
+        : null;
+    const partDisabled = isWatchProgressPartDisabled(selectedPart);
+    const partHelperText = partIsUpcoming
+      ? typeof selectedPart.year === 'number' && selectedPart.year > 0
+        ? `Announced • Expected ${selectedPart.year}`
+        : 'Announced • Release date TBA'
+      : null;
+    return {
+      maxEpisodes: partDisabled ? null : partEpisodes,
+      isUpcoming: partIsUpcoming,
+      isDisabledUpcoming: partDisabled,
+      releaseHelperText: partHelperText,
+    };
+  }
+
+  const allPartsUpcomingDisabled =
+    seasonParts.length > 0 && seasonParts.every((part) => isWatchProgressPartDisabled(part));
+  const isUpcoming = Boolean(currentSeasonObj?.isUpcoming) || allPartsUpcomingDisabled;
+  const partsReleasedFallback = computeReleasedEpisodesFromSeasonParts(seasonParts);
 
   const maxEpisodes =
     currentSeasonObj &&
     typeof currentSeasonObj.totalEpisodes === 'number' &&
     currentSeasonObj.totalEpisodes > 0
       ? currentSeasonObj.totalEpisodes
-      : !isUpcoming &&
-          seasonCount <= 1 &&
-          typeof animeEpisodesCount === 'number' &&
-          animeEpisodesCount > 0
-        ? animeEpisodesCount
-        : null;
+      : partsReleasedFallback !== null && partsReleasedFallback > 0
+        ? partsReleasedFallback
+        : !isUpcoming &&
+            seasonCount <= 1 &&
+            typeof animeEpisodesCount === 'number' &&
+            animeEpisodesCount > 0
+          ? animeEpisodesCount
+          : null;
 
   const isDisabledUpcoming = isUpcoming && (!maxEpisodes || maxEpisodes <= 0);
   const releaseHelperText = isUpcoming

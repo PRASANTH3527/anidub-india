@@ -37,7 +37,10 @@ import {
   filterLanguageRowsBySeasonPart,
   formatSeasonPartPillLabel,
   formatSeasonPartSummaryText,
+  isUpcomingSeasonPart,
+  isWatchProgressPartDisabled,
   resolvePartLanguageCardMetadata,
+  stripUpcomingPartMarker,
 } from '../utils/seasonParts';
 import {
   buildIndianDubIntelligenceCards,
@@ -568,8 +571,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     null
   );
   const [selectedProgressSeason, setSelectedProgressSeason] = useState<number>(1);
+  const [selectedProgressSeasonKey, setSelectedProgressSeasonKey] = useState<string>('');
+  const [selectedProgressPartId, setSelectedProgressPartId] = useState<string>('all');
   const [selectedEpisodeChunkIdx, setSelectedEpisodeChunkIdx] = useState<number>(0);
   const [selectedMatrixSeason, setSelectedMatrixSeason] = useState<number>(1);
+  const [selectedMatrixSeasonKey, setSelectedMatrixSeasonKey] = useState<string>('');
   const [selectedPartId, setSelectedPartId] = useState<string>('all');
   const [isSynopsisExpanded, setIsSynopsisExpanded] = useState(false);
   const [spoilerShieldEnabled, setSpoilerShieldEnabled] = useState<boolean>(() => {
@@ -699,8 +705,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
     setActiveTab('overview');
     setSelectedProgressSeason(1);
+    setSelectedProgressSeasonKey('');
+    setSelectedProgressPartId('all');
     setSelectedEpisodeChunkIdx(0);
     setSelectedMatrixSeason(1);
+    setSelectedMatrixSeasonKey('');
     setSelectedPartId('all');
     setIsSynopsisExpanded(false);
     setProgressUndoSnapshot(null);
@@ -961,12 +970,36 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
   if (!anime) return null;
 
+  const getSeasonBreakdownKey = (s: NormalizedSeasonBreakdown, idx: number): string =>
+    s.entryKey || `season_${s.seasonNumber}_${idx}`;
+
   const currentSeasonObj =
-    seasonBreakdowns.find((s) => s.seasonNumber === selectedProgressSeason) || seasonBreakdowns[0];
+    (selectedProgressSeasonKey
+      ? seasonBreakdowns.find((s, idx) => getSeasonBreakdownKey(s, idx) === selectedProgressSeasonKey)
+      : undefined) ||
+    seasonBreakdowns.find((s) => s.seasonNumber === selectedProgressSeason) ||
+    seasonBreakdowns[0];
+  const activeProgressSeasonKey = currentSeasonObj
+    ? getSeasonBreakdownKey(
+        currentSeasonObj,
+        Math.max(0, seasonBreakdowns.indexOf(currentSeasonObj))
+      )
+    : '';
+  const isAnimeMovieType = String(anime.type || '').trim().toLowerCase().includes('movie');
+  const progressSeasonParts =
+    !isAnimeMovieType && Array.isArray(currentSeasonObj?.parts) ? currentSeasonObj.parts : [];
+  const activeProgressPart =
+    selectedProgressPartId === 'all'
+      ? null
+      : progressSeasonParts.find((part) => part.id === selectedProgressPartId) || null;
+  const disabledUpcomingProgressParts = progressSeasonParts.filter((part) =>
+    isWatchProgressPartDisabled(part)
+  );
   const progressSeasonState = resolveWatchProgressSeasonState({
     currentSeasonObj,
     seasonCount: seasonBreakdowns.length,
     animeEpisodesCount: anime.episodesCount,
+    selectedPartId: activeProgressPart ? activeProgressPart.id : 'all',
   });
   const currentSeasonMaxEpisodes = progressSeasonState.maxEpisodes;
 
@@ -1729,7 +1762,17 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const isLongSynopsis = synopsisText.length > 240;
 
   const activeMatrixSeason =
-    seasonBreakdowns.find((s) => s.seasonNumber === selectedMatrixSeason) || seasonBreakdowns[0];
+    (selectedMatrixSeasonKey
+      ? seasonBreakdowns.find((s, idx) => getSeasonBreakdownKey(s, idx) === selectedMatrixSeasonKey)
+      : undefined) ||
+    seasonBreakdowns.find((s) => s.seasonNumber === selectedMatrixSeason) ||
+    seasonBreakdowns[0];
+  const activeMatrixSeasonKey = activeMatrixSeason
+    ? getSeasonBreakdownKey(
+        activeMatrixSeason,
+        Math.max(0, seasonBreakdowns.indexOf(activeMatrixSeason))
+      )
+    : '';
   const activeSeasonParts =
     !isMovie && Array.isArray(activeMatrixSeason?.parts) ? activeMatrixSeason.parts : [];
   const activeSelectedPart =
@@ -3047,9 +3090,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     {/* Horizontal Scrollable Season / Arc / Side-Story Selector Pills (Hidden for Movies) */}
                     {!isMovie && seasonBreakdowns.length > 0 && (
                       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                        {seasonBreakdowns.map((season) => {
-                          const active =
-                            season.seasonNumber === (activeMatrixSeason?.seasonNumber ?? 1);
+                        {seasonBreakdowns.map((season, sIdx) => {
+                          const pillKey = getSeasonBreakdownKey(season, sIdx);
+                          const active = pillKey === activeMatrixSeasonKey;
+                          const firstIdxWithSeasonNum = seasonBreakdowns.findIndex(
+                            (x) => x.seasonNumber === season.seasonNumber
+                          );
+                          const pillIdSuffix =
+                            firstIdxWithSeasonNum === sIdx
+                              ? String(season.seasonNumber)
+                              : pillKey;
                           const rawDisplayLabel =
                             season.displayTitle || season.title || `Season ${season.seasonNumber}`;
                           const displayLabel = season.isUpcoming
@@ -3061,11 +3111,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             !displayLabel.toLowerCase().includes(season.entryType!.toLowerCase());
                           return (
                             <button
-                              key={season.seasonNumber}
+                              key={pillKey}
                               type="button"
-                              data-testid={`season-selector-pill-${season.seasonNumber}`}
+                              data-season-entry-key={pillKey}
+                              data-testid={`season-selector-pill-${pillIdSuffix}`}
                               onClick={() => {
                                 setSelectedMatrixSeason(season.seasonNumber);
+                                setSelectedMatrixSeasonKey(pillKey);
                                 setSelectedPartId('all');
                               }}
                               className={`min-h-[38px] px-3.5 rounded-[10px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
@@ -3099,7 +3151,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               )}
                               {season.isUpcoming && (
                                 <span
-                                  data-testid={`season-upcoming-badge-${season.seasonNumber}`}
+                                  data-testid={`season-upcoming-badge-${pillIdSuffix}`}
                                   className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold border ${
                                     active
                                       ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
@@ -3110,7 +3162,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 </span>
                               )}
                               <span
-                                data-testid={`season-ep-count-${season.seasonNumber}`}
+                                data-testid={`season-ep-count-${pillIdSuffix}`}
                                 className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold tabular-nums ${
                                   active
                                     ? 'bg-black/15 text-[var(--accent-on-primary)]'
@@ -3182,6 +3234,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
                           {activeSeasonParts.map((part, partIdx) => {
                             const isPartActive = activeSelectedPart?.id === part.id;
+                            const partIsUpcoming = isUpcomingSeasonPart(part);
                             return (
                               <button
                                 key={part.id}
@@ -3209,6 +3262,41 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   />
                                 )}
                                 <span>{formatSeasonPartPillLabel(part, partIdx)}</span>
+                                {typeof part.year === 'number' && part.year > 0 && (
+                                  <span
+                                    className={`text-[10px] font-semibold tabular-nums ${
+                                      isPartActive
+                                        ? 'text-[var(--accent-on-primary)]/85'
+                                        : 'text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    {part.year}
+                                  </span>
+                                )}
+                                {partIsUpcoming && (
+                                  <span
+                                    data-testid={`season-part-upcoming-badge-${part.id}`}
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
+                                      isPartActive
+                                        ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                    }`}
+                                  >
+                                    Upcoming
+                                  </span>
+                                )}
+                                {partIsUpcoming && (!part.episodes || part.episodes <= 0) && (
+                                  <span
+                                    data-testid={`season-part-tba-badge-${part.id}`}
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-extrabold tabular-nums border ${
+                                      isPartActive
+                                        ? 'bg-black/15 text-[var(--accent-on-primary)] border-black/15'
+                                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                    }`}
+                                  >
+                                    TBA
+                                  </span>
+                                )}
                               </button>
                             );
                           })}
@@ -3217,13 +3305,30 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         {activeSelectedPart && (
                           <div
                             data-testid="season-part-summary-bar"
-                            className="rounded-[9px] bg-[var(--accent-soft)]/55 border border-[var(--accent-primary)]/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                            className={`rounded-[9px] border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                              isUpcomingSeasonPart(activeSelectedPart)
+                                ? 'bg-amber-500/10 border-amber-500/35'
+                                : 'bg-[var(--accent-soft)]/55 border-[var(--accent-primary)]/30'
+                            }`}
                           >
-                            <p className="text-[12px] font-bold text-[var(--text-primary)] leading-snug break-words">
-                              {formatSeasonPartSummaryText(activeSelectedPart)}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              {isUpcomingSeasonPart(activeSelectedPart) && (
+                                <span className="px-1.5 py-0.5 rounded-[5px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 text-[10px] font-bold shrink-0">
+                                  Upcoming
+                                </span>
+                              )}
+                              <p className="text-[12px] font-bold text-[var(--text-primary)] leading-snug break-words">
+                                {formatSeasonPartSummaryText(activeSelectedPart)}
+                              </p>
+                            </div>
                             {activeSelectedPart.languages.length > 0 && (
-                              <span className="text-[10.5px] font-bold text-[var(--accent-primary)] shrink-0 tabular-nums">
+                              <span
+                                className={`text-[10.5px] font-bold shrink-0 tabular-nums ${
+                                  isUpcomingSeasonPart(activeSelectedPart)
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-[var(--accent-primary)]'
+                                }`}
+                              >
                                 {activeSelectedPart.languages.length}{' '}
                                 {activeSelectedPart.languages.length === 1 ? 'language' : 'languages'}
                               </span>
@@ -3327,13 +3432,38 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         <div className="space-y-2">
                           {seasonLanguageRows.map(
                             ({ language, platforms, fallbackStatus, seasonLangRow }) => {
+                              const langKey = language.toLowerCase();
                               const hasPositiveMatrixDubbed = Boolean(
                                 typeof seasonLangRow?.dubbedEpisodes === 'number' &&
                                   seasonLangRow.dubbedEpisodes > 0 &&
                                   seasonLangRow.liveScheduleStatus !== 'upcoming'
                               );
+                              const selectedPartIsUpcoming = Boolean(
+                                activeSelectedPart && isUpcomingSeasonPart(activeSelectedPart)
+                              );
+                              const langInAnyReleasedPart = activeSeasonParts.some(
+                                (p) =>
+                                  !isUpcomingSeasonPart(p) &&
+                                  p.languages.some((l) => l.toLowerCase() === langKey)
+                              );
+                              const langInAnyUpcomingPart = activeSeasonParts.some(
+                                (p) =>
+                                  isUpcomingSeasonPart(p) &&
+                                  p.languages.some((l) => l.toLowerCase() === langKey)
+                              );
+                              const onlyInUpcomingPart =
+                                !activeSelectedPart &&
+                                activeSeasonParts.length > 0 &&
+                                langInAnyUpcomingPart &&
+                                !langInAnyReleasedPart &&
+                                !hasPositiveMatrixDubbed &&
+                                (!seasonLangRow?.availabilityStatus ||
+                                  seasonLangRow.availabilityStatus === 'announced' ||
+                                  seasonLangRow.availabilityStatus === 'unverified');
                               const isUpcomingUnverifiedDub = Boolean(
-                                activeMatrixSeason?.isUpcoming && !hasPositiveMatrixDubbed
+                                selectedPartIsUpcoming ||
+                                  onlyInUpcomingPart ||
+                                  (activeMatrixSeason?.isUpcoming && !hasPositiveMatrixDubbed)
                               );
                               const isVerifiedMatrixRow = Boolean(
                                 !isUpcomingUnverifiedDub &&
@@ -3365,18 +3495,19 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                       isComplete: Boolean(seasonLangRow?.isComplete),
                                       availabilityStatus: seasonLangRow?.availabilityStatus,
                                       liveScheduleStatus: seasonLangRow?.liveScheduleStatus,
-                                      seasonIsUpcoming: Boolean(activeMatrixSeason?.isUpcoming),
+                                      seasonIsUpcoming: Boolean(
+                                        activeMatrixSeason?.isUpcoming || onlyInUpcomingPart
+                                      ),
                                     });
                               const platformText = partOverride?.platformText
                                 ? partOverride.platformText
                                 : platforms.length > 0
                                   ? platforms.join(', ')
-                                  : verifiedPlatforms.length > 0
+                                  : !isUpcomingUnverifiedDub && verifiedPlatforms.length > 0
                                     ? verifiedPlatforms.join(', ')
                                     : isUpcomingUnverifiedDub
                                       ? 'OTT TBA'
                                       : 'OTT not verified';
-                              const langKey = language.toLowerCase();
                               const customEvidenceNote = partOverride
                                 ? partOverride.noteText
                                 : seasonLangRow?.evidenceNote?.trim() ||
@@ -3616,8 +3747,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       {/* Compact Season / Arc Pills (when multi-season data exists) */}
                       {seasonBreakdowns.length > 1 && (
                         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                          {seasonBreakdowns.map((s) => {
-                            const isProgressActive = selectedProgressSeason === s.seasonNumber;
+                          {seasonBreakdowns.map((s, sIdx) => {
+                            const pillKey = getSeasonBreakdownKey(s, sIdx);
+                            const isProgressActive = pillKey === activeProgressSeasonKey;
+                            const firstIdxWithSeasonNum = seasonBreakdowns.findIndex(
+                              (x) => x.seasonNumber === s.seasonNumber
+                            );
+                            const pillIdSuffix =
+                              firstIdxWithSeasonNum === sIdx
+                                ? String(s.seasonNumber)
+                                : pillKey;
                             const rawProgressLabel =
                               s.displayTitle || s.title || `Season ${s.seasonNumber}`;
                             const cleanProgressLabel = s.isUpcoming
@@ -3625,11 +3764,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               : rawProgressLabel;
                             return (
                               <button
-                                key={s.seasonNumber}
+                                key={pillKey}
                                 type="button"
-                                data-testid={`progress-season-pill-${s.seasonNumber}`}
+                                data-season-entry-key={pillKey}
+                                data-testid={`progress-season-pill-${pillIdSuffix}`}
                                 onClick={() => {
                                   setSelectedProgressSeason(s.seasonNumber);
+                                  setSelectedProgressSeasonKey(pillKey);
+                                  setSelectedProgressPartId('all');
                                   setSelectedEpisodeChunkIdx(0);
                                 }}
                                 className={`min-h-[36px] px-3 rounded-[9px] text-[12px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
@@ -3659,6 +3801,92 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </div>
                       )}
 
+                      {/* Part / Arc Sub-Selector in Watch Progress (excludes 0-ep Upcoming parts from episode logging) */}
+                      {!isMovie && progressSeasonParts.length > 0 && (
+                        <div
+                          data-testid="progress-parts-selector"
+                          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                        >
+                          <button
+                            type="button"
+                            data-testid="progress-part-pill-all"
+                            onClick={() => {
+                              setSelectedProgressPartId('all');
+                              setSelectedEpisodeChunkIdx(0);
+                            }}
+                            className={`min-h-[32px] px-2.5 rounded-[8px] text-[11px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                              !activeProgressPart
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <span>All Released Parts</span>
+                          </button>
+                          {progressSeasonParts.map((part, pIdx) => {
+                            const isPartActive = activeProgressPart?.id === part.id;
+                            const partUpcoming = isUpcomingSeasonPart(part);
+                            const partDisabled = isWatchProgressPartDisabled(part);
+                            return (
+                              <button
+                                key={part.id}
+                                type="button"
+                                data-testid={`progress-part-pill-${part.id}`}
+                                onClick={() => {
+                                  setSelectedProgressPartId(part.id);
+                                  setSelectedEpisodeChunkIdx(0);
+                                }}
+                                className={`min-h-[32px] px-2.5 rounded-[8px] text-[11px] font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+                                  isPartActive
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <span>{formatSeasonPartPillLabel(part, pIdx)}</span>
+                                {partUpcoming && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold border ${
+                                      isPartActive
+                                        ? 'bg-black/20 text-[var(--accent-on-primary)] border-black/20'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                    }`}
+                                  >
+                                    Upcoming
+                                  </span>
+                                )}
+                                {partDisabled && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-[5px] text-[9px] font-extrabold border ${
+                                      isPartActive
+                                        ? 'bg-black/15 text-[var(--accent-on-primary)] border-black/15'
+                                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                    }`}
+                                  >
+                                    TBA
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!activeProgressPart &&
+                        !progressSeasonState.isDisabledUpcoming &&
+                        disabledUpcomingProgressParts.length > 0 && (
+                          <div
+                            data-testid="progress-upcoming-parts-excluded-note"
+                            className="flex items-center gap-2 px-3 py-2 rounded-[10px] bg-amber-500/10 border border-amber-500/30 text-[11.5px] font-semibold text-amber-700 dark:text-amber-300"
+                          >
+                            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {disabledUpcomingProgressParts
+                                .map((p) => stripUpcomingPartMarker(p.name) || p.name)
+                                .join(', ')}{' '}
+                              {disabledUpcomingProgressParts.length === 1 ? 'is' : 'are'} Upcoming (TBA) and excluded from episode logging until release.
+                            </span>
+                          </div>
+                        )}
+
                       {progressSeasonState.isDisabledUpcoming ? (
                         <div
                           data-testid="upcoming-season-progress-disabled"
@@ -3671,16 +3899,22 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 Upcoming
                               </span>
                               <span className="text-[13px] font-bold text-[var(--text-primary)] truncate">
-                                {stripUpcomingSeasonMarker(
-                                  currentSeasonObj?.displayTitle ||
-                                    currentSeasonObj?.title ||
-                                    `Season ${selectedProgressSeason}`,
-                                  selectedProgressSeason
-                                )}
+                                {activeProgressPart
+                                  ? stripUpcomingPartMarker(
+                                      activeProgressPart.arcName
+                                        ? `${activeProgressPart.name}: ${activeProgressPart.arcName}`
+                                        : activeProgressPart.name
+                                    ) || activeProgressPart.name
+                                  : stripUpcomingSeasonMarker(
+                                      currentSeasonObj?.displayTitle ||
+                                        currentSeasonObj?.title ||
+                                        `Season ${selectedProgressSeason}`,
+                                      selectedProgressSeason
+                                    )}
                               </span>
-                              {currentSeasonObj?.releaseYear && (
+                              {(activeProgressPart?.year || currentSeasonObj?.releaseYear) && (
                                 <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums shrink-0">
-                                  • {currentSeasonObj.releaseYear}
+                                  • {activeProgressPart?.year || currentSeasonObj?.releaseYear}
                                 </span>
                               )}
                             </div>

@@ -2090,11 +2090,32 @@ export function buildAutoSyncDubMatrixRows(
       )
         .trim()
         .toLowerCase();
+      const rawParts = Array.isArray(eObj.parts) ? eObj.parts : [];
+      const hasOnlyUpcomingParts =
+        rawParts.length > 0 &&
+        rawParts.every((part) => {
+          if (!part || typeof part !== 'object') return false;
+          const pRec = part as Record<string, unknown>;
+          const pStatus = String(
+            pRec.status ?? pRec.airing_status ?? pRec.airingStatus ?? pRec.release_status ?? ''
+          )
+            .trim()
+            .toLowerCase();
+          return pStatus.includes('upcoming') || pStatus === 'announced' || pStatus === 'tba';
+        });
+      const hasExplicitNonUpcomingEntryStatus =
+        completedStatuses.has(entryStatusLower) ||
+        entryStatusLower === 'released' ||
+        entryStatusLower.includes('airing') ||
+        entryStatusLower.includes('ongoing') ||
+        entryStatusLower.includes('simulcast');
+
       const isEntryUpcoming =
         entryStatusLower.includes('upcoming') ||
         entryStatusLower === 'announced' ||
         entryStatusLower === 'tba' ||
-        entryNameLower.includes('upcoming');
+        entryNameLower.includes('upcoming') ||
+        (!hasExplicitNonUpcomingEntryStatus && hasOnlyUpcomingParts);
 
       // Never auto-sync Upcoming seasons into anime_dub_matrix as fake 1/1 Complete/Partial rows.
       if (isEntryUpcoming) return;
@@ -2110,9 +2131,30 @@ export function buildAutoSyncDubMatrixRows(
           eObj.total_episodes ??
           eObj.totalEpisodes
       );
+      let releasedPartsEps: number | null = null;
+      if (parsedEntryEps === null && rawParts.length > 0) {
+        let sum = 0;
+        for (const part of rawParts) {
+          if (!part || typeof part !== 'object') continue;
+          const pRec = part as Record<string, unknown>;
+          const pStatus = String(
+            pRec.status ?? pRec.airing_status ?? pRec.airingStatus ?? pRec.release_status ?? ''
+          )
+            .trim()
+            .toLowerCase();
+          if (pStatus.includes('upcoming') || pStatus === 'announced' || pStatus === 'tba') {
+            continue;
+          }
+          const pEps = parseAutoSyncPositiveInt(
+            pRec.episodes ?? pRec.episodeCount ?? pRec.episode_count
+          );
+          if (pEps !== null) sum += pEps;
+        }
+        if (sum > 0) releasedPartsEps = sum;
+      }
       const seasonEpisodes = Math.max(
         1,
-        parsedEntryEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
+        parsedEntryEps ?? releasedPartsEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
       );
       const isSlotCompleted =
         completedStatuses.has(entryStatusLower) || entryStatusLower === 'released'

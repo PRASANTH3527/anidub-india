@@ -102,6 +102,9 @@ const PLATFORM_BROADCAST_DAY_OPTIONS: ReadonlyArray<{ value: string; label: stri
 ];
 
 interface SeasonEntryDraft {
+  id?: string | number;
+  seasonNumber?: string;
+  status?: string;
   type: string;
   name: string;
   displayTitle: string;
@@ -538,6 +541,12 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
 
     const rawMixed = src.mixed_entries || src.mixedEntries || [];
     const mapSeasonDraft = (m: any): SeasonEntryDraft => ({
+      id: m.id,
+      seasonNumber:
+        m.seasonNumber !== undefined && m.seasonNumber !== null
+          ? String(m.seasonNumber)
+          : undefined,
+      status: typeof m.status === 'string' && m.status.trim() ? m.status.trim() : undefined,
       type: normalizeSeasonEntryType(m.entryType || m.entry_type || m.type || 'TV Season'),
       name: String(m.name || m.label || '').trim(),
       displayTitle: String(m.displayTitle || m.display_title || m.arcName || m.arc_name || '').trim(),
@@ -928,6 +937,9 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           const parsedYear = s.releaseYear.trim() ? Number(s.releaseYear) : null;
           const cleanParts = serializeSeasonPartDrafts(s.parts);
           return {
+            ...(s.id !== undefined ? { id: s.id } : {}),
+            ...(s.seasonNumber ? { seasonNumber: s.seasonNumber } : {}),
+            ...(s.status ? { status: s.status } : {}),
             type: normalizedType,
             entryType: normalizedType,
             name: s.name.trim() || s.displayTitle.trim() || `Season ${idx + 1}`,
