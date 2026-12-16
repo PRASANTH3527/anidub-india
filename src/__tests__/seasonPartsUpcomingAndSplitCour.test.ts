@@ -9,9 +9,12 @@ import {
   isWatchProgressPartDisabled,
   normalizeSeasonParts,
   resolvePartLanguageCardMetadata,
+  resolveSeasonPartEpisodeRange,
+  resolveSeasonTotalWithParts,
   serializeSeasonPartDrafts,
   toSeasonPartDrafts,
 } from '../utils/seasonParts';
+import { deriveSeasonEpisodeCountSummary } from '../utils/dataNormalization';
 import {
   computeEpisodesPerSeasonString,
   computeTotalReleasedEpisodesFromMixedEntries,
@@ -615,4 +618,162 @@ test('Single Season 3 with nested Part 1 (1-13), Part 2 (Upcoming), and Part 3 (
   assert.equal(part3State.episodeRangeStart, 14);
   assert.equal(part3State.episodeRangeEnd, 25);
 });
+
+test('resolveSeasonPartEpisodeRange sequentially numbers released parts without explicit ranges, skips Upcoming parts, and preserves One Piece explicit ranges', () => {
+  const twoCourParts = normalizeSeasonParts([
+    { id: 'p1', partNumber: 1, name: 'Part 1', episodes: 12, status: 'Completed', languages: ['Hindi'] },
+    { id: 'p2', partNumber: 2, name: 'Part 2', episodes: 12, status: 'Completed', languages: ['Hindi'] },
+    { id: 'p3', partNumber: 3, name: 'Part 3', episodes: 0, status: 'Upcoming', year: 2027, languages: ['Hindi'] },
+  ]);
+
+  assert.deepEqual(resolveSeasonPartEpisodeRange(twoCourParts, 'p1'), {
+    start: 1,
+    end: 12,
+    count: 12,
+    isAutoAssigned: true,
+  });
+  assert.deepEqual(resolveSeasonPartEpisodeRange(twoCourParts, 'p2'), {
+    start: 13,
+    end: 24,
+    count: 12,
+    isAutoAssigned: true,
+  });
+  assert.equal(resolveSeasonPartEpisodeRange(twoCourParts, 'p3'), null);
+
+  // Upcoming middle part must not shift Part 3 sequential numbering
+  const skippedUpcomingMiddle = normalizeSeasonParts([
+    { id: 'a1', partNumber: 1, name: 'Part 1', episodes: 12, status: 'Completed' },
+    { id: 'a2', partNumber: 2, name: 'Part 2', episodes: 12, status: 'Upcoming' },
+    { id: 'a3', partNumber: 3, name: 'Part 3', episodes: 12, status: 'Completed' },
+  ]);
+  assert.deepEqual(resolveSeasonPartEpisodeRange(skippedUpcomingMiddle, 'a3'), {
+    start: 13,
+    end: 24,
+    count: 12,
+    isAutoAssigned: true,
+  });
+
+  // Explicit One Piece ranges remain verbatim
+  const onePieceParts = normalizeSeasonParts([
+    { id: 'op1', partNumber: 1, name: 'East Blue', episodeRange: '1-61', episodes: 61, status: 'Completed' },
+    { id: 'op2', partNumber: 2, name: 'Wano Kuni', episodeRange: '892-1085', episodes: 194, status: 'Completed' },
+  ]);
+  assert.deepEqual(resolveSeasonPartEpisodeRange(onePieceParts, 'op1'), {
+    start: 1,
+    end: 61,
+    count: 61,
+    isAutoAssigned: false,
+  });
+  assert.deepEqual(resolveSeasonPartEpisodeRange(onePieceParts, 'op2'), {
+    start: 892,
+    end: 1085,
+    count: 194,
+    isAutoAssigned: false,
+  });
+  // One Piece full season total (1180) must NOT be shrunk to 255
+  assert.equal(resolveSeasonTotalWithParts(1180, onePieceParts), 1180);
+});
+
+test('Season 3 with stale legacy episodes=12 and two released 12-ep parts resolves 24 eps in Seasons & Dubs, All Released Parts, matrix sync, and Admin summaries', () => {
+  const animeWithStaleParentSeason = {
+    id: 999890,
+    title: 'Split Cour Uncapped Test',
+    type: 'TV Series',
+    status: 'Completed',
+    airing_status: 'Completed',
+    episodes_count: 37, // stale 13 + 12 + 12 before Part 2 was added
+    platform: 'Crunchyroll',
+    languages: 'Hindi, Tamil',
+    mixed_entries: [
+      { id: 's1', type: 'TV Season', seasonNumber: '1', episodes: 13, status: 'Completed', languages: ['Hindi', 'Tamil'] },
+      { id: 's2', type: 'TV Season', seasonNumber: '2', episodes: 12, status: 'Completed', languages: ['Hindi', 'Tamil'] },
+      {
+        id: 's3',
+        type: 'TV Season',
+        seasonNumber: '3',
+        displayTitle: 'Season 3',
+        episodes: 12, // legacy stale cap from Part 1
+        status: 'Completed',
+        year: 2026,
+        languages: ['Hindi', 'Tamil'],
+        parts: [
+          { id: 's3-p1', partNumber: 1, name: 'Part 1', episodes: 12, platform: 'Crunchyroll', languages: ['Hindi', 'Tamil'], status: 'Completed', year: 2025 },
+          { id: 's3-p2', partNumber: 2, name: 'Part 2', episodes: 12, platform: 'Crunchyroll', languages: ['Hindi', 'Tamil'], status: 'Completed', year: 2026 },
+          { id: 's3-p3', partNumber: 3, name: 'Part 3', episodes: 0, platform: '', languages: ['Hindi', 'Tamil', 'Telugu'], status: 'Upcoming', year: 2027 },
+        ],
+      },
+    ],
+    dub_matrix: [
+      { season_number: 1, language_code: 'hi', platform_name: 'Crunchyroll', dubbed_episodes: 13, total_episodes: 13, availability_status: 'complete' },
+      { season_number: 2, language_code: 'hi', platform_name: 'Crunchyroll', dubbed_episodes: 12, total_episodes: 12, availability_status: 'complete' },
+      // Stale matrix row for S3 before re-save
+      { season_number: 3, language_code: 'hi', platform_name: 'Crunchyroll', dubbed_episodes: 12, total_episodes: 12, availability_status: 'complete' },
+    ],
+  };
+
+  // Both with dub_matrix and without dub_matrix must resolve Season 3 as 24 eps
+  const seasonsWithMatrix = normalizeDubSeasonBreakdowns(animeWithStaleParentSeason);
+  assert.equal(seasonsWithMatrix[2].totalEpisodes, 24);
+  const breakdownWithMatrix = buildDubProgressBreakdown(animeWithStaleParentSeason);
+  assert.equal(breakdownWithMatrix.overallBadgeText, '49 total episodes');
+
+  const withoutMatrix = { ...animeWithStaleParentSeason, dub_matrix: undefined };
+  const seasonsWithoutMatrix = normalizeDubSeasonBreakdowns(withoutMatrix);
+  assert.equal(seasonsWithoutMatrix[2].totalEpisodes, 24);
+
+  // Watch Progress All Released Parts = 24, Part 1 = 1..12, Part 2 = 13..24, Part 3 = disabled Upcoming
+  const allPartsState = resolveWatchProgressSeasonState({
+    currentSeasonObj: seasonsWithMatrix[2],
+    seasonCount: 3,
+    animeEpisodesCount: 37,
+    selectedPartId: 'all',
+  });
+  assert.equal(allPartsState.maxEpisodes, 24);
+  assert.equal(allPartsState.isDisabledUpcoming, false);
+
+  const part1State = resolveWatchProgressSeasonState({
+    currentSeasonObj: seasonsWithMatrix[2],
+    seasonCount: 3,
+    animeEpisodesCount: 37,
+    selectedPartId: 's3-p1',
+  });
+  assert.equal(part1State.maxEpisodes, 12);
+  assert.equal(part1State.episodeRangeStart, 1);
+  assert.equal(part1State.episodeRangeEnd, 12);
+
+  const part2State = resolveWatchProgressSeasonState({
+    currentSeasonObj: seasonsWithMatrix[2],
+    seasonCount: 3,
+    animeEpisodesCount: 37,
+    selectedPartId: 's3-p2',
+  });
+  assert.equal(part2State.maxEpisodes, 12);
+  assert.equal(part2State.episodeRangeStart, 13);
+  assert.equal(part2State.episodeRangeEnd, 24);
+
+  const part3State = resolveWatchProgressSeasonState({
+    currentSeasonObj: seasonsWithMatrix[2],
+    seasonCount: 3,
+    animeEpisodesCount: 37,
+    selectedPartId: 's3-p3',
+  });
+  assert.equal(part3State.isDisabledUpcoming, true);
+
+  // Admin editors / helpers update Season 3 to 24 and total released to 49
+  const editableDrafts = parseEditableMixedEntries(animeWithStaleParentSeason);
+  const serializedEntries = serializeEditableMixedEntries(editableDrafts, ['Hindi']);
+  assert.equal(serializedEntries[2].episodes, 24);
+  assert.equal(serializedEntries[2].episodeCount, 24);
+  assert.equal(computeTotalReleasedEpisodesFromMixedEntries(serializedEntries), 49);
+  assert.equal(computeEpisodesPerSeasonString(serializedEntries), '13|12|24');
+  assert.equal(deriveSeasonEpisodeCountSummary(editableDrafts), '3 Seasons • 49 Episodes');
+
+  // Auto-sync dub matrix uses 24 for Season 3 even if input entry still had stale episodes=12
+  const syncedRows = buildAutoSyncDubMatrixRows(animeWithStaleParentSeason);
+  const s3SyncedHindi = syncedRows.find((r) => r.season_number === 3 && r.language_code === 'hi');
+  assert.ok(s3SyncedHindi);
+  assert.equal(s3SyncedHindi.total_episodes, 24);
+  assert.equal(s3SyncedHindi.dubbed_episodes, 24);
+});
+
 

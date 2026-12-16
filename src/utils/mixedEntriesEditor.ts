@@ -1,6 +1,11 @@
 import type { DubLanguage } from '../services/databaseService';
 import { normalizeSeasonEntryType } from './animeContentType';
-import { toSeasonPartDrafts, serializeSeasonPartDrafts, type SeasonPartDraft } from './seasonParts';
+import {
+  resolveSeasonTotalWithParts,
+  serializeSeasonPartDrafts,
+  toSeasonPartDrafts,
+  type SeasonPartDraft,
+} from './seasonParts';
 
 export type EditableSeasonStatus = 'Completed' | 'Airing' | 'Upcoming';
 
@@ -232,6 +237,7 @@ function resolveEntryReleasedEpisodes(entry: {
     arcName?: unknown;
     episodes?: unknown;
     episodeCount?: unknown;
+    episodeRange?: unknown;
   }>;
 }): number {
   const statusLower = String(entry.status ?? '').trim().toLowerCase();
@@ -258,7 +264,17 @@ function resolveEntryReleasedEpisodes(entry: {
         rawPartCount !== '' && rawPartCount !== null && rawPartCount !== undefined
           ? Number(rawPartCount)
           : NaN;
-      const cleanPartEp = Number.isFinite(pNum) && pNum > 0 ? Math.floor(pNum) : 0;
+      let cleanPartEp = Number.isFinite(pNum) && pNum > 0 ? Math.floor(pNum) : 0;
+      if (cleanPartEp === 0 && typeof part.episodeRange === 'string' && part.episodeRange.trim()) {
+        const rangeMatch = part.episodeRange.trim().match(/(\d+)\s*[-–—]\s*(\d+)/);
+        if (rangeMatch) {
+          const s = Math.floor(Number(rangeMatch[1]));
+          const e = Math.floor(Number(rangeMatch[2]));
+          if (Number.isFinite(s) && Number.isFinite(e) && s >= 1 && e >= s) {
+            cleanPartEp = e - s + 1;
+          }
+        }
+      }
       allFromParts += cleanPartEp;
       if (isPartUpcoming) {
         hasUpcomingParts = true;
@@ -273,8 +289,12 @@ function resolveEntryReleasedEpisodes(entry: {
     rawCount !== '' && rawCount !== null && rawCount !== undefined ? Number(rawCount) : NaN;
   const cleanEntryEp = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
 
-  if (hasUpcomingParts && releasedFromParts > 0) {
-    if (cleanEntryEp <= 0 || cleanEntryEp === allFromParts) {
+  if (releasedFromParts > 0) {
+    if (
+      cleanEntryEp <= 0 ||
+      releasedFromParts > cleanEntryEp ||
+      (hasUpcomingParts && cleanEntryEp === allFromParts)
+    ) {
       return releasedFromParts;
     }
   }
@@ -345,6 +365,12 @@ export function serializeEditableMixedEntries(
       : 0;
     const parsedEps = Number.isFinite(rawEpNum) && rawEpNum > 0 ? Math.floor(rawEpNum) : 0;
     const cleanParts = serializeSeasonPartDrafts(entry.parts);
+    const resolvedEntryEps =
+      normalizedStatus === 'Upcoming'
+        ? parsedEps
+        : cleanParts.length > 0
+          ? (resolveSeasonTotalWithParts(parsedEps > 0 ? parsedEps : null, cleanParts) ?? parsedEps)
+          : parsedEps;
     const seasonNumStr = String(entry.seasonNumber || '1').trim() || '1';
     const typeLabel = normalizedType === 'TV Season' ? 'Season' : normalizedType;
     const defaultName = /^(season|tv season|side story|ova|movie|ona|special)/i.test(seasonNumStr)
@@ -362,8 +388,8 @@ export function serializeEditableMixedEntries(
       name: entry.displayTitle?.trim() ? entry.displayTitle.trim() : defaultName,
       seasonNumber: seasonNumStr,
       label: seasonNumStr,
-      episodes: parsedEps,
-      episodeCount: parsedEps,
+      episodes: resolvedEntryEps,
+      episodeCount: resolvedEntryEps,
       languages: Array.isArray(entry.languages) ? entry.languages : fallbackLanguages,
       ...(cleanParts.length > 0 ? { parts: cleanParts } : {}),
     };

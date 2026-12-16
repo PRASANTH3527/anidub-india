@@ -61,6 +61,7 @@ import {
   stripPartnerRowIdForSave,
 } from '../utils/dubInfoModalPartners';
 import {
+  resolveSeasonTotalWithParts,
   serializeSeasonPartDrafts,
   type SeasonPartDraft,
 } from '../utils/seasonParts';
@@ -703,7 +704,25 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       } else if (field === 'languages') {
         updated[index] = { ...updated[index], languages: value };
       } else if (field === 'parts') {
-        updated[index] = { ...updated[index], parts: value };
+        const nextParts = value as SeasonPartDraft[];
+        const currentEntry = updated[index];
+        if (currentEntry.status !== 'Upcoming') {
+          const serializedParts = serializeSeasonPartDrafts(nextParts);
+          const curEp = Number(currentEntry.episodes);
+          const syncedTotal = resolveSeasonTotalWithParts(
+            Number.isFinite(curEp) && curEp > 0 ? curEp : null,
+            serializedParts
+          );
+          updated[index] = {
+            ...currentEntry,
+            parts: nextParts,
+            ...(syncedTotal !== null && syncedTotal > 0
+              ? { episodes: String(syncedTotal) }
+              : {}),
+          };
+        } else {
+          updated[index] = { ...currentEntry, parts: nextParts };
+        }
       }
       return updated;
     });
@@ -904,7 +923,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     const safeCoverUrl = validatedPosterUrl;
 
     try {
-      const totalEpisodes = computeTotalReleasedEpisodesFromMixedEntries(seasonDetails);
+      const totalEpisodes = computeTotalReleasedEpisodesFromMixedEntries(mixedEntries);
       const parsedRating =
         rating !== '' && rating !== undefined && rating !== null && Number.isFinite(Number(rating))
           ? Number(rating)

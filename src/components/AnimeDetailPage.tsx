@@ -40,6 +40,7 @@ import {
   isUpcomingSeasonPart,
   isWatchProgressPartDisabled,
   resolvePartLanguageCardMetadata,
+  resolveSeasonPartEpisodeRange,
   stripUpcomingPartMarker,
 } from '../utils/seasonParts';
 import {
@@ -1896,10 +1897,21 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     effectiveAnimeStatus === 'Upcoming'
       ? formatUpcomingStartBadge(animeAiringStartDate)
       : effectiveAnimeStatus || anime.status || null;
+  const hasNestedPartsAcrossSeasons = seasonBreakdowns.some(
+    (s) => Array.isArray(s.parts) && s.parts.length > 0
+  );
+  const effectiveHeroEpisodesCount =
+    dubProgress?.overall?.totalEpisodes &&
+    dubProgress.overall.totalEpisodes > 0 &&
+    (hasNestedPartsAcrossSeasons || dubProgress.overall.totalEpisodes > (anime.episodesCount || 0))
+      ? dubProgress.overall.totalEpisodes
+      : anime.episodesCount;
   const episodeMetaLabel = isMovie
     ? movieRuntimeLabel
-    : anime.episodesCount && anime.episodesCount > 0 && !(isSpecialOrOva && anime.episodesCount === 1)
-      ? `${formatLocaleNumber(anime.episodesCount, uiLocale)} Eps`
+    : effectiveHeroEpisodesCount &&
+        effectiveHeroEpisodesCount > 0 &&
+        !(isSpecialOrOva && effectiveHeroEpisodesCount === 1)
+      ? `${formatLocaleNumber(effectiveHeroEpisodesCount, uiLocale)} Eps`
       : null;
 
   const seasonEpisodeDisplay = isMovie
@@ -3984,6 +3996,15 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             const isPartActive = activeProgressPart?.id === part.id;
                             const partUpcoming = isUpcomingSeasonPart(part);
                             const partDisabled = isWatchProgressPartDisabled(part);
+                            const resolvedPartRange =
+                              !partDisabled && !part.episodeRange && progressSeasonParts.length > 1
+                                ? resolveSeasonPartEpisodeRange(progressSeasonParts, part.id)
+                                : null;
+                            const basePillLabel = formatSeasonPartPillLabel(part, pIdx);
+                            const autoRangeSuffix =
+                              resolvedPartRange?.isAutoAssigned
+                                ? ` (${resolvedPartRange.start === resolvedPartRange.end ? `Ep ${resolvedPartRange.start}` : `Ep ${resolvedPartRange.start}–${resolvedPartRange.end}`})`
+                                : '';
                             return (
                               <button
                                 key={part.id}
@@ -3999,7 +4020,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                                 }`}
                               >
-                                <span>{formatSeasonPartPillLabel(part, pIdx)}</span>
+                                <span>{`${basePillLabel}${autoRangeSuffix}`}</span>
                                 {partUpcoming && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold border ${

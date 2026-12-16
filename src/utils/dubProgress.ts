@@ -31,9 +31,9 @@ import {
   resolveSeasonReleasedEpisodes,
 } from './schedule';
 import {
-  computeReleasedEpisodesFromSeasonParts,
   isUpcomingSeasonPart,
   normalizeSeasonParts,
+  resolveSeasonTotalWithParts,
   type SeasonPartItem,
 } from './seasonParts';
 
@@ -970,6 +970,7 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
   );
   const hasReleasedMixedSiblings = hasReleasedMixedEntry(rawSeasons);
   const seasonEntries: SeasonDubProgress[] = [];
+  let releasedPartsTotalDelta = 0;
 
   if (isD1DubMatrixRowArray(rawDubMatrix)) {
     const matrixRowsBySeason = new Map<number, RawD1DubMatrixRow[]>();
@@ -1219,21 +1220,17 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           totalEpisodes: rawExplicitTotal,
         });
 
-        const releasedFromParts = !isUpcomingPrecheck
-          ? computeReleasedEpisodesFromSeasonParts(normalizedParts)
-          : null;
-        const allPartsSum = normalizedParts.reduce(
-          (acc, p) => acc + (typeof p.episodes === 'number' && p.episodes > 0 ? p.episodes : 0),
-          0
-        );
-        const hasUpcomingNestedParts = normalizedParts.some((p) => isUpcomingSeasonPart(p));
-        const rawSlotTotal =
-          hasUpcomingNestedParts &&
-          releasedFromParts !== null &&
-          releasedFromParts > 0 &&
-          (rawExplicitTotal === null || rawExplicitTotal === allPartsSum)
-            ? releasedFromParts
-            : rawExplicitTotal ?? releasedFromParts;
+        const rawSlotTotal = !isUpcomingPrecheck
+          ? resolveSeasonTotalWithParts(rawExplicitTotal, normalizedParts)
+          : rawExplicitTotal;
+        if (
+          !isUpcomingPrecheck &&
+          rawSlotTotal !== null &&
+          rawExplicitTotal !== null &&
+          rawSlotTotal > rawExplicitTotal
+        ) {
+          releasedPartsTotalDelta += rawSlotTotal - rawExplicitTotal;
+        }
 
         const sharesSeasonNumWithSibling =
           explicitSeasonNum !== null && (explicitSeasonCounts.get(explicitSeasonNum) || 0) > 1;
@@ -1445,9 +1442,33 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
         const rawSeasonLabel = formatSeasonEntryDisplayTitle(s, idx);
         const releaseYear = parsePositiveInt(s.releaseYear ?? s.release_year ?? s.year);
         const releaseDate = extractSeasonReleaseDate(s as Record<string, unknown>);
-        const sTotal = parsePositiveInt(
+        const rawSTotal = parsePositiveInt(
           s.total_episodes ?? s.totalEpisodes ?? s.episodes ?? s.episodes_count
         );
+        const matchingRawSeason =
+          Array.isArray(rawSeasons) && rawSeasons[idx] && typeof rawSeasons[idx] === 'object'
+            ? (rawSeasons[idx] as Record<string, unknown>)
+            : null;
+        const normalizedParts = normalizeSeasonParts(s.parts ?? matchingRawSeason?.parts);
+        const isUpcomingPrecheck = isUpcomingSeasonEntry({
+          entry: s as Record<string, unknown>,
+          parentAnime: anime,
+          seasonNumber: idx + 1,
+          totalSeasonsCount: dubMatrixSeasons.length,
+          hasReleasedSiblings: hasReleasedMixedSiblings,
+          totalEpisodes: rawSTotal,
+        });
+        const sTotal = !isUpcomingPrecheck
+          ? resolveSeasonTotalWithParts(rawSTotal, normalizedParts)
+          : rawSTotal;
+        if (
+          !isUpcomingPrecheck &&
+          sTotal !== null &&
+          rawSTotal !== null &&
+          sTotal > rawSTotal
+        ) {
+          releasedPartsTotalDelta += sTotal - rawSTotal;
+        }
         const isUpcoming = isUpcomingSeasonEntry({
           entry: s as Record<string, unknown>,
           parentAnime: anime,
@@ -1464,11 +1485,6 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
           ? stripUpcomingSeasonMarker(rawSeasonLabel, idx + 1)
           : rawSeasonLabel;
         const langMap = parseLanguageMap(s.languages ?? s.dubs, sTotal);
-        const matchingRawSeason =
-          Array.isArray(rawSeasons) && rawSeasons[idx] && typeof rawSeasons[idx] === 'object'
-            ? (rawSeasons[idx] as Record<string, unknown>)
-            : null;
-        const normalizedParts = normalizeSeasonParts(s.parts ?? matchingRawSeason?.parts);
         seasonEntries.push({
           seasonKey: `season_${idx + 1}`,
           seasonNumber: idx + 1,
@@ -1562,9 +1578,17 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
             hasReleasedSiblings: hasReleasedMixedSiblings,
             totalEpisodes: rawExplicitTotal,
           });
-          const sTotal =
-            rawExplicitTotal ??
-            (!isUpcoming ? computeReleasedEpisodesFromSeasonParts(normalizedParts) : null);
+          const sTotal = !isUpcoming
+            ? resolveSeasonTotalWithParts(rawExplicitTotal, normalizedParts)
+            : rawExplicitTotal;
+          if (
+            !isUpcoming &&
+            sTotal !== null &&
+            rawExplicitTotal !== null &&
+            sTotal > rawExplicitTotal
+          ) {
+            releasedPartsTotalDelta += sTotal - rawExplicitTotal;
+          }
           const customDisplayTitle =
             rawCustomDisplayTitle && isUpcoming
               ? stripUpcomingSeasonMarker(rawCustomDisplayTitle, idx + 1) || null
@@ -1610,12 +1634,25 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     }
   }
 
+  const releasedSeasonEntriesSum = seasonEntries.reduce(
+    (acc, s) =>
+      acc +
+      (!s.isUpcoming && typeof s.totalEpisodes === 'number' && s.totalEpisodes > 0
+        ? s.totalEpisodes
+        : 0),
+    0
+  );
+  const effectiveOverallTotal =
+    releasedPartsTotalDelta > 0 && releasedSeasonEntriesSum > (totalEpisodes ?? 0)
+      ? releasedSeasonEntriesSum
+      : totalEpisodes;
+
   const overallIsUpcoming = isUpcomingSeasonEntry({
     parentAnime: anime,
     seasonNumber: 1,
     totalSeasonsCount: 1,
     hasReleasedSiblings: hasReleasedMixedSiblings,
-    totalEpisodes,
+    totalEpisodes: effectiveOverallTotal,
   });
   const overallReleaseYear = parsePositiveInt(anime.release_year ?? anime.releaseYear ?? anime.year);
   const overallReleaseDate = extractSeasonReleaseDate(anime);
@@ -1626,9 +1663,9 @@ export function buildDubProgressBreakdown(anime: Record<string, unknown> | null 
     releaseYear: overallReleaseYear,
     releaseDate: overallReleaseDate,
     isUpcoming: overallIsUpcoming,
-    totalEpisodes,
+    totalEpisodes: effectiveOverallTotal,
     hasMatrixRows: isD1DubMatrixRowArray(rawDubMatrix),
-    languages: buildLanguageRows(baseLangMap, totalEpisodes, false),
+    languages: buildLanguageRows(baseLangMap, effectiveOverallTotal, false),
   };
 
   const allEntriesUpcomingWithoutTotal =

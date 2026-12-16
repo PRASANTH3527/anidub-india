@@ -2132,7 +2132,9 @@ export function buildAutoSyncDubMatrixRows(
           eObj.totalEpisodes
       );
       let releasedPartsEps: number | null = null;
-      if (parsedEntryEps === null && rawParts.length > 0) {
+      let allPartsEps = 0;
+      let hasUpcomingParts = false;
+      if (rawParts.length > 0) {
         let sum = 0;
         for (const part of rawParts) {
           if (!part || typeof part !== 'object') continue;
@@ -2142,19 +2144,35 @@ export function buildAutoSyncDubMatrixRows(
           )
             .trim()
             .toLowerCase();
-          if (pStatus.includes('upcoming') || pStatus === 'announced' || pStatus === 'tba') {
-            continue;
-          }
+          const pName = String(pRec.name ?? pRec.arcName ?? '').trim().toLowerCase();
           const pEps = parseAutoSyncPositiveInt(
             pRec.episodes ?? pRec.episodeCount ?? pRec.episode_count
           );
+          if (pEps !== null) allPartsEps += pEps;
+          if (
+            pStatus.includes('upcoming') ||
+            pStatus === 'announced' ||
+            pStatus === 'tba' ||
+            pName.includes('upcoming')
+          ) {
+            hasUpcomingParts = true;
+            continue;
+          }
           if (pEps !== null) sum += pEps;
         }
         if (sum > 0) releasedPartsEps = sum;
       }
+      const resolvedPartsEpisodes =
+        releasedPartsEps !== null &&
+        releasedPartsEps > 0 &&
+        (parsedEntryEps === null ||
+          releasedPartsEps > parsedEntryEps ||
+          (hasUpcomingParts && parsedEntryEps === allPartsEps))
+          ? releasedPartsEps
+          : null;
       const seasonEpisodes = Math.max(
         1,
-        parsedEntryEps ?? releasedPartsEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
+        resolvedPartsEpisodes ?? parsedEntryEps ?? releasedPartsEps ?? (rawMixed.length === 1 ? topEpisodes : 1)
       );
       const isSlotCompleted =
         completedStatuses.has(entryStatusLower) || entryStatusLower === 'released'

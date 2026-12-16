@@ -53,6 +53,7 @@ import {
 import { computeAnimeRevisionDiff } from '../../utils/adminPhase35Polish';
 import { extractEffectiveAiringStartDate, formatShortMonthDay } from '../../utils/animeStatus';
 import {
+  resolveSeasonTotalWithParts,
   serializeSeasonPartDrafts,
   toSeasonPartDrafts,
   type SeasonPartDraft,
@@ -971,6 +972,12 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
               : entryStatus === 'Upcoming'
                 ? 0
                 : null;
+          const resolvedSeasonEpisodes =
+            entryStatus === 'Upcoming'
+              ? parsedEpisodes
+              : cleanParts.length > 0
+                ? (resolveSeasonTotalWithParts(parsedEpisodes, cleanParts) ?? parsedEpisodes)
+                : parsedEpisodes;
           return {
             ...(s.id !== undefined ? { id: s.id } : {}),
             ...(s.seasonNumber ? { seasonNumber: s.seasonNumber } : {}),
@@ -980,7 +987,7 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
             name: s.name.trim() || s.displayTitle.trim() || `Season ${idx + 1}`,
             displayTitle: s.displayTitle.trim() || undefined,
             releaseYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
-            episodes: parsedEpisodes,
+            episodes: resolvedSeasonEpisodes,
             ...(Array.isArray(s.languages) && s.languages.length > 0
               ? { languages: s.languages }
               : {}),
@@ -994,14 +1001,21 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
           s.status === 'Upcoming' ||
           (Array.isArray(s.parts) && s.parts.some((p) => p.status === 'Upcoming'))
       );
+      const hasNestedPartsInMixed = normalizedMixed.some(
+        (s) => Array.isArray(s.parts) && s.parts.length > 0
+      );
+      const numericManualCount = Number(episodesCount);
       const resolvedEpisodesCount =
         episodesCount.trim() === ''
           ? releasedFromMixed > 0
             ? releasedFromMixed
             : null
-          : hasUpcomingInMixed && releasedFromMixed > 0
+          : (hasUpcomingInMixed ||
+                (hasNestedPartsInMixed &&
+                  releasedFromMixed > (Number.isFinite(numericManualCount) ? numericManualCount : 0))) &&
+              releasedFromMixed > 0
             ? releasedFromMixed
-            : Number(episodesCount);
+            : numericManualCount;
       const resolvedEpisodesPerSeason =
         normalizedMixed.length > 0 ? computeEpisodesPerSeasonString(normalizedMixed) : undefined;
 
@@ -2642,7 +2656,30 @@ export const AdminAnimeEditorView: React.FC<AdminAnimeEditorViewProps> = ({
                         defaultLanguages={entry.languages && entry.languages.length > 0 ? entry.languages : selectedLanguages}
                         onChange={(nextParts) => {
                           setSeasonEntries((prev) =>
-                            prev.map((s, i) => (i === idx ? { ...s, parts: nextParts } : s))
+                            prev.map((s, i) => {
+                              if (i !== idx) return s;
+                              const sStatus = normalizeEditableSeasonStatus(s.status, {
+                                name: s.name,
+                                displayTitle: s.displayTitle,
+                                episodes: s.episodes,
+                              });
+                              if (sStatus === 'Upcoming') {
+                                return { ...s, parts: nextParts };
+                              }
+                              const serializedParts = serializeSeasonPartDrafts(nextParts);
+                              const curEp = Number(s.episodes);
+                              const syncedTotal = resolveSeasonTotalWithParts(
+                                Number.isFinite(curEp) && curEp > 0 ? curEp : null,
+                                serializedParts
+                              );
+                              return {
+                                ...s,
+                                parts: nextParts,
+                                ...(syncedTotal !== null && syncedTotal > 0
+                                  ? { episodes: String(syncedTotal) }
+                                  : {}),
+                              };
+                            })
                           );
                           setIsDirty(true);
                         }}

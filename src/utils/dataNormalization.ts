@@ -1794,7 +1794,12 @@ export function deriveSeasonEpisodeCountSummary(entries: MixedEntryLike[]): stri
     const epNum =
       epRaw !== null && epRaw !== undefined && String(epRaw).trim() !== '' ? Number(epRaw) : NaN;
     const cleanEntryEp = Number.isFinite(epNum) && epNum > 0 ? Math.floor(epNum) : 0;
-    if (hasUpcomingParts && releasedFromParts > 0 && (cleanEntryEp <= 0 || cleanEntryEp === allFromParts)) {
+    if (
+      releasedFromParts > 0 &&
+      (cleanEntryEp <= 0 ||
+        releasedFromParts > cleanEntryEp ||
+        (hasUpcomingParts && cleanEntryEp === allFromParts))
+    ) {
       totalEpisodes += releasedFromParts;
     } else if (cleanEntryEp > 0) {
       totalEpisodes += cleanEntryEp;

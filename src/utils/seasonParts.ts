@@ -421,6 +421,93 @@ export function resolvePartLanguageCardMetadata(
   };
 }
 
+export interface ResolvedSeasonPartEpisodeRange {
+  start: number;
+  end: number;
+  count: number;
+  isAutoAssigned: boolean;
+}
+
+function getReleasedPartEpisodeCount(
+  part: Pick<SeasonPartItem, 'episodes' | 'episodeRange'> | null | undefined
+): number | null {
+  if (!part) return null;
+  if (typeof part.episodes === 'number' && Number.isFinite(part.episodes) && part.episodes > 0) {
+    return Math.floor(part.episodes);
+  }
+  const parsed = parseSeasonPartEpisodeRange(part.episodeRange, null);
+  return parsed && parsed.count > 0 ? parsed.count : null;
+}
+
+/**
+ * Resolves sequential episode ranges (`start..end`) across a season's parts.
+ * - Explicit `episodeRange` values (e.g. One Piece `1-61`, `892-1085`, or `14-25`) are preserved verbatim.
+ * - Released parts without an explicit `episodeRange` receive sequential numbers following prior released parts
+ *   (e.g. Part 1 = 12 eps -> `1-12`, Part 2 = 12 eps -> `13-24`, Part 3 = 12 eps -> `25-36`).
+ * - Upcoming parts are skipped during auto-numbering so they never shift released part episode numbers.
+ */
+export function resolveSeasonPartEpisodeRange(
+  parts: ReadonlyArray<SeasonPartItem> | null | undefined,
+  targetPartId: string
+): ResolvedSeasonPartEpisodeRange | null {
+  if (!Array.isArray(parts) || parts.length === 0 || !targetPartId) return null;
+
+  let nextAutoStart = 1;
+
+  for (const part of parts) {
+    if (!part) continue;
+    const isTarget = part.id === targetPartId;
+
+    if (isUpcomingSeasonPart(part)) {
+      if (isTarget) {
+        if (isWatchProgressPartDisabled(part)) return null;
+        const upcomingRange = parseSeasonPartEpisodeRange(part.episodeRange, part.episodes);
+        return upcomingRange ? { ...upcomingRange, isAutoAssigned: false } : null;
+      }
+      continue;
+    }
+
+    const explicitRange = parseSeasonPartEpisodeRange(part.episodeRange, null);
+    if (explicitRange) {
+      const explicitEpsCount =
+        typeof part.episodes === 'number' && Number.isFinite(part.episodes) && part.episodes > 0
+          ? Math.floor(part.episodes)
+          : null;
+      const effectiveEnd =
+        explicitEpsCount !== null && explicitEpsCount !== explicitRange.count
+          ? explicitRange.start + explicitEpsCount - 1
+          : explicitRange.end;
+      nextAutoStart = Math.max(nextAutoStart, effectiveEnd + 1);
+      if (isTarget) {
+        return {
+          start: explicitRange.start,
+          end: effectiveEnd,
+          count: effectiveEnd - explicitRange.start + 1,
+          isAutoAssigned: false,
+        };
+      }
+      continue;
+    }
+
+    const count = getReleasedPartEpisodeCount(part);
+    if (count !== null && count > 0) {
+      const start = nextAutoStart;
+      const end = start + count - 1;
+      nextAutoStart = end + 1;
+      if (isTarget) {
+        return { start, end, count, isAutoAssigned: true };
+      }
+      continue;
+    }
+
+    if (isTarget) {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export function computeReleasedEpisodesFromSeasonParts(
   parts: ReadonlyArray<SeasonPartItem> | null | undefined
 ): number | null {
@@ -429,12 +516,51 @@ export function computeReleasedEpisodesFromSeasonParts(
   let hasReleased = false;
   for (const part of parts) {
     if (!part || isUpcomingSeasonPart(part)) continue;
-    if (typeof part.episodes === 'number' && Number.isFinite(part.episodes) && part.episodes > 0) {
-      total += Math.floor(part.episodes);
+    const partCount = getReleasedPartEpisodeCount(part);
+    if (partCount !== null && partCount > 0) {
+      total += partCount;
       hasReleased = true;
     }
   }
   return hasReleased ? total : null;
+}
+
+/**
+ * Resolves a season's released episode total when nested `parts` exist:
+ * - Sums all released (non-Upcoming) parts.
+ * - Uses the released-parts sum whenever it exceeds a stale parent `explicitTotal` (e.g., `12` -> `24`),
+ *   when `explicitTotal` is missing/0, or when `explicitTotal` mistakenly includes an `Upcoming` part's count.
+ * - Preserves `explicitTotal` when `!hasUpcomingParts` and `explicitTotal > releasedFromParts` (e.g. One Piece 1180).
+ */
+export function resolveSeasonTotalWithParts(
+  explicitTotal: number | null | undefined,
+  parts: ReadonlyArray<SeasonPartItem> | null | undefined
+): number | null {
+  const cleanExplicit =
+    typeof explicitTotal === 'number' && Number.isFinite(explicitTotal) && explicitTotal > 0
+      ? Math.floor(explicitTotal)
+      : null;
+  if (!Array.isArray(parts) || parts.length === 0) {
+    return cleanExplicit;
+  }
+
+  const releasedFromParts = computeReleasedEpisodesFromSeasonParts(parts);
+  const hasUpcomingParts = parts.some((p) => isUpcomingSeasonPart(p));
+  const allPartsSum = parts.reduce((acc, p) => acc + (getReleasedPartEpisodeCount(p) ?? 0), 0);
+
+  if (releasedFromParts !== null && releasedFromParts > 0) {
+    if (cleanExplicit === null) {
+      return releasedFromParts;
+    }
+    if (releasedFromParts > cleanExplicit) {
+      return releasedFromParts;
+    }
+    if (hasUpcomingParts && cleanExplicit === allPartsSum) {
+      return releasedFromParts;
+    }
+  }
+
+  return cleanExplicit;
 }
 
 export function isWatchProgressPartDisabled(

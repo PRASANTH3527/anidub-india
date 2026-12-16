@@ -16,10 +16,10 @@ import {
 import { isNonIndianDubLanguage } from './languages';
 import { normalizeCanonicalOttName } from './ottHub';
 import {
-  computeReleasedEpisodesFromSeasonParts,
   isUpcomingSeasonPart,
   isWatchProgressPartDisabled,
-  parseSeasonPartEpisodeRange,
+  resolveSeasonPartEpisodeRange,
+  resolveSeasonTotalWithParts,
   type SeasonPartItem,
 } from './seasonParts';
 
@@ -55,14 +55,11 @@ export function resolveWatchProgressSeasonState(params: {
 
   if (selectedPart) {
     const partIsUpcoming = isUpcomingSeasonPart(selectedPart);
-    const parsedRange = parseSeasonPartEpisodeRange(
-      selectedPart.episodeRange,
-      selectedPart.episodes
-    );
+    const resolvedRange = resolveSeasonPartEpisodeRange(seasonParts, selectedPart.id);
     const partEpisodes =
       typeof selectedPart.episodes === 'number' && selectedPart.episodes > 0
         ? selectedPart.episodes
-        : parsedRange?.count ?? null;
+        : resolvedRange?.count ?? null;
     const partDisabled = isWatchProgressPartDisabled(selectedPart);
     const partHelperText = partIsUpcoming
       ? typeof selectedPart.year === 'number' && selectedPart.year > 0
@@ -74,15 +71,15 @@ export function resolveWatchProgressSeasonState(params: {
       isUpcoming: partIsUpcoming,
       isDisabledUpcoming: partDisabled,
       releaseHelperText: partHelperText,
-      ...(!partDisabled && parsedRange
+      ...(!partDisabled && resolvedRange
         ? {
-            episodeRangeStart: parsedRange.start,
+            episodeRangeStart: resolvedRange.start,
             episodeRangeEnd:
-              partEpisodes !== null && parsedRange.count === partEpisodes
-                ? parsedRange.end
+              partEpisodes !== null && resolvedRange.count === partEpisodes
+                ? resolvedRange.end
                 : partEpisodes !== null
-                  ? parsedRange.start + partEpisodes - 1
-                  : parsedRange.end,
+                  ? resolvedRange.start + partEpisodes - 1
+                  : resolvedRange.end,
           }
         : {}),
     };
@@ -91,31 +88,20 @@ export function resolveWatchProgressSeasonState(params: {
   const allPartsUpcomingDisabled =
     seasonParts.length > 0 && seasonParts.every((part) => isWatchProgressPartDisabled(part));
   const isUpcoming = Boolean(currentSeasonObj?.isUpcoming) || allPartsUpcomingDisabled;
-  const partsReleasedFallback = computeReleasedEpisodesFromSeasonParts(seasonParts);
-  const allPartsSum = seasonParts.reduce(
-    (acc, p) => acc + (typeof p.episodes === 'number' && p.episodes > 0 ? p.episodes : 0),
-    0
+  const resolvedWithParts = resolveSeasonTotalWithParts(
+    currentSeasonObj?.totalEpisodes ?? null,
+    seasonParts
   );
-  const hasUpcomingParts = seasonParts.some((p) => isUpcomingSeasonPart(p));
 
   const maxEpisodes =
-    hasUpcomingParts &&
-    partsReleasedFallback !== null &&
-    partsReleasedFallback > 0 &&
-    (!currentSeasonObj?.totalEpisodes || currentSeasonObj.totalEpisodes === allPartsSum)
-      ? partsReleasedFallback
-      : currentSeasonObj &&
-          typeof currentSeasonObj.totalEpisodes === 'number' &&
-          currentSeasonObj.totalEpisodes > 0
-        ? currentSeasonObj.totalEpisodes
-        : partsReleasedFallback !== null && partsReleasedFallback > 0
-          ? partsReleasedFallback
-          : !isUpcoming &&
-              seasonCount <= 1 &&
-              typeof animeEpisodesCount === 'number' &&
-              animeEpisodesCount > 0
-            ? animeEpisodesCount
-            : null;
+    resolvedWithParts !== null && resolvedWithParts > 0
+      ? resolvedWithParts
+      : !isUpcoming &&
+          seasonCount <= 1 &&
+          typeof animeEpisodesCount === 'number' &&
+          animeEpisodesCount > 0
+        ? animeEpisodesCount
+        : null;
 
   const isDisabledUpcoming = isUpcoming && (!maxEpisodes || maxEpisodes <= 0);
   const releaseHelperText = isUpcoming
