@@ -82,6 +82,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   useEffect(() => {
     setSearchQuery('');
     setUpcomingOnly(false);
+    setRemoteHubItems([]);
     const origin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
@@ -100,10 +101,15 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           limit: 48,
           language: hubRoute.languageLabel || undefined,
           platform: hubRoute.canonicalPlatform || undefined,
+          freeLegal: hubRoute.freeOnly || undefined,
           status: upcomingOnly ? 'Upcoming' : undefined,
         });
-        if (!cancelled && Array.isArray(res?.data) && res.data.length > 0) {
-          setRemoteHubItems(res.data);
+        if (!cancelled) {
+          if (Array.isArray(res?.data) && res.data.length > 0) {
+            setRemoteHubItems(res.data);
+          } else if (res?.ok) {
+            setRemoteHubItems([]);
+          }
         }
       } catch {
         // Fallback to preloaded catalogList
@@ -112,7 +118,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform, upcomingOnly]);
+  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform, hubRoute.freeOnly, upcomingOnly]);
 
   const combinedSourceCatalog = useMemo(() => {
     const byId = new Map<string, any>();

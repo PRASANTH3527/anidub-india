@@ -195,15 +195,41 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
         hasPrevPage: currentPage > 1,
       });
     } catch {
-      const matchingLanguage = filterAnimeByLanguage(catalogList, displayLanguage);
-      setItems(matchingLanguage.slice(0, PAGE_SIZE));
+      const matchingLanguage = filterAnimeByLanguage(catalogList, displayLanguage).map(
+        (item) => ({
+          ...item,
+          genres: item.genres || '',
+          status: item.status || '',
+          rating: Number(item.rating ?? 0),
+          popularity: Number(item.popularity ?? 0),
+          year: Number(item.year ?? 0),
+          languages: Array.isArray(item.languages)
+            ? item.languages.join(', ')
+            : item.languages,
+          platform: Array.isArray(item.platform)
+            ? item.platform.join('|')
+            : item.platform,
+        })
+      );
+      const filtered = filterAndSortCatalog(matchingLanguage, {
+        language: displayLanguage,
+        platform: selectedPlatform === 'All Platforms' ? 'All' : selectedPlatform,
+        status: selectedStatus,
+        search: debouncedSearch,
+        sort: selectedSort,
+      });
+      const start = (currentPage - 1) * PAGE_SIZE;
+      const paged = filtered.slice(start, start + PAGE_SIZE);
+      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+
+      setItems(paged);
       setMeta({
-        currentPage: 1,
-        totalPages: 1,
-        totalItems: matchingLanguage.length,
+        currentPage,
+        totalPages,
+        totalItems: filtered.length,
         limit: PAGE_SIZE,
-        hasNextPage: false,
-        hasPrevPage: false,
+        hasNextPage: currentPage < totalPages,
+        hasPrevPage: currentPage > 1,
       });
     } finally {
       setLoading(false);

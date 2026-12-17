@@ -5,6 +5,7 @@ import path from 'node:path';
 import { applySmartFilters } from '../utils/smartFilters';
 import { filterCatalogForDubHub, parseDubHubPath } from '../utils/dubHubs';
 import { filterAndSortCatalog } from '../utils/pagination';
+import { matchesActiveExploreFilters } from '../utils/tasteEngine';
 
 const root = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -48,7 +49,7 @@ const SAMPLE_CATALOG = [
     slug: 'steel-ball-run',
     synopsis: 'Upcoming adventure movie',
     genres: 'Action, Adventure',
-    status: 'Upcoming',
+    status: 'Completed',
     airing_status: 'Upcoming',
     rating: 0,
     popularity: 88,
@@ -99,6 +100,12 @@ test('applySmartFilters filters accurately by Upcoming, Airing, and Completed st
     [4]
   );
 
+  const completedOnly = applySmartFilters(SAMPLE_CATALOG, { status: 'Completed' });
+  assert.deepEqual(
+    completedOnly.map((a) => a.id),
+    [1]
+  );
+
   const allStatus = applySmartFilters(SAMPLE_CATALOG, { status: 'All Status' });
   assert.equal(allStatus.length, 4);
 });
@@ -138,6 +145,32 @@ test('filterAndSortCatalog supports status=Upcoming for LanguageLandingView', ()
   assert.deepEqual(
     hindiUpcoming.map((a) => a.id),
     [3]
+  );
+});
+
+test('matchesActiveExploreFilters honors Upcoming, Airing, and Completed canonical status', () => {
+  const upcomingMatches = SAMPLE_CATALOG.filter((item) =>
+    matchesActiveExploreFilters(item as any, { status: 'Upcoming' })
+  );
+  assert.deepEqual(
+    upcomingMatches.map((a) => a.id),
+    [2, 3]
+  );
+
+  const completedMatches = SAMPLE_CATALOG.filter((item) =>
+    matchesActiveExploreFilters(item as any, { status: 'Completed' })
+  );
+  assert.deepEqual(
+    completedMatches.map((a) => a.id),
+    [1]
+  );
+
+  const airingMatches = SAMPLE_CATALOG.filter((item) =>
+    matchesActiveExploreFilters(item as any, { status: 'Airing' })
+  );
+  assert.deepEqual(
+    airingMatches.map((a) => a.id),
+    [4]
   );
 });
 

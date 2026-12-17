@@ -1311,13 +1311,26 @@ export function getEffectiveStatus(
 ): EffectiveStatus {
   if (!item || typeof item !== 'object') return 'Completed';
 
+  const hasAnimeRecordShape =
+    !('fallbackStatus' in item) &&
+    ('platforms_data' in item ||
+      'streaming_partners' in item ||
+      'streamingPartners' in item ||
+      'airing_platforms' in item ||
+      'mixed_entries' in item ||
+      'mixedEntries' in item ||
+      'id' in item ||
+      'title' in item ||
+      'slug' in item ||
+      'genres' in item ||
+      'episodes_count' in item ||
+      'airing_status' in item ||
+      'languages' in item ||
+      'cover_image' in item ||
+      'poster' in item);
+
   const isPlatformEntry =
-    !('platforms_data' in item) &&
-    !('streaming_partners' in item) &&
-    !('streamingPartners' in item) &&
-    !('airing_platforms' in item) &&
-    !('mixed_entries' in item) &&
-    !('mixedEntries' in item) &&
+    !hasAnimeRecordShape &&
     ('fallbackStatus' in item ||
       'platform' in item ||
       'url' in item ||

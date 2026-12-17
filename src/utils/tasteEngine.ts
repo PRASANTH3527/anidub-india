@@ -17,6 +17,7 @@ import {
   getPlatformSqlAliases,
   normalizeCanonicalOttName,
 } from './ottHub';
+import { getEffectiveStatus, isEffectivelyAiring } from './animeStatus';
 import type { SearchableAnimeRecord } from './smartSearch';
 
 export const TASTE_PROFILE_STORAGE_KEY = 'anidub_taste_profile_v1';
@@ -656,19 +657,15 @@ export function matchesActiveExploreFilters(
   // 8. Status
   const statusFilter = (filters.status || '').trim().toLowerCase();
   if (statusFilter && statusFilter !== 'all' && statusFilter !== 'all status') {
-    const recordStatus = String(anime.airing_status || anime.status || '').toLowerCase();
+    const statusInput = anime as unknown as Record<string, unknown>;
     if (statusFilter === 'airing' || statusFilter === 'ongoing' || statusFilter === 'simulcast') {
-      if (!recordStatus.includes('airing') && !recordStatus.includes('ongoing') && !recordStatus.includes('simulcast')) {
+      if (!isEffectivelyAiring(statusInput)) {
         return false;
       }
     } else if (statusFilter === 'upcoming') {
-      if (!recordStatus.includes('upcoming')) return false;
+      if (getEffectiveStatus(statusInput) !== 'Upcoming') return false;
     } else if (statusFilter === 'completed' || statusFilter === 'finished') {
-      if (
-        recordStatus.includes('airing') ||
-        recordStatus.includes('ongoing') ||
-        recordStatus.includes('upcoming')
-      ) {
+      if (getEffectiveStatus(statusInput) !== 'Completed') {
         return false;
       }
     }
