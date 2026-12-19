@@ -564,6 +564,7 @@ export function computeMetadataFieldDiffs(
  */
 export type QaIssueCategory =
   | 'missing_artwork'
+  | 'non_imgbb_images'
   | 'missing_synopsis'
   | 'missing_platform_links'
   | 'duplicate_titles'
@@ -577,6 +578,7 @@ export interface QaIssueDetail {
   category: QaIssueCategory;
   severity: 'critical' | 'warning';
   label: string;
+  badges?: string[];
   detail: string;
   targetEditorTab:
     | 'identity'
@@ -645,6 +647,75 @@ export function isValidHttpWatchUrl(rawUrl: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+export type ImgbbImageCheckStatus =
+  | 'valid'
+  | 'page_link'
+  | 'insecure_http'
+  | 'external'
+  | 'invalid';
+
+export interface ImgbbImageCheckResult {
+  status: ImgbbImageCheckStatus;
+  isValid: boolean;
+  hostLabel: string;
+}
+
+const VALID_IMGBB_IMAGE_HOSTS = new Set(['i.ibb.co', 'image.ibb.co']);
+const IMGBB_PAGE_HOSTS = new Set(['ibb.co', 'www.ibb.co']);
+
+/**
+ * Checks whether an image URL is a direct HTTPS ImgBB asset hosted on
+ * `i.ibb.co` or `image.ibb.co`. Strictly read-only classification.
+ */
+export function inspectImgbbImageUrl(rawUrl: unknown): ImgbbImageCheckResult {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) {
+    return { status: 'invalid', isValid: false, hostLabel: 'empty' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      status: 'invalid',
+      isValid: false,
+      hostLabel: trimmed.startsWith('/') ? 'relative path' : 'invalid URL',
+    };
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const protocol = parsed.protocol.toLowerCase();
+
+  if (protocol === 'https:' && VALID_IMGBB_IMAGE_HOSTS.has(hostname)) {
+    return { status: 'valid', isValid: true, hostLabel: hostname };
+  }
+  if (IMGBB_PAGE_HOSTS.has(hostname)) {
+    return {
+      status: 'page_link',
+      isValid: false,
+      hostLabel: `${hostname} (page link)`,
+    };
+  }
+  if (protocol === 'http:' && VALID_IMGBB_IMAGE_HOSTS.has(hostname)) {
+    return {
+      status: 'insecure_http',
+      isValid: false,
+      hostLabel: `http://${hostname} (use https://)`,
+    };
+  }
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    return {
+      status: 'invalid',
+      isValid: false,
+      hostLabel: protocol.replace(':', '') || 'invalid URL',
+    };
+  }
+  return {
+    status: 'external',
+    isValid: false,
+    hostLabel: hostname,
+  };
 }
 
 function parsePlatformsDataArray(rawPlatformsData: unknown): Array<Record<string, any>> {
@@ -913,6 +984,7 @@ export function scanCatalogDataHealth(
 
   const categoryCounts: Record<QaIssueCategory, number> = {
     missing_artwork: 0,
+    non_imgbb_images: 0,
     missing_synopsis: 0,
     missing_platform_links: 0,
     duplicate_titles: 0,
@@ -1001,6 +1073,45 @@ export function scanCatalogDataHealth(
         detail: !hasValidPoster
           ? 'Primary vertical poster URL is missing or using a fallback logo.'
           : 'Wide hero banner image URL is missing.',
+        targetEditorTab: 'artwork',
+      });
+    }
+
+    // 1b. Non-ImgBB image URLs (only check non-empty non-fallback poster/banner URLs to avoid duplicating missing_artwork)
+    const posterImgbbCheck = hasValidPoster ? inspectImgbbImageUrl(posterUrl) : null;
+    const bannerImgbbCheck = hasValidBanner ? inspectImgbbImageUrl(bannerUrl) : null;
+    const nonImgbbBadges: string[] = [];
+    const nonImgbbNotes: string[] = [];
+
+    if (posterImgbbCheck && !posterImgbbCheck.isValid) {
+      nonImgbbBadges.push('POSTER NOT IMGBB');
+      if (
+        posterImgbbCheck.status === 'page_link' &&
+        !nonImgbbBadges.includes('INVALID IMGBB PAGE LINK')
+      ) {
+        nonImgbbBadges.push('INVALID IMGBB PAGE LINK');
+      }
+      nonImgbbNotes.push(`Poster: ${posterImgbbCheck.hostLabel}`);
+    }
+
+    if (bannerImgbbCheck && !bannerImgbbCheck.isValid) {
+      nonImgbbBadges.push('BANNER NOT IMGBB');
+      if (
+        bannerImgbbCheck.status === 'page_link' &&
+        !nonImgbbBadges.includes('INVALID IMGBB PAGE LINK')
+      ) {
+        nonImgbbBadges.push('INVALID IMGBB PAGE LINK');
+      }
+      nonImgbbNotes.push(`Banner: ${bannerImgbbCheck.hostLabel}`);
+    }
+
+    if (nonImgbbBadges.length > 0) {
+      issues.push({
+        category: 'non_imgbb_images',
+        severity: 'warning',
+        label: nonImgbbBadges.join(' · '),
+        badges: nonImgbbBadges,
+        detail: nonImgbbNotes.join(' · '),
         targetEditorTab: 'artwork',
       });
     }
@@ -1239,6 +1350,7 @@ export function sanitizeDataHealthReportForOttOnly(
   const nextCounts: Record<QaIssueCategory, number> = {
     ...baseCounts,
     missing_artwork: baseCounts.missing_artwork ?? 0,
+    non_imgbb_images: baseCounts.non_imgbb_images ?? 0,
     missing_synopsis: baseCounts.missing_synopsis ?? 0,
     missing_platform_links: 0,
     duplicate_titles: baseCounts.duplicate_titles ?? 0,

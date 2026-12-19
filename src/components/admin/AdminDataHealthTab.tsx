@@ -123,6 +123,7 @@ const SCANNER_CATEGORIES: Array<{
 }> = [
   { id: 'all', label: 'All Flagged Issues' },
   { id: 'missing_artwork', label: 'Missing Posters / Banners' },
+  { id: 'non_imgbb_images', label: 'Non-ImgBB Images' },
   { id: 'missing_synopsis', label: 'Missing Synopsis' },
   { id: 'missing_platform_links', label: 'Missing Platform Links' },
   { id: 'duplicate_titles', label: 'Potential Duplicates' },
@@ -362,7 +363,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             Catalog Data Health &amp; QA Scanner
           </h2>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            Read-only production QA scan for posters &amp; banners, synopses, duplicates, episode counts, dub claims, verification freshness, orphan franchise links, and conflicting watch orders.
+            Read-only production QA scan for posters &amp; banners, ImgBB image hosting verification, synopses, duplicates, episode counts, dub claims, verification freshness, orphan franchise links, and conflicting watch orders.
           </p>
         </div>
 
@@ -698,6 +699,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             return (
               <div
                 key={`${issue.animeId}-${issue.category}-${idx}`}
+                data-testid={`data-health-issue-${issue.category}-${issue.animeId}`}
                 className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -715,15 +717,26 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                       <span className="text-[11px] font-mono text-[var(--text-secondary)]">
                         #{issue.animeId}
                       </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
-                          issue.severity === 'critical'
-                            ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30'
-                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                        }`}
-                      >
-                        {issue.label}
-                      </span>
+                      {Array.isArray(issue.badges) && issue.badges.length > 0 ? (
+                        issue.badges.map((badgeLabel) => (
+                          <span
+                            key={badgeLabel}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                          >
+                            {badgeLabel}
+                          </span>
+                        ))
+                      ) : (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                            issue.severity === 'critical'
+                              ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30'
+                              : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                          }`}
+                        >
+                          {issue.label}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] mt-1 break-words">
                       {issue.detail}

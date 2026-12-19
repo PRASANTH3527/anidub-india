@@ -31,6 +31,7 @@ export interface AdminAnimeRecord {
 export type DataHealthFilter =
   | 'all'
   | 'missing_artwork'
+  | 'non_imgbb_images'
   | 'missing_synopsis'
   | 'missing_platform_links'
   | 'duplicate_titles'

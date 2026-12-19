@@ -7,6 +7,8 @@ import {
   normalizeJikanCandidate,
   computeMetadataFieldDiffs,
   scanCatalogDataHealth,
+  sanitizeDataHealthReportForOttOnly,
+  inspectImgbbImageUrl,
   validateCsvDryRunRows,
 } from '../utils/adminOpsPro';
 import { handleAdminOpsProRoutes } from '../server/routes/adminOpsProRoutes';
@@ -138,8 +140,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
       {
         id: 2,
         title: 'Dandadan!',
-        cover_image: 'https://s4.anilist.co/dandadan.jpg',
-        banner_image: 'https://s4.anilist.co/dandadan-banner.jpg',
+        cover_image: 'https://i.ibb.co/abc/dandadan.jpg',
+        banner_image: 'https://i.ibb.co/abc/dandadan-banner.jpg',
         synopsis: 'A complete verified synopsis with more than twenty five characters.',
         languages: 'Hindi',
         platform: 'Crunchyroll',
@@ -150,8 +152,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
       {
         id: 3,
         title: 'Solo Leveling',
-        cover_image: 'https://s4.anilist.co/solo-leveling.jpg',
-        banner_image: 'https://s4.anilist.co/solo-leveling-banner.jpg',
+        cover_image: 'https://image.ibb.co/xyz/solo-leveling.jpg',
+        banner_image: 'https://i.ibb.co/xyz/solo-leveling-banner.jpg',
         synopsis: 'A complete verified synopsis for a completely healthy anime entry.',
         languages: 'Hindi, Tamil, Telugu',
         platform: 'Crunchyroll',
@@ -187,8 +189,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
         id: 101,
         title: 'Jujutsu Kaisen (Crunchyroll OTT + Sony YAY! TV)',
         slug: 'jujutsu-kaisen',
-        cover_image: 'https://s4.anilist.co/jjk.jpg',
-        banner_image: 'https://s4.anilist.co/jjk-banner.jpg',
+        cover_image: 'https://i.ibb.co/jjk/jjk.jpg',
+        banner_image: 'https://i.ibb.co/jjk/jjk-banner.jpg',
         synopsis: 'A full verified synopsis for Jujutsu Kaisen streaming on Crunchyroll and airing on Sony YAY!',
         languages: 'Hindi, Tamil, Telugu',
         platform: 'Crunchyroll | Sony YAY! | Hungama TV | Indian Theatrical',
@@ -206,8 +208,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
         id: 102,
         title: 'Pokemon TV Broadcast Only',
         slug: 'pokemon-tv-india',
-        cover_image: 'https://s4.anilist.co/pokemon.jpg',
-        banner_image: 'https://s4.anilist.co/pokemon-banner.jpg',
+        cover_image: 'https://i.ibb.co/poke/pokemon.jpg',
+        banner_image: 'https://image.ibb.co/poke/pokemon-banner.jpg',
         synopsis: 'A full verified synopsis for Pokemon airing across Indian TV telecast channels.',
         languages: 'Hindi, Tamil, Telugu',
         platform: 'Cartoon Network | Pogo | Disney Channel | Sonic Nickelodeon | ETV Bal Bharat | PVR INOX',
@@ -227,8 +229,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
         id: 103,
         title: 'Demon Slayer (Missing OTT Links for Netflix & Apple TV)',
         slug: 'demon-slayer',
-        cover_image: 'https://s4.anilist.co/demon-slayer.jpg',
-        banner_image: 'https://s4.anilist.co/demon-slayer-banner.jpg',
+        cover_image: 'https://i.ibb.co/ds/demon-slayer.jpg',
+        banner_image: 'https://i.ibb.co/ds/demon-slayer-banner.jpg',
         synopsis: 'A full verified synopsis where Crunchyroll has a URL and Sony YAY! is exempt, but Netflix and Apple TV have empty links.',
         languages: 'Hindi, Tamil, Telugu',
         platform: 'Crunchyroll | Sony YAY! | Netflix | Apple TV',
@@ -246,8 +248,8 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
         id: 104,
         title: 'Spy x Family (Muse India listed in platform without URL)',
         slug: 'spy-x-family',
-        cover_image: 'https://s4.anilist.co/spy-x-family.jpg',
-        banner_image: 'https://s4.anilist.co/spy-x-family-banner.jpg',
+        cover_image: 'https://i.ibb.co/sxf/spy-x-family.jpg',
+        banner_image: 'https://i.ibb.co/sxf/spy-x-family-banner.jpg',
         synopsis: 'A full verified synopsis where Crunchyroll has a link in platforms_data, Cartoon Network is exempt, and Muse India is missing its link.',
         languages: 'Hindi, Tamil, Telugu',
         platform: 'Crunchyroll | Cartoon Network | Muse India',
@@ -281,6 +283,137 @@ describe('AniDub India — Admin Dashboard 2.0 (Phase 2: Content Operations Pro)
     assert.equal(
       missingLinkIssues[1].detail,
       'Platform link is empty for: Muse India'
+    );
+  });
+
+  it('4c. Catalog Data Health & QA Scanner flags Non-ImgBB poster/banner URLs and ibb.co viewer links without duplicating missing_artwork', () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    // Direct helper checks
+    assert.equal(inspectImgbbImageUrl('https://i.ibb.co/abc/poster.jpg').isValid, true);
+    assert.equal(inspectImgbbImageUrl('https://image.ibb.co/abc/banner.png').isValid, true);
+    assert.equal(inspectImgbbImageUrl('https://I.IBB.CO/abc/upper.webp').isValid, true);
+    assert.equal(inspectImgbbImageUrl('http://i.ibb.co/abc/insecure.jpg').status, 'insecure_http');
+    assert.equal(inspectImgbbImageUrl('https://ibb.co/xyz123').status, 'page_link');
+    assert.equal(inspectImgbbImageUrl('https://www.ibb.co/xyz123').status, 'page_link');
+    assert.equal(inspectImgbbImageUrl('https://i.ibb.co.evil.com/spoof.jpg').status, 'external');
+    assert.equal(inspectImgbbImageUrl('https://cdn.myanimelist.net/images/anime/1.jpg').hostLabel, 'cdn.myanimelist.net');
+    assert.equal(inspectImgbbImageUrl('https://image.tmdb.org/t/p/w500/abc.jpg').hostLabel, 'image.tmdb.org');
+
+    const sampleCatalog = [
+      {
+        id: 201,
+        title: 'Valid ImgBB Entry',
+        slug: 'valid-imgbb',
+        cover_image: 'https://i.ibb.co/valid/poster.jpg',
+        banner_image: 'https://image.ibb.co/valid/banner.jpg',
+        synopsis: 'A full verified synopsis with direct HTTPS ImgBB poster and banner URLs.',
+        languages: 'Hindi',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/valid',
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 202,
+        title: 'External MAL Poster Only',
+        slug: 'external-mal-poster',
+        cover_image: 'https://cdn.myanimelist.net/images/anime/1234/5678.jpg',
+        banner_image: 'https://i.ibb.co/valid/banner.jpg',
+        synopsis: 'A full verified synopsis whose poster is hosted on MyAnimeList CDN.',
+        languages: 'Hindi',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/mal',
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 203,
+        title: 'External AniList Poster & TMDB Banner',
+        slug: 'external-both',
+        cover_image: 'https://s4.anilist.co/file/cover.jpg',
+        banner_image: 'https://image.tmdb.org/t/p/original/banner.jpg',
+        synopsis: 'A full verified synopsis with non-ImgBB poster and banner hosts.',
+        languages: 'Tamil',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/both',
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 204,
+        title: 'ImgBB HTML Viewer Page Link',
+        slug: 'ibb-viewer-link',
+        cover_image: 'https://ibb.co/abc1234',
+        banner_image: '',
+        synopsis: 'A full verified synopsis with an ibb.co viewer page URL and missing banner.',
+        languages: 'Telugu',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/viewer',
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+      {
+        id: 205,
+        title: 'Missing Artwork Fallback Only',
+        slug: 'missing-only',
+        cover_image: '/logo.png',
+        banner_image: '',
+        synopsis: 'A full verified synopsis with fallback logo and empty banner (no non-ImgBB duplicate).',
+        languages: 'Hindi',
+        platform: 'Crunchyroll',
+        official_source_url: 'https://www.crunchyroll.com/missing',
+        episodes_count: 12,
+        last_verified_date: todayIso,
+      },
+    ];
+
+    const report = scanCatalogDataHealth(sampleCatalog, { nowMs: Date.now() });
+    assert.equal(report.totalScanned, 5);
+    assert.equal(report.healthyCount, 1);
+    assert.equal(report.flaggedCount, 4);
+    assert.equal(report.countsByCategory.non_imgbb_images, 3);
+    assert.equal(report.countsByCategory.missing_artwork, 2);
+
+    const malIssue = report.issues.find(
+      (i) => i.animeId === '202' && i.category === 'non_imgbb_images'
+    );
+    assert.ok(malIssue);
+    assert.deepEqual(malIssue.badges, ['POSTER NOT IMGBB']);
+    assert.equal(malIssue.detail, 'Poster: cdn.myanimelist.net');
+    assert.equal(malIssue.targetEditorTab, 'artwork');
+
+    const bothIssue = report.issues.find(
+      (i) => i.animeId === '203' && i.category === 'non_imgbb_images'
+    );
+    assert.ok(bothIssue);
+    assert.deepEqual(bothIssue.badges, ['POSTER NOT IMGBB', 'BANNER NOT IMGBB']);
+    assert.equal(bothIssue.detail, 'Poster: s4.anilist.co · Banner: image.tmdb.org');
+
+    const viewerIssue = report.issues.find(
+      (i) => i.animeId === '204' && i.category === 'non_imgbb_images'
+    );
+    assert.ok(viewerIssue);
+    assert.deepEqual(viewerIssue.badges, ['POSTER NOT IMGBB', 'INVALID IMGBB PAGE LINK']);
+    assert.equal(viewerIssue.detail, 'Poster: ibb.co (page link)');
+    assert.ok(
+      report.issues.some((i) => i.animeId === '204' && i.category === 'missing_artwork')
+    );
+
+    // Fallback logo + empty banner must NOT duplicate into non_imgbb_images
+    assert.equal(
+      report.issues.some((i) => i.animeId === '205' && i.category === 'non_imgbb_images'),
+      false
+    );
+
+    // sanitizeDataHealthReportForOttOnly preserves non_imgbb_images counts and badges
+    const sanitized = sanitizeDataHealthReportForOttOnly(report);
+    assert.equal(sanitized.countsByCategory.non_imgbb_images, 3);
+    assert.equal(sanitized.flaggedCount, 4);
+    assert.equal(sanitized.healthyCount, 1);
+    assert.deepEqual(
+      sanitized.issues.find((i) => i.animeId === '204' && i.category === 'non_imgbb_images')?.badges,
+      ['POSTER NOT IMGBB', 'INVALID IMGBB PAGE LINK']
     );
   });
 
