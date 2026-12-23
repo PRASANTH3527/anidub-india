@@ -57,11 +57,32 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
     return next();
   }
 
+  const publicSiteUrl =
+    typeof env?.PUBLIC_SITE_URL === 'string' && env.PUBLIC_SITE_URL.trim()
+      ? env.PUBLIC_SITE_URL.trim()
+      : undefined;
+
   const animeRouteMatch = pathname.match(/^\/anime\/([^/]+)\/?$/i);
   if (!animeRouteMatch) {
     const res = await next();
     const contentType = res.headers.get('content-type') || '';
-    return contentType.includes('text/html') ? withSecurityHeaders(res, 'page') : res;
+    if (!contentType.includes('text/html')) return res;
+    if (publicSiteUrl && res.headers.get('X-AniDub-Seo') !== '1') {
+      try {
+        const { applySeoMetaWithHtmlRewriter, buildRouteSeoMeta } = await import(
+          '../src/utils/seoMeta'
+        );
+        const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');
+        const routeMeta = buildRouteSeoMeta(pathname, url.origin, requestedLocale, publicSiteUrl);
+        return withSecurityHeaders(
+          applySeoMetaWithHtmlRewriter(res, routeMeta, RewriterCtor),
+          'page'
+        );
+      } catch {
+        return withSecurityHeaders(res, 'page');
+      }
+    }
+    return withSecurityHeaders(res, 'page');
   }
 
   let baseHtmlResponse: Response | null = null;
@@ -118,6 +139,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
       idOrSlug,
       baseHtmlResponse,
       RewriterCtor,
+      publicSiteUrl,
     });
     return withSecurityHeaders(seoRes, 'page');
   } catch {

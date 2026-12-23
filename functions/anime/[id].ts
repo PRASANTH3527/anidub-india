@@ -9,6 +9,7 @@ export interface PagesSeoContext {
   env: {
     DB?: D1SeoDbLike | null;
     ASSETS?: { fetch: (request: Request) => Promise<Response> };
+    PUBLIC_SITE_URL?: string | null;
   };
   params?: { id?: string };
   next?: () => Promise<Response>;
@@ -50,5 +51,6 @@ export async function onRequest(context: PagesSeoContext): Promise<Response> {
     idOrSlug,
     baseHtmlResponse,
     RewriterCtor,
+    publicSiteUrl: typeof env.PUBLIC_SITE_URL === 'string' ? env.PUBLIC_SITE_URL : undefined,
   });
 }

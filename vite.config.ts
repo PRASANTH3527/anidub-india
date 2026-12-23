@@ -18,8 +18,10 @@ export default defineConfig(({ mode }) => {
       server.middlewares.use(async (req: any, res: any, next: any) => {
         const urlPath = (req.url || '').split('?')[0];
         const isSitemap = urlPath === '/sitemap.xml';
+        const isRobots = urlPath === '/robots.txt';
         if (
           !isSitemap &&
+          !isRobots &&
           !urlPath.startsWith('/api/') &&
           urlPath !== '/api' &&
           !urlPath.startsWith('/ws/api/')
@@ -28,7 +30,11 @@ export default defineConfig(({ mode }) => {
         }
         try {
           const mod = await server.ssrLoadModule(
-            isSitemap ? '/functions/sitemap.xml.ts' : '/functions/api/[[route]].ts'
+            isSitemap
+              ? '/functions/sitemap.xml.ts'
+              : isRobots
+                ? '/functions/robots.txt.ts'
+                : '/functions/api/[[route]].ts'
           );
           const chunks: Buffer[] = [];
           if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -71,13 +77,36 @@ export default defineConfig(({ mode }) => {
     },
   };
 
+  const rawPublicSiteUrl = (env.PUBLIC_SITE_URL || process.env.PUBLIC_SITE_URL || '').trim();
+  let configuredOrigin = '';
+  if (rawPublicSiteUrl) {
+    try {
+      const parsed = new URL(rawPublicSiteUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        configuredOrigin = parsed.origin;
+      }
+    } catch {
+      configuredOrigin = '';
+    }
+  }
+
+  const seoOriginPlugin = {
+    name: 'seo-public-site-url',
+    transformIndexHtml(html: string) {
+      if (!configuredOrigin || configuredOrigin === 'https://anidub.in') {
+        return html;
+      }
+      return html.replaceAll('https://anidub.in', configuredOrigin);
+    },
+  };
+
   return {
     envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     define: {
       'process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkPublishableKey),
       'process.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkPublishableKey),
     },
-    plugins: [react(), tailwindcss(), devEdgeApiPlugin],
+    plugins: [react(), tailwindcss(), devEdgeApiPlugin, seoOriginPlugin],
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

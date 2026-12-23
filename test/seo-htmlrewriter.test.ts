@@ -269,7 +269,7 @@ test('applySeoMetaWithHtmlRewriter injects anime and language tags into raw inde
 
   assert.ok(langHtml.includes('<html lang="ta">'));
   assert.ok(
-    langHtml.includes('<title>தமிழ் டப் அனிமே - Best Tamil Dubbed Anime in India | ANIDUB INDIA</title>')
+    langHtml.includes('<title>தமிழ் டப் அனிமே - Official Tamil Audio Anime in India | AniDub India</title>')
   );
   assert.ok(langHtml.includes('<link rel="canonical" href="https://anidub.in/dubbed-anime/tamil" />'));
 
@@ -397,7 +397,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   const pendingHtml = await pendingRes.text();
   assert.equal(pendingHtml.includes('Top Secret Pending Anime'), false);
   assert.equal(pendingHtml.includes('https://cdn.anidub.in/posters/secret.jpg'), false);
-  assert.ok(pendingHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
+  assert.ok(pendingHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
 
   // 3. D1 throwing an exception -> gracefully falls back to default metadata without 500
   const brokenDb = {
@@ -418,7 +418,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   });
   assert.equal(fallbackRes.status, 200);
   const fallbackHtml = await fallbackRes.text();
-  assert.ok(fallbackHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
+  assert.ok(fallbackHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
 });
 
 test('functions/dubbed-anime/[language].ts and src/edge-entry.ts rewrite language & anime pages via HTMLRewriter', async () => {
@@ -437,7 +437,7 @@ test('functions/dubbed-anime/[language].ts and src/edge-entry.ts rewrite languag
   const hindiHtml = await hindiRes.text();
   assert.ok(hindiHtml.includes('<html lang="hi">'));
   assert.ok(
-    hindiHtml.includes('<title>हिंदी डब एनीमे - Best Hindi Dubbed Anime in India | ANIDUB INDIA</title>')
+    hindiHtml.includes('<title>हिंदी डब एनीमे - Official Hindi Audio Anime in India | AniDub India</title>')
   );
   assert.ok(hindiHtml.includes('https://anidub.in/dubbed-anime/hindi'));
 
@@ -461,7 +461,7 @@ test('functions/dubbed-anime/[language].ts and src/edge-entry.ts rewrite languag
     const teluguHtml = await teluguWorkerRes.text();
     assert.ok(teluguHtml.includes('<html lang="te">'));
     assert.ok(
-      teluguHtml.includes('<title>తెలుగు డబ్ అనిమే - Best Telugu Dubbed Anime in India | ANIDUB INDIA</title>')
+      teluguHtml.includes('<title>తెలుగు డబ్ అనిమే - Official Telugu Audio Anime in India | AniDub India</title>')
     );
     assert.ok(teluguHtml.includes('https://anidub.in/dubbed-anime/telugu'));
   } finally {
@@ -681,7 +681,7 @@ test('functions/_middleware.ts injects rich Open Graph, Twitter Card, and live c
   });
   assert.equal(fallbackRes.status, 200);
   const fallbackHtml = await fallbackRes.text();
-  assert.ok(fallbackHtml.includes('ANIDUB INDIA | Indian Dubbed Anime Discovery'));
+  assert.ok(fallbackHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
 });
 
 test('escapeHtmlMeta and buildAnimeSharePayload generate clean WhatsApp, Telegram, and Formatted Post share links', () => {
@@ -728,6 +728,80 @@ test('escapeHtmlMeta and buildAnimeSharePayload generate clean WhatsApp, Telegra
   );
   assert.ok(detailSrc.includes('AnimeShareSheetModal'));
   assert.ok(detailSrc.includes('setIsShareSheetOpen(true)'));
+});
+
+test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDub India branding and PUBLIC_SITE_URL support', async () => {
+  const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
+  assert.ok(
+    indexHtml.includes(
+      '<title>AniDub India — Official Tamil, Telugu, Hindi, Malayalam &amp; Kannada Anime Catalog</title>'
+    )
+  );
+  assert.ok(
+    indexHtml.includes(
+      'Explore 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, and Kannada audio across Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar, and Muse India on AniDub India.'
+    )
+  );
+  assert.ok(indexHtml.includes('<meta property="og:site_name" content="AniDub India" />'));
+  assert.ok(indexHtml.includes('<meta name="application-name" content="AniDub India" />'));
+  assert.ok(indexHtml.includes('<meta name="twitter:card" content="summary_large_image" />'));
+
+  // Branding guardrails in title, description, OG, Twitter, and JSON-LD
+  const titleMatch = indexHtml.match(/<title>([\s\S]*?)<\/title>/i);
+  const descMatch = indexHtml.match(/<meta\s+name="description"\s+content="([^"]*)"/i);
+  assert.ok(titleMatch && descMatch);
+  assert.equal(/dubbed anime|anime streaming|cloudflare|100\+/i.test(titleMatch[1]), false);
+  assert.equal(/anime streaming|cloudflare|100\+/i.test(descMatch[1]), false);
+
+  const ldMatch = indexHtml.match(
+    /<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/i
+  );
+  assert.ok(ldMatch && ldMatch[1], 'index.html must contain valid application/ld+json');
+  const parsedLd = JSON.parse(ldMatch[1]);
+  assert.equal(parsedLd['@context'], 'https://schema.org');
+  assert.ok(Array.isArray(parsedLd['@graph']));
+  const websiteNode = parsedLd['@graph'].find((n: any) => n['@type'] === 'WebSite');
+  const orgNode = parsedLd['@graph'].find((n: any) => n['@type'] === 'Organization');
+  assert.ok(websiteNode, 'JSON-LD must include WebSite node');
+  assert.equal(websiteNode.name, 'AniDub India');
+  assert.deepEqual(websiteNode.alternateName, ['ANIDUB INDIA', 'AniDub']);
+  assert.equal(websiteNode.potentialAction['@type'], 'SearchAction');
+  assert.ok(orgNode, 'JSON-LD must include Organization node');
+  assert.equal(orgNode.name, 'AniDub India');
+  assert.ok(String(orgNode.logo).endsWith('/logo.png'));
+
+  // Dynamic functions/robots.txt.ts
+  const { onRequest: onRobotsRequest } = await import('../functions/robots.txt');
+  const defaultRobotsRes = await onRobotsRequest({
+    request: new Request('https://anidub-india-a1y.pages.dev/robots.txt'),
+    env: {},
+  });
+  assert.equal(defaultRobotsRes.status, 200);
+  const defaultRobotsBody = await defaultRobotsRes.text();
+  assert.ok(defaultRobotsBody.includes('User-agent: *'));
+  assert.ok(defaultRobotsBody.includes('Allow: /'));
+  assert.ok(defaultRobotsBody.includes('Disallow: /admin'));
+  assert.ok(defaultRobotsBody.includes('Sitemap: https://anidub.in/sitemap.xml'));
+
+  const customRobotsRes = await onRobotsRequest({
+    request: new Request('https://preview.example.com/robots.txt'),
+    env: { PUBLIC_SITE_URL: 'https://custom.anidub.example' },
+  });
+  const customRobotsBody = await customRobotsRes.text();
+  assert.ok(customRobotsBody.includes('Sitemap: https://custom.anidub.example/sitemap.xml'));
+
+  // Dynamic sitemap honors PUBLIC_SITE_URL
+  const { onRequest: onSitemapRequest } = await import('../functions/sitemap.xml');
+  const customSitemapRes = await onSitemapRequest({
+    request: new Request('https://preview.example.com/sitemap.xml'),
+    env: { DB: null, PUBLIC_SITE_URL: 'https://custom.anidub.example' },
+  });
+  assert.equal(customSitemapRes.status, 200);
+  assert.equal(customSitemapRes.headers.get('Cache-Control'), 'public, max-age=3600');
+  const customSitemapXml = await customSitemapRes.text();
+  assert.ok(customSitemapXml.includes('<loc>https://custom.anidub.example/</loc>'));
+  assert.ok(customSitemapXml.includes('<loc>https://custom.anidub.example/explore</loc>'));
+  assert.ok(customSitemapXml.includes('<loc>https://custom.anidub.example/schedule</loc>'));
 });
 
 

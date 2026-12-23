@@ -1,5 +1,6 @@
 import { onRequest } from '../functions/api/[[route]]';
 import { onRequest as onSitemapRequest } from '../functions/sitemap.xml';
+import { onRequest as onRobotsRequest } from '../functions/robots.txt';
 import { ChatRoom } from './chat-room';
 import { isApprovedOrigin } from './utils/auth';
 import {
@@ -29,16 +30,6 @@ interface EdgeEnv {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   [key: string]: any;
 }
-
-const ROBOTS_TXT_BODY = [
-  'User-agent: *',
-  'Allow: /',
-  'Disallow: /admin',
-  'Disallow: /api/',
-  '',
-  'Sitemap: https://anidub.in/sitemap.xml',
-  '',
-].join('\n');
 
 function getEdgeCorsHeaders(request: Request, env: EdgeEnv): Record<string, string> {
   const origin = request.headers.get('Origin') || request.headers.get('origin') || '';
@@ -88,13 +79,14 @@ export default {
     }
 
     if (url.pathname === '/robots.txt') {
-      return new Response(request.method === 'HEAD' ? null : ROBOTS_TXT_BODY, {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/plain; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
-          ...buildStandardSecurityHeaders('api'),
-        },
+      const robotsRes = await onRobotsRequest({ request, env });
+      const headers = new Headers(robotsRes.headers);
+      for (const [k, v] of Object.entries(buildStandardSecurityHeaders('api'))) {
+        headers.set(k, v);
+      }
+      return new Response(robotsRes.body, {
+        status: robotsRes.status,
+        headers,
       });
     }
 

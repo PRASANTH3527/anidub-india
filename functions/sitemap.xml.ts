@@ -15,6 +15,7 @@ export interface PagesSitemapContext {
   request: Request;
   env: {
     DB?: D1SitemapDbLike | null;
+    PUBLIC_SITE_URL?: string | null;
   };
   waitUntil?: (promise: Promise<unknown>) => void;
 }
@@ -73,7 +74,14 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
       }
 
       const origin = new URL(request.url).origin;
-      const xml = buildDynamicSitemapXml(animeRows, origin, publishedTranslationsByAnimeId);
+      const publicSiteUrl =
+        typeof env?.PUBLIC_SITE_URL === 'string' ? env.PUBLIC_SITE_URL : undefined;
+      const xml = buildDynamicSitemapXml(
+        animeRows,
+        origin,
+        publishedTranslationsByAnimeId,
+        publicSiteUrl
+      );
 
       return new Response(xml, {
         status: 200,

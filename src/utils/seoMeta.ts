@@ -10,8 +10,12 @@ import {
 } from './moderationStatus';
 
 export const SITE_ORIGIN = 'https://anidub.in';
-export const SITE_NAME = 'ANIDUB INDIA';
-export const DEFAULT_OG_IMAGE = 'https://anidub.in/logo.png';
+export const SITE_NAME = 'AniDub India';
+export const DEFAULT_OG_IMAGE = 'https://anidub.in/social-banner.png';
+export const DEFAULT_SITE_TITLE =
+  'AniDub India — Official Tamil, Telugu, Hindi, Malayalam & Kannada Anime Catalog';
+export const DEFAULT_SITE_DESCRIPTION =
+  'Explore 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, and Kannada audio across Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar, and Muse India on AniDub India.';
 
 export interface SeoHreflangConfig {
   code: string;
@@ -162,8 +166,8 @@ export function getLocalizedLanguageSeo(language: string): LocalizedLanguageSeoC
   return (
     LANGUAGE_SEO_LOCALIZATION[normalized] || {
       lang: 'en',
-      title: `${normalized} Dubbed Anime`,
-      localizedSubtitle: `Official ${normalized} Dubbed Anime Directory in India`,
+      title: `${normalized} Audio Anime`,
+      localizedSubtitle: `Official ${normalized} Audio Anime Catalog in India`,
     }
   );
 }
@@ -278,12 +282,25 @@ export function filterAnimeByLanguage<
   });
 }
 
-export function resolveCanonicalOrigin(_rawOrigin?: string): string {
+export function resolveCanonicalOrigin(
+  _rawOrigin?: string,
+  configuredSiteUrl?: string | null
+): string {
+  if (typeof configuredSiteUrl === 'string' && configuredSiteUrl.trim()) {
+    try {
+      const parsed = new URL(configuredSiteUrl.trim());
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to default canonical origin when PUBLIC_SITE_URL is malformed
+    }
+  }
   return SITE_ORIGIN;
 }
 
-function resolveOrigin(rawOrigin?: string): string {
-  return resolveCanonicalOrigin(rawOrigin);
+function resolveOrigin(rawOrigin?: string, configuredSiteUrl?: string | null): string {
+  return resolveCanonicalOrigin(rawOrigin, configuredSiteUrl);
 }
 
 function resolveAbsoluteImageUrl(rawImage: unknown, origin: string): string {
@@ -470,6 +487,7 @@ export interface BuildAnimeSeoOptions {
   availableLocales?: readonly string[];
   userAverageRating?: number | null;
   userRatingCount?: number | null;
+  publicSiteUrl?: string | null;
 }
 
 /**
@@ -482,8 +500,8 @@ export function buildAnimeBreadcrumbJsonLd(
   fallbackIdOrSlug?: string,
   options?: BuildAnimeSeoOptions
 ): string {
-  const origin = resolveOrigin(originInput);
-  const title = String(anime.title || '').trim() || 'Anime Dub Details';
+  const origin = resolveOrigin(originInput, options?.publicSiteUrl);
+  const title = String(anime.title || '').trim() || 'Anime Details';
   const slugOrId = String(anime.slug || anime.id || fallbackIdOrSlug || '').trim();
   const baseUrl = slugOrId ? `${origin}/anime/${encodeURIComponent(slugOrId)}` : `${origin}/`;
 
@@ -537,8 +555,8 @@ export function buildAnimeJsonLd(
   fallbackIdOrSlug?: string,
   options?: BuildAnimeSeoOptions
 ): string {
-  const origin = resolveOrigin(originInput);
-  const title = String(anime.title || '').trim() || 'Anime Dub Details';
+  const origin = resolveOrigin(originInput, options?.publicSiteUrl);
+  const title = String(anime.title || '').trim() || 'Anime Details';
   const slugOrId = String(anime.slug || anime.id || fallbackIdOrSlug || '').trim();
   const baseUrl = slugOrId ? `${origin}/anime/${encodeURIComponent(slugOrId)}` : `${origin}/`;
   const dubLanguages = extractNormalizedDubLanguages(
@@ -581,7 +599,7 @@ export function buildAnimeJsonLd(
   const synopsis = localizedSynopsis || truncateDescription(String(anime.synopsis || anime.description || ''), 300);
   const description =
     synopsis ||
-    `Watch ${title} with official ${langsFormatted} dubs legally in India on ANIDUB INDIA.`;
+    `Explore ${title} with official ${langsFormatted} audio in India on AniDub India.`;
 
   const image = resolveAbsoluteImageUrl(
     anime.cover_image ?? anime.poster_url ?? anime.poster ?? anime.banner_image,
@@ -683,43 +701,83 @@ export function buildAnimeJsonLd(
 
 const DEFAULT_SEO_BY_LOCALE: Record<string, { title: string; description: string }> = {
   ta: {
-    title: 'ANIDUB INDIA | தமிழ் & இந்திய டப் அனிமே வழிகாட்டி',
+    title: 'AniDub India — அதிகாரப்பூர்வ தமிழ், தெலுங்கு, இந்தி, மலையாளம் & கன்னட அனிமே பட்டியல்',
     description:
-      'இந்தியாவில் அதிகாரப்பூர்வ தமிழ், இந்தி, தெலுங்கு, மலையாளம், கன்னடம் மற்றும் வங்காளம் டப் அனிமேக்களையும் OTT தளங்களையும் கண்டறியுங்கள்.',
+      'இந்தியாவில் Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar மற்றும் Muse India தளங்களில் கிடைக்கும் 380+ அதிகாரப்பூர்வ தமிழ், தெலுங்கு, இந்தி, மலையாளம் & கன்னட அனிமேக்களை AniDub India-வில் கண்டறியுங்கள்.',
   },
   hi: {
-    title: 'ANIDUB INDIA | हिंदी और भारतीय डब एनीमे गाइड',
+    title: 'AniDub India — आधिकारिक हिंदी, तमिल, तेलुगु, मलयालम व कन्नड़ एनीमे कैटलॉग',
     description:
-      'भारत में आधिकारिक हिंदी, तमिल, तेलुगु, मलयालम, कन्नड़ और बंगाली डब एनीमे और लीगल OTT स्ट्रीमिंग लिंक खोजें।',
+      'AniDub India पर Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar और Muse India में उपलब्ध 380+ आधिकारिक भारतीय-भाषा एनीमे खोजें।',
   },
   te: {
-    title: 'ANIDUB INDIA | తెలుగు & ఇండియన్ డబ్ అనిమే గైడ్',
+    title: 'AniDub India — అధికారిక తెలుగు, తమిళం, హిందీ, మలయాళం & కన్నడ అనిమే క్యాటలాగ్',
     description:
-      'భారతదేశంలో అధికారిక తెలుగు, హిందీ, తమిళం, మలయాళం, కన్నడ మరియు బెంగాలీ డబ్ అనిమేలు మరియు OTT లింక్‌లను కనుగొనండి.',
+      'Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar మరియు Muse India లో అందుబాటులో ఉన్న 380+ అధికారిక భారతీయ భాషల అనిమేలను AniDub India లో కనుగొనండి.',
   },
   ml: {
-    title: 'ANIDUB INDIA | മലയാളം & ഇന്ത്യൻ ഡബ്ബ് അനിമേ ഗൈഡ്',
+    title: 'AniDub India — ഔദ്യോഗിക മലയാളം, തമിഴ്, തെലുങ്ക്, ഹിന്ദി & കന്നഡ അനിമേ കാറ്റലോഗ്',
     description:
-      'ഇന്ത്യയിലെ ഔദ്യോഗിക മലയാളം, ഹിന്ദി, തമിഴ്, തെലുങ്ക്, കന്നഡ, ബംഗാളി ഡബ്ബ് അനിമേകളും നിയമപരമായ OTT ലിങ്കുകളും കണ്ടെത്തുക.',
+      'Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar, Muse India എന്നിവിടങ്ങളിലെ 380+ ഔദ്യോഗിക ഇന്ത്യൻ ഭാഷാ അനിമേകൾ AniDub India-യിൽ കണ്ടെത്തുക.',
   },
   kn: {
-    title: 'ANIDUB INDIA | ಕನ್ನಡ & ಭಾರತೀಯ ಡಬ್ ಅನಿಮೆ ಗೈಡ್',
+    title: 'AniDub India — ಅಧಿಕೃತ ಕನ್ನಡ, ತಮಿಳು, ತೆಲುಗು, ಹಿಂದಿ & ಮಲಯಾಳಂ ಅನಿಮೆ ಕ್ಯಾಟಲಾಗ್',
     description:
-      'ಭಾರತದಲ್ಲಿ ಅಧಿಕೃತ ಕನ್ನಡ, ಹಿಂದಿ, ತಮಿಳು, ತೆಲುಗು, ಮಲಯಾಳಂ ಮತ್ತು ಬಂಗಾಳಿ ಡಬ್ ಅನಿಮೆಗಳು ಹಾಗೂ OTT ಲಿಂಕ್‌ಗಳನ್ನು ಹುಡುಕಿ.',
+      'Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar ಮತ್ತು Muse India ನಲ್ಲಿ ಲಭ್ಯವಿರುವ 380+ ಅಧಿಕೃತ ಭಾರತೀಯ ಭಾಷೆಗಳ ಅನಿಮೆಗಳನ್ನು AniDub India ನಲ್ಲಿ ಅನ್ವೇಷಿಸಿ.',
   },
   bn: {
-    title: 'ANIDUB INDIA | বাংলা ও ভারতীয় ডাবড অ্যানিমে গাইড',
+    title: 'AniDub India — অফিসিয়াল বাংলা, হিন্দি, তামিল, তেলুগু, মালায়ালাম ও কন্নড় অ্যানিমে ক্যাটালগ',
     description:
-      'ভারতে অফিসিয়াল বাংলা, হিন্দি, তামিল, তেলুগু, মালায়ালাম ও কন্নড় ডাবড অ্যানিমে এবং লিগ্যাল OTT স্ট্রিমিং লিংক খুঁজুন।',
+      'AniDub India-তে Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar ও Muse India-তে উপলব্ধ 380+ অফিসিয়াল ভারতীয় ভাষার অ্যানিমে খুঁজুন।',
   },
 };
+
+export function buildDefaultSiteJsonLd(
+  originInput?: string,
+  descriptionInput?: string,
+  configuredSiteUrl?: string | null
+): string {
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
+  const rootUrl = `${origin}/`;
+  const description = descriptionInput || DEFAULT_SITE_DESCRIPTION;
+
+  return serializeSafeJsonLd({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${origin}/#website`,
+        name: SITE_NAME,
+        alternateName: ['ANIDUB INDIA', 'AniDub'],
+        url: rootUrl,
+        description,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: {
+            '@type': 'EntryPoint',
+            urlTemplate: `${origin}/explore?q={search_term_string}`,
+          },
+          'query-input': 'required name=search_term_string',
+        },
+      },
+      {
+        '@type': 'Organization',
+        '@id': `${origin}/#organization`,
+        name: SITE_NAME,
+        url: rootUrl,
+        logo: `${origin}/logo.png`,
+      },
+    ],
+  });
+}
 
 export function buildDefaultSeoMeta(
   originInput?: string,
   uiLocale?: string | null,
-  pathnameInput = '/'
+  pathnameInput = '/',
+  configuredSiteUrl?: string | null
 ): SeoMetaPayload {
-  const origin = resolveOrigin(originInput);
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
   const normalizedLocale = normalizeTranslationLocale(uiLocale) || 'en';
   const localeCfg = SEO_HREFLANG_LOCALES[normalizedLocale] || SEO_HREFLANG_LOCALES.en;
   const localizedCopy = normalizedLocale !== 'en' ? DEFAULT_SEO_BY_LOCALE[normalizedLocale] : null;
@@ -731,17 +789,15 @@ export function buildDefaultSeoMeta(
   const canonicalUrl =
     normalizedLocale !== 'en' ? appendLangQueryParam(baseCanonical, normalizedLocale) : baseCanonical;
 
-  const title =
-    localizedCopy?.title || 'ANIDUB INDIA | Indian Dubbed Anime Discovery & Streaming Guide';
-  const description =
-    localizedCopy?.description ||
-    'Indian Dubbed Anime Discovery & Streaming Guide. Find Hindi, Tamil, Telugu, Malayalam, and Kannada dubbed anime with official OTT streaming links on ANIDUB INDIA.';
+  const title = localizedCopy?.title || DEFAULT_SITE_TITLE;
+  const description = localizedCopy?.description || DEFAULT_SITE_DESCRIPTION;
+  const image = `${origin}/social-banner.png`;
 
   return {
     title,
     ogTitle: title,
     description,
-    image: DEFAULT_OG_IMAGE,
+    image,
     canonicalUrl,
     ogType: 'website',
     htmlLang: localeCfg.htmlLang,
@@ -750,32 +806,26 @@ export function buildDefaultSeoMeta(
       .map((c) => c.ogLocale)
       .filter((loc) => loc !== localeCfg.ogLocale),
     alternates: buildHreflangAlternates(baseCanonical),
-    jsonLd: serializeSafeJsonLd({
-      '@context': 'https://schema.org',
-      '@type': 'WebSite',
-      name: SITE_NAME,
-      url: canonicalUrl,
-      inLanguage: localeCfg.hreflang,
-      description,
-    }),
+    jsonLd: buildDefaultSiteJsonLd(origin, description, configuredSiteUrl),
   };
 }
 
 export function buildRouteSeoMeta(
   pathname: string,
   originInput?: string,
-  uiLocale?: string | null
+  uiLocale?: string | null,
+  configuredSiteUrl?: string | null
 ): SeoMetaPayload {
-  const origin = resolveOrigin(originInput);
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
   const cleanPath = (pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
 
   if (cleanPath === '/explore') {
     const canonicalUrl = `${origin}/explore`;
-    const title = 'Explore Indian Dubbed Anime Catalog (Tamil, Hindi, Telugu, Malayalam) | AniDub India';
+    const title = 'Explore Official Indian-Language Anime Catalog | AniDub India';
     const description =
-      'Explore and filter the verified Indian dubbed anime catalog across Tamil, Hindi, Telugu, Malayalam, Kannada, and Bengali with season dub counts and OTT availability.';
+      'Explore and filter 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, Kannada, and Bengali audio across Indian OTT platforms on AniDub India.';
     return {
-      ...buildDefaultSeoMeta(origin, uiLocale, '/explore'),
+      ...buildDefaultSeoMeta(origin, uiLocale, '/explore', configuredSiteUrl),
       title,
       ogTitle: title,
       description,
@@ -792,11 +842,11 @@ export function buildRouteSeoMeta(
 
   if (cleanPath === '/schedule') {
     const canonicalUrl = `${origin}/schedule`;
-    const title = 'Weekly Indian Dubbed Anime Release Schedule & Simulcast Calendar | AniDub India';
+    const title = 'Weekly Indian-Language Anime Release Schedule & Simulcast Calendar | AniDub India';
     const description =
-      'Track weekly episode release times for ongoing Hindi, Tamil, and Telugu dubbed anime simulcasts streaming in India on Crunchyroll, JioHotstar, and Netflix.';
+      'Track weekly episode release times for ongoing Hindi, Tamil, and Telugu anime simulcasts in India across Crunchyroll, JioHotstar, Netflix, and Prime Video on AniDub India.';
     return {
-      ...buildDefaultSeoMeta(origin, uiLocale, '/schedule'),
+      ...buildDefaultSeoMeta(origin, uiLocale, '/schedule', configuredSiteUrl),
       title,
       ogTitle: title,
       description,
@@ -811,7 +861,7 @@ export function buildRouteSeoMeta(
     };
   }
 
-  return buildDefaultSeoMeta(origin, uiLocale, cleanPath);
+  return buildDefaultSeoMeta(origin, uiLocale, cleanPath, configuredSiteUrl);
 }
 
 export function buildAnimeSeoMeta(
@@ -820,8 +870,8 @@ export function buildAnimeSeoMeta(
   fallbackIdOrSlug?: string,
   options?: BuildAnimeSeoOptions
 ): SeoMetaPayload {
-  const origin = resolveOrigin(originInput);
-  const title = String(anime.title || '').trim() || 'Anime Dub Details';
+  const origin = resolveOrigin(originInput, options?.publicSiteUrl);
+  const title = String(anime.title || '').trim() || 'Anime Details';
   const slugOrId = String(anime.slug || anime.id || fallbackIdOrSlug || '').trim();
   const baseCanonicalUrl = slugOrId ? `${origin}/anime/${encodeURIComponent(slugOrId)}` : `${origin}/`;
 
@@ -906,15 +956,16 @@ export function buildAnimeSeoMeta(
 
 export function buildLanguageSeoMeta(
   language: string,
-  originInput?: string
+  originInput?: string,
+  configuredSiteUrl?: string | null
 ): SeoMetaPayload {
-  const origin = resolveOrigin(originInput);
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
   const normalized = normalizeLanguageName(language) || 'Hindi';
   const slug = getLanguageSlug(normalized);
   const localized = getLocalizedLanguageSeo(normalized);
-  const description = `${localized.localizedSubtitle}. Browse the complete directory of official ${normalized} dubbed anime streaming legally in India on Crunchyroll, Netflix, JioHotstar, and Prime Video.`;
+  const description = `${localized.localizedSubtitle}. Explore official ${normalized} audio anime available in India across Crunchyroll, Netflix, JioHotstar, and Prime Video on AniDub India.`;
   const canonicalUrl = `${origin}/dubbed-anime/${slug}`;
-  const fullTitle = `${localized.title} - Best ${normalized} Dubbed Anime in India | ANIDUB INDIA`;
+  const fullTitle = `${localized.title} - Official ${normalized} Audio Anime in India | AniDub India`;
   const localeCfg = SEO_HREFLANG_LOCALES[localized.lang] || SEO_HREFLANG_LOCALES.en;
 
   return {
@@ -1094,6 +1145,16 @@ export function applySeoMetaWithHtmlRewriter(
         el.setAttribute('href', meta.canonicalUrl);
       },
     })
+    .on('meta[name="application-name"]', {
+      element(el) {
+        el.setAttribute('content', SITE_NAME);
+      },
+    })
+    .on('meta[property="og:site_name"]', {
+      element(el) {
+        el.setAttribute('content', SITE_NAME);
+      },
+    })
     .on('meta[property="og:title"]', {
       element(el) {
         el.setAttribute('content', meta.ogTitle);
@@ -1221,8 +1282,9 @@ export async function resolveAnimeSeoResponse(params: {
   idOrSlug: string;
   baseHtmlResponse: Response;
   RewriterCtor?: HTMLRewriterConstructorLike;
+  publicSiteUrl?: string | null;
 }): Promise<Response> {
-  const { request, db, idOrSlug, baseHtmlResponse, RewriterCtor } = params;
+  const { request, db, idOrSlug, baseHtmlResponse, RewriterCtor, publicSiteUrl } = params;
   const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
     return baseHtmlResponse;
@@ -1240,7 +1302,8 @@ export async function resolveAnimeSeoResponse(params: {
   );
 
   const cleanLookup = idOrSlug ? decodeURIComponent(idOrSlug).trim() : '';
-  const seoCacheKey = `${reqUrl.origin}::${cleanLookup.toLowerCase()}::${requestedLocale || 'en'}`;
+  const canonicalOrigin = resolveCanonicalOrigin(reqUrl.origin, publicSiteUrl);
+  const seoCacheKey = `${canonicalOrigin}::${cleanLookup.toLowerCase()}::${requestedLocale || 'en'}`;
 
   if (db && typeof db === 'object' && cleanLookup) {
     const dbMap = seoMetaCacheByDb.get(db);
@@ -1363,8 +1426,9 @@ export async function resolveAnimeSeoResponse(params: {
       ? buildAnimeSeoMeta(animeRow, origin, idOrSlug, {
           locale: requestedLocale,
           translation: publishedTranslation,
+          publicSiteUrl,
         })
-      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname);
+      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname, publicSiteUrl);
 
     if (animeRow && db && typeof db === 'object' && cleanLookup) {
       let dbMap = seoMetaCacheByDb.get(db);
@@ -1425,6 +1489,8 @@ export function updateDocumentSeoMeta(meta: SeoMetaPayload): void {
   };
 
   setMeta('meta[name="description"]', 'content', meta.description);
+  setMeta('meta[property="og:site_name"]', 'content', SITE_NAME);
+  setMeta('meta[name="application-name"]', 'content', SITE_NAME);
   setMeta('meta[property="og:title"]', 'content', meta.ogTitle);
   setMeta('meta[property="og:description"]', 'content', meta.description);
   setMeta('meta[property="og:image"]', 'content', meta.image);
@@ -1595,9 +1661,10 @@ function formatSitemapLastmod(rawDate: unknown): string | null {
 export function buildDynamicSitemapXml(
   animeRows: SitemapAnimeRow[],
   originInput?: string,
-  publishedTranslationsByAnimeId?: Record<string, string[]> | Map<string, string[]>
+  publishedTranslationsByAnimeId?: Record<string, string[]> | Map<string, string[]>,
+  configuredSiteUrl?: string | null
 ): string {
-  const origin = resolveOrigin(originInput);
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
   const seenUrls = new Set<string>();
   const urlEntries: string[] = [];
 
