@@ -470,7 +470,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                 <Image
                   src={posterSrcWithRetry}
                   fallbackSrc=""
-                  alt={anime.title}
+                  alt={`${anime.title} official Indian dubbed anime poster`}
                   width={300}
                   height={450}
                   priority={isPriorityCard}

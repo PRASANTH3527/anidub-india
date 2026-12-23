@@ -6,6 +6,7 @@ import { isApprovedOrigin } from './utils/auth';
 import {
   applySeoMetaWithHtmlRewriter,
   buildRouteSeoMeta,
+  extractConfiguredSameAsUrls,
   parseLanguageFromPath,
   resolveAnimeSeoResponse,
   resolveLanguageSeoResponse,
@@ -113,6 +114,12 @@ export default {
           })
         );
 
+      const publicSiteUrl =
+        typeof env?.PUBLIC_SITE_URL === 'string' && env.PUBLIC_SITE_URL.trim()
+          ? env.PUBLIC_SITE_URL.trim()
+          : undefined;
+      const sameAsUrls = extractConfiguredSameAsUrls(env);
+
       if (isGetOrHead && url.pathname.startsWith('/anime/')) {
         const idOrSlug = decodeURIComponent(
           url.pathname.replace(/^\/anime\//, '').split('/')[0] || ''
@@ -125,6 +132,8 @@ export default {
               db: env.DB ?? null,
               idOrSlug,
               baseHtmlResponse: baseRes,
+              publicSiteUrl,
+              sameAsUrls,
             }),
             'page'
           );
@@ -160,6 +169,7 @@ export default {
               request,
               db: env.DB ?? null,
               baseHtmlResponse: baseRes,
+              publicSiteUrl,
             }),
             'page'
           );
@@ -172,7 +182,13 @@ export default {
         const baseRes = await fetchIndexHtml();
         try {
           const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');
-          const routeMeta = buildRouteSeoMeta(url.pathname, url.origin, requestedLocale);
+          const routeMeta = buildRouteSeoMeta(
+            url.pathname,
+            url.origin,
+            requestedLocale,
+            publicSiteUrl,
+            sameAsUrls
+          );
           return withSecurityHeaders(applySeoMetaWithHtmlRewriter(baseRes, routeMeta), 'page');
         } catch {
           return withSecurityHeaders(baseRes, 'page');

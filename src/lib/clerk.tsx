@@ -20,9 +20,71 @@ import { useTheme } from '../context/ThemeContext';
 interface ClerkConfigState {
   configured: boolean;
   loading: boolean;
+  degraded: boolean;
 }
 
-const ClerkConfigContext = createContext<ClerkConfigState>({ configured: true, loading: false });
+const ClerkConfigContext = createContext<ClerkConfigState>({
+  configured: true,
+  loading: false,
+  degraded: false,
+});
+
+const DEGRADED_AUTH_STATE = {
+  isLoaded: true,
+  isSignedIn: false,
+  userId: null,
+  sessionId: null,
+  orgId: null,
+  orgRole: null,
+  orgSlug: null,
+  has: () => false,
+  signOut: async () => {},
+  getToken: async () => null,
+};
+
+const DEGRADED_USER_STATE = {
+  isLoaded: true,
+  isSignedIn: false,
+  user: null,
+};
+
+const DEGRADED_CLERK_CLIENT = {
+  loaded: true,
+  user: null,
+  session: null,
+  openSignIn: () => {},
+  openSignUp: () => {},
+  signOut: async () => {},
+};
+
+class ClerkErrorBoundary extends React.Component<
+  { children: React.ReactNode; onDegrade: () => void },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode; onDegrade: () => void }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onDegrade();
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <ClerkConfigContext.Provider value={{ configured: false, loading: false, degraded: true }}>
+          {this.props.children}
+        </ClerkConfigContext.Provider>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 let registeredGetToken: (() => Promise<string | null>) | null = null;
 
@@ -79,36 +141,66 @@ export const ClerkProvider: React.FC<{
   children,
 }) => {
   const appearance = useDynamicClerkAppearance();
-  return (
-    <ClerkConfigContext.Provider value={{ configured: true, loading: false }}>
-      <OfficialClerkProvider
-        publishableKey={publishableKey}
-        afterSignOutUrl={afterSignOutUrl}
-        appearance={appearance}
-        telemetry={telemetry}
-        clerkJSUrl="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
-      >
-        <ClerkTokenSynchronizer />
+  const [degraded, setDegraded] = React.useState(false);
+
+  if (degraded || !publishableKey) {
+    return (
+      <ClerkConfigContext.Provider value={{ configured: false, loading: false, degraded: true }}>
         {children}
-      </OfficialClerkProvider>
-    </ClerkConfigContext.Provider>
+      </ClerkConfigContext.Provider>
+    );
+  }
+
+  return (
+    <ClerkErrorBoundary onDegrade={() => setDegraded(true)}>
+      <ClerkConfigContext.Provider value={{ configured: true, loading: false, degraded: false }}>
+        <OfficialClerkProvider
+          publishableKey={publishableKey}
+          afterSignOutUrl={afterSignOutUrl}
+          appearance={appearance}
+          telemetry={telemetry}
+          clerkJSUrl="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+        >
+          <ClerkTokenSynchronizer />
+          {children}
+        </OfficialClerkProvider>
+      </ClerkConfigContext.Provider>
+    </ClerkErrorBoundary>
   );
 };
 
 export function useUser() {
-  return useOfficialUser();
+  const ctx = useContext(ClerkConfigContext);
+  if (ctx.degraded) return DEGRADED_USER_STATE as unknown as ReturnType<typeof useOfficialUser>;
+  try {
+    return useOfficialUser();
+  } catch {
+    return DEGRADED_USER_STATE as unknown as ReturnType<typeof useOfficialUser>;
+  }
 }
 
 export function useAuth() {
-  const authResult = useOfficialAuth();
-  if (authResult.isSignedIn && typeof authResult.getToken === 'function') {
-    registeredGetToken = () => authResult.getToken();
+  const ctx = useContext(ClerkConfigContext);
+  if (ctx.degraded) return DEGRADED_AUTH_STATE as unknown as ReturnType<typeof useOfficialAuth>;
+  try {
+    const authResult = useOfficialAuth();
+    if (authResult.isSignedIn && typeof authResult.getToken === 'function') {
+      registeredGetToken = () => authResult.getToken();
+    }
+    return authResult;
+  } catch {
+    return DEGRADED_AUTH_STATE as unknown as ReturnType<typeof useOfficialAuth>;
   }
-  return authResult;
 }
 
 export function useClerk() {
-  return useOfficialClerk();
+  const ctx = useContext(ClerkConfigContext);
+  if (ctx.degraded) return DEGRADED_CLERK_CLIENT as unknown as ReturnType<typeof useOfficialClerk>;
+  try {
+    return useOfficialClerk();
+  } catch {
+    return DEGRADED_CLERK_CLIENT as unknown as ReturnType<typeof useOfficialClerk>;
+  }
 }
 
 export function useSignIn() {
@@ -120,10 +212,14 @@ export function useSignUp() {
 }
 
 export const SignedIn: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ctx = useContext(ClerkConfigContext);
+  if (ctx.degraded) return null;
   return <OfficialSignedIn>{children}</OfficialSignedIn>;
 };
 
 export const SignedOut: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ctx = useContext(ClerkConfigContext);
+  if (ctx.degraded) return <>{children}</>;
   return <OfficialSignedOut>{children}</OfficialSignedOut>;
 };
 

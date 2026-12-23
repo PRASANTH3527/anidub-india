@@ -21,13 +21,13 @@ import {
   writeWatchlistToStorage,
 } from './utils/watchlist';
 import {
-  SITE_ORIGIN,
   buildAnimeSeoMeta,
   buildDefaultSeoMeta,
   buildLanguageSeoMeta,
   buildRouteSeoMeta,
   getLanguageSlug,
   parseLanguageFromPath,
+  resolveActiveSiteOrigin,
   updateDocumentSeoMeta,
 } from './utils/seoMeta';
 import { normalizeLanguageName } from './utils/languages';
@@ -767,7 +767,7 @@ export default function App() {
   // Keep document SEO <title>, <meta>, OpenGraph, and canonical URL synchronized on client transitions
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const origin = SITE_ORIGIN;
+    const origin = resolveActiveSiteOrigin();
     const currentPathname = window.location.pathname || '/';
 
     if (selectedAnimeId !== null) {

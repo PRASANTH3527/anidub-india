@@ -56,7 +56,7 @@ test('buildDubHubSeoMeta and buildDubHubPath generate clean SEO titles and canon
 
   const crTamil = parseDubHubPath('/ott/crunchyroll/tamil')!;
   const meta = buildDubHubSeoMeta(crTamil, 'https://anidub.in');
-  assert.equal(meta.title, 'Crunchyroll Tamil Dubbed Anime List — AniDub India');
+  assert.equal(meta.title, 'Crunchyroll Tamil Dubbed Anime List (2026) — Official OTT Guide | AniDub India');
   assert.equal(meta.canonicalUrl, 'https://anidub.in/ott/crunchyroll/tamil');
   assert.ok(meta.description.includes('Tamil'));
   assert.ok(meta.description.includes('Crunchyroll'));

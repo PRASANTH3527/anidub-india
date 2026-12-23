@@ -77,35 +77,54 @@ function createSignedJwt(payload: Record<string, any>, privateKeyPem: string): s
   return `${unsigned}.${sig}`;
 }
 
-test('Step 3.1 SEO Domain Correction: canonical URLs, JSON-LD, index.html, and sitemap strictly use https://anidub.in', async () => {
+test('Step 3.1 SEO Domain Correction: canonical URLs, JSON-LD, index.html, and sitemap resolve active origin cleanly', async () => {
   assert.equal(SITE_ORIGIN, 'https://anidub.in');
-  assert.equal(resolveCanonicalOrigin('https://anidub-india-a1y.pages.dev'), 'https://anidub.in');
-  assert.equal(resolveCanonicalOrigin('http://localhost:3000'), 'https://anidub.in');
+  assert.equal(resolveCanonicalOrigin(), 'https://anidub.in');
+  assert.equal(
+    resolveCanonicalOrigin('https://anidub-india-a1y.pages.dev'),
+    'https://anidub-india-a1y.pages.dev'
+  );
+  assert.equal(
+    resolveCanonicalOrigin('https://anidub-india-a1y.pages.dev', 'https://anidub.in'),
+    'https://anidub.in'
+  );
+  assert.equal(resolveCanonicalOrigin('http://localhost:3000'), 'http://localhost:3000');
 
   const defaultMeta = buildDefaultSeoMeta('https://anidub-india-a1y.pages.dev');
-  assert.equal(defaultMeta.canonicalUrl, 'https://anidub.in/');
+  assert.equal(defaultMeta.canonicalUrl, 'https://anidub-india-a1y.pages.dev/');
+
+  const forcedMeta = buildDefaultSeoMeta(
+    'https://anidub-india-a1y.pages.dev',
+    undefined,
+    '/',
+    'https://anidub.in'
+  );
+  assert.equal(forcedMeta.canonicalUrl, 'https://anidub.in/');
 
   const animeMeta = buildAnimeSeoMeta(
     { id: 7, slug: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', languages: 'Hindi, Tamil, Telugu' },
     'https://anidub-india-a1y.pages.dev',
     'jujutsu-kaisen'
   );
-  assert.equal(animeMeta.canonicalUrl, 'https://anidub.in/anime/jujutsu-kaisen');
+  assert.equal(animeMeta.canonicalUrl, 'https://anidub-india-a1y.pages.dev/anime/jujutsu-kaisen');
 
-  const langMeta = buildLanguageSeoMeta('Hindi', 'https://anidub-india.pages.dev');
+  const langMeta = buildLanguageSeoMeta('Hindi', 'https://anidub.in');
   assert.equal(langMeta.canonicalUrl, 'https://anidub.in/dubbed-anime/hindi');
 
   const jsonLd = buildAnimeJsonLd(
     { id: 7, slug: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', languages: 'Hindi, Tamil' },
     'https://anidub-india-a1y.pages.dev',
-    'jujutsu-kaisen'
+    'jujutsu-kaisen',
+    { publicSiteUrl: 'https://anidub.in' }
   );
   assert.ok(jsonLd.includes('https://anidub.in/anime/jujutsu-kaisen'));
   assert.equal(jsonLd.includes('pages.dev'), false);
 
   const xml = buildDynamicSitemapXml(
     [{ id: 7, slug: 'jujutsu-kaisen', created_at: '2026-05-01T00:00:00Z' }],
-    'https://anidub-india-a1y.pages.dev'
+    'https://anidub-india-a1y.pages.dev',
+    undefined,
+    'https://anidub.in'
   );
   assert.ok(xml.includes('<loc>https://anidub.in/</loc>'));
   assert.ok(xml.includes('<loc>https://anidub.in/anime/jujutsu-kaisen</loc>'));
@@ -127,8 +146,7 @@ test('Step 3.1 SEO Domain Correction: canonical URLs, JSON-LD, index.html, and s
   });
   assert.equal(sitemapResp.status, 200);
   const sitemapBody = await sitemapResp.text();
-  assert.ok(sitemapBody.includes('https://anidub.in/anime/mushoku-tensei'));
-  assert.equal(sitemapBody.includes('pages.dev'), false);
+  assert.ok(sitemapBody.includes('https://anidub-india-a1y.pages.dev/anime/mushoku-tensei'));
 
   const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
   assert.ok(indexHtml.includes('href="https://anidub.in/"'));

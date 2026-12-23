@@ -70,7 +70,14 @@ import {
   getEffectiveStatus,
 } from '../utils/animeStatus';
 import { DetailModalSkeleton } from './ui/EclipseState';
-import { buildAnimeBreadcrumbJsonLd, buildAnimeJsonLd } from '../utils/seo';
+import {
+  buildAnimeBreadcrumbJsonLd,
+  buildAnimeExploreMoreLinks,
+  buildAnimeFaqEntries,
+  buildAnimeFaqJsonLd,
+  buildAnimeJsonLd,
+  resolveActiveSiteOrigin,
+} from '../utils/seo';
 import { useAuth, useClerk } from '../lib/clerk';
 import { getCloudflareWsUrl } from '../config/cloudflare';
 import { getVerifiedClerkUsername } from '../utils/chatIdentity';
@@ -2101,7 +2108,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               genres: anime.genres,
               studio: anime.studio,
             },
-            'https://anidub.in',
+            resolveActiveSiteOrigin(),
             undefined,
             {
               locale: uiLocale,
@@ -2119,12 +2126,35 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               slug: anime.slug,
               title: anime.title,
             },
-            'https://anidub.in',
+            resolveActiveSiteOrigin(),
             undefined,
             {
               locale: uiLocale,
               translation: publishedTranslation,
             }
+          ),
+        }}
+      />
+      <script
+        type="application/ld+json"
+        data-seo-faq="true"
+        dangerouslySetInnerHTML={{
+          __html: buildAnimeFaqJsonLd(
+            {
+              id: anime.id,
+              slug: anime.slug,
+              title: anime.title,
+              type: anime.type,
+              languages: anime.languages,
+              platform: (anime as unknown as Record<string, unknown>).platform,
+              platforms: (anime as unknown as Record<string, unknown>).platforms,
+              platforms_data: (anime as unknown as Record<string, unknown>).platformsData ?? (anime as unknown as Record<string, unknown>).platforms_data,
+              streaming_links: (anime as unknown as Record<string, unknown>).streamingLinks ?? (anime as unknown as Record<string, unknown>).streaming_links,
+              mixed_entries: (anime as unknown as Record<string, unknown>).mixedEntries ?? (anime as unknown as Record<string, unknown>).mixed_entries,
+              episodes_count: anime.episodesCount,
+              seasons_count: (anime as unknown as Record<string, unknown>).seasonsCount ?? (anime as unknown as Record<string, unknown>).seasons_count,
+            },
+            resolveActiveSiteOrigin()
           ),
         }}
       />
@@ -2205,10 +2235,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               <div className="relative w-full aspect-[2/3] rounded-[var(--radius-card)] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl">
                 <OptimizedImage
                   src={anime.poster}
-                  alt={anime.title}
+                  alt={`${anime.title} official Indian dubbed anime poster`}
                   width={320}
                   height={480}
-                  loading="lazy"
+                  loading="eager"
+                  fetchPriority="high"
                   className="w-full h-full object-cover"
                   aspectRatio="portrait"
                   priority={true}
@@ -2233,10 +2264,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   <div className="relative lg:hidden w-[106px] sm:w-[124px] aspect-[2/3] rounded-[14px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl shrink-0">
                     <OptimizedImage
                       src={anime.poster}
-                      alt={anime.title}
+                      alt={`${anime.title} official Indian dubbed anime poster`}
                       width={240}
                       height={360}
-                      loading="lazy"
+                      loading="eager"
+                      fetchPriority="high"
                       className="w-full h-full object-cover"
                       aspectRatio="portrait"
                       priority={true}
@@ -4516,6 +4548,108 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   )}
                 </div>
               )}
+
+              {/* INTERNAL LINKING HUBS ("Explore More") */}
+              {(() => {
+                const seoAnimeInput: Record<string, unknown> = {
+                  id: anime.id,
+                  slug: anime.slug,
+                  title: anime.title,
+                  type: anime.type,
+                  languages: anime.languages,
+                  platform: (anime as unknown as Record<string, unknown>).platform,
+                  platforms: (anime as unknown as Record<string, unknown>).platforms,
+                  platforms_data:
+                    (anime as unknown as Record<string, unknown>).platformsData ??
+                    (anime as unknown as Record<string, unknown>).platforms_data,
+                  streaming_links:
+                    (anime as unknown as Record<string, unknown>).streamingLinks ??
+                    (anime as unknown as Record<string, unknown>).streaming_links,
+                  mixed_entries:
+                    (anime as unknown as Record<string, unknown>).mixedEntries ??
+                    (anime as unknown as Record<string, unknown>).mixed_entries,
+                  episodes_count: anime.episodesCount,
+                  seasons_count:
+                    (anime as unknown as Record<string, unknown>).seasonsCount ??
+                    (anime as unknown as Record<string, unknown>).seasons_count,
+                };
+                const exploreMoreLinks = buildAnimeExploreMoreLinks(seoAnimeInput);
+                const faqEntries = buildAnimeFaqEntries(seoAnimeInput);
+
+                return (
+                  <div className="mt-6 space-y-4">
+                    {exploreMoreLinks.length > 0 && (
+                      <nav
+                        aria-label="Explore More"
+                        data-testid="detail-explore-more"
+                        className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4"
+                      >
+                        <div className="flex items-center gap-2 mb-3">
+                          <Compass className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                          <h2 className="text-[14px] font-bold text-[var(--text-primary)] tracking-tight">
+                            Explore More
+                          </h2>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {exploreMoreLinks.map((link) => (
+                            <a
+                              key={link.path}
+                              href={link.path}
+                              onClick={(e) => {
+                                if (
+                                  e.metaKey ||
+                                  e.ctrlKey ||
+                                  e.shiftKey ||
+                                  e.altKey ||
+                                  e.button !== 0
+                                ) {
+                                  return;
+                                }
+                                e.preventDefault();
+                                if (typeof window !== 'undefined') {
+                                  window.history.pushState({ dubHubPath: link.path }, '', link.path);
+                                  window.dispatchEvent(new PopStateEvent('popstate'));
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-[12px] font-semibold text-[var(--text-primary)] transition-colors"
+                            >
+                              <span>{link.label}</span>
+                            </a>
+                          ))}
+                        </div>
+                      </nav>
+                    )}
+
+                    {/* COLLAPSIBLE FREQUENTLY ASKED QUESTIONS (Matches FAQPage JSON-LD 1:1) */}
+                    <section
+                      aria-labelledby="anime-faq-heading"
+                      data-testid="detail-faq-section"
+                      className="rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-2.5"
+                    >
+                      <h2
+                        id="anime-faq-heading"
+                        className="text-[15px] font-bold text-[var(--text-primary)] tracking-tight"
+                      >
+                        Frequently Asked Questions
+                      </h2>
+                      <div className="divide-y divide-[var(--border-subtle)]">
+                        {faqEntries.map((faq) => (
+                          <details key={faq.question} className="group py-2.5 first:pt-1 last:pb-0">
+                            <summary className="flex items-center justify-between gap-3 cursor-pointer list-none text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] transition-colors">
+                              <span>{faq.question}</span>
+                              <ChevronDown className="w-4 h-4 shrink-0 text-[var(--text-secondary)] transition-transform duration-150 group-open:rotate-180" />
+                            </summary>
+                            <p className="mt-2 text-[13px] text-[var(--text-secondary)] leading-relaxed pr-6">
+                              {faq.answer}
+                            </p>
+                          </details>
+                        ))}
+                      </div>
+                    </section>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

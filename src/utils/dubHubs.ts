@@ -1,8 +1,10 @@
 import { normalizeLanguageName, isExcludedLanguage } from './languages';
 import {
   applySeoMetaWithHtmlRewriter,
+  buildCatalogNoScriptFallbackHtml,
   buildDefaultSeoMeta,
   getLanguageSlug,
+  resolveCanonicalOrigin,
   type HTMLRewriterConstructorLike,
   type SeoMetaPayload,
 } from './seoMeta';
@@ -72,6 +74,13 @@ export const DUB_HUB_PLATFORMS: DubHubPlatformMeta[] = [
     badgeColor: '#F59E0B',
     tagline: 'Televised Indian regional anime dubs from Sony YAY!.',
   },
+  {
+    slug: 'sonyliv',
+    label: 'Sony LIV',
+    canonicalPlatform: 'Sony LIV',
+    badgeColor: '#1E293B',
+    tagline: 'Official Indian regional dubbed anime series streaming on Sony LIV.',
+  },
 ];
 
 export const DUB_HUB_LANGUAGES = [
@@ -100,6 +109,7 @@ export const FOOTER_POPULAR_DUB_HUBS = [
   { label: 'Netflix Hindi', path: '/ott/netflix/hindi', badge: 'NF' },
   { label: 'Netflix Tamil', path: '/ott/netflix/tamil', badge: 'NF' },
   { label: 'Prime Video', path: '/ott/prime-video', badge: 'PV' },
+  { label: 'Sony LIV', path: '/sonyliv-dubbed-anime', badge: 'SL' },
   { label: 'Anime Times', path: '/ott/anime-times', badge: 'AT' },
   { label: 'Muse India', path: '/ott/muse-india', badge: 'MI' },
   { label: 'Sony YAY!', path: '/ott/sony-yay', badge: 'SY' },
@@ -129,6 +139,7 @@ PLATFORM_ALIAS_MAP['amazon-prime'] = DUB_HUB_PLATFORMS[3];
 PLATFORM_ALIAS_MAP['animetimes'] = DUB_HUB_PLATFORMS[4];
 PLATFORM_ALIAS_MAP['muse'] = DUB_HUB_PLATFORMS[5];
 PLATFORM_ALIAS_MAP['sonyyay'] = DUB_HUB_PLATFORMS[6];
+PLATFORM_ALIAS_MAP['sony-liv'] = DUB_HUB_PLATFORMS[7];
 
 export function resolveDubHubPlatform(rawSlug?: string | null): DubHubPlatformMeta | null {
   if (!rawSlug) return null;
@@ -253,6 +264,38 @@ export function parseDubHubPath(pathname: string): ParsedDubHubRoute | null {
     };
   }
 
+  // 4. Flat SEO landing pages: /tamil-dubbed-anime, /crunchyroll-dubbed-anime, /sonyliv-dubbed-anime, etc.
+  const flatMatch = cleanPath.match(/^\/([a-z0-9-]+)-dubbed-anime$/i);
+  if (flatMatch) {
+    const rawFlatSlug = flatMatch[1].toLowerCase();
+    const platformMeta = resolveDubHubPlatform(rawFlatSlug);
+    if (platformMeta) {
+      return {
+        kind: 'ott',
+        path: `/${platformMeta.slug}-dubbed-anime`,
+        languageSlug: null,
+        languageLabel: null,
+        platformSlug: platformMeta.slug,
+        platformLabel: platformMeta.label,
+        canonicalPlatform: platformMeta.canonicalPlatform,
+        freeOnly: false,
+      };
+    }
+    const langMeta = resolveRegionalLanguageSlug(rawFlatSlug);
+    if (langMeta) {
+      return {
+        kind: 'language',
+        path: `/${langMeta.slug}-dubbed-anime`,
+        languageSlug: langMeta.slug,
+        languageLabel: langMeta.label,
+        platformSlug: null,
+        platformLabel: null,
+        canonicalPlatform: null,
+        freeOnly: false,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -282,15 +325,53 @@ export function buildDubHubPath(options: {
 
 export function buildDubHubSeoMeta(
   hub: ParsedDubHubRoute,
-  _origin = 'https://anidub.in'
+  originInput = 'https://anidub.in',
+  publicSiteUrl?: string | null,
+  items?: Array<{ id?: unknown; slug?: unknown; title?: unknown }>
 ): SeoMetaPayload {
-  const canonicalOrigin = 'https://anidub.in';
+  const canonicalOrigin = resolveCanonicalOrigin(originInput, publicSiteUrl);
   const canonicalUrl = `${canonicalOrigin}${hub.path}`;
-  const defaultImage = `${canonicalOrigin}/pwa-512x512.png`;
+  const defaultImage = `${canonicalOrigin}/social-banner.png`;
+  const seoYear = '2026';
+
+  const buildCollectionJsonLd = (name: string, description: string): string => {
+    const itemListElements = Array.isArray(items)
+      ? items
+          .filter((item) => item && (item.slug || item.id) && item.title)
+          .slice(0, 20)
+          .map((item, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            name: String(item.title),
+            url: `${canonicalOrigin}/anime/${encodeURIComponent(String(item.slug || item.id))}`,
+          }))
+      : [];
+
+    const payload: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name,
+      description,
+      url: canonicalUrl,
+      ...(itemListElements.length > 0
+        ? {
+            mainEntity: {
+              '@type': 'ItemList',
+              numberOfItems: items!.length,
+              itemListElement: itemListElements,
+            },
+          }
+        : {}),
+    };
+    return JSON.stringify(payload)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026');
+  };
 
   if (hub.kind === 'free') {
     const langPrefix = hub.languageLabel ? `${hub.languageLabel} ` : '';
-    const title = `Free ${langPrefix}Dubbed Anime List in India (YouTube, Muse India & Ani-One) — AniDub India`;
+    const title = `Free ${langPrefix}Dubbed Anime List (${seoYear}) — Official OTT Guide | AniDub India`;
     const description = `Watch official free ${langPrefix.toLowerCase()}dubbed anime in India on Muse India, Ani-One Asia, and YouTube. Verified regional audio tracks and episode guides on AniDub India.`;
     return {
       title,
@@ -300,23 +381,17 @@ export function buildDubHubSeoMeta(
       canonicalUrl,
       ogType: 'website',
       htmlLang: 'en',
-      jsonLd: JSON.stringify({
-        '@context': 'https://schema.org',
-        '@type': 'CollectionPage',
-        name: title,
-        description,
-        url: canonicalUrl,
-      }),
+      jsonLd: buildCollectionJsonLd(title, description),
     };
   }
 
   if (hub.kind === 'ott' && hub.platformLabel) {
     const title = hub.languageLabel
-      ? `${hub.platformLabel} ${hub.languageLabel} Dubbed Anime List — AniDub India`
-      : `${hub.platformLabel} Regional Dubbed Anime List (Tamil, Hindi, Telugu) — AniDub India`;
+      ? `${hub.platformLabel} ${hub.languageLabel} Dubbed Anime List (${seoYear}) — Official OTT Guide | AniDub India`
+      : `${hub.platformLabel} Dubbed Anime List (${seoYear}) — Official OTT Guide | AniDub India`;
     const description = hub.languageLabel
-      ? `Complete list of ${hub.languageLabel} dubbed anime streaming on ${hub.platformLabel} in India. Verified season breakdowns, IMDb ratings, and direct watch links.`
-      : `Discover all official Tamil, Hindi, Telugu, and Malayalam dubbed anime streaming on ${hub.platformLabel} in India.`;
+      ? `Complete list of ${hub.languageLabel} dubbed anime on ${hub.platformLabel} in India. Verified season counts, ratings, and official watch links on AniDub India.`
+      : `Discover officially licensed Tamil, Telugu, Hindi, Malayalam, and Kannada dubbed anime on ${hub.platformLabel} in India on AniDub India.`;
     return {
       title,
       ogTitle: title,
@@ -325,19 +400,13 @@ export function buildDubHubSeoMeta(
       canonicalUrl,
       ogType: 'website',
       htmlLang: 'en',
-      jsonLd: JSON.stringify({
-        '@context': 'https://schema.org',
-        '@type': 'CollectionPage',
-        name: title,
-        description,
-        url: canonicalUrl,
-      }),
+      jsonLd: buildCollectionJsonLd(title, description),
     };
   }
 
   const langLabel = hub.languageLabel || 'Regional';
-  const title = `${langLabel} Dubbed Anime List — Watch on Crunchyroll, JioHotstar & Netflix — AniDub India`;
-  const description = `Browse the complete ${langLabel} dubbed anime catalog in India with verified streaming links across Crunchyroll, JioHotstar, Netflix, Prime Video, and Anime Times.`;
+  const title = `${langLabel} Dubbed Anime List (${seoYear}) — Official OTT Guide | AniDub India`;
+  const description = `Browse the complete ${langLabel} dubbed anime catalog in India with verified official OTT links across Crunchyroll, JioHotstar, Netflix, Prime Video, and Sony LIV on AniDub India.`;
   return {
     title,
     ogTitle: title,
@@ -346,13 +415,7 @@ export function buildDubHubSeoMeta(
     canonicalUrl,
     ogType: 'website',
     htmlLang: 'en',
-    jsonLd: JSON.stringify({
-      '@context': 'https://schema.org',
-      '@type': 'CollectionPage',
-      name: title,
-      description,
-      url: canonicalUrl,
-    }),
+    jsonLd: buildCollectionJsonLd(title, description),
   };
 }
 
@@ -511,8 +574,9 @@ export async function resolveDubHubSeoResponse(params: {
   db?: D1DubHubDbLike | null;
   baseHtmlResponse: Response;
   RewriterCtor?: HTMLRewriterConstructorLike;
+  publicSiteUrl?: string | null;
 }): Promise<Response> {
-  const { request, db, baseHtmlResponse, RewriterCtor } = params;
+  const { request, db, baseHtmlResponse, RewriterCtor, publicSiteUrl } = params;
   const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
     return baseHtmlResponse;
@@ -525,39 +589,66 @@ export async function resolveDubHubSeoResponse(params: {
   if (!hub) {
     return applySeoMetaWithHtmlRewriter(
       baseHtmlResponse,
-      buildDefaultSeoMeta(origin),
+      buildDefaultSeoMeta(origin, undefined, reqUrl.pathname, publicSiteUrl),
       RewriterCtor
     );
   }
 
-  let matchedCount: number | null = null;
+  let matchedItems: Array<Record<string, unknown>> = [];
   if (db && typeof db.prepare === 'function') {
     try {
       const caps = await getAnimeModerationCapabilities(db);
       const liveClause = buildPublicLiveSqlClause(caps);
-      const res = await db
-        .prepare(
-          `SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
-        )
-        .all<Record<string, unknown>>();
+      let res: { results?: Record<string, unknown>[] } | null = null;
+      try {
+        res = await db
+          .prepare(
+            `SELECT id, slug, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
+          )
+          .all<Record<string, unknown>>();
+      } catch {
+        res = await db
+          .prepare(
+            `SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
+          )
+          .all<Record<string, unknown>>();
+      }
       if (Array.isArray(res?.results)) {
-        matchedCount = filterCatalogForDubHub(res.results, hub).length;
+        matchedItems = filterCatalogForDubHub(res.results, hub);
       }
     } catch {
-      matchedCount = null;
+      matchedItems = [];
     }
   }
 
-  const baseMeta = buildDubHubSeoMeta(hub, origin);
-  if (matchedCount !== null && matchedCount > 0) {
-    const countPrefix = `${matchedCount}+ verified titles — `;
+  const baseMeta = buildDubHubSeoMeta(hub, origin, publicSiteUrl, matchedItems);
+  const hubHeading =
+    hub.kind === 'free'
+      ? `Free ${hub.languageLabel ? `${hub.languageLabel} ` : ''}Dubbed Anime List`
+      : hub.kind === 'ott' && hub.platformLabel
+        ? `${hub.platformLabel}${hub.languageLabel ? ` ${hub.languageLabel}` : ''} Dubbed Anime List`
+        : `${hub.languageLabel || 'Regional'} Dubbed Anime List`;
+  const hubNavLinks = [
+    { label: 'Tamil Dubbed Anime', path: '/tamil-dubbed-anime' },
+    { label: 'Hindi Dubbed Anime', path: '/hindi-dubbed-anime' },
+    { label: 'Telugu Dubbed Anime', path: '/telugu-dubbed-anime' },
+    { label: 'Crunchyroll Dubs', path: '/crunchyroll-dubbed-anime' },
+    { label: 'Sony LIV Dubs', path: '/sonyliv-dubbed-anime' },
+    { label: 'Netflix Dubs', path: '/netflix-dubbed-anime' },
+  ];
+
+  if (matchedItems.length > 0) {
+    const countPrefix = `${matchedItems.length}+ verified titles — `;
     const enrichedDescription = `${countPrefix}${baseMeta.description}`.slice(0, 220);
     let enrichedJsonLd = baseMeta.jsonLd;
     try {
       const parsedLd = baseMeta.jsonLd ? JSON.parse(baseMeta.jsonLd) : {};
       parsedLd.description = enrichedDescription;
-      parsedLd.numberOfItems = matchedCount;
-      enrichedJsonLd = JSON.stringify(parsedLd);
+      parsedLd.numberOfItems = matchedItems.length;
+      enrichedJsonLd = JSON.stringify(parsedLd)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026');
     } catch {
       // keep base jsonLd
     }
@@ -567,11 +658,28 @@ export async function resolveDubHubSeoResponse(params: {
         ...baseMeta,
         description: enrichedDescription,
         jsonLd: enrichedJsonLd,
+        noscriptHtml: buildCatalogNoScriptFallbackHtml(
+          hubHeading,
+          enrichedDescription,
+          matchedItems,
+          hubNavLinks
+        ),
       },
       RewriterCtor
     );
   }
 
-  return applySeoMetaWithHtmlRewriter(baseHtmlResponse, baseMeta, RewriterCtor);
+  return applySeoMetaWithHtmlRewriter(
+    baseHtmlResponse,
+    {
+      ...baseMeta,
+      noscriptHtml: buildCatalogNoScriptFallbackHtml(
+        hubHeading,
+        baseMeta.description,
+        [],
+        hubNavLinks
+      ),
+    },
+    RewriterCtor
+  );
 }
-

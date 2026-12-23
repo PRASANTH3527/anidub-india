@@ -25,7 +25,7 @@ import {
   buildDubHubSeoMeta,
   filterCatalogForDubHub,
 } from '../utils/dubHubs';
-import { updateDocumentSeoMeta } from '../utils/seoMeta';
+import { resolveActiveSiteOrigin, updateDocumentSeoMeta } from '../utils/seoMeta';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from './Toast';
 import { useVoiceSearch } from '../hooks/useVoiceSearch';
@@ -83,10 +83,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     setSearchQuery('');
     setUpcomingOnly(false);
     setRemoteHubItems([]);
-    const origin =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'https://anidub.in';
+    const origin = resolveActiveSiteOrigin();
     const seoPayload = buildDubHubSeoMeta(hubRoute, origin);
     updateDocumentSeoMeta(seoPayload);
   }, [hubRoute]);

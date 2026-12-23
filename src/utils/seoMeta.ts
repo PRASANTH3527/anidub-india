@@ -185,12 +185,16 @@ export interface SeoMetaPayload {
   alternates?: SeoHreflangAlternate[];
   jsonLd?: string;
   breadcrumbJsonLd?: string;
+  faqJsonLd?: string;
+  noscriptHtml?: string;
 }
 
 export interface HTMLRewriterElementLike {
   setInnerContent: (content: string, options?: { html?: boolean }) => unknown;
   setAttribute: (name: string, value: string) => unknown;
   append?: (content: string, options?: { html?: boolean }) => unknown;
+  prepend?: (content: string, options?: { html?: boolean }) => unknown;
+  remove?: () => unknown;
 }
 
 export interface HTMLRewriterHandlerLike {
@@ -283,7 +287,7 @@ export function filterAnimeByLanguage<
 }
 
 export function resolveCanonicalOrigin(
-  _rawOrigin?: string,
+  rawOrigin?: string,
   configuredSiteUrl?: string | null
 ): string {
   if (typeof configuredSiteUrl === 'string' && configuredSiteUrl.trim()) {
@@ -293,10 +297,45 @@ export function resolveCanonicalOrigin(
         return parsed.origin;
       }
     } catch {
-      // Fall back to default canonical origin when PUBLIC_SITE_URL is malformed
+      // Fall through to active request/window origin when PUBLIC_SITE_URL is malformed
+    }
+  }
+  if (typeof rawOrigin === 'string' && rawOrigin.trim()) {
+    try {
+      const parsed = new URL(rawOrigin.trim());
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+  if (typeof window !== 'undefined') {
+    const viteSiteUrl =
+      typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: Record<string, unknown> })?.env?.VITE_PUBLIC_SITE_URL;
+    if (typeof viteSiteUrl === 'string' && viteSiteUrl.trim()) {
+      try {
+        const parsed = new URL(viteSiteUrl.trim());
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Ignore malformed VITE_PUBLIC_SITE_URL
+      }
+    }
+    if (window.location?.origin && window.location.origin !== 'null') {
+      return window.location.origin;
     }
   }
   return SITE_ORIGIN;
+}
+
+export function resolveActiveSiteOrigin(
+  rawOrigin?: string,
+  configuredSiteUrl?: string | null
+): string {
+  return resolveCanonicalOrigin(rawOrigin, configuredSiteUrl);
 }
 
 function resolveOrigin(rawOrigin?: string, configuredSiteUrl?: string | null): string {
@@ -304,9 +343,10 @@ function resolveOrigin(rawOrigin?: string, configuredSiteUrl?: string | null): s
 }
 
 function resolveAbsoluteImageUrl(rawImage: unknown, origin: string): string {
-  if (typeof rawImage !== 'string') return DEFAULT_OG_IMAGE;
+  const fallbackImg = `${origin}/social-banner.png`;
+  if (typeof rawImage !== 'string') return fallbackImg;
   const trimmed = rawImage.trim();
-  if (!trimmed) return DEFAULT_OG_IMAGE;
+  if (!trimmed) return fallbackImg;
   if (trimmed.startsWith('https://')) return trimmed;
   if (trimmed.startsWith('http://')) {
     return `https://${trimmed.slice('http://'.length)}`;
@@ -314,7 +354,7 @@ function resolveAbsoluteImageUrl(rawImage: unknown, origin: string): string {
   if (trimmed.startsWith('/')) {
     return `${origin}${trimmed}`;
   }
-  return DEFAULT_OG_IMAGE;
+  return fallbackImg;
 }
 
 function truncateDescription(text: string, maxLen = 158): string {
@@ -488,6 +528,510 @@ export interface BuildAnimeSeoOptions {
   userAverageRating?: number | null;
   userRatingCount?: number | null;
   publicSiteUrl?: string | null;
+  sameAsUrls?: string[];
+}
+
+export interface AnimeFaqEntry {
+  question: string;
+  answer: string;
+}
+
+export interface AnimeExploreMoreLink {
+  label: string;
+  path: string;
+  kind: 'language' | 'ott';
+}
+
+const INDEXABLE_LANGUAGE_HUB_SLUGS = new Set([
+  'tamil',
+  'hindi',
+  'telugu',
+  'malayalam',
+  'kannada',
+]);
+
+const INDEXABLE_OTT_HUBS: Array<{ slug: string; label: string; aliases: string[] }> = [
+  { slug: 'crunchyroll', label: 'Crunchyroll', aliases: ['crunchyroll'] },
+  { slug: 'sonyliv', label: 'Sony LIV', aliases: ['sonyliv', 'sony liv', 'sony-liv'] },
+  { slug: 'netflix', label: 'Netflix', aliases: ['netflix'] },
+  {
+    slug: 'prime-video',
+    label: 'Prime Video',
+    aliases: ['prime video', 'amazon prime', 'amazon prime video', 'prime-video'],
+  },
+  {
+    slug: 'jiohotstar',
+    label: 'JioHotstar',
+    aliases: ['jiohotstar', 'jio hotstar', 'hotstar', 'disney+ hotstar', 'disney hotstar'],
+  },
+];
+
+export function extractConfiguredSameAsUrls(input?: unknown): string[] {
+  const candidates: string[] = [];
+  const pushValid = (raw: unknown) => {
+    if (typeof raw !== 'string') return;
+    for (const token of raw.split(/[\s,]+/)) {
+      const trimmed = token.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' && parsed.hostname && !candidates.includes(parsed.toString())) {
+          candidates.push(parsed.toString());
+        }
+      } catch {
+        // Ignore invalid URLs
+      }
+    }
+  };
+
+  if (Array.isArray(input)) {
+    for (const item of input) pushValid(item);
+  } else if (typeof input === 'string') {
+    pushValid(input);
+  } else if (input && typeof input === 'object') {
+    const rec = input as Record<string, unknown>;
+    pushValid(rec.PUBLIC_SOCIAL_SAME_AS);
+    pushValid(rec.PUBLIC_INSTAGRAM_URL);
+    pushValid(rec.PUBLIC_TELEGRAM_URL);
+    pushValid(rec.PUBLIC_YOUTUBE_URL);
+  }
+
+  return candidates;
+}
+
+function extractVerifiedDubLanguagesStrict(rawLanguages: unknown): string[] {
+  const tokens = Array.isArray(rawLanguages)
+    ? rawLanguages.map(String)
+    : typeof rawLanguages === 'string' && rawLanguages.trim().length > 0
+      ? rawLanguages.split(/[,/|•+]+/)
+      : [];
+
+  return Array.from(
+    new Set(
+      tokens
+        .map((l) => normalizeLanguageName(l))
+        .filter((l) => Boolean(l) && !isExcludedLanguage(l))
+    )
+  );
+}
+
+function extractVerifiedPlatformsStrict(anime: Record<string, unknown>): string[] {
+  const names: string[] = [];
+  const pushClean = (val: unknown) => {
+    if (typeof val !== 'string') return;
+    for (const token of val.split(/[|,/•]+/)) {
+      const cleaned = token.split('::')[0]?.trim();
+      if (
+        cleaned &&
+        cleaned.toLowerCase() !== 'tba' &&
+        cleaned.toLowerCase() !== 'unknown' &&
+        !names.some((existing) => existing.toLowerCase() === cleaned.toLowerCase())
+      ) {
+        names.push(cleaned);
+      }
+    }
+  };
+
+  const rawPlatform = anime.platform ?? anime.platforms;
+  if (typeof rawPlatform === 'string') {
+    pushClean(rawPlatform);
+  } else if (Array.isArray(rawPlatform)) {
+    for (const item of rawPlatform) {
+      if (typeof item === 'string') pushClean(item);
+      else if (item && typeof item === 'object') {
+        pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+      }
+    }
+  }
+
+  const rawPartners = anime.platforms_data ?? anime.streaming_partners ?? anime.streaming_links;
+  if (typeof rawPartners === 'string' && rawPartners.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawPartners);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === 'object') {
+            pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+  } else if (Array.isArray(rawPartners)) {
+    for (const item of rawPartners) {
+      if (item && typeof item === 'object') {
+        pushClean((item as Record<string, unknown>).name ?? (item as Record<string, unknown>).platform);
+      }
+    }
+  }
+
+  if (typeof anime.matrix_platforms === 'string') {
+    pushClean(anime.matrix_platforms);
+  }
+
+  return names;
+}
+
+function formatReadableList(items: string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+function parseMixedEntriesArray(anime: Record<string, unknown>): Array<Record<string, unknown>> {
+  const raw = anime.mixed_entries ?? anime.mixedEntries;
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function extractVerifiedSeasonEpisodeSummary(anime: Record<string, unknown>): {
+  isMovie: boolean;
+  seasonCount: number;
+  episodeCount: number;
+  summaryText: string;
+} {
+  const title = String(anime.title || '').trim() || 'This anime';
+  const animeType = String(anime.type || '').toLowerCase();
+  const isMovie = animeType.includes('movie');
+  if (isMovie) {
+    return {
+      isMovie: true,
+      seasonCount: 0,
+      episodeCount: 1,
+      summaryText: `${title} is listed as a feature-length anime movie.`,
+    };
+  }
+
+  const mixedEntries = parseMixedEntriesArray(anime);
+  let seasonCount = 0;
+  let releasedEpisodesFromMixed = 0;
+
+  if (mixedEntries.length > 0) {
+    const seasonEntries = mixedEntries.filter((entry) => {
+      const entryType = String(entry.type || entry.format || '').toLowerCase();
+      return !entryType.includes('movie');
+    });
+    const seasonKeys = new Set<string>();
+    for (const entry of seasonEntries) {
+      const seasonNum = Number(entry.season ?? entry.seasonNumber ?? entry.season_number);
+      const seasonLabel = String(entry.name || entry.title || '').trim().toLowerCase();
+      if (Number.isFinite(seasonNum) && seasonNum > 0) {
+        seasonKeys.add(`s:${seasonNum}`);
+      } else if (seasonLabel) {
+        seasonKeys.add(`l:${seasonLabel}`);
+      }
+
+      const rawParts = Array.isArray(entry.parts)
+        ? entry.parts
+        : Array.isArray(entry.arcs)
+          ? entry.arcs
+          : [];
+      if (rawParts.length > 0) {
+        for (const rawPart of rawParts) {
+          if (!rawPart || typeof rawPart !== 'object') continue;
+          const part = rawPart as Record<string, unknown>;
+          const partStatus = String(part.status || '').toLowerCase();
+          if (partStatus.includes('upcoming')) continue;
+          const partEps = Number(part.episodes ?? part.episodesCount ?? part.episodeCount);
+          if (Number.isFinite(partEps) && partEps > 0) {
+            releasedEpisodesFromMixed += Math.round(partEps);
+          }
+        }
+      } else {
+        const entryStatus = String(entry.status || '').toLowerCase();
+        if (!entryStatus.includes('upcoming')) {
+          const entryEps = Number(entry.episodes ?? entry.episodesCount ?? entry.episodeCount);
+          if (Number.isFinite(entryEps) && entryEps > 0) {
+            releasedEpisodesFromMixed += Math.round(entryEps);
+          }
+        }
+      }
+    }
+    seasonCount = seasonKeys.size > 0 ? seasonKeys.size : seasonEntries.length;
+  }
+
+  const rawSeasons = Number(anime.seasons_count ?? anime.seasonsCount ?? anime.seasons);
+  if (seasonCount <= 0 && Number.isFinite(rawSeasons) && rawSeasons > 0) {
+    seasonCount = Math.round(rawSeasons);
+  }
+
+  const rawEpisodes = Number(
+    anime.episodes_count ?? anime.episodesCount ?? anime.episodes ?? anime.episode_count
+  );
+  const directEpisodeCount = Number.isFinite(rawEpisodes) && rawEpisodes > 0 ? Math.round(rawEpisodes) : 0;
+  const episodeCount =
+    releasedEpisodesFromMixed > 0
+      ? Math.max(releasedEpisodesFromMixed, directEpisodeCount)
+      : directEpisodeCount;
+
+  if (seasonCount > 0 && episodeCount > 0) {
+    const sLabel = seasonCount === 1 ? '1 season' : `${seasonCount} seasons`;
+    const eLabel = episodeCount === 1 ? '1 episode' : `${episodeCount} episodes`;
+    return {
+      isMovie: false,
+      seasonCount,
+      episodeCount,
+      summaryText: `${title} has ${sLabel} and ${eLabel} listed as released in the AniDub India catalog.`,
+    };
+  }
+  if (episodeCount > 0) {
+    const eLabel = episodeCount === 1 ? '1 episode' : `${episodeCount} episodes`;
+    return {
+      isMovie: false,
+      seasonCount,
+      episodeCount,
+      summaryText: `${title} has ${eLabel} listed in the AniDub India catalog.`,
+    };
+  }
+  if (seasonCount > 0) {
+    const sLabel = seasonCount === 1 ? '1 season' : `${seasonCount} seasons`;
+    return {
+      isMovie: false,
+      seasonCount,
+      episodeCount: 0,
+      summaryText: `${title} is listed with ${sLabel}; exact episode counts are still being verified.`,
+    };
+  }
+
+  return {
+    isMovie: false,
+    seasonCount: 0,
+    episodeCount: 0,
+    summaryText: `Verified season and episode counts for ${title} are currently TBA or awaiting verification on AniDub India.`,
+  };
+}
+
+/**
+ * Generates strictly D1-backed, factual FAQs for an anime detail page.
+ * Never hallucinates dub languages, OTT platforms, or unverified episode counts.
+ */
+export function buildAnimeFaqEntries(anime: Record<string, unknown>): AnimeFaqEntry[] {
+  const title = String(anime.title || '').trim() || 'This anime';
+  const dubLanguages = extractVerifiedDubLanguagesStrict(
+    anime.languages ?? anime.language ?? anime.dub ?? anime.dubbedLanguages
+  );
+  const platforms = extractVerifiedPlatformsStrict(anime);
+  const countInfo = extractVerifiedSeasonEpisodeSummary(anime);
+
+  const keyLangs = ['Tamil', 'Telugu', 'Hindi'];
+  const presentKeyLangs = keyLangs.filter((lang) =>
+    dubLanguages.some((d) => d.toLowerCase() === lang.toLowerCase())
+  );
+  let langAnswer: string;
+  if (dubLanguages.length === 0) {
+    langAnswer = `Official Indian-language audio details for ${title} are currently being verified on AniDub India.`;
+  } else if (presentKeyLangs.length > 0) {
+    const allFormatted = formatReadableList(dubLanguages);
+    const missingKeyLangs = keyLangs.filter((lang) => !presentKeyLangs.includes(lang));
+    langAnswer =
+      missingKeyLangs.length > 0
+        ? `Yes. ${title} is listed with verified ${allFormatted} audio in India. ${formatReadableList(missingKeyLangs)} dub availability is not currently verified on AniDub India.`
+        : `Yes. ${title} is listed with verified ${allFormatted} audio in India on AniDub India.`;
+  } else {
+    langAnswer = `Tamil, Telugu, and Hindi dubs are not currently verified for ${title}. It is listed with ${formatReadableList(dubLanguages)} audio on AniDub India.`;
+  }
+
+  const platformAnswer =
+    platforms.length > 0
+      ? `You can legally watch ${title} in India on ${formatReadableList(platforms)}. Availability and audio tracks may vary by season and region.`
+      : `Official Indian OTT availability for ${title} is currently being verified on AniDub India.`;
+
+  return [
+    {
+      question: `Is ${title} available in Tamil, Telugu, or Hindi dub?`,
+      answer: langAnswer,
+    },
+    {
+      question: `Where can I legally watch ${title} dubbed in India?`,
+      answer: platformAnswer,
+    },
+    {
+      question: `How many seasons and episodes of ${title} are available?`,
+      answer: countInfo.summaryText,
+    },
+  ];
+}
+
+/**
+ * Generates Schema.org FAQPage JSON-LD matching the exact 3 FAQs rendered on the page.
+ */
+export function buildAnimeFaqJsonLd(
+  anime: Record<string, unknown>,
+  _originInput?: string,
+  _fallbackIdOrSlug?: string,
+  _options?: BuildAnimeSeoOptions
+): string {
+  const entries = buildAnimeFaqEntries(anime);
+  return serializeSafeJsonLd({
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: entries.map((entry) => ({
+      '@type': 'Question',
+      name: entry.question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: entry.answer,
+      },
+    })),
+  });
+}
+
+/**
+ * Builds compact internal linking targets to indexable language and OTT landing pages
+ * based strictly on an anime's verified languages and OTT platforms.
+ */
+export function buildAnimeExploreMoreLinks(anime: Record<string, unknown>): AnimeExploreMoreLink[] {
+  const links: AnimeExploreMoreLink[] = [];
+  const seenPaths = new Set<string>();
+
+  const dubLanguages = extractVerifiedDubLanguagesStrict(
+    anime.languages ?? anime.language ?? anime.dub ?? anime.dubbedLanguages
+  );
+  for (const lang of dubLanguages) {
+    const slug = getLanguageSlug(lang);
+    if (!INDEXABLE_LANGUAGE_HUB_SLUGS.has(slug)) continue;
+    const path = `/${slug}-dubbed-anime`;
+    if (seenPaths.has(path)) continue;
+    seenPaths.add(path);
+    links.push({
+      label: `More ${lang} Anime`,
+      path,
+      kind: 'language',
+    });
+  }
+
+  const platforms = extractVerifiedPlatformsStrict(anime);
+  for (const plat of platforms) {
+    const normalized = plat.toLowerCase().replace(/\s+/g, ' ').trim();
+    const matchedHub = INDEXABLE_OTT_HUBS.find((hub) =>
+      hub.aliases.some((alias) => normalized === alias || normalized.includes(alias))
+    );
+    if (!matchedHub) continue;
+    const path = `/${matchedHub.slug}-dubbed-anime`;
+    if (seenPaths.has(path)) continue;
+    seenPaths.add(path);
+    links.push({
+      label: `More on ${matchedHub.label}`,
+      path,
+      kind: 'ott',
+    });
+  }
+
+  return links;
+}
+
+/**
+ * Generates a clean `<noscript>` semantic HTML summary for crawlers that parse initial HTML
+ * before executing client JavaScript. Strictly mirrors visible page data.
+ */
+export function buildAnimeNoScriptFallbackHtml(
+  anime: Record<string, unknown>,
+  meta: Pick<SeoMetaPayload, 'title' | 'description' | 'canonicalUrl'>,
+  faqEntries?: AnimeFaqEntry[]
+): string {
+  const title = String(anime.title || '').trim() || 'Anime Details';
+  const dubLanguages = extractVerifiedDubLanguagesStrict(
+    anime.languages ?? anime.language ?? anime.dub ?? anime.dubbedLanguages
+  );
+  const platforms = extractVerifiedPlatformsStrict(anime);
+  const countInfo = extractVerifiedSeasonEpisodeSummary(anime);
+  const rawSynopsis = String(anime.synopsis || anime.description || '').replace(/<[^>]*>/g, '').trim();
+  const synopsis = rawSynopsis || meta.description;
+  const faqs = Array.isArray(faqEntries) && faqEntries.length > 0 ? faqEntries : buildAnimeFaqEntries(anime);
+  const exploreLinks = buildAnimeExploreMoreLinks(anime);
+
+  const metaItems: string[] = [];
+  if (dubLanguages.length > 0) {
+    metaItems.push(`<li><strong>Indian Audio:</strong> ${escapeXml(dubLanguages.join(', '))}</li>`);
+  }
+  if (platforms.length > 0) {
+    metaItems.push(`<li><strong>Where to Watch:</strong> ${escapeXml(platforms.join(', '))}</li>`);
+  }
+  if (countInfo.isMovie) {
+    metaItems.push('<li><strong>Format:</strong> Movie</li>');
+  } else if (countInfo.episodeCount > 0 || countInfo.seasonCount > 0) {
+    const parts: string[] = [];
+    if (countInfo.seasonCount > 0) parts.push(`${countInfo.seasonCount} season${countInfo.seasonCount === 1 ? '' : 's'}`);
+    if (countInfo.episodeCount > 0) parts.push(`${countInfo.episodeCount} episode${countInfo.episodeCount === 1 ? '' : 's'}`);
+    metaItems.push(`<li><strong>Episodes:</strong> ${escapeXml(parts.join(' · '))}</li>`);
+  }
+
+  const faqHtml = faqs
+    .map(
+      (f) =>
+        `<div><h3>${escapeXml(f.question)}</h3><p>${escapeXml(f.answer)}</p></div>`
+    )
+    .join('');
+
+  const linksHtml =
+    exploreLinks.length > 0
+      ? `<nav aria-label="Explore More"><ul>${exploreLinks
+          .map((l) => `<li><a href="${escapeXml(l.path)}">${escapeXml(l.label)}</a></li>`)
+          .join('')}</ul></nav>`
+      : '';
+
+  return `<noscript><main><h1>${escapeXml(title)}</h1>${
+    synopsis ? `<p>${escapeXml(synopsis)}</p>` : ''
+  }${metaItems.length > 0 ? `<ul>${metaItems.join('')}</ul>` : ''}<section><h2>Frequently Asked Questions</h2>${faqHtml}</section>${linksHtml}</main></noscript>`;
+}
+
+/**
+ * Generates a lightweight `<noscript>` catalog links summary for `/`, `/explore`,
+ * and language/OTT hub pages so crawlers always see real catalog titles & links.
+ */
+export function buildCatalogNoScriptFallbackHtml(
+  heading: string,
+  description: string,
+  items: ReadonlyArray<{ id?: unknown; slug?: unknown; title?: unknown; languages?: unknown }>,
+  navLinks?: ReadonlyArray<{ label: string; path: string }>
+): string {
+  const safeItems = Array.isArray(items)
+    ? items
+        .filter((item) => item && (item.slug || item.id) && item.title)
+        .slice(0, 24)
+    : [];
+
+  const itemsHtml =
+    safeItems.length > 0
+      ? `<ul>${safeItems
+          .map((item) => {
+            const href = `/anime/${encodeURIComponent(String(item.slug || item.id))}`;
+            const title = String(item.title || '').trim();
+            const rawLangs = Array.isArray(item.languages)
+              ? item.languages.join(', ')
+              : typeof item.languages === 'string'
+                ? item.languages
+                : '';
+            const suffix = rawLangs ? ` (${rawLangs})` : '';
+            return `<li><a href="${escapeXml(href)}">${escapeXml(title)}${escapeXml(suffix)}</a></li>`;
+          })
+          .join('')}</ul>`
+      : '';
+
+  const navHtml =
+    Array.isArray(navLinks) && navLinks.length > 0
+      ? `<nav aria-label="Browse by Language and Platform"><ul>${navLinks
+          .map((l) => `<li><a href="${escapeXml(l.path)}">${escapeXml(l.label)}</a></li>`)
+          .join('')}</ul></nav>`
+      : '';
+
+  return `<noscript><main><h1>${escapeXml(heading)}</h1>${
+    description ? `<p>${escapeXml(description)}</p>` : ''
+  }${itemsHtml}${navHtml}</main></noscript>`;
 }
 
 /**
@@ -735,11 +1279,13 @@ const DEFAULT_SEO_BY_LOCALE: Record<string, { title: string; description: string
 export function buildDefaultSiteJsonLd(
   originInput?: string,
   descriptionInput?: string,
-  configuredSiteUrl?: string | null
+  configuredSiteUrl?: string | null,
+  sameAsInput?: unknown
 ): string {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const rootUrl = `${origin}/`;
   const description = descriptionInput || DEFAULT_SITE_DESCRIPTION;
+  const sameAs = extractConfiguredSameAsUrls(sameAsInput);
 
   return serializeSafeJsonLd({
     '@context': 'https://schema.org',
@@ -766,6 +1312,7 @@ export function buildDefaultSiteJsonLd(
         name: SITE_NAME,
         url: rootUrl,
         logo: `${origin}/logo.png`,
+        ...(sameAs.length > 0 ? { sameAs } : {}),
       },
     ],
   });
@@ -775,7 +1322,8 @@ export function buildDefaultSeoMeta(
   originInput?: string,
   uiLocale?: string | null,
   pathnameInput = '/',
-  configuredSiteUrl?: string | null
+  configuredSiteUrl?: string | null,
+  sameAsInput?: unknown
 ): SeoMetaPayload {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const normalizedLocale = normalizeTranslationLocale(uiLocale) || 'en';
@@ -806,7 +1354,7 @@ export function buildDefaultSeoMeta(
       .map((c) => c.ogLocale)
       .filter((loc) => loc !== localeCfg.ogLocale),
     alternates: buildHreflangAlternates(baseCanonical),
-    jsonLd: buildDefaultSiteJsonLd(origin, description, configuredSiteUrl),
+    jsonLd: buildDefaultSiteJsonLd(origin, description, configuredSiteUrl, sameAsInput),
   };
 }
 
@@ -814,7 +1362,8 @@ export function buildRouteSeoMeta(
   pathname: string,
   originInput?: string,
   uiLocale?: string | null,
-  configuredSiteUrl?: string | null
+  configuredSiteUrl?: string | null,
+  sameAsInput?: unknown
 ): SeoMetaPayload {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const cleanPath = (pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
@@ -825,7 +1374,7 @@ export function buildRouteSeoMeta(
     const description =
       'Explore and filter 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, Kannada, and Bengali audio across Indian OTT platforms on AniDub India.';
     return {
-      ...buildDefaultSeoMeta(origin, uiLocale, '/explore', configuredSiteUrl),
+      ...buildDefaultSeoMeta(origin, uiLocale, '/explore', configuredSiteUrl, sameAsInput),
       title,
       ogTitle: title,
       description,
@@ -846,7 +1395,7 @@ export function buildRouteSeoMeta(
     const description =
       'Track weekly episode release times for ongoing Hindi, Tamil, and Telugu anime simulcasts in India across Crunchyroll, JioHotstar, Netflix, and Prime Video on AniDub India.';
     return {
-      ...buildDefaultSeoMeta(origin, uiLocale, '/schedule', configuredSiteUrl),
+      ...buildDefaultSeoMeta(origin, uiLocale, '/schedule', configuredSiteUrl, sameAsInput),
       title,
       ogTitle: title,
       description,
@@ -861,7 +1410,7 @@ export function buildRouteSeoMeta(
     };
   }
 
-  return buildDefaultSeoMeta(origin, uiLocale, cleanPath, configuredSiteUrl);
+  return buildDefaultSeoMeta(origin, uiLocale, cleanPath, configuredSiteUrl, sameAsInput);
 }
 
 export function buildAnimeSeoMeta(
@@ -936,6 +1485,14 @@ export function buildAnimeSeoMeta(
 
   const fullTitle = `${title} (${topLangsFormatted} Dub) — Where to Watch in India | AniDub India`;
 
+  const faqEntries = buildAnimeFaqEntries(anime);
+  const faqJsonLd = buildAnimeFaqJsonLd(anime, originInput, fallbackIdOrSlug, options);
+  const noscriptHtml = buildAnimeNoScriptFallbackHtml(
+    anime,
+    { title: fullTitle, description, canonicalUrl },
+    faqEntries
+  );
+
   return {
     title: fullTitle,
     ogTitle: fullTitle,
@@ -951,6 +1508,8 @@ export function buildAnimeSeoMeta(
     alternates: buildHreflangAlternates(baseCanonicalUrl, options?.availableLocales),
     jsonLd: buildAnimeJsonLd(anime, originInput, fallbackIdOrSlug, options),
     breadcrumbJsonLd: buildAnimeBreadcrumbJsonLd(anime, originInput, fallbackIdOrSlug, options),
+    faqJsonLd,
+    noscriptHtml,
   };
 }
 
@@ -972,7 +1531,7 @@ export function buildLanguageSeoMeta(
     title: fullTitle,
     ogTitle: fullTitle,
     description,
-    image: DEFAULT_OG_IMAGE,
+    image: `${origin}/social-banner.png`,
     canonicalUrl,
     ogType: 'website',
     htmlLang: localized.lang,
@@ -1064,6 +1623,38 @@ class FallbackStringHtmlRewriter implements HTMLRewriterLike {
               });
               if (appended.length > 0) {
                 html = html.replace(/<\/head>/i, `${appended.join('')}</head>`);
+              }
+            } else if (selector === 'body') {
+              const prepended: string[] = [];
+              const appended: string[] = [];
+              await handlers.element({
+                setInnerContent() {},
+                setAttribute() {},
+                prepend(content) {
+                  prepended.push(content);
+                },
+                append(content) {
+                  appended.push(content);
+                },
+              });
+              if (prepended.length > 0) {
+                html = html.replace(/<body\b([^>]*)>/i, (match) => `${match}${prepended.join('')}`);
+              }
+              if (appended.length > 0) {
+                html = html.replace(/<\/body>/i, `${appended.join('')}</body>`);
+              }
+            } else if (selector === 'link[rel="alternate"][hreflang]') {
+              let shouldRemove = false;
+              await handlers.element({
+                setInnerContent() {},
+                setAttribute() {},
+                remove() {
+                  shouldRemove = true;
+                },
+              });
+              if (shouldRemove) {
+                html = html.replace(/<link\b[^>]*\brel=["']alternate["'][^>]*\bhreflang=["'][^"']*["'][^>]*\/?>\s*/gi, '');
+                html = html.replace(/<link\b[^>]*\bhreflang=["'][^"']*["'][^>]*\brel=["']alternate["'][^>]*\/?>\s*/gi, '');
               }
             } else {
               const attrMatch = selector.match(/^(meta|link)\[([a-zA-Z0-9_-]+)="([^"]+)"\]$/);
@@ -1207,6 +1798,13 @@ export function applySeoMetaWithHtmlRewriter(
         }
       },
     })
+    .on('link[rel="alternate"][hreflang]', {
+      element(el) {
+        if (typeof el.remove === 'function') {
+          el.remove();
+        }
+      },
+    })
     .on('head', {
       element(el) {
         if (typeof el.append !== 'function') return;
@@ -1220,9 +1818,13 @@ export function applySeoMetaWithHtmlRewriter(
           }
         }
         if (Array.isArray(meta.alternates)) {
+          const seenHreflangs = new Set<string>();
           for (const alt of meta.alternates) {
+            const hlKey = String(alt.hreflang || '').toLowerCase();
+            if (!hlKey || seenHreflangs.has(hlKey)) continue;
+            seenHreflangs.add(hlKey);
             headTags.push(
-              `<link rel="alternate" hreflang="${escapeXml(alt.hreflang)}" href="${escapeXml(alt.href)}" />`
+              `<link rel="alternate" hreflang="${escapeXml(alt.hreflang)}" href="${escapeXml(alt.href)}" data-managed-hreflang="true" />`
             );
           }
         }
@@ -1231,8 +1833,20 @@ export function applySeoMetaWithHtmlRewriter(
             `<script type="application/ld+json" data-seo-breadcrumb="true">${meta.breadcrumbJsonLd}</script>`
           );
         }
+        if (meta.faqJsonLd) {
+          headTags.push(
+            `<script type="application/ld+json" data-seo-faq="true">${meta.faqJsonLd}</script>`
+          );
+        }
         if (headTags.length > 0) {
           el.append(`\n  ${headTags.join('\n  ')}\n`, { html: true });
+        }
+      },
+    })
+    .on('body', {
+      element(el) {
+        if (meta.noscriptHtml && typeof el.prepend === 'function') {
+          el.prepend(`\n  ${meta.noscriptHtml}\n`, { html: true });
         }
       },
     });
@@ -1283,8 +1897,9 @@ export async function resolveAnimeSeoResponse(params: {
   baseHtmlResponse: Response;
   RewriterCtor?: HTMLRewriterConstructorLike;
   publicSiteUrl?: string | null;
+  sameAsUrls?: string[];
 }): Promise<Response> {
-  const { request, db, idOrSlug, baseHtmlResponse, RewriterCtor, publicSiteUrl } = params;
+  const { request, db, idOrSlug, baseHtmlResponse, RewriterCtor, publicSiteUrl, sameAsUrls } = params;
   const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
     return baseHtmlResponse;
@@ -1325,7 +1940,7 @@ export async function resolveAnimeSeoResponse(params: {
       try {
         animeRow = await db
           .prepare(
-            `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
+            `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, mixed_entries, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
           )
           .bind(cleanLookup, cleanLookup, cleanLookup)
           .first();
@@ -1333,17 +1948,26 @@ export async function resolveAnimeSeoResponse(params: {
         try {
           animeRow = await db
             .prepare(
-              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
+              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
             )
             .bind(cleanLookup, cleanLookup, cleanLookup)
             .first();
         } catch {
-          animeRow = await db
-            .prepare(
-              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
-            )
-            .bind(cleanLookup, cleanLookup, cleanLookup)
-            .first();
+          try {
+            animeRow = await db
+              .prepare(
+                `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
+              )
+              .bind(cleanLookup, cleanLookup, cleanLookup)
+              .first();
+          } catch {
+            animeRow = await db
+              .prepare(
+                `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
+              )
+              .bind(cleanLookup, cleanLookup, cleanLookup)
+              .first();
+          }
         }
       }
     } catch {
@@ -1427,8 +2051,9 @@ export async function resolveAnimeSeoResponse(params: {
           locale: requestedLocale,
           translation: publishedTranslation,
           publicSiteUrl,
+          sameAsUrls,
         })
-      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname, publicSiteUrl);
+      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname, publicSiteUrl, sameAsUrls);
 
     if (animeRow && db && typeof db === 'object' && cleanLookup) {
       let dbMap = seoMetaCacheByDb.get(db);
@@ -1512,12 +2137,16 @@ export function updateDocumentSeoMeta(meta: SeoMetaPayload): void {
   }
   ogLocaleEl.setAttribute('content', effectiveLocale);
 
-  // Sync managed hreflang alternate links cleanly without duplicating
+  // Remove ALL existing hreflang alternate links so strictly one clean set remains
   document.head
-    .querySelectorAll('link[rel="alternate"][data-managed-hreflang="true"]')
+    .querySelectorAll('link[rel="alternate"][hreflang]')
     .forEach((node) => node.remove());
   const alternates = meta.alternates || buildHreflangAlternates(meta.canonicalUrl);
+  const seenHreflangs = new Set<string>();
   for (const alt of alternates) {
+    const hlKey = String(alt.hreflang || '').toLowerCase();
+    if (!hlKey || seenHreflangs.has(hlKey)) continue;
+    seenHreflangs.add(hlKey);
     const linkEl = document.createElement('link');
     linkEl.setAttribute('rel', 'alternate');
     linkEl.setAttribute('hreflang', alt.hreflang);
@@ -1542,6 +2171,17 @@ export function updateDocumentSeoMeta(meta: SeoMetaPayload): void {
     breadcrumbScript.setAttribute('data-seo-breadcrumb', 'true');
     breadcrumbScript.textContent = meta.breadcrumbJsonLd;
     document.head.appendChild(breadcrumbScript);
+  }
+
+  document.head
+    .querySelectorAll('script[type="application/ld+json"][data-seo-faq="true"]')
+    .forEach((node) => node.remove());
+  if (meta.faqJsonLd) {
+    const faqScript = document.createElement('script');
+    faqScript.setAttribute('type', 'application/ld+json');
+    faqScript.setAttribute('data-seo-faq', 'true');
+    faqScript.textContent = meta.faqJsonLd;
+    document.head.appendChild(faqScript);
   }
 }
 
@@ -1710,6 +2350,23 @@ export function buildDynamicSitemapXml(
   pushEntry(`${origin}/recommendations`, 'weekly', '0.8');
   pushEntry(`${origin}/tierlist`, 'weekly', '0.7');
   pushEntry(`${origin}/chat`, 'daily', '0.6');
+
+  // Primary indexable flat SEO landing pages (Priority 0.9)
+  const indexableFlatLandingPages = [
+    '/tamil-dubbed-anime',
+    '/hindi-dubbed-anime',
+    '/telugu-dubbed-anime',
+    '/malayalam-dubbed-anime',
+    '/kannada-dubbed-anime',
+    '/crunchyroll-dubbed-anime',
+    '/sonyliv-dubbed-anime',
+    '/netflix-dubbed-anime',
+    '/prime-video-dubbed-anime',
+    '/jiohotstar-dubbed-anime',
+  ] as const;
+  for (const landingPath of indexableFlatLandingPages) {
+    pushEntry(`${origin}${landingPath}`, 'daily', '0.9');
+  }
 
   // Dedicated SEO Hub Pages (Free Dubs, Language Hubs, and OTT + Language Hubs)
   pushEntry(`${origin}/free-dubbed-anime`, 'daily', '0.9');

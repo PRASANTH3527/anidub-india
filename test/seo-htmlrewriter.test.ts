@@ -4,8 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   applySeoMetaWithHtmlRewriter,
+  buildAnimeExploreMoreLinks,
+  buildAnimeFaqEntries,
+  buildAnimeFaqJsonLd,
   buildAnimeSeoMeta,
   buildAnimeSharePayload,
+  buildDefaultSiteJsonLd,
+  buildDynamicSitemapXml,
   buildLanguageSeoMeta,
   escapeHtmlMeta,
   filterAnimeByLanguage,
@@ -13,6 +18,7 @@ import {
   type HTMLRewriterHandlerLike,
   type HTMLRewriterLike,
 } from '../src/utils/seoMeta';
+import { parseDubHubPath } from '../src/utils/dubHubs';
 import { onRequest as onAnimePageRequest } from '../functions/anime/[id]';
 import { onRequest as onLanguagePageRequest } from '../functions/dubbed-anime/[language]';
 import { onRequest as onPagesMiddlewareRequest } from '../functions/_middleware';
@@ -354,8 +360,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
     )
   );
   assert.ok(publishedHtml.includes('https://cdn.anidub.in/posters/jjk.jpg'));
-  assert.ok(publishedHtml.includes('<link rel="canonical" href="https://anidub.in/anime/jujutsu-kaisen" />'));
-  assert.equal(publishedHtml.includes('pages.dev'), false);
+  assert.ok(publishedHtml.includes('<link rel="canonical" href="https://anidub-india-a1y.pages.dev/anime/jujutsu-kaisen" />'));
   const ldMatch = publishedHtml.match(
     /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
   );
@@ -368,11 +373,11 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   assert.equal(parsedLd.breadcrumb['@type'], 'BreadcrumbList');
   assert.equal(parsedLd.breadcrumb.itemListElement.length, 3);
   assert.equal(parsedLd.breadcrumb.itemListElement[0].name, 'Home');
-  assert.equal(parsedLd.breadcrumb.itemListElement[0].item, 'https://anidub.in/');
+  assert.equal(parsedLd.breadcrumb.itemListElement[0].item, 'https://anidub-india-a1y.pages.dev/');
   assert.equal(parsedLd.breadcrumb.itemListElement[1].name, 'Explore');
-  assert.equal(parsedLd.breadcrumb.itemListElement[1].item, 'https://anidub.in/explore');
+  assert.equal(parsedLd.breadcrumb.itemListElement[1].item, 'https://anidub-india-a1y.pages.dev/explore');
   assert.equal(parsedLd.breadcrumb.itemListElement[2].name, 'Jujutsu Kaisen');
-  assert.equal(parsedLd.breadcrumb.itemListElement[2].item, 'https://anidub.in/anime/jujutsu-kaisen');
+  assert.equal(parsedLd.breadcrumb.itemListElement[2].item, 'https://anidub-india-a1y.pages.dev/anime/jujutsu-kaisen');
   assert.ok(
     executedQueries.some(
       (sql) =>
@@ -780,8 +785,11 @@ test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDu
   const defaultRobotsBody = await defaultRobotsRes.text();
   assert.ok(defaultRobotsBody.includes('User-agent: *'));
   assert.ok(defaultRobotsBody.includes('Allow: /'));
+  assert.ok(defaultRobotsBody.includes('Allow: /api/anime'));
   assert.ok(defaultRobotsBody.includes('Disallow: /admin'));
-  assert.ok(defaultRobotsBody.includes('Sitemap: https://anidub.in/sitemap.xml'));
+  assert.ok(defaultRobotsBody.includes('Disallow: /api/admin'));
+  assert.equal(/\nDisallow:\s*\/api\/\s*\n/.test(`\n${defaultRobotsBody}\n`), false);
+  assert.ok(defaultRobotsBody.includes('Sitemap: https://anidub-india-a1y.pages.dev/sitemap.xml'));
 
   const customRobotsRes = await onRobotsRequest({
     request: new Request('https://preview.example.com/robots.txt'),
@@ -804,4 +812,305 @@ test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDu
   assert.ok(customSitemapXml.includes('<loc>https://custom.anidub.example/schedule</loc>'));
 });
 
+test('Programmatic SEO: FAQPage JSON-LD, noscript semantic fallback, Explore More links, and Organization sameAs', async () => {
+  // 1. Strict D1-backed FAQs (excludes upcoming parts & never hallucinates missing languages/platforms)
+  const sparseFaqs = buildAnimeFaqEntries({
+    id: 901,
+    slug: 'tba-series',
+    title: 'TBA Mystery Anime',
+    type: 'TV',
+    languages: '',
+    platform: '',
+    episodes_count: 0,
+  });
+  assert.equal(sparseFaqs.length, 3);
+  assert.equal(sparseFaqs[0].question, 'Is TBA Mystery Anime available in Tamil, Telugu, or Hindi dub?');
+  assert.ok(sparseFaqs[0].answer.includes('currently being verified'));
+  assert.equal(sparseFaqs[1].question, 'Where can I legally watch TBA Mystery Anime dubbed in India?');
+  assert.ok(sparseFaqs[1].answer.includes('currently being verified'));
+  assert.equal(sparseFaqs[2].question, 'How many seasons and episodes of TBA Mystery Anime are available?');
+  assert.ok(sparseFaqs[2].answer.includes('TBA'));
 
+  const multiPartAnime = {
+    id: 42,
+    slug: 'demon-slayer',
+    title: 'Demon Slayer',
+    synopsis: 'Tanjiro fights demons to save his sister.',
+    cover_image: 'https://i.ibb.co/example/ds.jpg',
+    languages: 'Tamil, Hindi, Telugu',
+    platform: 'Crunchyroll, Sony LIV',
+    type: 'TV',
+    year: 2019,
+    episodes_count: 12,
+    mixed_entries: JSON.stringify([
+      {
+        type: 'TV Season',
+        season: 1,
+        parts: [
+          { label: 'Part 1', status: 'Completed', episodes: 12 },
+          { label: 'Part 2', status: 'Completed', episodes: 14 },
+          { label: 'Part 3', status: 'Upcoming', episodes: 12 },
+        ],
+      },
+    ]),
+    is_published: 1,
+    status: 'approved',
+  };
+
+  const faqEntries = buildAnimeFaqEntries(multiPartAnime);
+  assert.equal(faqEntries.length, 3);
+  assert.ok(faqEntries[0].answer.includes('Tamil, Hindi, and Telugu'));
+  assert.ok(faqEntries[1].answer.includes('Crunchyroll and Sony LIV'));
+  assert.ok(faqEntries[2].answer.includes('1 season'));
+  assert.ok(faqEntries[2].answer.includes('26 episodes'));
+  assert.equal(faqEntries[2].answer.includes('38 episodes'), false);
+
+  const faqJsonLd = JSON.parse(buildAnimeFaqJsonLd(multiPartAnime));
+  assert.equal(faqJsonLd['@type'], 'FAQPage');
+  assert.equal(faqJsonLd.mainEntity.length, 3);
+  assert.equal(faqJsonLd.mainEntity[0].acceptedAnswer.text, faqEntries[0].answer);
+
+  const exploreLinks = buildAnimeExploreMoreLinks(multiPartAnime);
+  assert.deepEqual(
+    exploreLinks.map((l) => l.path),
+    [
+      '/tamil-dubbed-anime',
+      '/hindi-dubbed-anime',
+      '/telugu-dubbed-anime',
+      '/crunchyroll-dubbed-anime',
+      '/sonyliv-dubbed-anime',
+    ]
+  );
+
+  // 2. Middleware injects TVSeries, BreadcrumbList, FAQPage, and <noscript> summary on /anime/:slug
+  const mockDb = {
+    prepare(sql: string) {
+      let args: unknown[] = [];
+      return {
+        bind(...values: unknown[]) {
+          args = values;
+          return this;
+        },
+        async first<T = Record<string, unknown>>() {
+          if (sql.includes('FROM anime ') && String(args[0]) === 'demon-slayer') {
+            return multiPartAnime as unknown as T;
+          }
+          return null;
+        },
+      };
+    },
+  };
+
+  const mwRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub.in/anime/demon-slayer'),
+    env: { DB: mockDb },
+    next: async () =>
+      new Response(SAMPLE_INDEX_HTML, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+      }),
+  });
+  const mwHtml = await mwRes.text();
+  assert.ok(mwHtml.includes('data-seo-breadcrumb="true"'));
+  assert.ok(mwHtml.includes('data-seo-faq="true"'));
+  assert.ok(mwHtml.includes('"@type":"FAQPage"'));
+  assert.ok(mwHtml.includes('<noscript><main><h1>Demon Slayer</h1>'));
+  assert.ok(mwHtml.includes('Crunchyroll, Sony LIV'));
+  assert.ok(mwHtml.includes('Frequently Asked Questions'));
+  assert.ok(mwHtml.includes('href="/sonyliv-dubbed-anime"'));
+
+  // 3. Organization.sameAs omitted when unset, included when valid HTTPS URLs configured
+  const defaultGraph = JSON.parse(buildDefaultSiteJsonLd('https://anidub.in'));
+  const defaultOrg = defaultGraph['@graph'].find((n: any) => n['@type'] === 'Organization');
+  assert.equal(defaultOrg.sameAs, undefined);
+
+  const sameAsGraph = JSON.parse(
+    buildDefaultSiteJsonLd('https://anidub.in', undefined, undefined, {
+      PUBLIC_INSTAGRAM_URL: 'https://instagram.com/anidubindia',
+      PUBLIC_TELEGRAM_URL: 'https://t.me/anidubindia',
+      PUBLIC_YOUTUBE_URL: 'javascript:alert(1)',
+    })
+  );
+  const sameAsOrg = sameAsGraph['@graph'].find((n: any) => n['@type'] === 'Organization');
+  assert.deepEqual(sameAsOrg.sameAs, [
+    'https://instagram.com/anidubindia',
+    'https://t.me/anidubindia',
+  ]);
+});
+
+test('All 10 indexable language & OTT landing pages parse cleanly, emit CollectionPage + ItemList JSON-LD, and appear at priority 0.9 in sitemap.xml', async () => {
+  const flatRoutes = [
+    '/tamil-dubbed-anime',
+    '/hindi-dubbed-anime',
+    '/telugu-dubbed-anime',
+    '/malayalam-dubbed-anime',
+    '/kannada-dubbed-anime',
+    '/crunchyroll-dubbed-anime',
+    '/sonyliv-dubbed-anime',
+    '/netflix-dubbed-anime',
+    '/prime-video-dubbed-anime',
+    '/jiohotstar-dubbed-anime',
+  ];
+
+  const sitemapXml = buildDynamicSitemapXml([], 'https://anidub.in');
+  const mockHubDb = {
+    prepare() {
+      return {
+        bind() {
+          return {
+            async first<T = Record<string, unknown>>() {
+              return null as T | null;
+            },
+          };
+        },
+        async all<T = Record<string, unknown>>() {
+          return {
+            results: [
+              {
+                id: 1,
+                slug: 'solo-leveling',
+                title: 'Solo Leveling',
+                languages: 'Tamil, Hindi, Telugu',
+                platform: 'Crunchyroll',
+                type: 'TV',
+                rating: 8.9,
+                popularity: 100,
+              },
+              {
+                id: 2,
+                slug: 'spy-x-family',
+                title: 'SPY x FAMILY',
+                languages: 'Tamil, Hindi, Malayalam, Kannada',
+                platform: 'Sony LIV, Netflix, Crunchyroll, Prime Video, JioHotstar',
+                type: 'TV',
+                rating: 8.5,
+                popularity: 95,
+              },
+            ] as unknown as T[],
+          };
+        },
+      };
+    },
+  };
+
+  for (const route of flatRoutes) {
+    const parsed = parseDubHubPath(route);
+    assert.ok(parsed, `parseDubHubPath must match ${route}`);
+    assert.equal(parsed.path, route);
+
+    // Check sitemap priority 0.9
+    const escapedLoc = `<loc>https://anidub.in${route}</loc>`;
+    assert.ok(sitemapXml.includes(escapedLoc), `sitemap.xml must include ${route}`);
+    const entryBlockMatch = sitemapXml.match(
+      new RegExp(`<loc>https://anidub\\.in${route}</loc>[\\s\\S]*?<priority>([^<]+)</priority>`)
+    );
+    assert.equal(entryBlockMatch?.[1], '0.9', `${route} must have sitemap priority 0.9`);
+
+    // Check middleware rewriting with CollectionPage + ItemList JSON-LD
+    const res = await onPagesMiddlewareRequest({
+      request: new Request(`https://anidub.in${route}`),
+      env: { DB: mockHubDb },
+      next: async () =>
+        new Response(SAMPLE_INDEX_HTML, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+        }),
+    });
+    const html = await res.text();
+    assert.ok(html.includes(`Dubbed Anime List (2026) — Official OTT Guide | AniDub India`), route);
+    assert.ok(html.includes(`<link rel="canonical" href="https://anidub.in${route}" />`), route);
+    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    assert.ok(ldMatch && ldMatch[1], `${route} must include JSON-LD`);
+    const ld = JSON.parse(ldMatch[1]);
+    assert.equal(ld['@type'], 'CollectionPage');
+    assert.equal(ld.mainEntity?.['@type'], 'ItemList');
+    assert.ok(ld.mainEntity.itemListElement.length >= 1, `${route} ItemList must have entries`);
+  }
+});
+
+test('Detail page and catalog cards implement FAQ section, Explore More links, and Image SEO attributes', () => {
+  const detailSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/AnimeDetailPage.tsx'),
+    'utf-8'
+  );
+  assert.ok(detailSrc.includes('buildAnimeFaqJsonLd'));
+  assert.ok(detailSrc.includes('buildAnimeFaqEntries'));
+  assert.ok(detailSrc.includes('buildAnimeExploreMoreLinks'));
+  assert.ok(detailSrc.includes('data-testid="detail-explore-more"'));
+  assert.ok(detailSrc.includes('data-testid="detail-faq-section"'));
+  assert.ok(detailSrc.includes('Frequently Asked Questions'));
+  assert.ok(detailSrc.includes('loading="eager"'));
+  assert.ok(detailSrc.includes('fetchPriority="high"'));
+  assert.ok(detailSrc.includes('official Indian dubbed anime poster'));
+
+  const cardSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/AnimeCard.tsx'),
+    'utf-8'
+  );
+  assert.ok(cardSrc.includes('official Indian dubbed anime poster'));
+});
+
+test('GSC Live Test fixes: active origin rewriting on /, KV noscript catalog links, public API robots.txt, and zero duplicate hreflang', async () => {
+  const htmlWithDuplicateHreflang = SAMPLE_INDEX_HTML.replace(
+    '</head>',
+    `  <link rel="alternate" hreflang="x-default" href="https://anidub.in/" />\n  <link rel="alternate" hreflang="en-IN" href="https://anidub.in/" />\n  <link rel="alternate" hreflang="ta-IN" href="https://anidub.in/?lang=ta" />\n  </head>`
+  );
+
+  const mockKv = {
+    async get(key: string) {
+      if (key === 'cache:catalog:p1:l24') {
+        return {
+          data: [
+            { id: 101, slug: 'solo-leveling', title: 'Solo Leveling', languages: 'Tamil, Hindi' },
+            { id: 102, slug: 'dandadan', title: 'Dan Da Dan', languages: 'Hindi, Telugu' },
+          ],
+        };
+      }
+      return null;
+    },
+  };
+
+  const homeRes = await onPagesMiddlewareRequest({
+    request: new Request('https://anidub-india-a1y.pages.dev/'),
+    env: { ANIDUB_CACHE: mockKv },
+    next: async () =>
+      new Response(htmlWithDuplicateHreflang, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+      }),
+  });
+  const homeHtml = await homeRes.text();
+
+  // Active origin used everywhere (no stale https://anidub.in when PUBLIC_SITE_URL is unset)
+  assert.ok(homeHtml.includes('<link rel="canonical" href="https://anidub-india-a1y.pages.dev/" />'));
+  assert.ok(homeHtml.includes('property="og:url" content="https://anidub-india-a1y.pages.dev/"'));
+  assert.ok(homeHtml.includes('property="og:image" content="https://anidub-india-a1y.pages.dev/social-banner.png"'));
+  assert.ok(homeHtml.includes('name="twitter:image" content="https://anidub-india-a1y.pages.dev/social-banner.png"'));
+
+  const ldMatch = homeHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch && ldMatch[1]);
+  const ld = JSON.parse(ldMatch[1]);
+  const wsNode = ld['@graph'].find((n: any) => n['@type'] === 'WebSite');
+  const orgNode = ld['@graph'].find((n: any) => n['@type'] === 'Organization');
+  assert.equal(wsNode.url, 'https://anidub-india-a1y.pages.dev/');
+  assert.equal(orgNode.url, 'https://anidub-india-a1y.pages.dev/');
+  assert.equal(orgNode.logo, 'https://anidub-india-a1y.pages.dev/logo.png');
+
+  // Strictly zero duplicate hreflang links, all matching active origin
+  const hreflangMatches = [...homeHtml.matchAll(/<link\b[^>]*hreflang="([^"]+)"[^>]*href="([^"]+)"/gi)];
+  const seenHl = new Set<string>();
+  for (const m of hreflangMatches) {
+    assert.equal(seenHl.has(m[1]), false, `duplicate hreflang detected: ${m[1]}`);
+    seenHl.add(m[1]);
+    assert.ok(m[2].startsWith('https://anidub-india-a1y.pages.dev/'), `stale hreflang origin: ${m[2]}`);
+  }
+  assert.ok(seenHl.has('x-default'));
+  assert.ok(seenHl.has('en-IN'));
+  assert.ok(seenHl.has('ta-IN'));
+
+  // KV-backed <noscript> catalog links summary injected on /
+  assert.ok(homeHtml.includes('<noscript><main>'));
+  assert.ok(homeHtml.includes('href="/anime/solo-leveling"'));
+  assert.ok(homeHtml.includes('href="/anime/dandadan"'));
+  assert.ok(homeHtml.includes('href="/tamil-dubbed-anime"'));
+});

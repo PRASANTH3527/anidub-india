@@ -10,9 +10,10 @@ export interface PagesRobotsContext {
 
 /**
  * Dynamic `/robots.txt` Cloudflare Pages Function.
- * Allows search crawlers, disallows `/admin` and `/api/`, and advertises
- * the canonical `Sitemap: <origin>/sitemap.xml` URL using `PUBLIC_SITE_URL`
- * when configured (falling back to the canonical site origin).
+ * Allows search crawlers and public read-only catalog API routes (`/api/anime`,
+ * `/api/catalog`, `/api/schedule`), disallows `/admin` and private/admin API routes,
+ * and advertises `Sitemap: <origin>/sitemap.xml` using `PUBLIC_SITE_URL` when
+ * configured (otherwise the active request origin).
  */
 export async function onRequest(context: PagesRobotsContext): Promise<Response> {
   const { request, env } = context;
@@ -29,14 +30,27 @@ export async function onRequest(context: PagesRobotsContext): Promise<Response> 
   }
 
   const configuredSiteUrl =
-    typeof env?.PUBLIC_SITE_URL === 'string' ? env.PUBLIC_SITE_URL : undefined;
+    typeof env?.PUBLIC_SITE_URL === 'string' && env.PUBLIC_SITE_URL.trim()
+      ? env.PUBLIC_SITE_URL.trim()
+      : undefined;
   const canonicalOrigin = resolveCanonicalOrigin(requestOrigin, configuredSiteUrl);
 
   const body = [
     'User-agent: *',
     'Allow: /',
+    'Allow: /api/anime',
+    'Allow: /api/catalog',
+    'Allow: /api/schedule',
     'Disallow: /admin',
-    'Disallow: /api/',
+    'Disallow: /api/admin',
+    'Disallow: /api/user',
+    'Disallow: /api/watchlist',
+    'Disallow: /api/progress',
+    'Disallow: /api/upload',
+    'Disallow: /api/feedback',
+    'Disallow: /api/report',
+    'Disallow: /api/chat',
+    'Disallow: /api/notifications',
     '',
     `Sitemap: ${canonicalOrigin}/sitemap.xml`,
     '',

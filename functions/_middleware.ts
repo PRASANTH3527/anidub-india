@@ -3,6 +3,7 @@ import {
   type HTMLRewriterConstructorLike,
   resolveAnimeSeoResponse,
 } from '../src/utils/seoMeta';
+import type { D1DubHubDbLike } from '../src/utils/dubHubs';
 import { withSecurityHeaders } from '../src/server/routes/shared';
 
 export interface PagesMiddlewareContext {
@@ -62,20 +63,127 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
       ? env.PUBLIC_SITE_URL.trim()
       : undefined;
 
+  const {
+    applySeoMetaWithHtmlRewriter,
+    buildCatalogNoScriptFallbackHtml,
+    buildRouteSeoMeta,
+    extractConfiguredSameAsUrls,
+  } = await import('../src/utils/seoMeta');
+  const sameAsUrls = extractConfiguredSameAsUrls(env);
+
   const animeRouteMatch = pathname.match(/^\/anime\/([^/]+)\/?$/i);
   if (!animeRouteMatch) {
     const res = await next();
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) return res;
-    if (publicSiteUrl && res.headers.get('X-AniDub-Seo') !== '1') {
+    if (res.headers.get('X-AniDub-Seo') !== '1') {
       try {
-        const { applySeoMetaWithHtmlRewriter, buildRouteSeoMeta } = await import(
-          '../src/utils/seoMeta'
+        const { parseDubHubPath, resolveDubHubSeoResponse } = await import(
+          '../src/utils/dubHubs'
         );
+        const hubRoute = parseDubHubPath(pathname);
+        if (hubRoute) {
+          const hubRes = await resolveDubHubSeoResponse({
+            request,
+            db: (env?.DB as unknown as D1DubHubDbLike | null) ?? null,
+            baseHtmlResponse: res,
+            RewriterCtor,
+            publicSiteUrl,
+          });
+          return withSecurityHeaders(hubRes, 'page');
+        }
+
         const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');
-        const routeMeta = buildRouteSeoMeta(pathname, url.origin, requestedLocale, publicSiteUrl);
+        const routeMeta = buildRouteSeoMeta(
+          pathname,
+          url.origin,
+          requestedLocale,
+          publicSiteUrl,
+          sameAsUrls
+        );
+
+        const cleanPath = pathname.replace(/\/+$/, '') || '/';
+        let noscriptHtml = routeMeta.noscriptHtml;
+        if (cleanPath === '/' || cleanPath === '/explore') {
+          let previewItems: Array<{ id?: unknown; slug?: unknown; title?: unknown; languages?: unknown }> = [];
+          const kvBinding = env?.ANIDUB_CACHE as
+            | { get?: (key: string, type?: string) => Promise<unknown> }
+            | null
+            | undefined;
+
+          if (kvBinding && typeof kvBinding.get === 'function') {
+            for (const kvKey of ['cache:catalog:p1:l24', 'cache:catalog']) {
+              try {
+                const cached = (await kvBinding.get(kvKey, 'json')) as { data?: unknown } | null;
+                if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
+                  previewItems = cached.data.slice(0, 24) as Array<{
+                    id?: unknown;
+                    slug?: unknown;
+                    title?: unknown;
+                    languages?: unknown;
+                  }>;
+                  break;
+                }
+              } catch {
+                // ignore KV errors and fall back to D1
+              }
+            }
+          }
+
+          if (
+            previewItems.length === 0 &&
+            env?.DB &&
+            typeof (env.DB as unknown as { prepare?: unknown }).prepare === 'function'
+          ) {
+            try {
+              const { buildPublicLiveSqlClause, getAnimeModerationCapabilities } = await import(
+                '../src/utils/moderationStatus'
+              );
+              const d1 = env.DB as unknown as D1DubHubDbLike;
+              const caps = await getAnimeModerationCapabilities(d1);
+              const liveClause = buildPublicLiveSqlClause(caps);
+              const result = await d1
+                .prepare(
+                  `SELECT id, slug, title, languages FROM anime WHERE ${liveClause} ORDER BY popularity DESC, rating DESC LIMIT 24`
+                )
+                .all<Record<string, unknown>>();
+              if (Array.isArray(result?.results)) {
+                previewItems = result.results;
+              }
+            } catch {
+              previewItems = [];
+            }
+          }
+
+          const navLinks = [
+            { label: 'Tamil Dubbed Anime', path: '/tamil-dubbed-anime' },
+            { label: 'Hindi Dubbed Anime', path: '/hindi-dubbed-anime' },
+            { label: 'Telugu Dubbed Anime', path: '/telugu-dubbed-anime' },
+            { label: 'Malayalam Dubbed Anime', path: '/malayalam-dubbed-anime' },
+            { label: 'Kannada Dubbed Anime', path: '/kannada-dubbed-anime' },
+            { label: 'Crunchyroll Dubs', path: '/crunchyroll-dubbed-anime' },
+            { label: 'Sony LIV Dubs', path: '/sonyliv-dubbed-anime' },
+            { label: 'Netflix Dubs', path: '/netflix-dubbed-anime' },
+            { label: 'Prime Video Dubs', path: '/prime-video-dubbed-anime' },
+            { label: 'JioHotstar Dubs', path: '/jiohotstar-dubbed-anime' },
+          ];
+          noscriptHtml = buildCatalogNoScriptFallbackHtml(
+            cleanPath === '/explore' ? 'Explore Official Indian-Language Anime' : 'AniDub India — Official Indian-Language Anime Catalog',
+            routeMeta.description,
+            previewItems,
+            navLinks
+          );
+        }
+
         return withSecurityHeaders(
-          applySeoMetaWithHtmlRewriter(res, routeMeta, RewriterCtor),
+          applySeoMetaWithHtmlRewriter(
+            res,
+            {
+              ...routeMeta,
+              ...(noscriptHtml ? { noscriptHtml } : {}),
+            },
+            RewriterCtor
+          ),
           'page'
         );
       } catch {
@@ -140,6 +248,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
       baseHtmlResponse,
       RewriterCtor,
       publicSiteUrl,
+      sameAsUrls,
     });
     return withSecurityHeaders(seoRes, 'page');
   } catch {
