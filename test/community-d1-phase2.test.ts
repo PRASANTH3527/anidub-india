@@ -710,13 +710,15 @@ test('Dynamic SEO Hub Sitemap & Edge HTMLRewriter meta injection for /dubs/:lang
     )
     .run('Spy x Family', 'spy-x-family', 2022, 'Hindi, Tamil', 'Muse India', 'TV', 8.5, 90);
 
-  // 1. Sitemap includes all SEO hub routes + published anime
+  // 1. Sitemap includes canonical SEO hub routes + published anime without duplicate aliases
   const xml = buildDynamicSitemapXml(
     [{ id: 1, slug: 'solo-leveling', created_at: '2026-06-01T00:00:00Z' }],
     'https://anidub.in'
   );
   assert.match(xml, /https:\/\/anidub\.in\/free-dubbed-anime/);
-  assert.match(xml, /https:\/\/anidub\.in\/dubs\/tamil/);
+  assert.match(xml, /https:\/\/anidub\.in\/tamil-dubbed-anime/);
+  assert.equal(xml.includes('https://anidub.in/dubs/tamil'), false);
+  assert.equal(xml.includes('https://anidub.in/dubbed-anime/tamil'), false);
   assert.match(xml, /https:\/\/anidub\.in\/ott\/crunchyroll\/tamil/);
   assert.match(xml, /https:\/\/anidub\.in\/ott\/jiohotstar\/hindi/);
   assert.match(xml, /https:\/\/anidub\.in\/anime\/solo-leveling/);

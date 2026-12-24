@@ -60,7 +60,22 @@ export async function onRequest(context: PagesRobotsContext): Promise<Response> 
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'public, max-age=3600',
     },
   });
+}
+
+export async function onRequestHead(context: PagesRobotsContext): Promise<Response> {
+  const res = await onRequest({
+    ...context,
+    request: new Request(context.request.url, {
+      method: 'HEAD',
+      headers: context.request.headers,
+    }),
+  });
+  const headers = new Headers(res.headers);
+  headers.set('Content-Type', 'text/plain; charset=utf-8');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(null, { status: 200, headers });
 }

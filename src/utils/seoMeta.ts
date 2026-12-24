@@ -2417,32 +2417,23 @@ export function buildDynamicSitemapXml(
     pushEntry(`${origin}${landingPath}`, 'daily', '0.9', defaultLastmod);
   }
 
-  // Dedicated SEO Hub Pages (Free Dubs, Language Hubs, and OTT + Language Hubs)
+  // Dedicated SEO Hub Pages (keep only non-duplicate canonical hubs)
   pushEntry(`${origin}/free-dubbed-anime`, 'daily', '0.9', defaultLastmod);
 
-  const seoHubLanguages = ['tamil', 'hindi', 'telugu', 'malayalam', 'bengali', 'kannada'] as const;
-  for (const langSlug of seoHubLanguages) {
-    pushEntry(
-      `${origin}/dubs/${langSlug}`,
-      ['tamil', 'hindi', 'telugu'].includes(langSlug) ? 'daily' : 'weekly',
-      ['tamil', 'hindi', 'telugu'].includes(langSlug) ? '0.9' : '0.8',
-      defaultLastmod
-    );
-  }
+  // Bengali has no flat /bengali-dubbed-anime landing page, so keep its single canonical hub
+  pushEntry(`${origin}/dubs/bengali`, 'weekly', '0.8', defaultLastmod);
 
-  const seoHubPlatforms = [
-    'crunchyroll',
-    'jiohotstar',
-    'netflix',
-    'prime-video',
+  // OTT hubs without a dedicated flat *-dubbed-anime landing page
+  const uniqueOttHubPlatforms = [
     'anime-times',
     'muse-india',
     'sony-yay',
   ] as const;
-  for (const platformSlug of seoHubPlatforms) {
+  for (const platformSlug of uniqueOttHubPlatforms) {
     pushEntry(`${origin}/ott/${platformSlug}`, 'daily', '0.8', defaultLastmod);
   }
 
+  // Unique OTT + Language intersection hubs
   const featuredOttLangHubs = [
     '/ott/crunchyroll/tamil',
     '/ott/crunchyroll/hindi',
@@ -2467,18 +2458,6 @@ export function buildDynamicSitemapXml(
   ] as const;
   for (const hubPath of featuredOttLangHubs) {
     pushEntry(`${origin}${hubPath}`, 'daily', '0.8', defaultLastmod);
-  }
-
-  // Regional Indian language SEO landing pages
-  for (const lang of FEATURED_SEO_LANGUAGES) {
-    const slug = getLanguageSlug(lang);
-    const isPrimary = (PRIMARY_SEO_LANGUAGES as readonly string[]).includes(lang);
-    pushEntry(
-      `${origin}/dubbed-anime/${slug}`,
-      isPrimary ? 'daily' : 'weekly',
-      isPrimary && ['Hindi', 'Tamil', 'Telugu'].includes(lang) ? '0.9' : '0.8',
-      defaultLastmod
-    );
   }
 
   // Dynamic published anime pages from D1 (with xhtml:link alternates for published translations)

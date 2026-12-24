@@ -525,16 +525,24 @@ test('Dynamic sitemap.xml Pages Function and Footer regional links include all p
   assert.ok(sitemap.includes('<lastmod>2026-04-12</lastmod>'));
   assert.ok(sitemap.includes('<lastmod>2025-02-01</lastmod>'));
 
-  for (const slug of ['hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali']) {
+  for (const slug of ['hindi', 'tamil', 'telugu', 'malayalam', 'kannada']) {
     assert.ok(
-      sitemap.includes(`<loc>https://anidub.in/dubbed-anime/${slug}</loc>`),
-      `sitemap.xml missing /dubbed-anime/${slug}`
+      sitemap.includes(`<loc>https://anidub.in/${slug}-dubbed-anime</loc>`),
+      `sitemap.xml missing canonical /${slug}-dubbed-anime`
     );
-    assert.ok(
+    assert.equal(
+      sitemap.includes(`<loc>https://anidub.in/dubbed-anime/${slug}</loc>`),
+      false,
+      `sitemap.xml must not duplicate /dubbed-anime/${slug}`
+    );
+    assert.equal(
       sitemap.includes(`<loc>https://anidub.in/dubs/${slug}</loc>`),
-      `sitemap.xml missing /dubs/${slug}`
+      false,
+      `sitemap.xml must not duplicate /dubs/${slug}`
     );
   }
+  assert.ok(sitemap.includes('<loc>https://anidub.in/dubs/bengali</loc>'));
+  assert.equal(sitemap.includes('<loc>https://anidub.in/dubbed-anime/bengali</loc>'), false);
 
   const navbar = fs.readFileSync(path.join(process.cwd(), 'src/components/Navbar.tsx'), 'utf-8');
   assert.ok(!navbar.includes('Browse Dubbed Anime by Language'));
@@ -1231,5 +1239,49 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   );
   const untouched = applySeoMetaWithHtmlRewriter(rawXmlResponse, buildRouteSeoMeta('/', 'https://anidub.in'));
   assert.equal(untouched, rawXmlResponse);
+
+  // 6. Explicit onRequestHead exports for /sitemap.xml and /robots.txt
+  const { onRequestHead: onSitemapHead } = await import('../functions/sitemap.xml');
+  const sitemapHeadRes = await onSitemapHead({
+    request: new Request('https://anidub-india-a1y.pages.dev/sitemap.xml', { method: 'HEAD' }),
+    env: { DB: headDb },
+  });
+  assert.equal(sitemapHeadRes.status, 200);
+  assert.equal(sitemapHeadRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(sitemapHeadRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(await sitemapHeadRes.text(), '');
+
+  const { onRequestHead: onRobotsHead } = await import('../functions/robots.txt');
+  const robotsHeadRes = await onRobotsHead({
+    request: new Request('https://anidub-india-a1y.pages.dev/robots.txt', { method: 'HEAD' }),
+    env: {},
+  });
+  assert.equal(robotsHeadRes.status, 200);
+  assert.equal(robotsHeadRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(robotsHeadRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(await robotsHeadRes.text(), '');
+
+  // 7. Full-bleed favicons & manifest v2 wiring
+  const faviconSvg = fs.readFileSync(path.join(process.cwd(), 'public/favicon.svg'), 'utf-8');
+  assert.ok(faviconSvg.includes('rx="0"'));
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-48x48.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-96x96.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-192x192.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-512x512.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/apple-touch-icon.png')), true);
+
+  const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
+  assert.ok(indexHtml.includes('/favicon.svg?v=2'));
+  assert.ok(indexHtml.includes('/favicon-48x48.png?v=2'));
+  assert.ok(indexHtml.includes('/favicon-96x96.png?v=2'));
+  assert.ok(indexHtml.includes('/favicon-192x192.png?v=2'));
+  assert.ok(indexHtml.includes('/favicon-512x512.png?v=2'));
+  assert.ok(indexHtml.includes('/apple-touch-icon.png?v=2'));
+  assert.ok(indexHtml.includes('/manifest.webmanifest?v=2'));
+
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'public/manifest.webmanifest'), 'utf-8')
+  );
+  assert.ok(manifest.icons.every((i: any) => i.purpose === 'any maskable'));
 });
 

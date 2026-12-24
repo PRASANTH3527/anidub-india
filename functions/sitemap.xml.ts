@@ -157,3 +157,17 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
   }
 }
 
+export async function onRequestHead(context: PagesSitemapContext): Promise<Response> {
+  const res = await onRequest({
+    ...context,
+    request: new Request(context.request.url, {
+      method: 'HEAD',
+      headers: context.request.headers,
+    }),
+  });
+  const headers = new Headers(res.headers);
+  headers.set('Content-Type', 'application/xml; charset=utf-8');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(null, { status: 200, headers });
+}
+
