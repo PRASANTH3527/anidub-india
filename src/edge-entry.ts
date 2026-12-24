@@ -71,7 +71,9 @@ export default {
       });
     }
 
-    if (url.pathname === '/sitemap.xml') {
+    const normalizedLowerPath = url.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+
+    if (normalizedLowerPath === '/sitemap.xml') {
       return onSitemapRequest({
         request,
         env,
@@ -79,7 +81,7 @@ export default {
       });
     }
 
-    if (url.pathname === '/robots.txt') {
+    if (normalizedLowerPath === '/robots.txt') {
       const robotsRes = await onRobotsRequest({ request, env });
       const headers = new Headers(robotsRes.headers);
       for (const [k, v] of Object.entries(buildStandardSecurityHeaders('api'))) {

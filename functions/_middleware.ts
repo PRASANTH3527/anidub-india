@@ -44,16 +44,17 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
   }
 
   const pathname = url.pathname;
+  const normalizedLowerPath = pathname.toLowerCase().replace(/\/+$/, '') || '/';
 
-  // Never intercept API routes, WebSockets, sitemaps, or static asset files
+  // Never intercept API routes, WebSockets, sitemaps, robots.txt, or static asset files
   if (
-    pathname === '/api' ||
-    pathname.startsWith('/api/') ||
-    pathname === '/ws' ||
-    pathname.startsWith('/ws/') ||
-    pathname === '/sitemap.xml' ||
-    pathname === '/robots.txt' ||
-    STATIC_ASSET_EXTENSIONS_RE.test(pathname)
+    normalizedLowerPath === '/api' ||
+    normalizedLowerPath.startsWith('/api/') ||
+    normalizedLowerPath === '/ws' ||
+    normalizedLowerPath.startsWith('/ws/') ||
+    normalizedLowerPath === '/sitemap.xml' ||
+    normalizedLowerPath === '/robots.txt' ||
+    STATIC_ASSET_EXTENSIONS_RE.test(normalizedLowerPath)
   ) {
     return next();
   }
@@ -222,6 +223,12 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
 
   if (!baseHtmlResponse) {
     return new Response('HTML entrypoint not found', { status: 404 });
+  }
+
+  // Never rewrite non-HTML responses (e.g., XML or plain text)
+  const baseContentType = (baseHtmlResponse.headers.get('content-type') || '').toLowerCase();
+  if (baseContentType && !baseContentType.includes('text/html')) {
+    return baseHtmlResponse;
   }
 
   // Avoid duplicate rewriting if downstream route handler (`functions/anime/[id].ts`) already rewrote the HTML

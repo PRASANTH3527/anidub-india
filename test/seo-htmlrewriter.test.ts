@@ -1114,3 +1114,122 @@ test('GSC Live Test fixes: active origin rewriting on /, KV noscript catalog lin
   assert.ok(homeHtml.includes('href="/anime/dandadan"'));
   assert.ok(homeHtml.includes('href="/tamil-dubbed-anime"'));
 });
+
+test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escaping, HEAD safety, D1 error fallback, and middleware skip', async () => {
+  const { onRequest: onSitemapRequest } = await import('../functions/sitemap.xml');
+
+  // 1. Valid XML + nosniff + every <url> has <loc>, ISO YYYY-MM-DD <lastmod>, <changefreq>, <priority>
+  const specialSlugDb = {
+    prepare() {
+      return {
+        async all<T = Record<string, unknown>>() {
+          return {
+            results: [
+              { id: 11, slug: "rock-&-roll<test>'\"ep", updated_at: '2026-08-19T12:30:00Z' },
+              { id: 12, slug: 'no-date-anime' },
+            ] as unknown as T[],
+          };
+        },
+      };
+    },
+  };
+  const validRes = await onSitemapRequest({
+    request: new Request('https://anidub-india-a1y.pages.dev/sitemap.xml'),
+    env: { DB: specialSlugDb },
+  });
+  assert.equal(validRes.status, 200);
+  assert.equal(validRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(validRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(validRes.headers.get('Cache-Control'), 'public, max-age=3600');
+  const validXml = await validRes.text();
+  assert.ok(validXml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'));
+  assert.ok(validXml.trimEnd().endsWith('</urlset>'));
+
+  const urlBlocks = [...validXml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
+  assert.ok(urlBlocks.length >= 10);
+  for (const block of urlBlocks) {
+    assert.match(block, /<loc>https:\/\/anidub-india-a1y\.pages\.dev\/[^<]*<\/loc>/);
+    assert.match(block, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+    assert.match(block, /<changefreq>(daily|weekly|monthly)<\/changefreq>/);
+    assert.match(block, /<priority>0\.\d|1\.0<\/priority>/);
+  }
+  assert.ok(validXml.includes('<lastmod>2026-08-19</lastmod>'));
+  assert.equal(validXml.includes('rock-&-roll<test>'), false);
+
+  // 2. D1 error returns HTTP 200 valid minimal XML (not text/plain 500) and avoids long caching
+  const failingDb = {
+    prepare() {
+      throw new Error('D1_ERROR: database temporarily unavailable');
+    },
+  };
+  const fallbackRes = await onSitemapRequest({
+    request: new Request('https://preview.example.com/sitemap.xml'),
+    env: { DB: failingDb, PUBLIC_SITE_URL: 'https://anidub-india-a1y.pages.dev/' },
+  });
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(fallbackRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(fallbackRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(fallbackRes.headers.get('Cache-Control'), 'no-store');
+  const fallbackXml = await fallbackRes.text();
+  assert.ok(fallbackXml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));
+  assert.ok(fallbackXml.includes('<loc>https://anidub-india-a1y.pages.dev/</loc>'));
+  assert.ok(fallbackXml.includes('<loc>https://anidub-india-a1y.pages.dev/explore</loc>'));
+  assert.match(fallbackXml, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+  assert.equal(fallbackXml.includes('D1_ERROR'), false);
+
+  // 3. HEAD followed by GET does not poison edge cache with empty body
+  const headDb = {
+    prepare() {
+      return {
+        async all<T = Record<string, unknown>>() {
+          return { results: [{ id: 99, slug: 'head-cache-test', created_at: '2026-05-01T00:00:00Z' }] as unknown as T[] };
+        },
+      };
+    },
+  };
+  const headRes = await onSitemapRequest({
+    request: new Request('https://headtest.example.com/sitemap.xml', { method: 'HEAD' }),
+    env: { DB: headDb },
+  });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(headRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(await headRes.text(), '');
+
+  const getAfterHeadRes = await onSitemapRequest({
+    request: new Request('https://headtest.example.com/sitemap.xml', { method: 'GET' }),
+    env: { DB: headDb },
+  });
+  assert.equal(getAfterHeadRes.status, 200);
+  const getAfterHeadXml = await getAfterHeadRes.text();
+  assert.ok(getAfterHeadXml.includes('<loc>https://headtest.example.com/anime/head-cache-test</loc>'));
+
+  // 4. Middleware skips /sitemap.xml, /sitemap.xml/, /SITEMAP.XML, /robots.txt untouched
+  for (const pathVariant of ['/sitemap.xml', '/sitemap.xml/', '/SITEMAP.XML', '/robots.txt', '/ROBOTS.TXT/']) {
+    let nextCalled = false;
+    const rawXml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+    const res = await onPagesMiddlewareRequest({
+      request: new Request(`https://anidub-india-a1y.pages.dev${pathVariant}`),
+      env: {},
+      next: async () => {
+        nextCalled = true;
+        return new Response(rawXml, {
+          status: 200,
+          headers: { 'Content-Type': pathVariant.toLowerCase().includes('robots') ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8' },
+        });
+      },
+    });
+    assert.equal(nextCalled, true, `middleware must pass through ${pathVariant}`);
+    assert.equal(await res.text(), rawXml, `middleware must not alter ${pathVariant}`);
+  }
+
+  // 5. applySeoMetaWithHtmlRewriter leaves application/xml responses completely untouched
+  const { buildRouteSeoMeta } = await import('../src/utils/seoMeta');
+  const rawXmlResponse = new Response(
+    '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://anidub.in/</loc></url></urlset>',
+    { status: 200, headers: { 'Content-Type': 'application/xml; charset=utf-8' } }
+  );
+  const untouched = applySeoMetaWithHtmlRewriter(rawXmlResponse, buildRouteSeoMeta('/', 'https://anidub.in'));
+  assert.equal(untouched, rawXmlResponse);
+});
+
