@@ -214,7 +214,12 @@ export function ProfileView({
     const localProfile = getOwnCommunityProfile(user);
     setCommunityProfile(localProfile);
 
-    if (!user?.id) return;
+    if (!user?.id) {
+      setIsEditHandleModalOpen(false);
+      setIsPreviewPublicProfileOpen(false);
+      setIsAnimeCardModalOpen(false);
+      return;
+    }
     let active = true;
     fetchMyProfile()
       .then((res) => {
@@ -386,7 +391,7 @@ export function ProfileView({
                   />
                 ) : (
                   <span className="text-[22px] font-bold text-[var(--accent-primary)]">
-                    {user.name.charAt(0).toUpperCase()}
+                    {(user.name || user.email || '?').charAt(0).toUpperCase()}
                   </span>
                 )}
                 <span className="absolute inset-x-0 bottom-0 bg-[var(--bg-canvas)]/80 py-0.5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -505,81 +510,113 @@ export function ProfileView({
         </div>
       )}
 
-      {/* 1.5 Community Hub Public @handle Identity Card */}
-      <div
-        data-testid="profile-community-handle-card"
-        className="rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
-        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setIsPreviewPublicProfileOpen(true)}
-            className="relative w-12 h-12 rounded-full bg-[var(--accent-primary)]/15 border-2 border-[var(--accent-primary)] flex items-center justify-center text-[15px] font-extrabold text-[var(--accent-hover)] overflow-hidden shrink-0 cursor-pointer"
-            title="Preview your Instagram-style public profile"
-          >
-            {activeAvatarUrl || communityProfile.avatar ? (
-              <img
-                src={activeAvatarUrl || communityProfile.avatar}
-                alt={communityProfile.displayName}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <span>{communityProfile.displayName.slice(0, 2).toUpperCase()}</span>
-            )}
-          </button>
-          <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                data-testid="profile-current-handle"
-                className="text-[16px] font-extrabold text-[var(--text-primary)] truncate"
-              >
-                @{communityProfile.handle}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/35">
-                {communityProfile.rankTier}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
-                {communityProfile.squadName}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                {communityProfile.languageFlair}
-              </span>
+      {/* 1.5 Community Hub Public @handle Identity Card (Authenticated Users Only) */}
+      {user && (
+        <div
+          data-testid="profile-community-handle-card"
+          className="rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (communityProfile.handle) {
+                  setIsPreviewPublicProfileOpen(true);
+                } else {
+                  setIsEditHandleModalOpen(true);
+                }
+              }}
+              className="relative w-12 h-12 rounded-full bg-[var(--accent-primary)]/15 border-2 border-[var(--accent-primary)] flex items-center justify-center text-[15px] font-extrabold text-[var(--accent-hover)] overflow-hidden shrink-0 cursor-pointer"
+              title={
+                communityProfile.handle
+                  ? 'Preview your public profile'
+                  : 'Choose your @handle'
+              }
+            >
+              {activeAvatarUrl || communityProfile.avatar ? (
+                <img
+                  src={activeAvatarUrl || communityProfile.avatar}
+                  alt={communityProfile.displayName || user.name || 'Profile avatar'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>
+                  {(communityProfile.displayName || user.name || user.email || '?')
+                    .slice(0, 2)
+                    .toUpperCase()}
+                </span>
+              )}
+            </button>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  data-testid="profile-current-handle"
+                  className="text-[16px] font-extrabold text-[var(--text-primary)] truncate"
+                >
+                  {communityProfile.handle
+                    ? `@${communityProfile.handle}`
+                    : 'Choose your @handle'}
+                </span>
+                {communityProfile.rankTier && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/35">
+                    {communityProfile.rankTier}
+                  </span>
+                )}
+                {communityProfile.squadName && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--accent-hover)]">
+                    {communityProfile.squadName}
+                  </span>
+                )}
+                {communityProfile.languageFlair && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                    {communityProfile.languageFlair}
+                  </span>
+                )}
+              </div>
+              {communityProfile.bio ? (
+                <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2">
+                  {communityProfile.bio}
+                </p>
+              ) : (
+                <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2">
+                  Set up your community @handle and bio to share dub reviews and connect with fans.
+                </p>
+              )}
             </div>
-            <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2">
-              {communityProfile.bio}
-            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="open-my-anime-card-btn"
+              onClick={() => setIsAnimeCardModalOpen(true)}
+              className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Share My Anime Card</span>
+            </button>
+            {communityProfile.handle && (
+              <button
+                type="button"
+                data-testid="profile-preview-public-btn"
+                onClick={() => setIsPreviewPublicProfileOpen(true)}
+                className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                View @handle
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="profile-edit-handle-btn"
+              onClick={() => setIsEditHandleModalOpen(true)}
+              className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              {communityProfile.handle ? 'Edit @handle' : 'Claim @handle'}
+            </button>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="open-my-anime-card-btn"
-            onClick={() => setIsAnimeCardModalOpen(true)}
-            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Share My Anime Card</span>
-          </button>
-          <button
-            type="button"
-            data-testid="profile-preview-public-btn"
-            onClick={() => setIsPreviewPublicProfileOpen(true)}
-            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            View @handle
-          </button>
-          <button
-            type="button"
-            data-testid="profile-edit-handle-btn"
-            onClick={() => setIsEditHandleModalOpen(true)}
-            className="min-h-[40px] px-3.5 rounded-[12px] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            Edit @handle
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* 1.75 Private Personal Anime Tracker Shortcut Card */}
       {onOpenPersonalTracker && (
@@ -1038,7 +1075,7 @@ export function ProfileView({
       )}
 
       {/* Edit Profile & @handle Modal */}
-      {isEditHandleModalOpen && (
+      {user && isEditHandleModalOpen && (
         <EditHandleModal
           currentUser={user}
           onClose={() => setIsEditHandleModalOpen(false)}
@@ -1050,7 +1087,7 @@ export function ProfileView({
       )}
 
       {/* Preview Own Public Instagram-Style @handle Profile Modal */}
-      {isPreviewPublicProfileOpen && (
+      {user && isPreviewPublicProfileOpen && communityProfile.handle && (
         <PublicProfileModal
           handle={communityProfile.handle}
           currentUser={user}
@@ -1066,15 +1103,17 @@ export function ProfileView({
       )}
 
       {/* Shareable My Anime Card Studio Modal */}
-      <MyAnimeCardModal
-        isOpen={isAnimeCardModalOpen}
-        onClose={() => setIsAnimeCardModalOpen(false)}
-        user={user}
-        profileOverride={communityProfile}
-        watchlist={watchlist}
-        catalogList={combinedCatalog}
-        onShowToast={onShowToast}
-      />
+      {user && (
+        <MyAnimeCardModal
+          isOpen={isAnimeCardModalOpen}
+          onClose={() => setIsAnimeCardModalOpen(false)}
+          user={user}
+          profileOverride={communityProfile}
+          watchlist={watchlist}
+          catalogList={combinedCatalog}
+          onShowToast={onShowToast}
+        />
+      )}
 
       {/* PWA 2-Step Install Guide Modal */}
       <PwaInstallGuideModal

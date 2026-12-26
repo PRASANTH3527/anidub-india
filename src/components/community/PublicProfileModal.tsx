@@ -75,7 +75,9 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
 }) => {
   const ownProfile = useMemo(() => getOwnCommunityProfile(currentUser), [currentUser]);
   const cleanHandle = sanitizeHandleInput(handle);
-  const isOwnProfile = cleanHandle === ownProfile.handle;
+  const isOwnProfile = Boolean(
+    currentUser?.id && ownProfile.handle && cleanHandle === ownProfile.handle
+  );
 
   const fallbackProfile: CommunityProfile = useMemo(
     () => (isOwnProfile ? ownProfile : resolveCommunityProfileByHandle(cleanHandle, currentUser)),
@@ -229,7 +231,9 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
     100,
     Math.max(8, Math.round((profile.xp / Math.max(1, profile.xpNextTier)) * 100))
   );
-  const ringStyle = RANK_RING_COLORS[profile.rankTier] || RANK_RING_COLORS.Hashira;
+  const ringStyle =
+    RANK_RING_COLORS[profile.rankTier] ||
+    'ring-[var(--border-subtle)] text-[var(--text-secondary)] bg-[var(--bg-elevated)] border-[var(--border-subtle)]';
 
   const handleOpenFavDub = (fav: { id: number; title: string; slug?: string; year: number; language: string }) => {
     if (!onSelectAnime) return;
@@ -777,6 +781,11 @@ export const EditHandleModal: React.FC<EditHandleModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!effectiveValid || isSaving) return;
+    if (!currentUser?.id) {
+      setSubmitError('Please sign in to save your community @handle.');
+      onShowToast?.('Please sign in to save your community @handle.', 'error');
+      return;
+    }
     setSubmitError(null);
 
     const squadObj =
@@ -785,46 +794,44 @@ export const EditHandleModal: React.FC<EditHandleModalProps> = ({
     const patchPayload = {
       handle: localValidation.normalized,
       displayName: displayNameInput.trim() || initialProfile.displayName,
-      bio: bioInput.trim() || initialProfile.bio,
-      squadId: selectedSquadId,
+      bio: bioInput.trim(),
+      squadId: squadObj.id,
       squadName: squadObj.name,
       languageFlair: squadObj.flairLabel,
     };
 
-    if (currentUser?.id) {
-      setIsSaving(true);
-      try {
-        const res = await updateMyProfile({
-          handle: patchPayload.handle,
-          display_name: patchPayload.displayName,
-          bio: patchPayload.bio,
-          squad_id: patchPayload.squadId,
-          language_flair: patchPayload.languageFlair,
-        });
-        const merged = saveOwnCommunityProfile(
-          mapApiProfileToCommunityProfile(res.profile, initialProfile),
-          currentUser
-        );
-        onSaved?.(merged);
-        onShowToast?.(`Saved @${merged.handle} to AniDub India cloud profile!`, 'success');
-        onClose();
-        return;
-      } catch (err: any) {
-        if (err instanceof CommunityApiError && err.status === 409) {
-          setSubmitError(err.message || `@${patchPayload.handle} is already taken.`);
-          onShowToast?.(err.message || 'Handle is already taken.', 'error');
-          setIsSaving(false);
-          return;
-        }
-        if (err instanceof CommunityApiError && err.status === 400) {
-          setSubmitError(err.message);
-          setIsSaving(false);
-          return;
-        }
-        // Fallback to local save if D1 backend is offline in local Vite-only preview
-      } finally {
+    setIsSaving(true);
+    try {
+      const res = await updateMyProfile({
+        handle: patchPayload.handle,
+        display_name: patchPayload.displayName,
+        bio: patchPayload.bio,
+        squad_id: patchPayload.squadId,
+        language_flair: patchPayload.languageFlair,
+      });
+      const merged = saveOwnCommunityProfile(
+        mapApiProfileToCommunityProfile(res.profile, initialProfile),
+        currentUser
+      );
+      onSaved?.(merged);
+      onShowToast?.(`Saved @${merged.handle} to AniDub India cloud profile!`, 'success');
+      onClose();
+      return;
+    } catch (err: any) {
+      if (err instanceof CommunityApiError && err.status === 409) {
+        setSubmitError(err.message || `@${patchPayload.handle} is already taken.`);
+        onShowToast?.(err.message || 'Handle is already taken.', 'error');
         setIsSaving(false);
+        return;
       }
+      if (err instanceof CommunityApiError && err.status === 400) {
+        setSubmitError(err.message);
+        setIsSaving(false);
+        return;
+      }
+      // Fallback to local save scoped strictly to authenticated userId
+    } finally {
+      setIsSaving(false);
     }
 
     const updated = saveOwnCommunityProfile(patchPayload, currentUser);
@@ -867,7 +874,7 @@ export const EditHandleModal: React.FC<EditHandleModalProps> = ({
                 type="text"
                 value={handleInput}
                 onChange={(e) => setHandleInput(e.target.value.toLowerCase())}
-                placeholder="prasanth"
+                placeholder="your_handle"
                 aria-label="Unique handle input"
                 data-testid="edit-handle-input"
                 className="w-full h-10 pl-8 pr-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[14px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"

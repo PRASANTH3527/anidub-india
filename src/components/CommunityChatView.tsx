@@ -477,7 +477,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   });
 
   const applyXpBoost = (delta: number) => {
-    if (!delta || delta <= 0) return;
+    if (!user?.id || !delta || delta <= 0) return;
     setOwnProfile((prev) => {
       const next = { ...prev, xp: (prev.xp || 0) + delta };
       saveOwnCommunityProfile(next, user);
@@ -1080,7 +1080,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     if (user?.id && activeWatchParty.hostId) {
       return activeWatchParty.hostId === user.id;
     }
-    return activeWatchParty.hostHandle.toLowerCase() === ownProfile.handle.toLowerCase();
+    return Boolean(
+      user?.id &&
+        ownProfile.handle &&
+        activeWatchParty.hostHandle.toLowerCase() === ownProfile.handle.toLowerCase()
+    );
   }, [activeWatchParty, user?.id, ownProfile.handle]);
 
   const formatTimer = (secs: number) => {
@@ -1325,7 +1329,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const liveCreatorsList = useMemo(() => {
     if (pulseTopCreators.length > 0) {
       return pulseTopCreators
-        .filter((c) => c.handle.toLowerCase() !== ownProfile.handle.toLowerCase())
+        .filter((c) => !ownProfile.handle || c.handle.toLowerCase() !== ownProfile.handle.toLowerCase())
         .map((c) => ({
           handle: c.handle,
           displayName: c.displayName,
@@ -1375,76 +1379,87 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         className="px-3.5 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 shrink-0"
       >
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0">
-          {/* Own Profile Pill + Account Menu Trigger */}
-          <div className="relative shrink-0">
+          {/* Own Profile Pill + Account Menu Trigger (authenticated users only) */}
+          {user?.id && ownProfile.handle ? (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="hub-own-handle-pill"
+                aria-haspopup="menu"
+                aria-expanded={isAvatarMenuOpen}
+                aria-label={`Account menu for @${ownProfile.handle}`}
+                onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
+                className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                title="Profile & Settings"
+              >
+                <span className="w-6 h-6 rounded-full border border-[var(--accent-primary)] bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
+                  {ownProfile.avatar ? (
+                    <img
+                      src={ownProfile.avatar}
+                      alt={ownProfile.displayName || ownProfile.handle}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    (ownProfile.displayName || ownProfile.handle).slice(0, 2).toUpperCase()
+                  )}
+                </span>
+                <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[110px] truncate">
+                  @{ownProfile.handle}
+                </span>
+              </button>
+
+              {isAvatarMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setIsAvatarMenuOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    data-testid="hub-avatar-dropdown-menu"
+                    className="absolute left-0 top-[calc(100%+6px)] z-40 w-52 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 flex flex-col gap-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-menu-view-profile"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        handleOpenProfile(ownProfile.handle);
+                      }}
+                      className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>View My Profile</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="hub-edit-handle-btn"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setIsEditHandleOpen(true);
+                      }}
+                      className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>Edit Profile &amp; Handle</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
             <button
               type="button"
-              data-testid="hub-own-handle-pill"
-              aria-haspopup="menu"
-              aria-expanded={isAvatarMenuOpen}
-              aria-label={`Account menu for @${ownProfile.handle}`}
-              onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
-              className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 border border-[var(--border-subtle)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              title="Profile & Settings"
+              data-testid="hub-guest-signin-pill"
+              onClick={onOpenAuth}
+              className="h-9 px-3 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/50 border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--accent-primary)] transition-colors cursor-pointer shrink-0"
             >
-              <span className="w-6 h-6 rounded-full border border-[var(--accent-primary)] bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
-                {ownProfile.avatar ? (
-                  <img
-                    src={ownProfile.avatar}
-                    alt={ownProfile.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  ownProfile.displayName.slice(0, 2).toUpperCase()
-                )}
-              </span>
-              <span className="text-[12px] font-bold text-[var(--text-primary)] max-w-[110px] truncate">
-                @{ownProfile.handle}
-              </span>
+              <span>Sign in</span>
             </button>
-
-            {isAvatarMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setIsAvatarMenuOpen(false)}
-                />
-                <div
-                  role="menu"
-                  data-testid="hub-avatar-dropdown-menu"
-                  className="absolute left-0 top-[calc(100%+6px)] z-40 w-52 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 flex flex-col gap-0.5"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="hub-menu-view-profile"
-                    onClick={() => {
-                      setIsAvatarMenuOpen(false);
-                      handleOpenProfile(ownProfile.handle);
-                    }}
-                    className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Users className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                    <span>View My Profile</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="hub-edit-handle-btn"
-                    onClick={() => {
-                      setIsAvatarMenuOpen(false);
-                      setIsEditHandleOpen(true);
-                    }}
-                    className="min-h-[40px] w-full px-3 rounded-xl hover:bg-[var(--bg-elevated)] text-left text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Edit3 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                    <span>Edit Profile &amp; Handle</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+          )}
 
           {/* Active Community Members Avatar Pills */}
           {liveCreatorsList.map((creator) => (
@@ -2553,7 +2568,11 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                                           [post.id]: e.target.value,
                                         }))
                                       }
-                                      placeholder={`Reply as @${ownProfile.handle}...`}
+                                      placeholder={
+                                        user?.id && ownProfile.handle
+                                          ? `Reply as @${ownProfile.handle}...`
+                                          : 'Sign in to reply...'
+                                      }
                                       className="flex-1 h-10 px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
                                     />
                                     <button
@@ -2613,6 +2632,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 setIsDiscoverOpen(true);
               }}
               onOwnProfileUpdated={(updated) => {
+                if (!user?.id) return;
                 setOwnProfile(updated);
                 saveOwnCommunityProfile(updated, user);
               }}
@@ -2643,7 +2663,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       )}
 
       {/* Modal 2: Edit Own Social Profile & @handle Modal */}
-      {isEditHandleOpen && (
+      {user?.id && isEditHandleOpen && (
         <EditSocialProfileModal
           isOpen={isEditHandleOpen}
           profile={ownProfile}
@@ -2697,7 +2717,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
           >
             <div className="px-4 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h2 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                Create Community Post (@{ownProfile.handle})
+                Create Community Post{ownProfile.handle ? ` (@${ownProfile.handle})` : ''}
               </h2>
               <button
                 type="button"

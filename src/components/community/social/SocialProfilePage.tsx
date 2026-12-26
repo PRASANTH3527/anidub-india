@@ -95,7 +95,11 @@ export const SocialProfilePage: React.FC<SocialProfilePageProps> = ({
   onMessageUser,
 }) => {
   const cleanTargetHandle = targetHandle.replace(/^@+/, '').trim().toLowerCase();
-  const isOwnLocal = cleanTargetHandle === ownProfile.handle.toLowerCase();
+  const isOwnLocal = Boolean(
+    currentUser?.id &&
+      ownProfile.handle &&
+      cleanTargetHandle === ownProfile.handle.toLowerCase()
+  );
 
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);

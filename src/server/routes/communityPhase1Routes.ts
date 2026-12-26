@@ -1133,7 +1133,7 @@ export function createCommunityPhase1RouteHandler(deps?: CommunityPhase1Deps) {
     // 1. PROFILE ENDPOINTS (/api/profiles/*)
     // =========================================================================
 
-    // GET /api/profiles/check-handle?handle=prasanth
+    // GET /api/profiles/check-handle?handle=username
     if (path === '/api/profiles/check-handle' && method === 'GET') {
       const rawHandle = url.searchParams.get('handle') || '';
       const normalized = normalizeHandle(rawHandle);

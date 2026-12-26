@@ -545,7 +545,7 @@ export const MyAnimeCardModal: React.FC<MyAnimeCardModalProps> = ({
     ctx.fillStyle = preset.accentSecondary;
     ctx.font = `800 ${isStory ? 32 : 26}px system-ui, -apple-system, sans-serif`;
     ctx.fillText(
-      truncateCanvasText(ctx, `@${profile.handle}`, maxInfoW),
+      truncateCanvasText(ctx, profile.handle ? `@${profile.handle}` : '', maxInfoW),
       infoX,
       avatarY + (isStory ? 62 : 50)
     );
@@ -554,8 +554,8 @@ export const MyAnimeCardModal: React.FC<MyAnimeCardModalProps> = ({
     const badgeY = isStory ? cursorY + 212 : avatarY + 94;
     const badgeStartX = isStory ? padX + 44 : infoX;
     const badges = [
-      `★ ${profile.rankTier || 'Hashira'}`,
-      profile.squadName || 'Tamil Thalaivas',
+      ...(profile.rankTier ? [`★ ${profile.rankTier}`] : []),
+      ...(profile.squadName ? [profile.squadName] : []),
       `${cardStats.primaryLanguage} Dub Squad`,
     ];
 

@@ -30,7 +30,15 @@ export const LEGACY_PERSONAL_STORAGE_KEYS = [
   'anidub_preferred_language_v1',
   'anidub_recent_searches_v1',
   'anidub_library_statuses_v1',
+  'anidub_community_own_profile_v1',
 ] as const;
+
+export const OWN_PROFILE_KEY_PREFIX = 'anidub_profile_';
+
+export function getOwnProfileStorageKey(userId: string): string {
+  const clean = typeof userId === 'string' ? userId.trim() : '';
+  return clean ? `${OWN_PROFILE_KEY_PREFIX}${clean}` : '';
+}
 
 function resolveStorage(storage?: SimpleStorageLike | null): SimpleStorageLike | null {
   if (storage !== undefined) return storage;

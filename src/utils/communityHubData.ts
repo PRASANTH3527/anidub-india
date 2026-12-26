@@ -1,3 +1,5 @@
+import { getOwnProfileStorageKey } from './accountIsolation';
+
 export type CommunityHubTab = 'rooms' | 'feed' | 'watch_parties';
 
 export function resolveCommunityHubTab(rawTab?: string | null): CommunityHubTab {
@@ -623,84 +625,109 @@ export function validateUserHandle(
   };
 }
 
+function purgeLegacyOwnProfileKey(): void {
+  if (typeof localStorage === 'undefined' || typeof localStorage.removeItem !== 'function') {
+    return;
+  }
+  try {
+    localStorage.removeItem(OWN_PROFILE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function createEmptyGuestCommunityProfile(): CommunityProfile {
+  return {
+    handle: '',
+    displayName: '',
+    avatar: undefined,
+    coverGradient: 'from-[#7C5CFF]/25 via-[#4F46E5]/15 to-[#0F172A]',
+    bio: '',
+    rankTier: '' as RankTier,
+    xp: 0,
+    xpNextTier: 1000,
+    streakDays: 0,
+    squadId: '' as SquadId,
+    squadName: '',
+    languageFlair: '',
+    followersCount: 0,
+    followingCount: 0,
+    postsCount: 0,
+    isVerifiedCreator: false,
+    isPrivate: false,
+    favoriteDubs: [],
+    tierLists: [],
+    reviews: [],
+  };
+}
+
 export function getOwnCommunityProfile(
   user?: { id?: string; name?: string; email?: string; avatar?: string } | null
 ): CommunityProfile {
-  const fallbackBase = sanitizeHandleInput(
-    user?.name || user?.email?.split('@')[0] || 'prasanth'
-  ).replace(/[^a-z0-9_]/g, '_');
-  const defaultHandle =
-    fallbackBase.length >= 3 ? fallbackBase.slice(0, 20) : 'prasanth';
+  const userId = typeof user?.id === 'string' ? user.id.trim() : '';
 
+  // Never read shared/unscoped legacy profile storage for guests or signed-in users
+  purgeLegacyOwnProfileKey();
+
+  // Signed-out / guest users always receive a completely blank neutral profile
+  if (!userId) {
+    return createEmptyGuestCommunityProfile();
+  }
+
+  const storageKey = getOwnProfileStorageKey(userId);
   let saved: Partial<CommunityProfile> = {};
-  if (typeof localStorage !== 'undefined') {
+  if (storageKey && typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem(OWN_PROFILE_STORAGE_KEY);
+      const raw = localStorage.getItem(storageKey);
       if (raw) {
-        saved = JSON.parse(raw) || {};
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          (!parsed.clerkUserId || parsed.clerkUserId === userId)
+        ) {
+          saved = parsed;
+        }
       }
     } catch {
-      // ignore
+      // ignore invalid JSON
     }
   }
 
-  const squadId: SquadId = (saved.squadId as SquadId) || 'tamil-shinobi';
-  const squadObj =
-    REGIONAL_SQUADS_LIST.find((s) => s.id === squadId) || REGIONAL_SQUADS_LIST[0];
+  const rawDerived = sanitizeHandleInput(
+    user?.name || user?.email?.split('@')[0] || ''
+  ).replace(/[^a-z0-9_]/g, '_');
+  const defaultHandle = rawDerived.length >= 3 ? rawDerived.slice(0, 20) : '';
+  const defaultDisplayName = user?.name?.trim() || user?.email?.split('@')[0]?.trim() || '';
+
+  const savedSquadId = typeof saved.squadId === 'string' ? saved.squadId.trim() : '';
+  const squadObj = savedSquadId
+    ? REGIONAL_SQUADS_LIST.find((s) => s.id === savedSquadId)
+    : undefined;
 
   return {
-    handle: saved.handle || defaultHandle,
-    displayName: saved.displayName || user?.name || 'Prasanth',
+    clerkUserId: userId,
+    handle: saved.handle ? sanitizeHandleInput(saved.handle) : defaultHandle,
+    displayName: saved.displayName || defaultDisplayName,
     avatar: saved.avatar || user?.avatar,
     coverGradient:
       saved.coverGradient || 'from-[#7C5CFF]/45 via-[#6366F1]/25 to-[#0F172A]',
-    bio:
-      saved.bio ||
-      'Exploring official Tamil, Hindi & Telugu dubbed anime in India. Building watchlists & rating regional voice casts.',
-    rankTier: saved.rankTier || 'Hashira',
-    xp: saved.xp ?? 4250,
-    xpNextTier: saved.xpNextTier ?? 5000,
-    streakDays: saved.streakDays ?? 14,
-    squadId: squadObj.id,
-    squadName: squadObj.name,
-    languageFlair: saved.languageFlair || squadObj.flairLabel,
+    bio: saved.bio || '',
+    rankTier: (saved.rankTier || '') as RankTier,
+    xp: typeof saved.xp === 'number' ? saved.xp : 0,
+    xpNextTier: typeof saved.xpNextTier === 'number' && saved.xpNextTier > 0 ? saved.xpNextTier : 1000,
+    streakDays: typeof saved.streakDays === 'number' ? saved.streakDays : 0,
+    squadId: (squadObj ? squadObj.id : '') as SquadId,
+    squadName: squadObj ? squadObj.name : saved.squadName || '',
+    languageFlair: saved.languageFlair || (squadObj ? squadObj.flairLabel : ''),
     followersCount: saved.followersCount ?? 0,
     followingCount: saved.followingCount ?? 0,
     postsCount: saved.postsCount ?? 0,
     isVerifiedCreator: Boolean(saved.isVerifiedCreator),
     isPrivate: Boolean(saved.isPrivate),
-    favoriteDubs: saved.favoriteDubs || [
-      { id: 1, title: 'Solo Leveling', year: 2024, language: 'Tamil', platform: 'Crunchyroll', slug: 'solo-leveling' },
-      { id: 2, title: 'Demon Slayer', year: 2019, language: 'Tamil', platform: 'Crunchyroll', slug: 'demon-slayer-kimetsu-no-yaiba' },
-      { id: 3, title: 'Jujutsu Kaisen', year: 2020, language: 'Hindi', platform: 'Crunchyroll', slug: 'jujutsu-kaisen' },
-      { id: 4, title: 'Naruto Shippuden', year: 2007, language: 'Tamil', platform: 'Sony YAY!', slug: 'naruto-shippuden' },
-      { id: 5, title: 'Spy x Family', year: 2022, language: 'Telugu', platform: 'Crunchyroll', slug: 'spy-x-family' },
-    ],
-    tierLists: saved.tierLists || [
-      {
-        id: 'tl_own_1',
-        title: 'My Top Indian Dubbed Anime Tier List',
-        language: 'Tamil & Hindi',
-        updatedAt: 'Today',
-        tiers: {
-          S: ['Solo Leveling', 'Demon Slayer'],
-          A: ['Jujutsu Kaisen', 'Naruto Shippuden'],
-          B: ['Spy x Family', 'Kaiju No. 8'],
-          C: ['Bucchigiri'],
-        },
-      },
-    ],
-    reviews: saved.reviews || [
-      {
-        id: 'rev_own_1',
-        animeTitle: 'Solo Leveling',
-        language: 'Tamil',
-        platform: 'Crunchyroll',
-        rating: 9.8,
-        comment: 'Peak Tamil voice acting and crisp sound mixing on Crunchyroll India.',
-        timestamp: '2d ago',
-      },
-    ],
+    favoriteDubs: Array.isArray(saved.favoriteDubs) ? saved.favoriteDubs : [],
+    tierLists: Array.isArray(saved.tierLists) ? saved.tierLists : [],
+    reviews: Array.isArray(saved.reviews) ? saved.reviews : [],
   };
 }
 
@@ -708,27 +735,52 @@ export function saveOwnCommunityProfile(
   patch: Partial<CommunityProfile>,
   user?: { id?: string; name?: string; email?: string; avatar?: string } | null
 ): CommunityProfile {
+  const userId = typeof user?.id === 'string' ? user.id.trim() : '';
+  if (!userId) {
+    // Guests must never persist community profile data into localStorage
+    purgeLegacyOwnProfileKey();
+    return createEmptyGuestCommunityProfile();
+  }
+
   const current = getOwnCommunityProfile(user);
-  const nextSquadId: SquadId = (patch.squadId as SquadId) || current.squadId;
-  const squadObj =
-    REGIONAL_SQUADS_LIST.find((s) => s.id === nextSquadId) || REGIONAL_SQUADS_LIST[0];
+  const nextSquadIdRaw =
+    patch.squadId !== undefined ? String(patch.squadId).trim() : current.squadId;
+  const squadObj = nextSquadIdRaw
+    ? REGIONAL_SQUADS_LIST.find((s) => s.id === nextSquadIdRaw)
+    : undefined;
 
   const updated: CommunityProfile = {
     ...current,
     ...patch,
-    handle: sanitizeHandleInput(patch.handle || current.handle) || current.handle,
-    squadId: squadObj.id,
-    squadName: squadObj.name,
-    languageFlair: patch.languageFlair || squadObj.flairLabel,
+    clerkUserId: userId,
+    handle:
+      patch.handle !== undefined
+        ? sanitizeHandleInput(patch.handle) || current.handle
+        : current.handle,
+    squadId: (squadObj ? squadObj.id : '') as SquadId,
+    squadName: squadObj
+      ? squadObj.name
+      : patch.squadName !== undefined
+        ? patch.squadName
+        : current.squadName,
+    languageFlair:
+      patch.languageFlair !== undefined
+        ? patch.languageFlair
+        : squadObj
+          ? squadObj.flairLabel
+          : current.languageFlair,
   };
 
-  if (typeof localStorage !== 'undefined') {
+  const storageKey = getOwnProfileStorageKey(userId);
+  if (storageKey && typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(OWN_PROFILE_STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem(storageKey, JSON.stringify(updated));
     } catch {
       // ignore
     }
   }
+  purgeLegacyOwnProfileKey();
+
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('anidub:profile-updated', { detail: updated }));
   }
@@ -741,8 +793,11 @@ export function resolveCommunityProfileByHandle(
 ): CommunityProfile {
   const clean = sanitizeHandleInput(rawHandle);
   const own = getOwnCommunityProfile(user);
-  if (!clean || clean === own.handle) {
+  if (user?.id && own.handle && (!clean || clean === own.handle)) {
     return own;
+  }
+  if (!clean) {
+    return createEmptyGuestCommunityProfile();
   }
   if (SEEDED_COMMUNITY_PROFILES[clean]) {
     return SEEDED_COMMUNITY_PROFILES[clean];
@@ -754,14 +809,14 @@ export function resolveCommunityProfileByHandle(
       .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
       .join(' '),
     coverGradient: 'from-[#6366F1]/35 via-[#8B5CF6]/20 to-[#0F172A]',
-    bio: `Indian dubbed anime enthusiast (@${clean}) active in the AniDub Community Hub.`,
-    rankTier: 'Jonin',
-    xp: 2100,
-    xpNextTier: 3500,
-    streakDays: 7,
-    squadId: 'tamil-shinobi',
-    squadName: 'Tamil Shinobi',
-    languageFlair: 'Tamil Dub OG',
+    bio: '',
+    rankTier: '' as RankTier,
+    xp: 0,
+    xpNextTier: 1000,
+    streakDays: 0,
+    squadId: '' as SquadId,
+    squadName: '',
+    languageFlair: '',
     followersCount: 0,
     followingCount: 0,
     postsCount: 0,
