@@ -180,8 +180,8 @@ test('Theme Engine 4: Zero-flash boot script, tokens.css 12 theme blocks, light-
   assert.ok(tokensCss.includes(':root[data-high-contrast="true"]'));
   assert.ok(tokensCss.includes(':root[data-reduced-motion="true"]'));
   assert.ok(tokensCss.includes('.anidub-logo-wrap'));
-  assert.ok(tokensCss.includes('background: #12141E;'));
-  assert.ok(tokensCss.includes('padding: 4px 10px;'));
+  assert.ok(tokensCss.includes('background: transparent;'));
+  assert.equal(tokensCss.includes('background: #12141E;'), false);
 
   const indexCss = read('src/index.css');
   assert.ok(indexCss.includes('@custom-variant dark'));
@@ -204,5 +204,6 @@ test('Theme Engine 4: Zero-flash boot script, tokens.css 12 theme blocks, light-
 
   const logo = read('src/components/AniDubLogo.tsx');
   assert.ok(logo.includes('anidub-logo-wrap'));
-  assert.ok(logo.includes('/logo.png?v=2'));
+  assert.ok(logo.includes('currentColor'));
+  assert.ok(logo.includes('text-[var(--text-primary)]'));
 });

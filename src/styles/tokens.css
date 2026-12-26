@@ -323,22 +323,21 @@
 }
 
 /* ==========================================================================
-   Light-Mode Logo Contrast Guard
-   Because /logo.png contains white text ("A", "ANI", "INDIA"), wrap it in a
-   sleek dark rounded pill surface whenever a light theme is active.
+   Theme-Aware Brand Logo Wrapper
+   AniDubLogo adapts its "A" mark and wordmark colors to light/dark themes
+   with a clean transparent background (no dark rectangular box in light mode).
    ========================================================================== */
 .anidub-logo-wrap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: transparent;
   border-radius: 10px;
-  transition: background-color 180ms ease, padding 180ms ease;
 }
 
 :root[data-theme-mode="light"] .anidub-logo-wrap,
 :root[data-theme="arctic-white"] .anidub-logo-wrap,
 :root[data-theme="sakura-bloom"] .anidub-logo-wrap {
-  background: #12141E;
-  padding: 4px 10px;
-  border-radius: 10px;
+  background: transparent;
+  padding: 0;
 }

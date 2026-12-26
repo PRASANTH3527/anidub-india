@@ -13,9 +13,9 @@ export const SITE_ORIGIN = 'https://anidub.in';
 export const SITE_NAME = 'AniDub India';
 export const DEFAULT_OG_IMAGE = 'https://anidub.in/social-banner.png';
 export const DEFAULT_SITE_TITLE =
-  'AniDub India — Official Tamil, Telugu, Hindi, Malayalam & Kannada Anime Catalog';
+  'AniDub India — Official Indian-Language Anime Catalog';
 export const DEFAULT_SITE_DESCRIPTION =
-  'Explore 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, and Kannada audio across Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar, and Muse India on AniDub India.';
+  'Track 380+ officially licensed anime in Tamil, Hindi, Telugu, Malayalam & Kannada across Crunchyroll, Netflix, Prime Video, JioHotstar & Muse India.';
 
 export interface SeoHreflangConfig {
   code: string;
@@ -1311,7 +1311,7 @@ export function buildDefaultSiteJsonLd(
         '@id': `${origin}/#organization`,
         name: SITE_NAME,
         url: rootUrl,
-        logo: `${origin}/logo.png`,
+        logo: `${origin}/anidub-icon-512.png?v=3`,
         ...(sameAs.length > 0 ? { sameAs } : {}),
       },
     ],

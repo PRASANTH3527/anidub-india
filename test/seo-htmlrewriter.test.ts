@@ -402,7 +402,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   const pendingHtml = await pendingRes.text();
   assert.equal(pendingHtml.includes('Top Secret Pending Anime'), false);
   assert.equal(pendingHtml.includes('https://cdn.anidub.in/posters/secret.jpg'), false);
-  assert.ok(pendingHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
+  assert.ok(pendingHtml.includes('AniDub India — Official Indian-Language Anime Catalog'));
 
   // 3. D1 throwing an exception -> gracefully falls back to default metadata without 500
   const brokenDb = {
@@ -423,7 +423,7 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
   });
   assert.equal(fallbackRes.status, 200);
   const fallbackHtml = await fallbackRes.text();
-  assert.ok(fallbackHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
+  assert.ok(fallbackHtml.includes('AniDub India — Official Indian-Language Anime Catalog'));
 });
 
 test('functions/dubbed-anime/[language].ts and src/edge-entry.ts rewrite language & anime pages via HTMLRewriter', async () => {
@@ -694,7 +694,7 @@ test('functions/_middleware.ts injects rich Open Graph, Twitter Card, and live c
   });
   assert.equal(fallbackRes.status, 200);
   const fallbackHtml = await fallbackRes.text();
-  assert.ok(fallbackHtml.includes('AniDub India — Official Tamil, Telugu, Hindi, Malayalam'));
+  assert.ok(fallbackHtml.includes('AniDub India — Official Indian-Language Anime Catalog'));
 });
 
 test('escapeHtmlMeta and buildAnimeSharePayload generate clean WhatsApp, Telegram, and Formatted Post share links', () => {
@@ -747,12 +747,12 @@ test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDu
   const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
   assert.ok(
     indexHtml.includes(
-      '<title>AniDub India — Official Tamil, Telugu, Hindi, Malayalam &amp; Kannada Anime Catalog</title>'
+      '<title>AniDub India — Official Indian-Language Anime Catalog</title>'
     )
   );
   assert.ok(
     indexHtml.includes(
-      'Explore 380+ officially licensed anime with Tamil, Telugu, Hindi, Malayalam, and Kannada audio across Crunchyroll, Netflix, Prime Video, Sony LIV, JioHotstar, and Muse India on AniDub India.'
+      'Track 380+ officially licensed anime in Tamil, Hindi, Telugu, Malayalam &amp; Kannada across Crunchyroll, Netflix, Prime Video, JioHotstar &amp; Muse India.'
     )
   );
   assert.ok(indexHtml.includes('<meta property="og:site_name" content="AniDub India" />'));
@@ -763,6 +763,7 @@ test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDu
   const titleMatch = indexHtml.match(/<title>([\s\S]*?)<\/title>/i);
   const descMatch = indexHtml.match(/<meta\s+name="description"\s+content="([^"]*)"/i);
   assert.ok(titleMatch && descMatch);
+  assert.ok(titleMatch[1].length < 58, `Title too long: ${titleMatch[1].length}`);
   assert.equal(/dubbed anime|anime streaming|cloudflare|100\+/i.test(titleMatch[1]), false);
   assert.equal(/anime streaming|cloudflare|100\+/i.test(descMatch[1]), false);
 
@@ -781,7 +782,7 @@ test('index.html, robots.txt function, sitemap.xml, and middleware enforce AniDu
   assert.equal(websiteNode.potentialAction['@type'], 'SearchAction');
   assert.ok(orgNode, 'JSON-LD must include Organization node');
   assert.equal(orgNode.name, 'AniDub India');
-  assert.ok(String(orgNode.logo).endsWith('/logo.png'));
+  assert.ok(String(orgNode.logo).endsWith('/anidub-icon-512.png?v=3'));
 
   // Dynamic functions/robots.txt.ts
   const { onRequest: onRobotsRequest } = await import('../functions/robots.txt');
@@ -1102,7 +1103,7 @@ test('GSC Live Test fixes: active origin rewriting on /, KV noscript catalog lin
   const orgNode = ld['@graph'].find((n: any) => n['@type'] === 'Organization');
   assert.equal(wsNode.url, 'https://anidub-india-a1y.pages.dev/');
   assert.equal(orgNode.url, 'https://anidub-india-a1y.pages.dev/');
-  assert.equal(orgNode.logo, 'https://anidub-india-a1y.pages.dev/logo.png');
+  assert.equal(orgNode.logo, 'https://anidub-india-a1y.pages.dev/anidub-icon-512.png?v=3');
 
   // Strictly zero duplicate hreflang links, all matching active origin
   const hreflangMatches = [...homeHtml.matchAll(/<link\b[^>]*hreflang="([^"]+)"[^>]*href="([^"]+)"/gi)];
@@ -1261,27 +1262,42 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.equal(robotsHeadRes.headers.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(await robotsHeadRes.text(), '');
 
-  // 7. Full-bleed favicons & manifest v2 wiring
-  const faviconSvg = fs.readFileSync(path.join(process.cwd(), 'public/favicon.svg'), 'utf-8');
+  const { onRequest: onRobotsGet } = await import('../functions/robots.txt');
+  const robotsGetBody = await (
+    await onRobotsGet({
+      request: new Request('https://anidub-india-a1y.pages.dev/robots.txt'),
+      env: {},
+    })
+  ).text();
+  assert.ok(robotsGetBody.includes('Allow: /anidub-icon.svg'));
+  assert.ok(robotsGetBody.includes('Allow: /anidub-icon-48.png'));
+  assert.ok(robotsGetBody.includes('Allow: /favicon.ico'));
+  assert.ok(robotsGetBody.includes('User-agent: Googlebot-Image'));
+
+  // 7. Full-bleed favicons & manifest v3 wiring
+  const faviconSvg = fs.readFileSync(path.join(process.cwd(), 'public/anidub-icon.svg'), 'utf-8');
   assert.ok(faviconSvg.includes('rx="0"'));
-  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-48x48.png')), true);
-  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-96x96.png')), true);
-  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-192x192.png')), true);
-  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon-512x512.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/anidub-icon-48.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/anidub-icon-96.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/anidub-icon-192.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/anidub-icon-512.png')), true);
   assert.equal(fs.existsSync(path.join(process.cwd(), 'public/apple-touch-icon.png')), true);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'public/favicon.ico')), true);
 
   const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
-  assert.ok(indexHtml.includes('/favicon.svg?v=2'));
-  assert.ok(indexHtml.includes('/favicon-48x48.png?v=2'));
-  assert.ok(indexHtml.includes('/favicon-96x96.png?v=2'));
-  assert.ok(indexHtml.includes('/favicon-192x192.png?v=2'));
-  assert.ok(indexHtml.includes('/favicon-512x512.png?v=2'));
-  assert.ok(indexHtml.includes('/apple-touch-icon.png?v=2'));
-  assert.ok(indexHtml.includes('/manifest.webmanifest?v=2'));
+  assert.ok(indexHtml.includes('/anidub-icon.svg?v=3'));
+  assert.ok(indexHtml.includes('/anidub-icon-48.png?v=3'));
+  assert.ok(indexHtml.includes('/anidub-icon-96.png?v=3'));
+  assert.ok(indexHtml.includes('/apple-touch-icon.png?v=3'));
+  assert.ok(indexHtml.includes('/manifest.webmanifest?v=3'));
+  assert.ok(indexHtml.includes('https://anidub.in/anidub-icon-512.png?v=3'));
 
   const manifest = JSON.parse(
     fs.readFileSync(path.join(process.cwd(), 'public/manifest.webmanifest'), 'utf-8')
   );
+  assert.equal(manifest.background_color, '#0B0914');
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-192.png?v=3'));
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-512.png?v=3'));
   assert.ok(manifest.icons.every((i: any) => i.purpose === 'any maskable'));
 });
 

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="72%">
+      <stop offset="0%" stop-color="#2A124D" />
+      <stop offset="56%" stop-color="#150B29" />
+      <stop offset="100%" stop-color="#0B0914" />
+    </radialGradient>
+    <linearGradient id="swoosh" x1="110" y1="340" x2="395" y2="185" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED" />
+      <stop offset="52%" stop-color="#A855F7" />
+      <stop offset="100%" stop-color="#C026D3" />
+    </linearGradient>
+    <linearGradient id="playGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C026D3" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="letterGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#ECE8F8" />
+    </linearGradient>
+    <clipPath id="frontOrbit">
+      <polygon points="0,382 512,162 512,512 0,512" />
+    </clipPath>
+    <clipPath id="backOrbit">
+      <polygon points="0,0 512,0 512,164 0,384" />
+    </clipPath>
+  </defs>
+  <!-- 100% full-bleed edge-to-edge background (rx=0, zero padding, zero rounded corners) -->
+  <rect x="0" y="0" width="512" height="512" rx="0" fill="url(#bg)" />
+  <!-- AniDub India 'A' emblem centered strictly inside the inner 60% circular safe zone -->
+  <g transform="translate(256, 256) scale(0.84) translate(-256, -256)">
+    <g clip-path="url(#backOrbit)">
+      <ellipse
+        cx="256"
+        cy="272"
+        rx="128"
+        ry="42"
+        transform="rotate(-24 256 272)"
+        fill="none"
+        stroke="url(#swoosh)"
+        stroke-width="20"
+      />
+    </g>
+    <path
+      d="M 255 130 L 296 130 L 194 366 L 146 366 Z"
+      fill="url(#letterGrad)"
+    />
+    <path
+      d="M 288 182 L 368 366 L 320 366 L 290 296 L 266 296 L 284 274 L 264 226 Z"
+      fill="url(#letterGrad)"
+    />
+    <path
+      d="M 250 245 C 250 241 254 239 258 241 L 288 258 C 291 260 291 264 288 266 L 258 283 C 254 285 250 283 250 279 Z"
+      fill="url(#playGrad)"
+    />
+    <g clip-path="url(#frontOrbit)">
+      <ellipse
+        cx="256"
+        cy="272"
+        rx="128"
+        ry="42"
+        transform="rotate(-24 256 272)"
+        fill="none"
+        stroke="url(#swoosh)"
+        stroke-width="20"
+      />
+    </g>
+  </g>
+</svg>

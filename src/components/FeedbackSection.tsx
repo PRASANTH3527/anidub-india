@@ -17,6 +17,7 @@ import { cloudflareApi } from '../services/cloudflareApi';
 import { useTranslation } from 'react-i18next';
 import { FOOTER_POPULAR_DUB_HUBS } from '../utils/dubHubs';
 import { recordSoftFilterAffinity } from '../utils/tasteEngine';
+import { AniDubLogo } from './AniDubLogo';
 
 export interface FeedbackSectionProps {
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -173,14 +174,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <span className="anidub-logo-wrap shrink-0">
-                      <img
-                        src="/logo.png?v=2"
-                        alt="AniDub India"
-                        loading="lazy"
-                        className="h-8 w-auto object-contain"
-                      />
-                    </span>
+                    <AniDubLogo variant="icon" size="sm" />
                     <span className="text-[16px] font-extrabold tracking-tight text-[var(--text-primary)]">
                       AniDub India
                     </span>

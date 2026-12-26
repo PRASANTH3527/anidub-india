@@ -1,14 +1,15 @@
-const CACHE_VERSION = 'anidub-static-v4';
+const CACHE_VERSION = 'anidub-static-v5';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
-  '/manifest.webmanifest?v=2',
-  '/favicon.svg?v=2',
-  '/favicon-48x48.png?v=2',
-  '/favicon-96x96.png?v=2',
-  '/favicon-192x192.png?v=2',
-  '/favicon-512x512.png?v=2',
-  '/apple-touch-icon.png?v=2',
+  '/manifest.webmanifest?v=3',
+  '/anidub-icon.svg?v=3',
+  '/anidub-icon-48.png?v=3',
+  '/anidub-icon-96.png?v=3',
+  '/anidub-icon-192.png?v=3',
+  '/anidub-icon-512.png?v=3',
+  '/apple-touch-icon.png?v=3',
+  '/favicon.ico',
 ];
 
 const OFFLINE_FALLBACK_HTML = `<!doctype html>
