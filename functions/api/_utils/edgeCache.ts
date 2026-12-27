@@ -257,8 +257,8 @@ export function resolvePublicCachePolicy(request: Request): PublicCachePolicy {
     }
   }
 
-  // 1. /sitemap.xml -> public, max-age=3600
-  if (path === '/sitemap.xml') {
+  // 1. /sitemap.xml & /sitemap-index.xml -> public, max-age=3600
+  if (path === '/sitemap.xml' || path === '/sitemap-index.xml') {
     return {
       cacheable: true,
       sMaxAge: 3600,
@@ -599,6 +599,7 @@ const DEFAULT_PUBLIC_PURGE_PATHS = [
   '/api/dub-updates',
   '/api/community/pulse',
   '/sitemap.xml',
+  '/sitemap-index.xml',
 ];
 
 /**

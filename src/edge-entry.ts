@@ -1,5 +1,6 @@
 import { onRequest } from '../functions/api/[[route]]';
 import { onRequest as onSitemapRequest } from '../functions/sitemap.xml';
+import { onRequest as onSitemapIndexRequest } from '../functions/sitemap-index.xml';
 import { onRequest as onRobotsRequest } from '../functions/robots.txt';
 import { ChatRoom } from './chat-room';
 import { isApprovedOrigin } from './utils/auth';
@@ -75,6 +76,14 @@ export default {
 
     if (normalizedLowerPath === '/sitemap.xml') {
       return onSitemapRequest({
+        request,
+        env,
+        waitUntil: ctx?.waitUntil ? (p) => ctx.waitUntil!(p) : undefined,
+      });
+    }
+
+    if (normalizedLowerPath === '/sitemap-index.xml') {
+      return onSitemapIndexRequest({
         request,
         env,
         waitUntil: ctx?.waitUntil ? (p) => ctx.waitUntil!(p) : undefined,

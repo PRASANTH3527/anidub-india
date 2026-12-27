@@ -1,6 +1,7 @@
 import {
   buildDynamicSitemapXml,
   buildMinimalSitemapXml,
+  resolveCanonicalOrigin,
   type SitemapAnimeRow,
 } from '../src/utils/seoMeta';
 import {
@@ -15,19 +16,41 @@ export interface D1SitemapDbLike {
   };
 }
 
+export interface KvSitemapLike {
+  get?: (key: string, type?: 'text') => Promise<string | null>;
+  put?: (
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number }
+  ) => Promise<void>;
+}
+
 export interface PagesSitemapContext {
   request: Request;
   env: {
     DB?: D1SitemapDbLike | null;
+    ANIDUB_CACHE?: KvSitemapLike | null;
     PUBLIC_SITE_URL?: string | null;
   };
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
+const SITEMAP_KV_TTL_SECONDS = 3600;
+const utf8Encoder = new TextEncoder();
+
 const SITEMAP_XML_BASE_HEADERS = {
   'Content-Type': 'application/xml; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex',
 };
+
+function getUtf8ByteLength(value: string): string {
+  return String(utf8Encoder.encode(value).byteLength);
+}
+
+function getSitemapKvKey(canonicalOrigin: string): string {
+  return `sitemap:xml:v1:${canonicalOrigin}`;
+}
 
 function createSitemapResponse(
   xml: string,
@@ -38,6 +61,7 @@ function createSitemapResponse(
     status: 200,
     headers: {
       ...SITEMAP_XML_BASE_HEADERS,
+      'Content-Length': getUtf8ByteLength(xml),
       'Cache-Control': cacheControl,
     },
   });
@@ -68,61 +92,52 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
     typeof env?.PUBLIC_SITE_URL === 'string' && env.PUBLIC_SITE_URL.trim()
       ? env.PUBLIC_SITE_URL.trim()
       : undefined;
+  const canonicalOrigin = resolveCanonicalOrigin(origin, publicSiteUrl);
+  const kvKey = getSitemapKvKey(canonicalOrigin);
+  const kv = env?.ANIDUB_CACHE;
 
   try {
     return await withEdgeCache(
       request,
       { waitUntil, scopeKey: env?.DB ?? null },
       async () => {
+        // 1. Fast path: serve pre-built XML straight from ANIDUB_CACHE KV (sub-50ms edge hit)
+        if (kv && typeof kv.get === 'function') {
+          try {
+            const cachedXml = await kv.get(kvKey, 'text');
+            if (
+              typeof cachedXml === 'string' &&
+              cachedXml.trimStart().startsWith('<?xml') &&
+              cachedXml.includes('<urlset')
+            ) {
+              return createSitemapResponse(cachedXml, 'public, max-age=3600', false);
+            }
+          } catch {
+            // Silently fall back to D1 if KV read fails
+          }
+        }
+
+        // 2. Cold build from D1 (single lean query, no translations join)
         let animeRows: SitemapAnimeRow[] = [];
         let hadDbError = false;
-        const publishedTranslationsByAnimeId = new Map<string, string[]>();
 
         if (env?.DB && typeof env.DB.prepare === 'function') {
           try {
             const caps = await getAnimeModerationCapabilities(env.DB);
             const liveClause = buildPublicLiveSqlClause(caps);
-            const aliasedLiveClause = buildPublicLiveSqlClause(caps, 'a');
 
+            let result: { results?: SitemapAnimeRow[] } | null = null;
             try {
-              let result: { results?: SitemapAnimeRow[] } | null = null;
-              try {
-                result = await env.DB.prepare(
-                  `SELECT id, slug, updated_at, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
-                ).all<SitemapAnimeRow>();
-              } catch {
-                result = await env.DB.prepare(
-                  `SELECT id, slug, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
-                ).all<SitemapAnimeRow>();
-              }
-              if (Array.isArray(result?.results)) {
-                animeRows = result.results;
-              }
+              result = await env.DB.prepare(
+                `SELECT id, slug, updated_at, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
+              ).all<SitemapAnimeRow>();
             } catch {
-              hadDbError = true;
-              animeRows = [];
+              result = await env.DB.prepare(
+                `SELECT id, slug, created_at FROM anime WHERE ${liveClause} ORDER BY id DESC`
+              ).all<SitemapAnimeRow>();
             }
-
-            if (!hadDbError) {
-              try {
-                const trResult = await env.DB.prepare(
-                  `SELECT at.anime_id, at.locale FROM anime_translations at INNER JOIN anime a ON CAST(a.id AS TEXT) = at.anime_id WHERE ${aliasedLiveClause} AND at.translation_status = 'published'`
-                ).all<{ anime_id?: string | number; locale?: string }>();
-                for (const tr of trResult?.results || []) {
-                  const aId =
-                    tr?.anime_id !== undefined && tr?.anime_id !== null
-                      ? String(tr.anime_id)
-                      : '';
-                  const loc =
-                    typeof tr?.locale === 'string' ? tr.locale.trim().toLowerCase() : '';
-                  if (!aId || !loc) continue;
-                  const list = publishedTranslationsByAnimeId.get(aId) || [];
-                  if (!list.includes(loc)) list.push(loc);
-                  publishedTranslationsByAnimeId.set(aId, list);
-                }
-              } catch {
-                // Gracefully omit localized sitemap alternates if anime_translations is not yet migrated
-              }
+            if (Array.isArray(result?.results)) {
+              animeRows = result.results;
             }
           } catch {
             hadDbError = true;
@@ -130,14 +145,30 @@ export async function onRequest(context: PagesSitemapContext): Promise<Response>
           }
         }
 
-        const xml = hadDbError && animeRows.length === 0
-          ? buildMinimalSitemapXml(origin, publicSiteUrl)
-          : buildDynamicSitemapXml(
-              animeRows,
-              origin,
-              publishedTranslationsByAnimeId,
-              publicSiteUrl
-            );
+        const xml =
+          hadDbError && animeRows.length === 0
+            ? buildMinimalSitemapXml(origin, publicSiteUrl)
+            : buildDynamicSitemapXml(animeRows, origin, undefined, publicSiteUrl);
+
+        // 3. Persist valid XML in ANIDUB_CACHE KV for 1 hour (never cache error fallback)
+        if (!hadDbError && kv && typeof kv.put === 'function') {
+          const kvPutTask = Promise.resolve()
+            .then(() =>
+              kv.put!(kvKey, xml, { expirationTtl: SITEMAP_KV_TTL_SECONDS })
+            )
+            .catch(() => {
+              // Silent fallback if KV write fails
+            });
+          if (typeof waitUntil === 'function') {
+            try {
+              waitUntil(kvPutTask);
+            } catch {
+              await kvPutTask;
+            }
+          } else {
+            await kvPutTask;
+          }
+        }
 
         // Return full XML body so edge cache never stores an empty body from HEAD requests;
         // withEdgeCache strips the body on HEAD responses when serving the client.
@@ -168,6 +199,7 @@ export async function onRequestHead(context: PagesSitemapContext): Promise<Respo
   const headers = new Headers(res.headers);
   headers.set('Content-Type', 'application/xml; charset=utf-8');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Robots-Tag', 'noindex');
   return new Response(null, { status: 200, headers });
 }
 

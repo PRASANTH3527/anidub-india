@@ -2299,7 +2299,8 @@ function formatSitemapLastmod(rawDate: unknown): string | null {
 }
 
 /**
- * Generates a minimal, strictly valid XML sitemap containing only core routes.
+ * Generates a minimal, strictly valid XML sitemap containing only core routes
+ * with `<loc>` and `<lastmod>` (`YYYY-MM-DD`) entries.
  * Used as a guaranteed XML fallback when D1/KV are unavailable so crawlers never
  * receive plain-text or HTML error bodies on `/sitemap.xml`.
  */
@@ -2309,22 +2310,20 @@ export function buildMinimalSitemapXml(
 ): string {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const today = new Date().toISOString().slice(0, 10);
-  const coreRoutes: Array<{ path: string; changefreq: 'daily' | 'weekly' | 'monthly'; priority: string }> = [
-    { path: '/', changefreq: 'daily', priority: '1.0' },
-    { path: '/explore', changefreq: 'daily', priority: '0.9' },
-    { path: '/schedule', changefreq: 'daily', priority: '0.8' },
-    { path: '/recommendations', changefreq: 'weekly', priority: '0.8' },
-    { path: '/tierlist', changefreq: 'weekly', priority: '0.7' },
-    { path: '/chat', changefreq: 'daily', priority: '0.6' },
-  ];
+  const coreRoutes = [
+    '/',
+    '/explore',
+    '/schedule',
+    '/recommendations',
+    '/tierlist',
+    '/chat',
+  ] as const;
 
   const entries = coreRoutes.map((route) =>
     [
       '  <url>',
-      `    <loc>${escapeXml(`${origin}${route.path}`)}</loc>`,
+      `    <loc>${escapeXml(`${origin}${route}`)}</loc>`,
       `    <lastmod>${escapeXml(today)}</lastmod>`,
-      `    <changefreq>${route.changefreq}</changefreq>`,
-      `    <priority>${route.priority}</priority>`,
       '  </url>',
     ].join('\n')
   );
@@ -2339,68 +2338,68 @@ export function buildMinimalSitemapXml(
 }
 
 /**
- * Generates a valid multilingual XML sitemap combining static directory routes,
- * regional dubbed language landing pages, published D1 anime pages, and
- * xhtml:link hreflang alternates for localized pages.
+ * Generates a strict, parser-safe `<sitemapindex>` XML document pointing to
+ * `<active_origin>/sitemap.xml` with today's ISO `<lastmod>` (`YYYY-MM-DD`).
+ */
+export function buildSitemapIndexXml(
+  originInput?: string,
+  configuredSiteUrl?: string | null
+): string {
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
+  const today = new Date().toISOString().slice(0, 10);
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '  <sitemap>',
+    `    <loc>${escapeXml(`${origin}/sitemap.xml`)}</loc>`,
+    `    <lastmod>${escapeXml(today)}</lastmod>`,
+    '  </sitemap>',
+    '</sitemapindex>',
+    '',
+  ].join('\n');
+}
+
+/**
+ * Generates a minimal, strictly valid XML sitemap containing only `<loc>` and
+ * ISO `<lastmod>` (`YYYY-MM-DD`) entries inside standard
+ * `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`.
+ * Combines core static routes, canonical regional dubbed language/OTT landing
+ * pages, and published D1 anime pages.
  */
 export function buildDynamicSitemapXml(
   animeRows: SitemapAnimeRow[],
   originInput?: string,
-  publishedTranslationsByAnimeId?: Record<string, string[]> | Map<string, string[]>,
+  _publishedTranslationsByAnimeId?: Record<string, string[]> | Map<string, string[]>,
   configuredSiteUrl?: string | null
 ): string {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const defaultLastmod = new Date().toISOString().slice(0, 10);
   const seenUrls = new Set<string>();
   const urlEntries: string[] = [];
-  let hasXhtmlAlternates = false;
 
-  const getLocalesForAnime = (animeId: string): string[] => {
-    if (!publishedTranslationsByAnimeId || !animeId) return [];
-    if (publishedTranslationsByAnimeId instanceof Map) {
-      return publishedTranslationsByAnimeId.get(animeId) || [];
-    }
-    return publishedTranslationsByAnimeId[animeId] || [];
-  };
-
-  const pushEntry = (
-    loc: string,
-    changefreq: 'daily' | 'weekly' | 'monthly',
-    priority: string,
-    lastmod?: string | null,
-    alternates?: SeoHreflangAlternate[]
-  ) => {
+  const pushEntry = (loc: string, lastmod?: string | null) => {
     if (!loc || seenUrls.has(loc)) return;
     seenUrls.add(loc);
     const resolvedLastmod = lastmod || defaultLastmod;
-    const altLines =
-      Array.isArray(alternates) && alternates.length > 0
-        ? alternates.map((alt) => {
-            hasXhtmlAlternates = true;
-            return `    <xhtml:link rel="alternate" hreflang="${escapeXml(alt.hreflang)}" href="${escapeXml(alt.href)}" />`;
-          })
-        : [];
-    const lines = [
-      '  <url>',
-      `    <loc>${escapeXml(loc)}</loc>`,
-      `    <lastmod>${escapeXml(resolvedLastmod)}</lastmod>`,
-      `    <changefreq>${changefreq}</changefreq>`,
-      `    <priority>${priority}</priority>`,
-      ...altLines,
-      '  </url>',
-    ];
-    urlEntries.push(lines.join('\n'));
+    urlEntries.push(
+      [
+        '  <url>',
+        `    <loc>${escapeXml(loc)}</loc>`,
+        `    <lastmod>${escapeXml(resolvedLastmod)}</lastmod>`,
+        '  </url>',
+      ].join('\n')
+    );
   };
 
-  // Core static pages (homepage includes all 7 UI language hreflang alternates)
-  pushEntry(`${origin}/`, 'daily', '1.0', defaultLastmod, buildHreflangAlternates(`${origin}/`));
-  pushEntry(`${origin}/explore`, 'daily', '0.9', defaultLastmod);
-  pushEntry(`${origin}/schedule`, 'daily', '0.8', defaultLastmod);
-  pushEntry(`${origin}/recommendations`, 'weekly', '0.8', defaultLastmod);
-  pushEntry(`${origin}/tierlist`, 'weekly', '0.7', defaultLastmod);
-  pushEntry(`${origin}/chat`, 'daily', '0.6', defaultLastmod);
+  // Core static pages
+  pushEntry(`${origin}/`, defaultLastmod);
+  pushEntry(`${origin}/explore`, defaultLastmod);
+  pushEntry(`${origin}/schedule`, defaultLastmod);
+  pushEntry(`${origin}/recommendations`, defaultLastmod);
+  pushEntry(`${origin}/tierlist`, defaultLastmod);
+  pushEntry(`${origin}/chat`, defaultLastmod);
 
-  // Primary indexable flat SEO landing pages (Priority 0.9)
+  // Primary indexable flat SEO landing pages
   const indexableFlatLandingPages = [
     '/tamil-dubbed-anime',
     '/hindi-dubbed-anime',
@@ -2414,14 +2413,14 @@ export function buildDynamicSitemapXml(
     '/jiohotstar-dubbed-anime',
   ] as const;
   for (const landingPath of indexableFlatLandingPages) {
-    pushEntry(`${origin}${landingPath}`, 'daily', '0.9', defaultLastmod);
+    pushEntry(`${origin}${landingPath}`, defaultLastmod);
   }
 
   // Dedicated SEO Hub Pages (keep only non-duplicate canonical hubs)
-  pushEntry(`${origin}/free-dubbed-anime`, 'daily', '0.9', defaultLastmod);
+  pushEntry(`${origin}/free-dubbed-anime`, defaultLastmod);
 
   // Bengali has no flat /bengali-dubbed-anime landing page, so keep its single canonical hub
-  pushEntry(`${origin}/dubs/bengali`, 'weekly', '0.8', defaultLastmod);
+  pushEntry(`${origin}/dubs/bengali`, defaultLastmod);
 
   // OTT hubs without a dedicated flat *-dubbed-anime landing page
   const uniqueOttHubPlatforms = [
@@ -2430,7 +2429,7 @@ export function buildDynamicSitemapXml(
     'sony-yay',
   ] as const;
   for (const platformSlug of uniqueOttHubPlatforms) {
-    pushEntry(`${origin}/ott/${platformSlug}`, 'daily', '0.8', defaultLastmod);
+    pushEntry(`${origin}/ott/${platformSlug}`, defaultLastmod);
   }
 
   // Unique OTT + Language intersection hubs
@@ -2457,10 +2456,10 @@ export function buildDynamicSitemapXml(
     '/ott/sony-yay/bengali',
   ] as const;
   for (const hubPath of featuredOttLangHubs) {
-    pushEntry(`${origin}${hubPath}`, 'daily', '0.8', defaultLastmod);
+    pushEntry(`${origin}${hubPath}`, defaultLastmod);
   }
 
-  // Dynamic published anime pages from D1 (with xhtml:link alternates for published translations)
+  // Dynamic published anime pages from D1
   if (Array.isArray(animeRows)) {
     for (const row of animeRows) {
       if (!row) continue;
@@ -2468,21 +2467,13 @@ export function buildDynamicSitemapXml(
       if (!slugOrId) continue;
       const loc = `${origin}/anime/${encodeURIComponent(slugOrId)}`;
       const lastmod = formatSitemapLastmod(row.updated_at || row.created_at) ?? defaultLastmod;
-      const animeIdStr = row.id !== undefined && row.id !== null ? String(row.id) : '';
-      const publishedLocales = getLocalesForAnime(animeIdStr);
-      const alternates =
-        publishedLocales.length > 0 ? buildHreflangAlternates(loc, publishedLocales) : undefined;
-      pushEntry(loc, 'weekly', '0.8', lastmod, alternates);
+      pushEntry(loc, lastmod);
     }
   }
 
-  const urlsetOpenTag = hasXhtmlAlternates
-    ? '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'
-    : '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">';
-
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    urlsetOpenTag,
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ...urlEntries,
     '</urlset>',
     '',

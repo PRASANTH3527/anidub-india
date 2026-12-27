@@ -53,6 +53,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
     normalizedLowerPath === '/ws' ||
     normalizedLowerPath.startsWith('/ws/') ||
     normalizedLowerPath === '/sitemap.xml' ||
+    normalizedLowerPath === '/sitemap-index.xml' ||
     normalizedLowerPath === '/robots.txt' ||
     STATIC_ASSET_EXTENSIONS_RE.test(normalizedLowerPath)
   ) {

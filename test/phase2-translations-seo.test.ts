@@ -483,15 +483,18 @@ test('Multilingual SEO builds hreflang alternates, localized SSR HTMLRewriter ta
   assert.match(html, /rel="alternate" hreflang="x-default" href="https:\/\/anidub\.in\/anime\/demon-slayer"/);
   assert.match(html, /rel="alternate" hreflang="ta-IN" href="https:\/\/anidub\.in\/anime\/demon-slayer\?lang=ta"/);
 
-  // Sitemap XML includes xmlns:xhtml and published Tamil alternate (excluding unpublished draft anime)
+  // Sitemap XML uses strict minimal <urlset> with only <loc> and <lastmod> (excluding unpublished draft anime)
   const sitemapRes = await handleSitemapRequest({
     request: new Request('https://anidub.in/sitemap.xml'),
     env: { DB: createSqliteD1Adapter(db) },
   });
   assert.equal(sitemapRes.status, 200);
   const xml = await sitemapRes.text();
-  assert.match(xml, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
-  assert.match(xml, /<xhtml:link rel="alternate" hreflang="ta-IN" href="https:\/\/anidub\.in\/anime\/demon-slayer\?lang=ta" \/>/);
+  assert.equal(xml.includes('xmlns:xhtml'), false);
+  assert.equal(xml.includes('<xhtml:link'), false);
+  assert.equal(xml.includes('<changefreq>'), false);
+  assert.equal(xml.includes('<priority>'), false);
+  assert.match(xml, /<loc>https:\/\/anidub\.in\/anime\/demon-slayer<\/loc>/);
   assert.doesNotMatch(xml, /draft-anime/);
 
   // buildAnimeSeoMeta with draft translation falls back to English

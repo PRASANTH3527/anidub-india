@@ -62,6 +62,7 @@ export async function onRequest(context: PagesRobotsContext): Promise<Response> 
     'User-agent: Googlebot-Image',
     'Allow: /',
     '',
+    `Sitemap: ${canonicalOrigin}/sitemap-index.xml`,
     `Sitemap: ${canonicalOrigin}/sitemap.xml`,
     '',
   ].join('\n');
