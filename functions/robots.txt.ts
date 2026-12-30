@@ -64,6 +64,7 @@ export async function onRequest(context: PagesRobotsContext): Promise<Response> 
     '',
     `Sitemap: ${canonicalOrigin}/sitemap-index.xml`,
     `Sitemap: ${canonicalOrigin}/sitemap.xml`,
+    `Sitemap: ${canonicalOrigin}/sitemap.txt`,
     '',
   ].join('\n');
 

@@ -1152,10 +1152,7 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.equal(validRes.headers.get('X-Robots-Tag'), 'noindex');
   assert.equal(validRes.headers.get('Cache-Control'), 'public, max-age=3600');
   const validXml = await validRes.text();
-  assert.equal(
-    validRes.headers.get('Content-Length'),
-    String(new TextEncoder().encode(validXml).byteLength)
-  );
+  assert.equal(validRes.headers.get('Content-Length'), null);
   assert.ok(validXml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'));
   assert.ok(validXml.trimEnd().endsWith('</urlset>'));
   assert.equal(validXml.includes('xmlns:xhtml'), false);
@@ -1219,8 +1216,8 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   const getAfterHeadXml = await getAfterHeadRes.text();
   assert.ok(getAfterHeadXml.includes('<loc>https://headtest.example.com/anime/head-cache-test</loc>'));
 
-  // 4. Middleware skips /sitemap.xml, /sitemap.xml/, /SITEMAP.XML, /sitemap-index.xml, /robots.txt untouched
-  for (const pathVariant of ['/sitemap.xml', '/sitemap.xml/', '/SITEMAP.XML', '/sitemap-index.xml', '/SITEMAP-INDEX.XML/', '/robots.txt', '/ROBOTS.TXT/']) {
+  // 4. Middleware skips /sitemap.xml, /sitemap.xml/, /SITEMAP.XML, /sitemap-index.xml, /sitemap.txt, /robots.txt untouched
+  for (const pathVariant of ['/sitemap.xml', '/sitemap.xml/', '/SITEMAP.XML', '/sitemap-index.xml', '/SITEMAP-INDEX.XML/', '/sitemap.txt', '/SITEMAP.TXT/', '/robots.txt', '/ROBOTS.TXT/']) {
     let nextCalled = false;
     const rawXml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
     const res = await onPagesMiddlewareRequest({
@@ -1258,7 +1255,7 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.equal(sitemapHeadRes.headers.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(sitemapHeadRes.headers.get('X-Robots-Tag'), 'noindex');
   assert.equal(sitemapHeadRes.headers.get('Cache-Control'), 'public, max-age=3600');
-  assert.ok(Number(sitemapHeadRes.headers.get('Content-Length')) > 0);
+  assert.equal(sitemapHeadRes.headers.get('Content-Length'), null);
   assert.equal(await sitemapHeadRes.text(), '');
 
   // 6b. ANIDUB_CACHE KV caches /sitemap.xml with 1-hour TTL and serves subsequent cold hits with 0 D1 reads
@@ -1326,10 +1323,7 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.equal(idxGetRes.headers.get('X-Robots-Tag'), 'noindex');
   assert.equal(idxGetRes.headers.get('Cache-Control'), 'public, max-age=3600');
   const idxXml = await idxGetRes.text();
-  assert.equal(
-    idxGetRes.headers.get('Content-Length'),
-    String(new TextEncoder().encode(idxXml).byteLength)
-  );
+  assert.equal(idxGetRes.headers.get('Content-Length'), null);
   assert.ok(idxXml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));
   assert.ok(idxXml.includes('<loc>https://anidub-india-a1y.pages.dev/sitemap.xml</loc>'));
   assert.match(idxXml, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
@@ -1342,8 +1336,59 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.equal(idxHeadRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
   assert.equal(idxHeadRes.headers.get('X-Robots-Tag'), 'noindex');
   assert.equal(idxHeadRes.headers.get('Cache-Control'), 'public, max-age=3600');
-  assert.equal(idxHeadRes.headers.get('Content-Length'), String(new TextEncoder().encode(idxXml).byteLength));
+  assert.equal(idxHeadRes.headers.get('Content-Length'), null);
   assert.equal(await idxHeadRes.text(), '');
+
+  // 6d. /sitemap.txt GET, HEAD, and D1 fallback return plain canonical URLs without manual Content-Length
+  const { onRequest: onSitemapTxtGet, onRequestHead: onSitemapTxtHead } = await import(
+    '../functions/sitemap.txt'
+  );
+  const txtGetRes = await onSitemapTxtGet({
+    request: new Request('https://anidub-india-a1y.pages.dev/sitemap.txt'),
+    env: { DB: specialSlugDb },
+  });
+  assert.equal(txtGetRes.status, 200);
+  assert.equal(txtGetRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(txtGetRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(txtGetRes.headers.get('Cache-Control'), 'public, max-age=3600');
+  assert.equal(txtGetRes.headers.get('Content-Length'), null);
+  const txtBody = await txtGetRes.text();
+  assert.equal(txtBody.includes('<'), false, 'sitemap.txt must contain zero XML/HTML markup');
+  const txtLines = txtBody.trimEnd().split('\n');
+  assert.ok(txtLines.includes('https://anidub-india-a1y.pages.dev/'));
+  assert.ok(txtLines.includes('https://anidub-india-a1y.pages.dev/tamil-dubbed-anime'));
+  assert.ok(txtLines.includes('https://anidub-india-a1y.pages.dev/ott/crunchyroll/tamil'));
+  assert.ok(
+    txtLines.includes(
+      `https://anidub-india-a1y.pages.dev/anime/${encodeURIComponent("rock-&-roll<test>'\"ep")}`
+    )
+  );
+  assert.ok(txtLines.includes('https://anidub-india-a1y.pages.dev/anime/no-date-anime'));
+  for (const line of txtLines) {
+    assert.match(line, /^https:\/\/anidub-india-a1y\.pages\.dev\//);
+  }
+
+  const txtHeadRes = await onSitemapTxtHead({
+    request: new Request('https://anidub-india-a1y.pages.dev/sitemap.txt', { method: 'HEAD' }),
+    env: { DB: headDb },
+  });
+  assert.equal(txtHeadRes.status, 200);
+  assert.equal(txtHeadRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(txtHeadRes.headers.get('Cache-Control'), 'public, max-age=3600');
+  assert.equal(txtHeadRes.headers.get('Content-Length'), null);
+  assert.equal(await txtHeadRes.text(), '');
+
+  const txtFallbackRes = await onSitemapTxtGet({
+    request: new Request('https://preview.example.com/sitemap.txt'),
+    env: { DB: failingDb, PUBLIC_SITE_URL: 'https://anidub-india-a1y.pages.dev/' },
+  });
+  assert.equal(txtFallbackRes.status, 200);
+  assert.equal(txtFallbackRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(txtFallbackRes.headers.get('Cache-Control'), 'no-store');
+  assert.equal(txtFallbackRes.headers.get('Content-Length'), null);
+  const txtFallbackBody = await txtFallbackRes.text();
+  assert.ok(txtFallbackBody.includes('https://anidub-india-a1y.pages.dev/explore'));
+  assert.equal(txtFallbackBody.includes('D1_ERROR'), false);
 
   const { onRequestHead: onRobotsHead } = await import('../functions/robots.txt');
   const robotsHeadRes = await onRobotsHead({
@@ -1368,6 +1413,7 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
   assert.ok(robotsGetBody.includes('User-agent: Googlebot-Image'));
   assert.ok(robotsGetBody.includes('Sitemap: https://anidub-india-a1y.pages.dev/sitemap-index.xml'));
   assert.ok(robotsGetBody.includes('Sitemap: https://anidub-india-a1y.pages.dev/sitemap.xml'));
+  assert.ok(robotsGetBody.includes('Sitemap: https://anidub-india-a1y.pages.dev/sitemap.txt'));
 
   // 7. Full-bleed favicons & manifest v3 wiring
   const faviconSvg = fs.readFileSync(path.join(process.cwd(), 'public/anidub-icon.svg'), 'utf-8');

@@ -10,8 +10,6 @@ export interface PagesSitemapIndexContext {
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
-const utf8Encoder = new TextEncoder();
-
 function getSafeRequestOrigin(request: Request): string | undefined {
   try {
     return new URL(request.url).origin;
@@ -21,12 +19,10 @@ function getSafeRequestOrigin(request: Request): string | undefined {
 }
 
 function createSitemapIndexResponse(xml: string, isHead = false): Response {
-  const byteLength = String(utf8Encoder.encode(xml).byteLength);
   return new Response(isHead ? null : xml, {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Content-Length': byteLength,
       'Cache-Control': 'public, max-age=3600',
       'X-Robots-Tag': 'noindex',
       'X-Content-Type-Options': 'nosniff',

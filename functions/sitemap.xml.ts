@@ -36,17 +36,12 @@ export interface PagesSitemapContext {
 }
 
 const SITEMAP_KV_TTL_SECONDS = 3600;
-const utf8Encoder = new TextEncoder();
 
 const SITEMAP_XML_BASE_HEADERS = {
   'Content-Type': 'application/xml; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
   'X-Robots-Tag': 'noindex',
 };
-
-function getUtf8ByteLength(value: string): string {
-  return String(utf8Encoder.encode(value).byteLength);
-}
 
 function getSitemapKvKey(canonicalOrigin: string): string {
   return `sitemap:xml:v1:${canonicalOrigin}`;
@@ -61,7 +56,6 @@ function createSitemapResponse(
     status: 200,
     headers: {
       ...SITEMAP_XML_BASE_HEADERS,
-      'Content-Length': getUtf8ByteLength(xml),
       'Cache-Control': cacheControl,
     },
   });

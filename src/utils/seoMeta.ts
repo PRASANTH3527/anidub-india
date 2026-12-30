@@ -2298,6 +2298,102 @@ function formatSitemapLastmod(rawDate: unknown): string | null {
   return parsed.toISOString().slice(0, 10);
 }
 
+const SITEMAP_CORE_ROUTES = [
+  '/',
+  '/explore',
+  '/schedule',
+  '/recommendations',
+  '/tierlist',
+  '/chat',
+] as const;
+
+const SITEMAP_FLAT_LANDING_PAGES = [
+  '/tamil-dubbed-anime',
+  '/hindi-dubbed-anime',
+  '/telugu-dubbed-anime',
+  '/malayalam-dubbed-anime',
+  '/kannada-dubbed-anime',
+  '/crunchyroll-dubbed-anime',
+  '/sonyliv-dubbed-anime',
+  '/netflix-dubbed-anime',
+  '/prime-video-dubbed-anime',
+  '/jiohotstar-dubbed-anime',
+] as const;
+
+const SITEMAP_UNIQUE_OTT_HUBS = [
+  'anime-times',
+  'muse-india',
+  'sony-yay',
+] as const;
+
+const SITEMAP_FEATURED_OTT_LANG_HUBS = [
+  '/ott/crunchyroll/tamil',
+  '/ott/crunchyroll/hindi',
+  '/ott/crunchyroll/telugu',
+  '/ott/crunchyroll/malayalam',
+  '/ott/jiohotstar/hindi',
+  '/ott/jiohotstar/tamil',
+  '/ott/jiohotstar/telugu',
+  '/ott/netflix/hindi',
+  '/ott/netflix/tamil',
+  '/ott/prime-video/hindi',
+  '/ott/prime-video/tamil',
+  '/ott/anime-times/tamil',
+  '/ott/anime-times/hindi',
+  '/ott/muse-india/hindi',
+  '/ott/muse-india/tamil',
+  '/ott/sony-yay/tamil',
+  '/ott/sony-yay/hindi',
+  '/ott/sony-yay/telugu',
+  '/ott/sony-yay/malayalam',
+  '/ott/sony-yay/bengali',
+] as const;
+
+function collectSitemapEntries(
+  animeRows: SitemapAnimeRow[],
+  originInput?: string,
+  configuredSiteUrl?: string | null
+): Array<{ loc: string; lastmod: string }> {
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
+  const defaultLastmod = new Date().toISOString().slice(0, 10);
+  const seenUrls = new Set<string>();
+  const entries: Array<{ loc: string; lastmod: string }> = [];
+
+  const pushEntry = (loc: string, lastmod?: string | null) => {
+    if (!loc || seenUrls.has(loc)) return;
+    seenUrls.add(loc);
+    entries.push({ loc, lastmod: lastmod || defaultLastmod });
+  };
+
+  for (const route of SITEMAP_CORE_ROUTES) {
+    pushEntry(`${origin}${route}`, defaultLastmod);
+  }
+  for (const landingPath of SITEMAP_FLAT_LANDING_PAGES) {
+    pushEntry(`${origin}${landingPath}`, defaultLastmod);
+  }
+  pushEntry(`${origin}/free-dubbed-anime`, defaultLastmod);
+  pushEntry(`${origin}/dubs/bengali`, defaultLastmod);
+  for (const platformSlug of SITEMAP_UNIQUE_OTT_HUBS) {
+    pushEntry(`${origin}/ott/${platformSlug}`, defaultLastmod);
+  }
+  for (const hubPath of SITEMAP_FEATURED_OTT_LANG_HUBS) {
+    pushEntry(`${origin}${hubPath}`, defaultLastmod);
+  }
+
+  if (Array.isArray(animeRows)) {
+    for (const row of animeRows) {
+      if (!row) continue;
+      const slugOrId = String(row.slug || row.id || '').trim();
+      if (!slugOrId) continue;
+      const loc = `${origin}/anime/${encodeURIComponent(slugOrId)}`;
+      const lastmod = formatSitemapLastmod(row.updated_at || row.created_at) ?? defaultLastmod;
+      pushEntry(loc, lastmod);
+    }
+  }
+
+  return entries;
+}
+
 /**
  * Generates a minimal, strictly valid XML sitemap containing only core routes
  * with `<loc>` and `<lastmod>` (`YYYY-MM-DD`) entries.
@@ -2310,16 +2406,8 @@ export function buildMinimalSitemapXml(
 ): string {
   const origin = resolveOrigin(originInput, configuredSiteUrl);
   const today = new Date().toISOString().slice(0, 10);
-  const coreRoutes = [
-    '/',
-    '/explore',
-    '/schedule',
-    '/recommendations',
-    '/tierlist',
-    '/chat',
-  ] as const;
 
-  const entries = coreRoutes.map((route) =>
+  const entries = SITEMAP_CORE_ROUTES.map((route) =>
     [
       '  <url>',
       `    <loc>${escapeXml(`${origin}${route}`)}</loc>`,
@@ -2335,6 +2423,18 @@ export function buildMinimalSitemapXml(
     '</urlset>',
     '',
   ].join('\n');
+}
+
+/**
+ * Generates a minimal plain-text sitemap containing only core canonical URLs
+ * separated by `\n` (used as a guaranteed fallback when D1 is unavailable).
+ */
+export function buildMinimalSitemapTxt(
+  originInput?: string,
+  configuredSiteUrl?: string | null
+): string {
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
+  return [...SITEMAP_CORE_ROUTES.map((route) => `${origin}${route}`), ''].join('\n');
 }
 
 /**
@@ -2372,104 +2472,15 @@ export function buildDynamicSitemapXml(
   _publishedTranslationsByAnimeId?: Record<string, string[]> | Map<string, string[]>,
   configuredSiteUrl?: string | null
 ): string {
-  const origin = resolveOrigin(originInput, configuredSiteUrl);
-  const defaultLastmod = new Date().toISOString().slice(0, 10);
-  const seenUrls = new Set<string>();
-  const urlEntries: string[] = [];
-
-  const pushEntry = (loc: string, lastmod?: string | null) => {
-    if (!loc || seenUrls.has(loc)) return;
-    seenUrls.add(loc);
-    const resolvedLastmod = lastmod || defaultLastmod;
-    urlEntries.push(
-      [
-        '  <url>',
-        `    <loc>${escapeXml(loc)}</loc>`,
-        `    <lastmod>${escapeXml(resolvedLastmod)}</lastmod>`,
-        '  </url>',
-      ].join('\n')
-    );
-  };
-
-  // Core static pages
-  pushEntry(`${origin}/`, defaultLastmod);
-  pushEntry(`${origin}/explore`, defaultLastmod);
-  pushEntry(`${origin}/schedule`, defaultLastmod);
-  pushEntry(`${origin}/recommendations`, defaultLastmod);
-  pushEntry(`${origin}/tierlist`, defaultLastmod);
-  pushEntry(`${origin}/chat`, defaultLastmod);
-
-  // Primary indexable flat SEO landing pages
-  const indexableFlatLandingPages = [
-    '/tamil-dubbed-anime',
-    '/hindi-dubbed-anime',
-    '/telugu-dubbed-anime',
-    '/malayalam-dubbed-anime',
-    '/kannada-dubbed-anime',
-    '/crunchyroll-dubbed-anime',
-    '/sonyliv-dubbed-anime',
-    '/netflix-dubbed-anime',
-    '/prime-video-dubbed-anime',
-    '/jiohotstar-dubbed-anime',
-  ] as const;
-  for (const landingPath of indexableFlatLandingPages) {
-    pushEntry(`${origin}${landingPath}`, defaultLastmod);
-  }
-
-  // Dedicated SEO Hub Pages (keep only non-duplicate canonical hubs)
-  pushEntry(`${origin}/free-dubbed-anime`, defaultLastmod);
-
-  // Bengali has no flat /bengali-dubbed-anime landing page, so keep its single canonical hub
-  pushEntry(`${origin}/dubs/bengali`, defaultLastmod);
-
-  // OTT hubs without a dedicated flat *-dubbed-anime landing page
-  const uniqueOttHubPlatforms = [
-    'anime-times',
-    'muse-india',
-    'sony-yay',
-  ] as const;
-  for (const platformSlug of uniqueOttHubPlatforms) {
-    pushEntry(`${origin}/ott/${platformSlug}`, defaultLastmod);
-  }
-
-  // Unique OTT + Language intersection hubs
-  const featuredOttLangHubs = [
-    '/ott/crunchyroll/tamil',
-    '/ott/crunchyroll/hindi',
-    '/ott/crunchyroll/telugu',
-    '/ott/crunchyroll/malayalam',
-    '/ott/jiohotstar/hindi',
-    '/ott/jiohotstar/tamil',
-    '/ott/jiohotstar/telugu',
-    '/ott/netflix/hindi',
-    '/ott/netflix/tamil',
-    '/ott/prime-video/hindi',
-    '/ott/prime-video/tamil',
-    '/ott/anime-times/tamil',
-    '/ott/anime-times/hindi',
-    '/ott/muse-india/hindi',
-    '/ott/muse-india/tamil',
-    '/ott/sony-yay/tamil',
-    '/ott/sony-yay/hindi',
-    '/ott/sony-yay/telugu',
-    '/ott/sony-yay/malayalam',
-    '/ott/sony-yay/bengali',
-  ] as const;
-  for (const hubPath of featuredOttLangHubs) {
-    pushEntry(`${origin}${hubPath}`, defaultLastmod);
-  }
-
-  // Dynamic published anime pages from D1
-  if (Array.isArray(animeRows)) {
-    for (const row of animeRows) {
-      if (!row) continue;
-      const slugOrId = String(row.slug || row.id || '').trim();
-      if (!slugOrId) continue;
-      const loc = `${origin}/anime/${encodeURIComponent(slugOrId)}`;
-      const lastmod = formatSitemapLastmod(row.updated_at || row.created_at) ?? defaultLastmod;
-      pushEntry(loc, lastmod);
-    }
-  }
+  const entries = collectSitemapEntries(animeRows, originInput, configuredSiteUrl);
+  const urlEntries = entries.map(({ loc, lastmod }) =>
+    [
+      '  <url>',
+      `    <loc>${escapeXml(loc)}</loc>`,
+      `    <lastmod>${escapeXml(lastmod)}</lastmod>`,
+      '  </url>',
+    ].join('\n')
+  );
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -2478,4 +2489,18 @@ export function buildDynamicSitemapXml(
     '</urlset>',
     '',
   ].join('\n');
+}
+
+/**
+ * Generates a plain-text sitemap (one full canonical URL per line, `\n`-separated,
+ * zero XML/HTML markup) covering all core routes, canonical language/OTT hubs,
+ * and published D1 anime pages.
+ */
+export function buildDynamicSitemapTxt(
+  animeRows: SitemapAnimeRow[],
+  originInput?: string,
+  configuredSiteUrl?: string | null
+): string {
+  const entries = collectSitemapEntries(animeRows, originInput, configuredSiteUrl);
+  return [...entries.map((entry) => entry.loc), ''].join('\n');
 }

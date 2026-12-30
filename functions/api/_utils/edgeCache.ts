@@ -257,8 +257,12 @@ export function resolvePublicCachePolicy(request: Request): PublicCachePolicy {
     }
   }
 
-  // 1. /sitemap.xml & /sitemap-index.xml -> public, max-age=3600
-  if (path === '/sitemap.xml' || path === '/sitemap-index.xml') {
+  // 1. /sitemap.xml, /sitemap-index.xml & /sitemap.txt -> public, max-age=3600
+  if (
+    path === '/sitemap.xml' ||
+    path === '/sitemap-index.xml' ||
+    path === '/sitemap.txt'
+  ) {
     return {
       cacheable: true,
       sMaxAge: 3600,
@@ -600,6 +604,7 @@ const DEFAULT_PUBLIC_PURGE_PATHS = [
   '/api/community/pulse',
   '/sitemap.xml',
   '/sitemap-index.xml',
+  '/sitemap.txt',
 ];
 
 /**
