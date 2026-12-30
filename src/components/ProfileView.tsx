@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   User, Bookmark, CheckCircle, Play, LogOut, Shield, Sparkles, Lock,
-  MessageSquare, FileText, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette, Smartphone, Download
+  MessageSquare, FileText, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette, Smartphone, Download, Upload, RefreshCw
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,7 +11,20 @@ import {
   normalizeWatchlistProp,
 } from '../types';
 import { isAuthorizedClerkAdmin } from '../utils/auth';
-import { useUser, useClerk } from '../lib/clerk';
+import { useUser, useClerk, getClerkSessionToken } from '../lib/clerk';
+import { cloudflareApi } from '../services/cloudflareApi';
+import {
+  buildWatchProgressBackup,
+  clearServiceWorkerCachesOnly,
+  downloadJsonBackup,
+  parseWatchProgressBackup,
+  PROGRESS_SYNCED_EVENT,
+  readLocalProgressSnapshot,
+  restoreWatchProgressBackup,
+} from '../utils/progressBackup';
+import { setCloudSyncStatus } from '../utils/watchProgressSync';
+import { CloudSyncStatusBadge } from './ui/CloudSyncStatusBadge';
+import { readWatchlistFromStorage } from '../utils/watchlist';
 import { ProfilePageSkeleton } from './ui/EclipseState';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -58,6 +71,7 @@ export interface ProfileViewProps {
   onOpenFeedback?: () => void;
   onOpenLegal?: (page?: 'privacy' | 'terms' | 'dmca') => void;
   onOpenPersonalTracker?: () => void;
+  onSyncNow?: () => void | Promise<void>;
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
   isLoading?: boolean;
 }
@@ -133,6 +147,7 @@ export function ProfileView({
   onOpenFeedback,
   onOpenLegal,
   onOpenPersonalTracker,
+  onSyncNow,
   onShowToast,
   isLoading = false,
 }: ProfileViewProps) {
@@ -279,23 +294,133 @@ export function ProfileView({
   const completedCount = user ? watchlist.filter((item) => item.status === 'Completed').length : 0;
 
   const [episodesWatchedTotal, setEpisodesWatchedTotal] = useState<number>(0);
+  const [isClearingCache, setIsClearingCache] = useState<boolean>(false);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!user) {
-      setEpisodesWatchedTotal(0);
-      return;
-    }
-    try {
-      const progressMap = JSON.parse(localStorage.getItem('anime_progress') || '{}');
-      const sum = Object.values(progressMap).reduce(
-        (acc: number, val) => acc + (Number(val) || 0),
-        0
-      );
-      setEpisodesWatchedTotal(sum);
-    } catch {
-      setEpisodesWatchedTotal(0);
-    }
+    const computeTotal = () => {
+      if (!user) {
+        setEpisodesWatchedTotal(0);
+        return;
+      }
+      try {
+        const progressMap = JSON.parse(localStorage.getItem('anime_progress') || '{}');
+        const sum = Object.values(progressMap).reduce(
+          (acc: number, val) => acc + (Number(val) || 0),
+          0
+        );
+        setEpisodesWatchedTotal(sum);
+      } catch {
+        setEpisodesWatchedTotal(0);
+      }
+    };
+    computeTotal();
+    window.addEventListener(PROGRESS_SYNCED_EVENT, computeTotal);
+    return () => window.removeEventListener(PROGRESS_SYNCED_EVENT, computeTotal);
   }, [user, watchlist]);
+
+  const handleExportJsonBackup = () => {
+    const rawIds = readWatchlistFromStorage();
+    const backup = buildWatchProgressBackup(user?.id || null, rawIds);
+    const ok = downloadJsonBackup(
+      `anidub-india-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      backup
+    );
+    if (ok) {
+      onShowToast?.('Exported watch progress backup (JSON)', 'success');
+    } else {
+      onShowToast?.('Could not download backup file', 'error');
+    }
+  };
+
+  const handleImportJsonBackupFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseWatchProgressBackup(text);
+      if (!parsed.ok) {
+        onShowToast?.(parsed.error, 'error');
+        return;
+      }
+      const summary = restoreWatchProgressBackup(parsed.backup, user?.id || null);
+
+      if (user?.id) {
+        const token = await getClerkSessionToken();
+        if (token) {
+          for (const id of summary.watchlistIds) {
+            await cloudflareApi.addToWatchlist(id, token).catch(() => {});
+          }
+          let failedCount = 0;
+          let lastError: { status: number | null; error: string | null } | null = null;
+          for (const entry of summary.progressToSync) {
+            const key = String(entry.animeId);
+            const res = await cloudflareApi.saveWatchProgressDetailed(
+              {
+                animeId: entry.animeId,
+                season: entry.season,
+                episode: entry.episode,
+                totalEpisodes: entry.totalEpisodes,
+                completed: entry.completed,
+                status: parsed.backup.statuses?.[key],
+                watchedEpisodes: parsed.backup.episodeSets?.[key],
+                seasonProgress: parsed.backup.seasonProgress?.[key],
+              },
+              token
+            );
+            if (!res.ok) {
+              failedCount += 1;
+              lastError = { status: res.status, error: res.error };
+            }
+          }
+          if (failedCount > 0) {
+            setCloudSyncStatus({
+              state: 'error',
+              httpStatus: lastError?.status ?? null,
+              errorMessage: lastError?.error || `${failedCount} entries failed to sync`,
+            });
+            onShowToast?.(
+              `Restored locally, but ${failedCount} progress ${failedCount === 1 ? 'entry' : 'entries'} failed cloud sync${lastError?.status ? ` (HTTP ${lastError.status})` : ''}`,
+              'error'
+            );
+            return;
+          }
+          const count = Object.keys(readLocalProgressSnapshot(user.id)).length;
+          setCloudSyncStatus({
+            state: 'synced',
+            syncedCount: count,
+            httpStatus: 200,
+            errorMessage: null,
+            lastSyncedAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      onShowToast?.(
+        `Restored ${summary.restoredAnimeCount} bookmarks & ${summary.restoredProgressCount} progress entries`,
+        'success'
+      );
+    } catch {
+      onShowToast?.('Failed to read backup JSON file', 'error');
+    }
+  };
+
+  const handleClearAppCacheOnly = async () => {
+    if (isClearingCache) return;
+    setIsClearingCache(true);
+    try {
+      await clearServiceWorkerCachesOnly();
+      onShowToast?.(
+        'Cleared offline app cache — your watch progress and bookmarks are safe.',
+        'success'
+      );
+    } catch {
+      onShowToast?.('Could not clear app cache right now.', 'error');
+    } finally {
+      setIsClearingCache(false);
+    }
+  };
 
   // Compute Anime DNA (Top genres/languages from signed-in user's watchlist)
   const animeDnaBars = React.useMemo(() => {
@@ -862,35 +987,83 @@ export function ProfileView({
         </div>
 
         {/* Row 3: Sync & Backup */}
-        <div className="p-3 sm:p-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
-              <Cloud className="w-4 h-4 text-[var(--accent-primary)]" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                {t('profile:syncTitle', 'Sync & backup')}
+        <div className="p-3 sm:p-4 space-y-3" data-testid="profile-sync-backup-row">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                <Cloud className="w-4 h-4 text-[var(--accent-primary)]" />
               </div>
-              <div className="text-[12px] text-[var(--text-secondary)]">
-                {user
-                  ? t('profile:syncSubtitleCloud', 'Synced securely with your account across devices')
-                  : t('profile:syncSubtitleLocal', 'Local browser storage (Sign in to enable cloud backup)')}
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                  {t('profile:syncTitle', 'Sync & backup')}
+                </div>
+                <div className="text-[12px] text-[var(--text-secondary)]">
+                  {user
+                    ? t('profile:syncSubtitleCloud', 'Synced securely with your account across devices')
+                    : t('profile:syncSubtitleLocal', 'Local browser storage (Sign in to enable cloud backup)')}
+                </div>
               </div>
             </div>
+            {user ? (
+              <CloudSyncStatusBadge
+                onSyncNow={() =>
+                  onSyncNow
+                    ? onSyncNow()
+                    : onShowToast?.('Sign in to sync with cloud storage.', 'info')
+                }
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--accent-hover)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 cursor-pointer"
+              >
+                {t('profile:enableSync', 'Enable Sync')}
+              </button>
+            )}
           </div>
-          {user ? (
-            <span className="px-2.5 py-1 rounded-[8px] bg-emerald-500/10 text-[#34D399] border border-emerald-500/30 text-[12px] font-semibold shrink-0">
-              {t('common:verified', 'Verified')}
-            </span>
-          ) : (
+
+          <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-12">
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => void handleImportJsonBackupFile(e)}
+              className="hidden"
+              aria-label="Import watch progress JSON backup"
+            />
             <button
               type="button"
-              onClick={onOpenAuth}
-              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--accent-hover)] border border-[var(--border-subtle)] text-[12px] font-semibold shrink-0 cursor-pointer"
+              onClick={handleExportJsonBackup}
+              data-testid="profile-export-json-btn"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              {t('profile:enableSync', 'Enable Sync')}
+              <Download className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              <span>Export Backup (JSON)</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              data-testid="profile-import-json-btn"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              <span>Import Backup (JSON)</span>
+            </button>
+            <button
+              type="button"
+              disabled={isClearingCache}
+              onClick={() => void handleClearAppCacheOnly()}
+              data-testid="profile-clear-cache-btn"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] disabled:opacity-60 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 ${isClearingCache ? 'animate-spin' : ''}`} />
+              <span>{isClearingCache ? 'Clearing Cache...' : 'Clear App Cache'}</span>
+            </button>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)] pl-0 sm:pl-12 leading-relaxed">
+            Clear App Cache removes only offline app files — your watch progress, statuses, and bookmarks are never erased.
+          </p>
         </div>
 
         {/* Row 4: Help & Feedback (Single Dedicated Home) */}

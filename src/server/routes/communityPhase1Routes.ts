@@ -13,6 +13,7 @@ import {
   withLazySchemaRecovery,
 } from './shared';
 import { sanitizePlainText } from '../../utils/securitySanitizer';
+import { parseLastWatchedEpisode } from '../../utils/watchProgressSync';
 import {
   createSocialNotification,
   notifyHandleMentions,
@@ -875,13 +876,34 @@ async function fetchLibraryStats(
   }
 
   try {
-    const epSum = await db
-      .prepare(`SELECT COALESCE(SUM(episode), 0) as total_eps, COUNT(*) as tracked_titles FROM watch_progress WHERE user_id = ?`)
-      .bind(clerkUserId)
-      .first<{ total_eps?: number; tracked_titles?: number }>();
-    episodesTracked = Number(epSum?.total_eps || 0);
-    if (Number(epSum?.tracked_titles || 0) > dubsWatched) {
-      dubsWatched = Number(epSum?.tracked_titles || 0);
+    const info = await db
+      .prepare(`PRAGMA table_info(watch_progress)`)
+      .all<{ name?: string }>();
+    const cols = new Set((info?.results || []).map((c) => String(c?.name || '').toLowerCase()));
+    if (cols.has('last_watched_episode') && !cols.has('episode')) {
+      const progressRows = await db
+        .prepare(`SELECT anime_id, last_watched_episode, updated_at FROM watch_progress WHERE user_id = ? LIMIT 500`)
+        .bind(clerkUserId)
+        .all<{ anime_id?: string | number; last_watched_episode?: string | null; updated_at?: string | null }>();
+      const rows = progressRows?.results || [];
+      let totalEps = 0;
+      for (const row of rows) {
+        const parsed = parseLastWatchedEpisode(row.last_watched_episode, String(row.anime_id ?? ''), row.updated_at);
+        totalEps += parsed.episode;
+      }
+      episodesTracked = totalEps;
+      if (rows.length > dubsWatched) {
+        dubsWatched = rows.length;
+      }
+    } else {
+      const epSum = await db
+        .prepare(`SELECT COALESCE(SUM(episode), 0) as total_eps, COUNT(*) as tracked_titles FROM watch_progress WHERE user_id = ?`)
+        .bind(clerkUserId)
+        .first<{ total_eps?: number; tracked_titles?: number }>();
+      episodesTracked = Number(epSum?.total_eps || 0);
+      if (Number(epSum?.tracked_titles || 0) > dubsWatched) {
+        dubsWatched = Number(epSum?.tracked_titles || 0);
+      }
     }
   } catch {
     // ignore if watch_progress table absent

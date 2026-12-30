@@ -46,6 +46,19 @@ import {
   transitionAccountStorage,
   writeScopedJson,
 } from './utils/accountIsolation';
+import {
+  clearUnscopedProgressMirrorKeys,
+  hydrateProgressToStorage,
+  mergeGuestAndServerProgress,
+  readLocalProgressSnapshot,
+  WATCHLIST_RESTORED_EVENT,
+  watchlistStatusToLibraryStatus,
+} from './utils/progressBackup';
+import {
+  resetCloudSyncStatus,
+  setCloudSyncStatus,
+} from './utils/watchProgressSync';
+import { setAnimeLibraryStatus } from './utils/libraryStatus';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PwaInstallBanner } from './components/PwaInstallBanner';
 import {
@@ -869,12 +882,142 @@ export default function App() {
     }
   }, []);
 
-  // Hydrate watchlist from server/D1 on Clerk login and sync any local guest items
+  // Listen for JSON backup restore events from ProfileView / WatchlistView
+  useEffect(() => {
+    const handleWatchlistRestored = (event: Event) => {
+      const detail = (event as CustomEvent<{ watchlistIds?: number[] }>).detail;
+      const ids = normalizeWatchlistIds(detail?.watchlistIds || readWatchlistFromStorage());
+      watchlistRef.current = ids;
+      setWatchlist(ids);
+    };
+    window.addEventListener(WATCHLIST_RESTORED_EVENT, handleWatchlistRestored);
+    return () => window.removeEventListener(WATCHLIST_RESTORED_EVENT, handleWatchlistRestored);
+  }, []);
+
+  const syncWatchProgressWithCloud = useCallback(
+    async (options?: { manual?: boolean; userIdOverride?: string; tokenOverride?: string | null; localOwnerOverride?: string }) => {
+      const targetUserId = options?.userIdOverride || clerkUser?.id || null;
+      if (!targetUserId) return;
+
+      setCloudSyncStatus({ state: 'syncing', errorMessage: null, httpStatus: null });
+      try {
+        const token = options?.tokenOverride || (await getToken()) || (await getClerkSessionToken());
+        if (!token) {
+          setCloudSyncStatus({
+            state: 'error',
+            httpStatus: 401,
+            errorMessage: 'Session token missing',
+          });
+          if (options?.manual) {
+            handleAppToast('Sync failed: please sign in again.', 'error');
+          }
+          return;
+        }
+
+        const localOwner = options?.localOwnerOverride || readWatchlistOwner();
+        const localProgressMap =
+          localOwner === 'guest'
+            ? readLocalProgressSnapshot('guest')
+            : localOwner === targetUserId
+              ? readLocalProgressSnapshot(targetUserId)
+              : {};
+
+        const progressRes = await cloudflareApi.getAllWatchProgressDetailed(token);
+        if (!progressRes.ok) {
+          setCloudSyncStatus({
+            state: 'error',
+            httpStatus: progressRes.status,
+            errorMessage: progressRes.error || 'Failed to load progress',
+          });
+          if (options?.manual) {
+            handleAppToast(
+              `Sync failed (${progressRes.status ? `HTTP ${progressRes.status}: ` : ''}${progressRes.error || 'Request failed'})`,
+              'error'
+            );
+          }
+          return;
+        }
+
+        const { merged: mergedProgress, toSync: progressToSync } = mergeGuestAndServerProgress(
+          progressRes.rows,
+          localProgressMap
+        );
+
+        let firstWriteFailure: { status: number | null; error: string | null } | null = null;
+        if (progressToSync.length > 0) {
+          for (const entry of progressToSync) {
+            const writeRes = await cloudflareApi.saveWatchProgressDetailed(
+              {
+                animeId: entry.animeId,
+                season: entry.season,
+                episode: entry.episode,
+                totalEpisodes: entry.totalEpisodes,
+                completed: entry.completed,
+                status: entry.completed ? 'Completed' : entry.episode > 0 ? 'Watching' : undefined,
+              },
+              token
+            );
+            if (!writeRes.ok && !firstWriteFailure) {
+              firstWriteFailure = { status: writeRes.status, error: writeRes.error };
+            }
+          }
+        }
+
+        hydrateProgressToStorage(mergedProgress, targetUserId, undefined, {
+          preserveExistingDetailedSets: true,
+          emitEvent: true,
+        });
+
+        const totalSyncedCount = Object.keys(mergedProgress).length;
+        if (firstWriteFailure) {
+          setCloudSyncStatus({
+            state: 'error',
+            syncedCount: totalSyncedCount,
+            httpStatus: firstWriteFailure.status,
+            errorMessage: firstWriteFailure.error || 'Failed to save progress',
+          });
+          if (options?.manual) {
+            handleAppToast(
+              `Sync failed (${firstWriteFailure.status ? `HTTP ${firstWriteFailure.status}: ` : ''}${firstWriteFailure.error || 'Write failed'})`,
+              'error'
+            );
+          }
+          return;
+        }
+
+        setCloudSyncStatus({
+          state: 'synced',
+          syncedCount: totalSyncedCount,
+          httpStatus: 200,
+          errorMessage: null,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        if (options?.manual) {
+          handleAppToast(`Cloud Synced · ${totalSyncedCount} anime`, 'success');
+        }
+      } catch (err: any) {
+        const msg = String(err?.message || 'Network error');
+        setCloudSyncStatus({
+          state: 'error',
+          httpStatus: null,
+          errorMessage: msg,
+        });
+        if (options?.manual) {
+          handleAppToast(`Sync failed: ${msg}`, 'error');
+        }
+      }
+    },
+    [clerkUser?.id, getToken, handleAppToast]
+  );
+
+  // Hydrate watchlist AND watch progress from server/D1 on Clerk login and sync any local guest items
   useEffect(() => {
     if (!isSignedIn || !clerkUser?.id) {
       if (prevSignedInRef.current) {
         prevSignedInRef.current = false;
         hydratedUserRef.current = null;
+        clearUnscopedProgressMirrorKeys();
+        resetCloudSyncStatus();
         const cleared = writeWatchlistToStorage([], 'guest');
         watchlistRef.current = cleared;
         setWatchlist(cleared);
@@ -898,11 +1041,22 @@ export default function App() {
         const token = (await getToken()) || (await getClerkSessionToken());
         if (!token || cancelled) return;
 
-        const serverRes = await cloudflareApi.fetchWatchlistDetailed(token);
-        if (cancelled || !serverRes.ok) return;
-
+        // Read local owner before overwriting storage
         const localOwner = readWatchlistOwner();
         const guestIds = localOwner === 'guest' ? readWatchlistFromStorage() : [];
+
+        const [serverRes] = await Promise.all([
+          cloudflareApi.fetchWatchlistDetailed(token),
+          syncWatchProgressWithCloud({
+            userIdOverride: clerkUser.id,
+            tokenOverride: token,
+            localOwnerOverride: localOwner,
+          }),
+        ]);
+        if (cancelled) return;
+
+        if (!serverRes.ok) return;
+
         const { mergedIds, toSyncIds } = mergeGuestAndServerWatchlist(serverRes.ids, guestIds);
 
         if (toSyncIds.length > 0) {
@@ -932,7 +1086,7 @@ export default function App() {
         watchlistRef.current = persisted;
         setWatchlist(persisted);
       } catch (err) {
-        console.warn('Watchlist hydration skipped:', err);
+        console.warn('Watchlist/progress hydration skipped:', err);
       }
     })();
 
@@ -1032,7 +1186,8 @@ export default function App() {
     try {
       const token = (await getToken()) || (await getClerkSessionToken());
       if (!token) {
-        writeWatchlistToStorage(nextIds, 'guest');
+        // Keep current signed-in owner tag so transient token refresh never leaks to guest
+        writeWatchlistToStorage(nextIds, ownerTag);
         return;
       }
 
@@ -1047,15 +1202,75 @@ export default function App() {
           watchlistRef.current = synced;
           setWatchlist(synced);
         } else {
-          // Retain local guest cache if network/server is temporarily unreachable
-          writeWatchlistToStorage(nextIds, 'guest');
+          // Retain local cache under the active account owner if network/server is temporarily unreachable
+          writeWatchlistToStorage(nextIds, ownerTag);
         }
       }
     } catch (err) {
       console.error('Failed to sync watchlist toggle:', err);
-      writeWatchlistToStorage(nextIds, 'guest');
+      writeWatchlistToStorage(nextIds, ownerTag);
     }
   }, [isSignedIn, clerkUser?.id, getToken]);
+
+  const handleUpdateWatchlistStatus = useCallback(
+    (animeId: string | number, status: import('./types').WatchlistStatus) => {
+      const idNum = Number(animeId);
+      if (!Number.isInteger(idNum) || idNum <= 0) return;
+      setAnimeLibraryStatus(idNum, watchlistStatusToLibraryStatus(status), activeUserId);
+      try {
+        const saved = JSON.parse(localStorage.getItem('anidub_watchlist_status_v2') || '{}');
+        saved[String(idNum)] = status;
+        localStorage.setItem('anidub_watchlist_status_v2', JSON.stringify(saved));
+      } catch {
+        // Ignore storage errors
+      }
+      if (!isSignedIn || !clerkUser?.id) return;
+      void (async () => {
+        try {
+          const token = (await getToken()) || (await getClerkSessionToken());
+          if (!token) return;
+          const localProgress = readLocalProgressSnapshot(clerkUser.id);
+          const existing = localProgress[idNum];
+          const writeRes = await cloudflareApi.saveWatchProgressDetailed(
+            {
+              animeId: idNum,
+              season: existing?.season || 1,
+              episode: existing?.episode || 0,
+              totalEpisodes: existing?.totalEpisodes ?? null,
+              completed: status === 'Completed',
+              status,
+            },
+            token
+          );
+          if (writeRes.ok) {
+            const count = Object.keys(readLocalProgressSnapshot(clerkUser.id)).length;
+            setCloudSyncStatus({
+              state: 'synced',
+              syncedCount: count,
+              httpStatus: 200,
+              errorMessage: null,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          } else {
+            setCloudSyncStatus({
+              state: 'error',
+              httpStatus: writeRes.status,
+              errorMessage: writeRes.error || 'Failed to save status',
+            });
+            handleAppToast(
+              `Sync failed (${writeRes.status ? `HTTP ${writeRes.status}: ` : ''}${writeRes.error || 'Save failed'})`,
+              'error'
+            );
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || 'Network error');
+          setCloudSyncStatus({ state: 'error', httpStatus: null, errorMessage: msg });
+          handleAppToast(`Sync failed: ${msg}`, 'error');
+        }
+      })();
+    },
+    [activeUserId, isSignedIn, clerkUser?.id, getToken, handleAppToast]
+  );
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -1613,6 +1828,8 @@ export default function App() {
                     addToRecentlyViewed(anime);
                   }}
                   onToggleWatchlist={handleToggleWatchlist}
+                  onUpdateStatus={handleUpdateWatchlistStatus}
+                  onSyncNow={() => syncWatchProgressWithCloud({ manual: true })}
                   onNavigateToCatalog={() => handleNavigateTab('explore')}
                   onOpenCreateCollection={() => setIsCollectionOpen(true)}
                   onOpenCompare={() => handleOpenCompare(null)}
@@ -1672,6 +1889,7 @@ export default function App() {
                   onOpenFeedback={() => handleNavigateTab('feedback')}
                   onOpenLegal={handleOpenLegal}
                   onOpenPersonalTracker={() => handleNavigateTab('personal-tracker')}
+                  onSyncNow={() => syncWatchProgressWithCloud({ manual: true })}
                   onShowToast={handleAppToast}
                 />
               </Suspense>

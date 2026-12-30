@@ -8,6 +8,41 @@ import { validateServerImageUpload, validateExternalImageUrl } from '../../utils
 import { removeCommunityCatalogVote, syncCommunityCatalogVote } from './communityCatalogRoutes';
 import { getErrorMessage, safeInternalErrorResponse, type RouteContext } from './shared';
 import { sanitizePlainText } from '../../utils/securitySanitizer';
+import {
+  parseLastWatchedEpisode,
+  serializeLastWatchedEpisode,
+} from '../../utils/watchProgressSync';
+import type { D1DatabaseLike } from './shared';
+
+type WatchProgressSchemaMode = 'production_5col' | 'legacy_rich';
+
+const watchProgressSchemaCache = new WeakMap<object, WatchProgressSchemaMode>();
+
+async function detectWatchProgressSchemaMode(
+  db: D1DatabaseLike
+): Promise<WatchProgressSchemaMode> {
+  const cached = watchProgressSchemaCache.get(db as object);
+  if (cached) return cached;
+
+  try {
+    const info = await db
+      .prepare('PRAGMA table_info(watch_progress)')
+      .all<{ name?: string }>();
+    const results = Array.isArray(info?.results) ? info.results : [];
+    // Never cache empty results (table may not exist yet or DB may be a minimal mock)
+    if (results.length === 0) return 'legacy_rich';
+
+    const colNames = new Set(results.map((col) => String(col?.name || '').toLowerCase()));
+    const mode: WatchProgressSchemaMode =
+      colNames.has('last_watched_episode') && !colNames.has('episode')
+        ? 'production_5col'
+        : 'legacy_rich';
+    watchProgressSchemaCache.set(db as object, mode);
+    return mode;
+  } catch {
+    return 'legacy_rich';
+  }
+}
 
 const PERSONAL_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -320,8 +355,8 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
     return jsonResponse({ error: 'Method not allowed for /api/watchlist' }, 405, request, { 'Cache-Control': 'no-store' });
   }
 
-  // 4. GET / PUT / DELETE /api/progress (Authenticated Watch Progress Tracker)
-  if (path === '/api/progress') {
+  // 4. GET / PUT / POST / DELETE /api/progress & /api/watch-progress (Authenticated Watch Progress Tracker)
+  if (path === '/api/progress' || path === '/api/watch-progress') {
     const session = await getAuth(request, env);
     if (!session.userId) {
       return jsonResponse(
@@ -340,11 +375,30 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         });
       }
       try {
+        const schemaMode = await detectWatchProgressSchemaMode(env.DB);
+
         if (animeIdParam) {
           const animeId = Number(animeIdParam);
           if (!Number.isInteger(animeId) || animeId <= 0) {
-            return jsonResponse({ error: 'Valid anime_id query parameter required' }, 400, request);
+            return jsonResponse({ error: 'Valid anime_id query parameter required' }, 400, request, {
+              'Cache-Control': 'no-store',
+            });
           }
+
+          if (schemaMode === 'production_5col') {
+            const row = await env.DB.prepare(
+              'SELECT id, user_id, anime_id, last_watched_episode, updated_at FROM watch_progress WHERE user_id = ? AND anime_id = ?'
+            )
+              .bind(session.userId, String(animeId))
+              .first();
+            const normalizedRow = row
+              ? parseLastWatchedEpisode(row.last_watched_episode, String(row.anime_id ?? animeId), row.updated_at)
+              : null;
+            return jsonResponse({ success: true, progress: normalizedRow }, 200, request, {
+              'Cache-Control': 'no-store',
+            });
+          }
+
           const row = await env.DB.prepare(
             'SELECT anime_id, season, episode, total_episodes, completed, updated_at FROM watch_progress WHERE user_id = ? AND anime_id = ?'
           )
@@ -364,6 +418,20 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
               }
             : null;
           return jsonResponse({ success: true, progress: normalizedRow }, 200, request, {
+            'Cache-Control': 'no-store',
+          });
+        }
+
+        if (schemaMode === 'production_5col') {
+          const rows = await env.DB.prepare(
+            'SELECT id, user_id, anime_id, last_watched_episode, updated_at FROM watch_progress WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200'
+          )
+            .bind(session.userId)
+            .all();
+          const normalizedList = (rows.results || [])
+            .map((r) => parseLastWatchedEpisode(r.last_watched_episode, String(r.anime_id ?? ''), r.updated_at))
+            .filter((r) => Number.isInteger(r.animeId) && r.animeId > 0);
+          return jsonResponse({ success: true, progress: normalizedList }, 200, request, {
             'Cache-Control': 'no-store',
           });
         }
@@ -396,11 +464,15 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
       try {
         const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
         if (!body || typeof body !== 'object') {
-          return jsonResponse({ error: 'Invalid JSON watch progress payload' }, 400, request);
+          return jsonResponse({ error: 'Invalid JSON watch progress payload' }, 400, request, {
+            'Cache-Control': 'no-store',
+          });
         }
         const animeId = Number(body.anime_id ?? body.animeId);
         if (!Number.isInteger(animeId) || animeId <= 0) {
-          return jsonResponse({ error: 'Valid positive animeId is required' }, 400, request);
+          return jsonResponse({ error: 'Valid positive animeId is required' }, 400, request, {
+            'Cache-Control': 'no-store',
+          });
         }
         const rawSeason = Number(body.season ?? 1);
         const season = Number.isFinite(rawSeason) && rawSeason >= 1 ? Math.min(Math.floor(rawSeason), 99) : 1;
@@ -415,11 +487,54 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
           parsedTotal !== null && Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : null;
         const completed = body.completed ? 1 : 0;
         const updatedAt = new Date().toISOString();
+        const statusStr = typeof body.status === 'string' && body.status.trim() ? body.status.trim() : undefined;
+        const watchedEpisodes =
+          body.watchedEpisodes ?? body.watched_episodes ?? undefined;
+        const seasonProgress =
+          body.seasonProgress ?? body.season_progress ?? undefined;
 
         if (!env.DB) {
           return jsonResponse({ success: false, error: 'Database binding (DB) is not configured' }, 500, request, {
             'Cache-Control': 'no-store',
           });
+        }
+
+        const schemaMode = await detectWatchProgressSchemaMode(env.DB);
+        const animeIdText = String(animeId);
+
+        if (schemaMode === 'production_5col') {
+          const rowId = `${session.userId}:${animeIdText}`;
+          const serializedProgress = serializeLastWatchedEpisode({
+            season,
+            episode,
+            totalEpisodes,
+            completed: Boolean(completed),
+            status: statusStr,
+            watchedEpisodes: watchedEpisodes as Record<string, number[]> | undefined,
+            seasonProgress: seasonProgress as Record<string, number> | undefined,
+            updatedAt,
+          });
+
+          await env.DB.prepare(
+            `INSERT INTO watch_progress (id, user_id, anime_id, last_watched_episode, updated_at)
+             VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(user_id, anime_id) DO UPDATE SET
+               last_watched_episode = excluded.last_watched_episode,
+               updated_at = CURRENT_TIMESTAMP`
+          )
+            .bind(rowId, session.userId, animeIdText, serializedProgress)
+            .run();
+
+          const parsedBack = parseLastWatchedEpisode(serializedProgress, animeIdText, updatedAt);
+          return jsonResponse(
+            {
+              success: true,
+              progress: parsedBack,
+            },
+            200,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
         }
 
         await env.DB.prepare(
@@ -444,6 +559,7 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
               episode,
               totalEpisodes,
               completed: Boolean(completed),
+              ...(statusStr ? { status: statusStr } : {}),
               updatedAt,
             },
           },
@@ -460,7 +576,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
       const animeIdParam = url.searchParams.get('anime_id') ?? url.searchParams.get('animeId');
       const animeId = Number(animeIdParam);
       if (!Number.isInteger(animeId) || animeId <= 0) {
-        return jsonResponse({ error: 'Valid anime_id query parameter is required' }, 400, request);
+        return jsonResponse({ error: 'Valid anime_id query parameter is required' }, 400, request, {
+          'Cache-Control': 'no-store',
+        });
       }
       if (!env.DB) {
         return jsonResponse({ success: false, error: 'Database binding (DB) is not configured' }, 500, request, {
@@ -468,8 +586,9 @@ export async function handleUserRoutes(ctx: RouteContext): Promise<Response | nu
         });
       }
       try {
+        const schemaMode = await detectWatchProgressSchemaMode(env.DB);
         await env.DB.prepare('DELETE FROM watch_progress WHERE user_id = ? AND anime_id = ?')
-          .bind(session.userId, animeId)
+          .bind(session.userId, schemaMode === 'production_5col' ? String(animeId) : animeId)
           .run();
         return jsonResponse({ success: true, animeId }, 200, request, { 'Cache-Control': 'no-store' });
       } catch (err) {

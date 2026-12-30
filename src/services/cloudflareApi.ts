@@ -3425,20 +3425,31 @@ class CloudflareApiService {
   /**
    * WATCH PROGRESS: Fetch saved watch progress from D1 for authenticated user
    */
-  public async getWatchProgress(animeId?: number | string): Promise<{
+  public async getWatchProgress(
+    animeId?: number | string,
+    explicitToken?: string | null
+  ): Promise<{
     animeId: number;
     season: number;
     episode: number;
     totalEpisodes: number | null;
     completed: boolean;
+    status?: string;
+    watchedEpisodes?: Record<string, number[]>;
+    seasonProgress?: Record<string, number>;
     updatedAt: string;
   } | null> {
     if (!animeId) return null;
     try {
+      const token = explicitToken || (await getClerkSessionToken());
+      if (!token) return null;
       const endpoint = `${CLOUDFLARE_ENDPOINTS.PROGRESS}?anime_id=${encodeURIComponent(String(animeId))}`;
       const res = await this.smartFetch(endpoint, {
         method: 'GET',
-        headers: this.getHeaders(true),
+        headers: {
+          ...this.getHeaders(false),
+          Authorization: `Bearer ${token}`,
+        },
       });
       if (!res.ok) return null;
       const json: any = await res.json().catch(() => null);
@@ -3450,6 +3461,9 @@ class CloudflareApiService {
         episode: Number(row.episode) || 0,
         totalEpisodes: row.total_episodes ?? row.totalEpisodes ?? null,
         completed: Boolean(row.completed),
+        ...(typeof row.status === 'string' && row.status ? { status: row.status } : {}),
+        ...(row.watchedEpisodes && typeof row.watchedEpisodes === 'object' ? { watchedEpisodes: row.watchedEpisodes } : {}),
+        ...(row.seasonProgress && typeof row.seasonProgress === 'object' ? { seasonProgress: row.seasonProgress } : {}),
         updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
       };
     } catch {
@@ -3458,61 +3472,161 @@ class CloudflareApiService {
   }
 
   /**
-   * WATCH PROGRESS: Fetch ALL saved watch progress rows from D1 for authenticated user
+   * WATCH PROGRESS: Fetch ALL saved watch progress rows from D1 with full HTTP status & error detail
    */
-  public async getAllWatchProgress(): Promise<
-    Array<{
+  public async getAllWatchProgressDetailed(explicitToken?: string | null): Promise<{
+    ok: boolean;
+    status: number | null;
+    error: string | null;
+    rows: Array<{
       animeId: number;
       season: number;
       episode: number;
       totalEpisodes: number | null;
       completed: boolean;
+      status?: string;
+      watchedEpisodes?: Record<string, number[]>;
+      seasonProgress?: Record<string, number>;
       updatedAt: string;
-    }>
-  > {
+    }>;
+  }> {
     try {
+      const token = explicitToken || (await getClerkSessionToken());
+      if (!token) {
+        return { ok: false, status: 401, error: 'Not signed in', rows: [] };
+      }
       const res = await this.smartFetch(CLOUDFLARE_ENDPOINTS.PROGRESS, {
         method: 'GET',
-        headers: this.getHeaders(true),
+        headers: {
+          ...this.getHeaders(false),
+          Authorization: `Bearer ${token}`,
+        },
       });
-      if (!res.ok) return [];
       const json: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMsg = String(json?.error || `HTTP ${res.status}`);
+        return { ok: false, status: res.status, error: errMsg, rows: [] };
+      }
       const list = Array.isArray(json?.progress) ? json.progress : [];
-      return list
+      const rows = list
         .map((row: any) => ({
           animeId: Number(row.animeId ?? row.anime_id),
           season: Number(row.season) || 1,
           episode: Number(row.episode) || 0,
           totalEpisodes: row.totalEpisodes ?? row.total_episodes ?? null,
           completed: Boolean(row.completed),
+          ...(typeof row.status === 'string' && row.status ? { status: row.status } : {}),
+          ...(row.watchedEpisodes && typeof row.watchedEpisodes === 'object' ? { watchedEpisodes: row.watchedEpisodes } : {}),
+          ...(row.seasonProgress && typeof row.seasonProgress === 'object' ? { seasonProgress: row.seasonProgress } : {}),
           updatedAt: String(row.updatedAt ?? row.updated_at ?? new Date().toISOString()),
         }))
         .filter((row: any) => Number.isInteger(row.animeId) && row.animeId > 0);
-    } catch {
-      return [];
+      return { ok: true, status: res.status, error: null, rows };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: null,
+        error: String(err?.message || 'Network error'),
+        rows: [],
+      };
+    }
+  }
+
+  /**
+   * WATCH PROGRESS: Fetch ALL saved watch progress rows from D1 for authenticated user
+   */
+  public async getAllWatchProgress(explicitToken?: string | null): Promise<
+    Array<{
+      animeId: number;
+      season: number;
+      episode: number;
+      totalEpisodes: number | null;
+      completed: boolean;
+      status?: string;
+      watchedEpisodes?: Record<string, number[]>;
+      seasonProgress?: Record<string, number>;
+      updatedAt: string;
+    }>
+  > {
+    const detailed = await this.getAllWatchProgressDetailed(explicitToken);
+    return detailed.rows;
+  }
+
+  /**
+   * WATCH PROGRESS: Persist episode & season progress to D1 with full HTTP status & error detail
+   */
+  public async saveWatchProgressDetailed(
+    payload: {
+      animeId: number;
+      season: number;
+      episode: number;
+      totalEpisodes?: number | null;
+      completed?: boolean;
+      status?: string;
+      watchedEpisodes?: Record<string, number[]> | Record<number, number[]>;
+      seasonProgress?: Record<string, number> | Record<number, number>;
+    },
+    explicitToken?: string | null
+  ): Promise<{
+    ok: boolean;
+    status: number | null;
+    error: string | null;
+    progress?: any;
+  }> {
+    try {
+      const token = explicitToken || (await getClerkSessionToken());
+      if (!token) {
+        return { ok: false, status: 401, error: 'Not signed in' };
+      }
+      const res = await this.smartFetch(CLOUDFLARE_ENDPOINTS.PROGRESS, {
+        method: 'PUT',
+        headers: {
+          ...this.getHeaders(false),
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          anime_id: String(payload.animeId),
+        }),
+      });
+      const json: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMsg = String(json?.error || `HTTP ${res.status}`);
+        return { ok: false, status: res.status, error: errMsg };
+      }
+      return {
+        ok: true,
+        status: res.status,
+        error: null,
+        progress: json?.progress ?? null,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: null,
+        error: String(err?.message || 'Network error'),
+      };
     }
   }
 
   /**
    * WATCH PROGRESS: Persist episode & season progress to D1 for authenticated user
    */
-  public async saveWatchProgress(payload: {
-    animeId: number;
-    season: number;
-    episode: number;
-    totalEpisodes?: number | null;
-    completed?: boolean;
-  }): Promise<boolean> {
-    try {
-      const res = await this.smartFetch(CLOUDFLARE_ENDPOINTS.PROGRESS, {
-        method: 'PUT',
-        headers: this.getHeaders(true),
-        body: JSON.stringify(payload),
-      });
-      return res.ok;
-    } catch {
-      return false;
-    }
+  public async saveWatchProgress(
+    payload: {
+      animeId: number;
+      season: number;
+      episode: number;
+      totalEpisodes?: number | null;
+      completed?: boolean;
+      status?: string;
+      watchedEpisodes?: Record<string, number[]> | Record<number, number[]>;
+      seasonProgress?: Record<string, number> | Record<number, number>;
+    },
+    explicitToken?: string | null
+  ): Promise<boolean> {
+    const detailed = await this.saveWatchProgressDetailed(payload, explicitToken);
+    return detailed.ok;
   }
 
   /**
@@ -3746,17 +3860,33 @@ class CloudflareApiService {
     });
   }
 
-  public async syncWatchlistItem(payload: {
-    anime_id: string | number;
-    status?: string;
-    progress?: number;
-  }): Promise<void> {
-    await this.saveWatchProgress({
-      animeId: Number(payload.anime_id) || 0,
-      season: 1,
-      episode: Number(payload.progress) || 0,
-      completed: payload.status === 'Completed',
-    });
+  public async syncWatchlistItem(
+    payload: {
+      anime_id: string | number;
+      status?: string;
+      progress?: number;
+      season?: number;
+      totalEpisodes?: number | null;
+      completed?: boolean;
+    },
+    explicitToken?: string | null
+  ): Promise<boolean> {
+    const animeId = Number(payload.anime_id) || 0;
+    if (!Number.isInteger(animeId) || animeId <= 0) return false;
+    const season = Math.max(1, Math.floor(Number(payload.season) || 1));
+    const episode = Math.max(0, Math.floor(Number(payload.progress) || 0));
+    const completed =
+      typeof payload.completed === 'boolean' ? payload.completed : payload.status === 'Completed';
+    return this.saveWatchProgress(
+      {
+        animeId,
+        season,
+        episode,
+        totalEpisodes: payload.totalEpisodes ?? null,
+        completed,
+      },
+      explicitToken
+    );
   }
 
   public async getChatMessages(_room?: string): Promise<any[]> {

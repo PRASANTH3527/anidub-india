@@ -8,6 +8,8 @@ import {
   type PersonalAnimeItem,
 } from '../utils/personalAnimeTracker';
 import { saveAnimeWatchProgress } from '../utils/watchProgress';
+import { readLocalProgressSnapshot } from '../utils/progressBackup';
+import { setCloudSyncStatus } from '../utils/watchProgressSync';
 import {
   CONTINUE_WATCHING_MAX_ITEMS,
   CONTINUE_WATCHING_SYNC_EVENT,
@@ -263,21 +265,44 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
 
         setSyncingKey(item.key);
         try {
-          const ok = await cloudflareApi.saveWatchProgress({
+          const res = await cloudflareApi.saveWatchProgressDetailed({
             animeId: snapshot.animeId,
             season: item.activeSeasonNumber || 1,
             episode: snapshot.nextWatchedTotal,
             totalEpisodes: item.totalEpisodes > 0 ? item.totalEpisodes : null,
             completed: snapshot.completedNow,
+            status: snapshot.completedNow ? 'Completed' : 'Watching',
           });
-          if (!ok) {
-            throw new Error('Failed to sync episode progress');
+          if (!res.ok) {
+            setCloudSyncStatus({
+              state: 'error',
+              httpStatus: res.status,
+              errorMessage: res.error || 'Failed to sync episode progress',
+            });
+            revertCatalogAnimeProgressLocally(snapshot, undefined, userId);
+            setStorageTick((t) => t + 1);
+            setUndoBanner(null);
+            onShowToast?.(
+              `Sync failed (${res.status ? `HTTP ${res.status}: ` : ''}${res.error || 'Save failed'}). Reverted.`,
+              'error'
+            );
+            return;
           }
-        } catch {
+          const count = Object.keys(readLocalProgressSnapshot(userId || null)).length;
+          setCloudSyncStatus({
+            state: 'synced',
+            syncedCount: count,
+            httpStatus: 200,
+            errorMessage: null,
+            lastSyncedAt: new Date().toISOString(),
+          });
+        } catch (err: any) {
+          const msg = String(err?.message || 'Network error');
+          setCloudSyncStatus({ state: 'error', httpStatus: null, errorMessage: msg });
           revertCatalogAnimeProgressLocally(snapshot, undefined, userId);
           setStorageTick((t) => t + 1);
           setUndoBanner(null);
-          onShowToast?.(`Could not save progress for ${item.title}. Reverted.`, 'error');
+          onShowToast?.(`Could not save progress for ${item.title}: ${msg}. Reverted.`, 'error');
         } finally {
           setSyncingKey((curr) => (curr === item.key ? null : curr));
         }
@@ -359,14 +384,37 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
 
       if (isAuthenticated) {
         try {
-          await cloudflareApi.saveWatchProgress({
+          const res = await cloudflareApi.saveWatchProgressDetailed({
             animeId: snap.animeId,
             season: 1,
             episode: snap.previousWatchedTotal,
             completed: snap.previousStatus === 'Completed',
+            status: snap.previousStatus,
           });
-        } catch {
-          // Offline tolerance
+          if (!res.ok) {
+            setCloudSyncStatus({
+              state: 'error',
+              httpStatus: res.status,
+              errorMessage: res.error || 'Failed to revert progress',
+            });
+            onShowToast?.(
+              `Sync failed (${res.status ? `HTTP ${res.status}: ` : ''}${res.error || 'Revert failed'})`,
+              'error'
+            );
+          } else {
+            const count = Object.keys(readLocalProgressSnapshot(userId || null)).length;
+            setCloudSyncStatus({
+              state: 'synced',
+              syncedCount: count,
+              httpStatus: 200,
+              errorMessage: null,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || 'Network error');
+          setCloudSyncStatus({ state: 'error', httpStatus: null, errorMessage: msg });
+          onShowToast?.(`Sync failed: ${msg}`, 'error');
         }
       }
       return;

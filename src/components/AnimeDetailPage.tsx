@@ -62,6 +62,16 @@ import {
   type EpisodeRangeChunk,
   type IndianDubStatus,
 } from '../utils/animeDetailIntelligence';
+import { saveAnimeWatchProgress } from '../utils/watchProgress';
+import { setAnimeLibraryStatus } from '../utils/libraryStatus';
+import {
+  dispatchProgressSynced,
+  hydrateProgressToStorage,
+  PROGRESS_SYNCED_EVENT,
+  readLocalProgressSnapshot,
+  watchlistStatusToLibraryStatus,
+} from '../utils/progressBackup';
+import { setCloudSyncStatus } from '../utils/watchProgressSync';
 import { extractSeasonNumber, resolveSeasonReleasedEpisodes } from '../utils/schedule';
 import {
   extractEffectiveAiringStartDate,
@@ -752,16 +762,37 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }
       }
 
-      const [legacyRes, dubReviewsRes, userRatingsRes, franchiseRes, castRes] =
+      const [legacyRes, dubReviewsRes, userRatingsRes, franchiseRes, castRes, progressRes] =
         await Promise.allSettled([
           cloudflareApi.getReviews(nextId),
           cloudflareApi.fetchDubReviews(nextId, undefined, token),
           cloudflareApi.fetchAnimeUserRatings(nextId, token),
           cloudflareApi.fetchAnimeFranchise(nextId),
           cloudflareApi.fetchAnimeCast(nextId),
+          user?.id ? cloudflareApi.getWatchProgress(nextId, token) : Promise.resolve(null),
         ]);
 
       if (cancelled) return;
+
+      if (
+        user?.id &&
+        progressRes.status === 'fulfilled' &&
+        progressRes.value &&
+        (progressRes.value.episode > 0 || progressRes.value.completed)
+      ) {
+        hydrateProgressToStorage([progressRes.value], user.id, storage, {
+          preserveExistingDetailedSets: true,
+          emitEvent: false,
+        });
+        setWatchedEpisodesBySeason(readStoredWatchedEpisodesBySeason(nextId, storage));
+        if (progressRes.value.completed) {
+          setPersonalWatchStatus('Completed');
+        } else if (progressRes.value.episode > 0) {
+          setPersonalWatchStatus((prev) =>
+            prev === 'Plan to Watch' || prev === 'Completed' ? 'Watching' : prev
+          );
+        }
+      }
 
       if (legacyRes.status === 'fulfilled' && legacyRes.value && legacyRes.value.length > 0) {
         setReviews(legacyRes.value);
@@ -798,10 +829,24 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     };
     void fetchDetailsData();
 
+    const handleSynced = () => {
+      const targetStorage = typeof window !== 'undefined' ? window.localStorage : null;
+      setWatchedEpisodesBySeason(readStoredWatchedEpisodesBySeason(nextId, targetStorage));
+      setPersonalWatchStatus(
+        readPersonalWatchStatus(nextId, watchlistStatusProp || 'Plan to Watch', targetStorage)
+      );
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(PROGRESS_SYNCED_EVENT, handleSynced);
+    }
+
     return () => {
       cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(PROGRESS_SYNCED_EVENT, handleSynced);
+      }
     };
-  }, [anime?.id]);
+  }, [anime?.id, user?.id]);
 
   // Refresh viewer-scoped ratings & ownership flags if user signs in/out while viewing this anime (never resets activeTab)
   useEffect(() => {
@@ -1189,15 +1234,83 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     );
 
     const effectiveStatus = overrideStatus || personalWatchStatus || 'Watching';
-    if (user?.id) {
+    const isCompleted = effectiveStatus === 'Completed';
+    const totalKnown =
+      anime.episodesCount && anime.episodesCount > 0
+        ? anime.episodesCount
+        : currentSeasonMaxEpisodes ?? null;
+    const numericId = Number(anime.id);
+
+    if (Number.isInteger(numericId) && numericId > 0) {
+      saveAnimeWatchProgress(
+        numericId,
+        {
+          animeId: numericId,
+          season: selectedProgressSeason,
+          episode: totalWatchedAcrossSeasons,
+          totalEpisodes: totalKnown,
+          completed: isCompleted,
+        },
+        storage,
+        user?.id
+      );
+      setAnimeLibraryStatus(
+        numericId,
+        watchlistStatusToLibraryStatus(effectiveStatus),
+        user?.id,
+        storage
+      );
       try {
-        await cloudflareApi.syncWatchlistItem({
-          anime_id: anime.id,
-          status: effectiveStatus,
-          progress: totalWatchedAcrossSeasons,
-        });
+        if (storage) {
+          const v2 = JSON.parse(storage.getItem('anidub_watchlist_status_v2') || '{}');
+          v2[String(numericId)] = effectiveStatus;
+          storage.setItem('anidub_watchlist_status_v2', JSON.stringify(v2));
+        }
       } catch {
-        // Best-effort offline tolerance
+        // Ignore storage errors
+      }
+      dispatchProgressSynced({ source: 'detail-update', animeId: numericId });
+    }
+
+    if (user?.id && Number.isInteger(numericId) && numericId > 0) {
+      try {
+        const token = await getToken().catch(() => null);
+        const res = await cloudflareApi.saveWatchProgressDetailed(
+          {
+            animeId: numericId,
+            season: selectedProgressSeason,
+            episode: totalWatchedAcrossSeasons,
+            totalEpisodes: totalKnown,
+            completed: isCompleted,
+            status: effectiveStatus,
+            watchedEpisodes: clampedBySeason,
+          },
+          token
+        );
+        if (res.ok) {
+          const count = Object.keys(readLocalProgressSnapshot(user.id)).length;
+          setCloudSyncStatus({
+            state: 'synced',
+            syncedCount: count,
+            httpStatus: 200,
+            errorMessage: null,
+            lastSyncedAt: new Date().toISOString(),
+          });
+        } else {
+          setCloudSyncStatus({
+            state: 'error',
+            httpStatus: res.status,
+            errorMessage: res.error || 'Failed to save progress',
+          });
+          onShowToast?.(
+            `Sync failed (${res.status ? `HTTP ${res.status}: ` : ''}${res.error || 'Save failed'})`,
+            'error'
+          );
+        }
+      } catch (err: any) {
+        const msg = String(err?.message || 'Network error');
+        setCloudSyncStatus({ state: 'error', httpStatus: null, errorMessage: msg });
+        onShowToast?.(`Sync failed: ${msg}`, 'error');
       }
     }
   };
@@ -1355,28 +1468,98 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   };
 
   const handlePersonalStatusChange = (nextStatus: WatchlistStatus) => {
+    const storage = typeof window !== 'undefined' ? window.localStorage : null;
     setPersonalWatchStatus(nextStatus);
-    writePersonalWatchStatus(
-      anime.id,
-      nextStatus,
-      typeof window !== 'undefined' ? window.localStorage : null
+    writePersonalWatchStatus(anime.id, nextStatus, storage);
+    const numericId = Number(anime.id);
+    const totalWatched = Object.values(watchedEpisodesBySeason).reduce(
+      (sum, list) => sum + list.length,
+      0
     );
+    const totalKnown =
+      anime.episodesCount && anime.episodesCount > 0
+        ? anime.episodesCount
+        : currentSeasonMaxEpisodes ?? null;
+    if (Number.isInteger(numericId) && numericId > 0) {
+      setAnimeLibraryStatus(
+        numericId,
+        watchlistStatusToLibraryStatus(nextStatus),
+        user?.id,
+        storage
+      );
+      saveAnimeWatchProgress(
+        numericId,
+        {
+          animeId: numericId,
+          season: selectedProgressSeason,
+          episode: nextStatus === 'Completed' && totalKnown ? Math.max(totalWatched, totalKnown) : totalWatched,
+          totalEpisodes: totalKnown,
+          completed: nextStatus === 'Completed',
+        },
+        storage,
+        user?.id
+      );
+      try {
+        if (storage) {
+          const v2 = JSON.parse(storage.getItem('anidub_watchlist_status_v2') || '{}');
+          v2[String(numericId)] = nextStatus;
+          storage.setItem('anidub_watchlist_status_v2', JSON.stringify(v2));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      dispatchProgressSynced({ source: 'detail-status', animeId: numericId });
+    }
+
     onUpdateStatus?.(anime.id, nextStatus);
     if (!isInWatchlist) {
       onToggleWatchlist(anime.id);
     }
-    if (user?.id) {
-      const totalWatched = Object.values(watchedEpisodesBySeason).reduce(
-        (sum, list) => sum + list.length,
-        0
-      );
-      void cloudflareApi
-        .syncWatchlistItem({
-          anime_id: anime.id,
-          status: nextStatus,
-          progress: totalWatched,
-        })
-        .catch(() => {});
+    if (user?.id && Number.isInteger(numericId) && numericId > 0) {
+      void (async () => {
+        try {
+          const token = await getToken().catch(() => null);
+          const res = await cloudflareApi.saveWatchProgressDetailed(
+            {
+              animeId: numericId,
+              season: selectedProgressSeason,
+              episode:
+                nextStatus === 'Completed' && totalKnown
+                  ? Math.max(totalWatched, totalKnown)
+                  : totalWatched,
+              totalEpisodes: totalKnown,
+              completed: nextStatus === 'Completed',
+              status: nextStatus,
+              watchedEpisodes: watchedEpisodesBySeason,
+            },
+            token
+          );
+          if (res.ok) {
+            const count = Object.keys(readLocalProgressSnapshot(user.id)).length;
+            setCloudSyncStatus({
+              state: 'synced',
+              syncedCount: count,
+              httpStatus: 200,
+              errorMessage: null,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          } else {
+            setCloudSyncStatus({
+              state: 'error',
+              httpStatus: res.status,
+              errorMessage: res.error || 'Failed to save progress',
+            });
+            onShowToast?.(
+              `Sync failed (${res.status ? `HTTP ${res.status}: ` : ''}${res.error || 'Save failed'})`,
+              'error'
+            );
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || 'Network error');
+          setCloudSyncStatus({ state: 'error', httpStatus: null, errorMessage: msg });
+          onShowToast?.(`Sync failed: ${msg}`, 'error');
+        }
+      })();
     }
   };
 
