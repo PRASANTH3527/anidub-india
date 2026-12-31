@@ -1898,13 +1898,21 @@ export function invalidateSeoMetaMemoryCache(db?: object | null): void {
 export async function resolveAnimeSeoResponse(params: {
   request: Request;
   db?: D1SeoDbLike | null;
+  kv?: {
+    get?: {
+      <T = unknown>(key: string, type: 'json'): Promise<T | null>;
+      (key: string, type?: 'text'): Promise<string | null>;
+    };
+    put?: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
+  } | null;
+  waitUntil?: (promise: Promise<unknown>) => void;
   idOrSlug: string;
   baseHtmlResponse: Response;
   RewriterCtor?: HTMLRewriterConstructorLike;
   publicSiteUrl?: string | null;
   sameAsUrls?: string[];
 }): Promise<Response> {
-  const { request, db, idOrSlug, baseHtmlResponse, RewriterCtor, publicSiteUrl, sameAsUrls } = params;
+  const { request, db, kv, waitUntil, idOrSlug, baseHtmlResponse, RewriterCtor, publicSiteUrl, sameAsUrls } = params;
   const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
     return baseHtmlResponse;
@@ -1937,41 +1945,61 @@ export async function resolveAnimeSeoResponse(params: {
     }
   }
 
+  let kvSeoKey = '';
+  if (kv && typeof kv.get === 'function' && cleanLookup) {
+    try {
+      const qverRaw = await kv.get('cache:catalog:qver', 'text');
+      const qver = typeof qverRaw === 'string' && qverRaw.trim() ? qverRaw.trim() : '0';
+      kvSeoKey = `cache:seo:v${qver}:anime:${requestedLocale || 'en'}:${canonicalOrigin}:${cleanLookup.toLowerCase()}`;
+      const kvCachedMeta = await kv.get<SeoMetaPayload>(kvSeoKey, 'json');
+      if (kvCachedMeta && typeof kvCachedMeta === 'object' && kvCachedMeta.title) {
+        if (db && typeof db === 'object') {
+          let dbMap = seoMetaCacheByDb.get(db);
+          if (!dbMap) {
+            dbMap = new Map();
+            seoMetaCacheByDb.set(db, dbMap);
+          }
+          dbMap.set(seoCacheKey, {
+            expiresAt: Date.now() + SEO_META_MEMORY_CACHE_TTL_MS,
+            meta: kvCachedMeta,
+          });
+        }
+        return applySeoMetaWithHtmlRewriter(baseHtmlResponse, kvCachedMeta, RewriterCtor);
+      }
+    } catch {
+      // Fall through to D1 on KV read error
+    }
+  }
+
   let animeRow: Record<string, unknown> | null = null;
   if (db && cleanLookup) {
     try {
       const caps = await getAnimeModerationCapabilities(db as unknown as { prepare: (sql: string) => { all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }> } });
       const liveClause = buildPublicLiveSqlClause(caps);
-      try {
-        animeRow = await db
-          .prepare(
-            `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, mixed_entries, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
-          )
-          .bind(cleanLookup, cleanLookup, cleanLookup)
-          .first();
-      } catch {
-        try {
-          animeRow = await db
-            .prepare(
-              `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
-            )
-            .bind(cleanLookup, cleanLookup, cleanLookup)
-            .first();
-        } catch {
+      const isNumericLookup = /^\d+$/.test(cleanLookup);
+      const lookupVariants = isNumericLookup
+        ? [{ where: 'id = ?', bind: Number(cleanLookup) }]
+        : [
+            { where: 'slug = ?', bind: cleanLookup },
+            { where: 'LOWER(slug) = LOWER(?)', bind: cleanLookup },
+          ];
+      const columnSets = [
+        'id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, mixed_entries, year, rating, type, studio, genres, episodes_count, popularity',
+        'id, title, slug, synopsis, cover_image, banner_image, languages, platform, platforms_data, year, rating, type, studio, genres, episodes_count, popularity',
+        'id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity',
+        'id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity',
+      ];
+      for (const variant of lookupVariants) {
+        if (animeRow) break;
+        for (const cols of columnSets) {
           try {
             animeRow = await db
-              .prepare(
-                `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
-              )
-              .bind(cleanLookup, cleanLookup, cleanLookup)
+              .prepare(`SELECT ${cols} FROM anime WHERE ${variant.where} AND ${liveClause} LIMIT 1`)
+              .bind(variant.bind)
               .first();
+            break;
           } catch {
-            animeRow = await db
-              .prepare(
-                `SELECT id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity FROM anime WHERE (id = ? OR slug = ? OR LOWER(slug) = LOWER(?)) AND ${liveClause} LIMIT 1`
-              )
-              .bind(cleanLookup, cleanLookup, cleanLookup)
-              .first();
+            // Retry with leaner legacy column set
           }
         }
       }
@@ -1983,11 +2011,11 @@ export async function resolveAnimeSeoResponse(params: {
   if (animeRow && db && animeRow.id !== undefined && animeRow.id !== null) {
     const animeIdStr = String(animeRow.id);
 
-    // 1. Live community rating from anime_user_ratings (safe fallback to catalog rating)
+    // 1. Live community rating from anime_user_ratings (uses anime_id index directly without CAST)
     try {
       const ratingRow = await db
         .prepare(
-          'SELECT ROUND(AVG(rating), 1) AS average_rating, COUNT(*) AS rating_count FROM anime_user_ratings WHERE CAST(anime_id AS TEXT) = ?'
+          'SELECT ROUND(AVG(rating), 1) AS average_rating, COUNT(*) AS rating_count FROM anime_user_ratings WHERE anime_id = ?'
         )
         .bind(animeIdStr)
         .first<{ average_rating?: number | null; rating_count?: number | null }>();
@@ -2070,6 +2098,23 @@ export async function resolveAnimeSeoResponse(params: {
         expiresAt: Date.now() + SEO_META_MEMORY_CACHE_TTL_MS,
         meta,
       });
+    }
+
+    if (animeRow && kv && typeof kv.put === 'function' && kvSeoKey) {
+      const putPromise = Promise.resolve()
+        .then(() => kv.put!(kvSeoKey, JSON.stringify(meta), { expirationTtl: 21600 }))
+        .catch(() => {
+          // Ignore KV write failures
+        });
+      if (typeof waitUntil === 'function') {
+        try {
+          waitUntil(putPromise);
+        } catch {
+          await putPromise;
+        }
+      } else {
+        await putPromise;
+      }
     }
 
     return applySeoMetaWithHtmlRewriter(baseHtmlResponse, meta, RewriterCtor);

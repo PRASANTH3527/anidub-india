@@ -1264,22 +1264,41 @@ export async function handleAdminOpsProRoutes(ctx: RouteContext): Promise<Respon
     }
 
     try {
+      const hydrateAnimeTitles = async (rows: Array<Record<string, any>>) => {
+        const ids = Array.from(
+          new Set(
+            rows
+              .map((r) => String(r.anime_id ?? '').trim())
+              .filter((v) => /^\d+$/.test(v))
+              .map((v) => Number(v))
+          )
+        );
+        if (ids.length === 0) return rows;
+        const ph = ids.map(() => '?').join(', ');
+        const titleRes = await env.DB!.prepare(`SELECT id, title FROM anime WHERE id IN (${ph})`)
+          .bind(...ids)
+          .all<{ id: number; title: string }>()
+          .catch(() => ({ results: [] }));
+        const titleById = new Map<string, string>();
+        for (const row of titleRes.results || []) {
+          titleById.set(String(row.id), row.title);
+        }
+        return rows.map((r) => ({
+          ...r,
+          anime_title: titleById.get(String(r.anime_id ?? '').trim()) ?? r.anime_title ?? null,
+        }));
+      };
+
       const [genRevRes, dubRevRes, fbRes, pendingRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT r.*, a.title as anime_title
-           FROM reviews r
-           LEFT JOIN anime a ON CAST(a.id AS TEXT) = CAST(r.anime_id AS TEXT)
-           ORDER BY r.id DESC LIMIT 100`
+          'SELECT id, anime_id, user_id, user_name, user_avatar, rating, language, comment, created_at FROM reviews ORDER BY id DESC LIMIT 100'
         )
           .all<Record<string, any>>()
+          .then(async (res) => ({ results: await hydrateAnimeTitles(res.results || []) }))
           .catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT dr.*, a.title as anime_title
-           FROM dub_reviews dr
-           LEFT JOIN anime a ON CAST(a.id AS TEXT) = CAST(dr.anime_id AS TEXT)
-           ORDER BY dr.updated_at DESC, dr.id DESC LIMIT 100`
-        )
+        env.DB.prepare('SELECT * FROM dub_reviews ORDER BY updated_at DESC, id DESC LIMIT 100')
           .all<Record<string, any>>()
+          .then(async (res) => ({ results: await hydrateAnimeTitles(res.results || []) }))
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           "SELECT id, name_or_insta, email, feedback_text, created_at, status FROM feedback WHERE UPPER(TRIM(COALESCE(feedback_text, ''))) NOT LIKE '[REPORT:%' ORDER BY id DESC LIMIT 100"

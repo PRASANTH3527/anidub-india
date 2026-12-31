@@ -74,7 +74,12 @@ function createMigratedSqliteDb(options: { includeTranslationsMigration?: boolea
     .filter((f) => f.endsWith('.sql'))
     .sort();
   for (const file of files) {
-    if (!includeTranslationsMigration && file === '002_anime_translations.sql') continue;
+    if (
+      !includeTranslationsMigration &&
+      (file === '002_anime_translations.sql' || file === '009_d1_query_optimization_indexes.sql')
+    ) {
+      continue;
+    }
     db.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
   }
   return db;

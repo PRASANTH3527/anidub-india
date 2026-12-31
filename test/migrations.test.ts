@@ -115,6 +115,7 @@ test('All versioned SQL migrations in migrations/ execute cleanly in SQLite and 
     '005_admin_intelligence_scale.sql',
     '006_admin_polish_ops.sql',
     '008_dub_matrix_statuses.sql',
+    '009_d1_query_optimization_indexes.sql',
   ]);
 
   const db = new DatabaseSync(':memory:');

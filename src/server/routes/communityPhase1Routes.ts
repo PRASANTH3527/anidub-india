@@ -384,13 +384,13 @@ async function hydrateWatchingNowAnime(
   const cleanLabel = sanitizeSafeText(customLabel, 80);
   if (!cleanId && !cleanLabel) return null;
 
-  if (cleanId) {
+  if (cleanId && /^\d+$/.test(cleanId)) {
     try {
       const row = await db
         .prepare(
-          `SELECT id, title, slug, languages, streamPlatform FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+          `SELECT id, title, slug, languages, streamPlatform FROM anime WHERE id = ? LIMIT 1`
         )
-        .bind(cleanId)
+        .bind(Number(cleanId))
         .first<Record<string, any>>();
       if (row) {
         const lang = String(row.languages || 'Tamil')
@@ -786,12 +786,14 @@ async function hydrateFavoriteAnime(
   const seen = new Set<string>();
 
   for (const rawId of favoriteIds.slice(0, 5)) {
+    const idStr = String(rawId ?? '').trim();
+    if (!/^\d+$/.test(idStr)) continue;
     try {
       const row = await db
         .prepare(
-          `SELECT id, title, slug, releaseYear, languages, streamPlatform, poster, cover_image FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+          `SELECT id, title, slug, releaseYear, languages, streamPlatform, poster, cover_image FROM anime WHERE id = ? LIMIT 1`
         )
-        .bind(String(rawId))
+        .bind(Number(idStr))
         .first<Record<string, any>>();
       if (row && !seen.has(String(row.id))) {
         seen.add(String(row.id));

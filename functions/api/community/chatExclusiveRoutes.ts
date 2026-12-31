@@ -140,17 +140,19 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
         return jsonResponse({ error: 'anime_id is required for Dub Radar updates.' }, 400, request);
       }
 
-      // Look up verified catalog data from D1 anime table if available
-      const catalogRow = await db
-        .prepare(
-          `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
-           FROM anime
-           WHERE CAST(id AS TEXT) = ?
-           LIMIT 1`
-        )
-        .bind(animeId)
-        .first<Record<string, any>>()
-        .catch(() => null);
+      // Look up verified catalog data from D1 anime table using native integer PK
+      const catalogRow = /^\d+$/.test(animeId)
+        ? await db
+            .prepare(
+              `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+               FROM anime
+               WHERE id = ?
+               LIMIT 1`
+            )
+            .bind(Number(animeId))
+            .first<Record<string, any>>()
+            .catch(() => null)
+        : null;
 
       const animeTitle = sanitizeText(
         body.anime_title ?? body.animeTitle ?? catalogRow?.title ?? '',
@@ -528,36 +530,64 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 25) || 25));
       const searchQ = sanitizeText(url.searchParams.get('q') || '', 80);
 
+      // Fetch paginated threads FIRST, then batch-hydrate anime rows by native INTEGER id
       const res = await db
         .prepare(
-          `SELECT t.anime_id, t.room_id, t.last_message_at, t.message_count, t.created_at,
-                  a.title, a.slug, a.releaseYear, a.year, a.languages, a.platform, a.poster, a.cover_image
-           FROM anime_discussion_threads t
-           LEFT JOIN anime a ON CAST(a.id AS TEXT) = t.anime_id
-           ORDER BY COALESCE(t.last_message_at, t.created_at) DESC
+          `SELECT anime_id, room_id, last_message_at, message_count, created_at
+           FROM anime_discussion_threads
+           ORDER BY COALESCE(last_message_at, created_at) DESC
            LIMIT ?`
         )
         .bind(limit)
         .all<Record<string, any>>()
         .catch(() => ({ results: [] }));
 
-      const threads = (res?.results || []).map((r) => ({
-        animeId: String(r.anime_id || ''),
-        roomId: String(r.room_id || `anime:${r.anime_id}`),
-        title: String(r.title || `Anime #${r.anime_id}`),
-        slug: r.slug ? String(r.slug) : undefined,
-        year: Number(r.releaseYear || r.year || 2024),
-        languages: String(r.languages || '')
-          .split(/[,|]/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 6),
-        platform: r.platform ? String(r.platform) : undefined,
-        poster: r.cover_image || r.poster || undefined,
-        messageCount: Math.max(0, Number(r.message_count || 0)),
-        lastMessageAt: r.last_message_at ? String(r.last_message_at) : null,
-        createdAt: String(r.created_at || new Date().toISOString()),
-      }));
+      const threadRows = res?.results || [];
+      const threadAnimeIds = Array.from(
+        new Set(
+          threadRows
+            .map((r) => String(r.anime_id || '').trim())
+            .filter((v) => /^\d+$/.test(v))
+            .map((v) => Number(v))
+        )
+      );
+      const animeByThreadId = new Map<string, Record<string, any>>();
+      if (threadAnimeIds.length > 0) {
+        const ph = threadAnimeIds.map(() => '?').join(', ');
+        const aRes = await db
+          .prepare(
+            `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+             FROM anime
+             WHERE id IN (${ph})`
+          )
+          .bind(...threadAnimeIds)
+          .all<Record<string, any>>()
+          .catch(() => ({ results: [] }));
+        for (const a of aRes?.results || []) {
+          animeByThreadId.set(String(a.id), a);
+        }
+      }
+
+      const threads = threadRows.map((r) => {
+        const a = animeByThreadId.get(String(r.anime_id || '').trim());
+        return {
+          animeId: String(r.anime_id || ''),
+          roomId: String(r.room_id || `anime:${r.anime_id}`),
+          title: String(a?.title || `Anime #${r.anime_id}`),
+          slug: a?.slug ? String(a.slug) : undefined,
+          year: Number(a?.releaseYear || a?.year || 2024),
+          languages: String(a?.languages || '')
+            .split(/[,|]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 6),
+          platform: a?.platform ? String(a.platform) : undefined,
+          poster: a?.cover_image || a?.poster || undefined,
+          messageCount: Math.max(0, Number(r.message_count || 0)),
+          lastMessageAt: r.last_message_at ? String(r.last_message_at) : null,
+          createdAt: String(r.created_at || new Date().toISOString()),
+        };
+      });
 
       let catalogMatches: Array<Record<string, any>> = [];
       if (searchQ.length >= 2) {
@@ -625,29 +655,27 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
 
       const row = await db
         .prepare(
-          `SELECT t.anime_id, t.room_id, t.last_message_at, t.message_count, t.created_at,
-                  a.title, a.slug, a.releaseYear, a.year, a.languages, a.platform, a.poster, a.cover_image
-           FROM anime_discussion_threads t
-           LEFT JOIN anime a ON CAST(a.id AS TEXT) = t.anime_id
-           WHERE t.anime_id = ?
+          `SELECT anime_id, room_id, last_message_at, message_count, created_at
+           FROM anime_discussion_threads
+           WHERE anime_id = ?
            LIMIT 1`
         )
         .bind(animeId)
         .first<Record<string, any>>()
         .catch(() => null);
 
-      const catalogFallback = !row?.title
+      const catalogFallback = /^\d+$/.test(animeId)
         ? await db
             .prepare(
               `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
-               FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+               FROM anime WHERE id = ? LIMIT 1`
             )
-            .bind(animeId)
+            .bind(Number(animeId))
             .first<Record<string, any>>()
             .catch(() => null)
         : null;
 
-      const source = row?.title ? row : { ...row, ...catalogFallback };
+      const source = { ...row, ...catalogFallback };
 
       return jsonResponse(
         {

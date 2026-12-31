@@ -66,6 +66,7 @@ import {
 } from '../../utils/slugUtils';
 import {
   getErrorMessage,
+  isD1QuotaError,
   isMissingColumnError,
   safeInternalErrorResponse,
   sendTelegramAlert,
@@ -74,11 +75,13 @@ import {
 } from './shared';
 import { sanitizePlainText, sanitizeSafeHttpUrl } from '../../utils/securitySanitizer';
 import {
+  KV_KEY_CATALOG,
   KV_KEY_CATALOG_INDEX,
   KV_KEY_CATALOG_SUMMARY,
   KV_KEY_SCHEDULE,
   getAnimeDetailKvKey,
   getCatalogKvKey,
+  getCatalogQueryVersion,
   invalidateAnimeKvCache,
   kvGetJson,
   kvPutJson,
@@ -249,6 +252,7 @@ export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
     catalogSummaryCacheByDb.delete(db);
     franchiseLinksCacheByDb.delete(db);
     catalogIndexCacheByDb.delete(db);
+    releasedDubMatrixIdsCacheByDb.delete(db);
   }
 }
 
@@ -266,8 +270,52 @@ export function invalidatePublicCatalogMemoryCaches(db?: object | null): void {
  * Short-circuits immediately (`NOT upcoming OR ...`) for non-upcoming rows and adapts
  * cleanly to minimal test schemas via cached `PRAGMA table_info` capabilities.
  */
-export function buildExcludePurelyUpcomingSqlClause(
+const RELEASED_DUB_MATRIX_CACHE_TTL_MS = 5 * 60 * 1000;
+const releasedDubMatrixIdsCacheByDb = new WeakMap<
+  object,
+  { expiresAt: number; ids: number[] }
+>();
+
+export async function fetchReleasedDubMatrixAnimeIds(
+  db: D1DatabaseLike,
   caps?: AnimeModerationSchemaCapabilities | null
+): Promise<number[] | null> {
+  if (!caps?.hasDubMatrixTable) return null;
+  const dbKey = db as unknown as object;
+  if (dbKey && typeof dbKey === 'object') {
+    const hit = releasedDubMatrixIdsCacheByDb.get(dbKey);
+    if (hit && Date.now() < hit.expiresAt) return hit.ids;
+  }
+  try {
+    const res = await db
+      .prepare(
+        `SELECT DISTINCT anime_id FROM anime_dub_matrix
+         WHERE LOWER(COALESCE(availability_status, '')) IN ('complete', 'partial', 'completed')
+           AND COALESCE(dubbed_episodes, 0) > 0`
+      )
+      .all<{ anime_id?: unknown }>();
+    const ids = Array.from(
+      new Set(
+        (res?.results || [])
+          .map((r) => Number(r.anime_id))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      )
+    );
+    if (dbKey && typeof dbKey === 'object') {
+      releasedDubMatrixIdsCacheByDb.set(dbKey, {
+        expiresAt: Date.now() + RELEASED_DUB_MATRIX_CACHE_TTL_MS,
+        ids,
+      });
+    }
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
+export function buildExcludePurelyUpcomingSqlClause(
+  caps?: AnimeModerationSchemaCapabilities | null,
+  preFetchedDubMatrixAnimeIds?: number[] | null
 ): string {
   const isUpcomingExpr =
     caps?.hasAiringStatus === false
@@ -331,14 +379,25 @@ export function buildExcludePurelyUpcomingSqlClause(
   }
 
   if (caps?.hasDubMatrixTable) {
-    includeBranches.push(
-      `EXISTS (
-        SELECT 1 FROM anime_dub_matrix m
-        WHERE m.anime_id = CAST(anime.id AS TEXT)
-          AND LOWER(COALESCE(m.availability_status, '')) IN ('complete', 'partial', 'completed')
-          AND COALESCE(m.dubbed_episodes, 0) > 0
-      )`
-    );
+    if (Array.isArray(preFetchedDubMatrixAnimeIds)) {
+      if (preFetchedDubMatrixAnimeIds.length > 0) {
+        const safeIds = preFetchedDubMatrixAnimeIds
+          .filter((n) => Number.isInteger(n) && n > 0)
+          .slice(0, 1000);
+        if (safeIds.length > 0) {
+          includeBranches.push(`anime.id IN (${safeIds.join(',')})`);
+        }
+      }
+    } else {
+      includeBranches.push(
+        `EXISTS (
+          SELECT 1 FROM anime_dub_matrix m
+          WHERE m.anime_id = CAST(anime.id AS TEXT)
+            AND LOWER(COALESCE(m.availability_status, '')) IN ('complete', 'partial', 'completed')
+            AND COALESCE(m.dubbed_episodes, 0) > 0
+        )`
+      );
+    }
   }
 
   return `(${includeBranches.join(' OR ')})`;
@@ -950,7 +1009,8 @@ export async function computeCatalogSummary(
     const caps = await getAnimeModerationCapabilities(db);
     const publicLiveClause = buildPublicLiveSqlClause(caps);
     const adminCatalogClause = buildAdminCatalogSqlClause(caps);
-    const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(caps);
+    const releasedDubIds = await fetchReleasedDubMatrixAnimeIds(db, caps);
+    const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(caps, releasedDubIds);
     const summaryWhere = adminCatalog
       ? `WHERE ${adminCatalogClause}`
       : includePending
@@ -1031,7 +1091,10 @@ export async function computeCatalogSummary(
     }
 
     return summaryPayload;
-  } catch {
+  } catch (err) {
+    if (isD1QuotaError(err)) {
+      throw err;
+    }
     return undefined;
   }
 }
@@ -1116,6 +1179,15 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       );
     } catch (err) {
+      if (isD1QuotaError(err)) {
+        const staleSummary = await kvGetJson<Record<string, unknown>>(env, KV_KEY_CATALOG_SUMMARY);
+        if (staleSummary) {
+          return jsonResponse(staleSummary, 200, request, {
+            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'X-Cache': 'STALE-QUOTA-FALLBACK',
+          });
+        }
+      }
       return safeInternalErrorResponse(jsonResponse, request, err, 'anime-summary');
     }
   }
@@ -1248,6 +1320,15 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
         }
       );
     } catch (err) {
+      if (isD1QuotaError(err)) {
+        const staleSchedule = await kvGetJson<Record<string, unknown>>(env, KV_KEY_SCHEDULE);
+        if (staleSchedule) {
+          return jsonResponse(staleSchedule, 200, request, {
+            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'X-Cache': 'STALE-QUOTA-FALLBACK',
+          });
+        }
+      }
       return safeInternalErrorResponse(jsonResponse, request, err, 'anime-schedule', { data: [] });
     }
   }
@@ -1488,6 +1569,15 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
 
       return jsonResponse({ data: [], total: 0, mode: 'index' }, 200, request);
     } catch (err) {
+      if (isD1QuotaError(err)) {
+        const staleIndex = await kvGetJson<Record<string, unknown>>(env, KV_KEY_CATALOG_INDEX);
+        if (staleIndex) {
+          return jsonResponse(staleIndex, 200, request, {
+            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'X-Cache': 'STALE-QUOTA-FALLBACK',
+          });
+        }
+      }
       return safeInternalErrorResponse(jsonResponse, request, err, 'anime-index', {
         data: [],
         total: 0,
@@ -1611,10 +1701,21 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
       const catalogKvKey = isUnfilteredPublicCatalog
         ? getCatalogKvKey(page, limit, wantsSummary)
         : null;
+      let filteredCatalogKvKey: string | null = null;
+      if (!bypassCatalogCache && !catalogKvKey && idsParam === null && !search && env.ANIDUB_CACHE) {
+        const qver = await getCatalogQueryVersion(env);
+        const normalizedParams = Array.from(url.searchParams.entries())
+          .filter(([k]) => k !== '_t' && k !== 'fresh')
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}=${v.trim().toLowerCase()}`)
+          .join('&');
+        filteredCatalogKvKey = `cache:catalog:v${qver}:q:${normalizedParams || 'default'}`;
+      }
+      const activeCatalogKvKey = catalogKvKey || filteredCatalogKvKey;
 
       if (env.DB) {
-        if (catalogKvKey) {
-          const cachedCatalog = await kvGetJson<Record<string, unknown>>(env, catalogKvKey);
+        if (activeCatalogKvKey) {
+          const cachedCatalog = await kvGetJson<Record<string, unknown>>(env, activeCatalogKvKey);
           if (cachedCatalog) {
             return jsonResponse(cachedCatalog, 200, request, {
               'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=300',
@@ -1780,29 +1881,48 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             params.push(minRating);
           }
 
-          if (verifiedOnly) {
-            if (selectedMatrixLangCode) {
-              whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced') AND m.language_code = ?)"
-              );
-              params.push(selectedMatrixLangCode);
+          if (verifiedOnly || fullyDubbed) {
+            const matrixConditions: string[] = [];
+            const matrixParams: unknown[] = [];
+            if (verifiedOnly && fullyDubbed) {
+              matrixConditions.push("availability_status = 'complete'");
+              matrixConditions.push('dubbed_episodes = total_episodes');
+              matrixConditions.push('total_episodes > 0');
+            } else if (fullyDubbed) {
+              matrixConditions.push("availability_status = 'complete'");
+              matrixConditions.push('dubbed_episodes = total_episodes');
+              matrixConditions.push('total_episodes > 0');
             } else {
-              whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced'))"
+              matrixConditions.push(
+                "availability_status IN ('complete', 'partial', 'ongoing', 'discontinued', 'announced')"
               );
             }
-          }
-
-          if (fullyDubbed) {
             if (selectedMatrixLangCode) {
-              whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status = 'complete' AND m.dubbed_episodes = m.total_episodes AND m.total_episodes > 0 AND m.language_code = ?)"
+              matrixConditions.push('language_code = ?');
+              matrixParams.push(selectedMatrixLangCode);
+            }
+            try {
+              const matrixRes = await env.DB.prepare(
+                `SELECT DISTINCT anime_id FROM anime_dub_matrix WHERE ${matrixConditions.join(' AND ')}`
+              )
+                .bind(...matrixParams)
+                .all<{ anime_id?: unknown }>();
+              const matchedIds = Array.from(
+                new Set(
+                  (matrixRes?.results || [])
+                    .map((r) => Number(r.anime_id))
+                    .filter((n) => Number.isInteger(n) && n > 0)
+                )
               );
-              params.push(selectedMatrixLangCode);
-            } else {
-              whereClauses.push(
-                "EXISTS (SELECT 1 FROM anime_dub_matrix m WHERE m.anime_id = CAST(anime.id AS TEXT) AND m.availability_status = 'complete' AND m.dubbed_episodes = m.total_episodes AND m.total_episodes > 0)"
-              );
+              if (matchedIds.length === 0) {
+                whereClauses.push('1 = 0');
+              } else {
+                const placeholders = matchedIds.map(() => '?').join(', ');
+                whereClauses.push(`anime.id IN (${placeholders})`);
+                params.push(...matchedIds);
+              }
+            } catch {
+              whereClauses.push('1 = 0');
             }
           }
 
@@ -1868,7 +1988,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             orderSql = 'ORDER BY COALESCE(popularity, 0) DESC, LOWER(title) ASC, id DESC';
           }
 
-          const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(catalogCaps);
+          const releasedDubIdsForCatalog = await fetchReleasedDubMatrixAnimeIds(env.DB, catalogCaps);
+          const nonPurelyUpcomingClause = buildExcludePurelyUpcomingSqlClause(
+            catalogCaps,
+            releasedDubIdsForCatalog
+          );
           let totalItems = 0;
           let catalogCount = 0;
           let meta = buildPaginatedMeta(0, page, limit);
@@ -2080,8 +2204,8 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
             ...(summary ? { summary } : {}),
           };
 
-          if (catalogKvKey) {
-            await kvPutJson(env, catalogKvKey, catalogPayload);
+          if (activeCatalogKvKey) {
+            await kvPutJson(env, activeCatalogKvKey, catalogPayload);
           }
 
           return jsonResponse(
@@ -2092,10 +2216,21 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               'Cache-Control': bypassCatalogCache
                 ? 'no-store'
                 : 'public, max-age=60, s-maxage=120, stale-while-revalidate=300',
-              ...(catalogKvKey ? { 'X-Cache': 'MISS' } : {}),
+              ...(activeCatalogKvKey ? { 'X-Cache': 'MISS' } : {}),
             }
           );
         } catch (dbErr) {
+          if (isD1QuotaError(dbErr)) {
+            const fallbackPayload =
+              (activeCatalogKvKey ? await kvGetJson<Record<string, unknown>>(env, activeCatalogKvKey) : null) ||
+              (await kvGetJson<Record<string, unknown>>(env, KV_KEY_CATALOG));
+            if (fallbackPayload) {
+              return jsonResponse(fallbackPayload, 200, request, {
+                'Cache-Control': 'public, max-age=60, s-maxage=300',
+                'X-Cache': 'STALE-QUOTA-FALLBACK',
+              });
+            }
+          }
           const errMeta = buildPaginatedMeta(0, page, limit);
           return safeInternalErrorResponse(jsonResponse, request, dbErr, 'anime-catalog', {
             data: [],

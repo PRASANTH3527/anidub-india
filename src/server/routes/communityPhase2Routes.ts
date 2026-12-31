@@ -1375,13 +1375,13 @@ export function createCommunityPhase2RouteHandler(deps?: CommunityPhase2Deps) {
             }
           }
 
-          const aId = r.attached_anime_id ? String(r.attached_anime_id) : '';
-          if (aId && !animeCache.has(aId)) {
+          const aId = r.attached_anime_id ? String(r.attached_anime_id).trim() : '';
+          if (aId && !animeCache.has(aId) && /^\d+$/.test(aId)) {
             const aRow = await db
               .prepare(
-                `SELECT id, title, slug, releaseYear, languages, poster, cover_image FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+                `SELECT id, title, slug, releaseYear, languages, poster, cover_image FROM anime WHERE id = ? LIMIT 1`
               )
-              .bind(aId)
+              .bind(Number(aId))
               .first<Record<string, any>>()
               .catch(() => null);
             if (aRow) animeCache.set(aId, aRow);

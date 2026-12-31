@@ -168,34 +168,75 @@ async function fetchOrderedFranchiseEntries(
   db: D1DatabaseLike,
   franchiseKey: string
 ): Promise<AdminFranchiseEntry[]> {
-  try {
-    const rowsRes = await db
-      .prepare(
-        `SELECT l.id, l.franchise_key, l.anime_id, l.relation_label, l.watch_order, l.note, l.updated_at,
-                a.title, a.slug, a.cover_image, a.type, a.year, a.status, a.approval_status, a.episodes_count, a.languages
-         FROM anime_franchise_links l
-         LEFT JOIN anime a ON CAST(a.id AS TEXT) = l.anime_id
-         WHERE l.franchise_key = ?
-         ORDER BY l.watch_order ASC, l.id ASC`
-      )
-      .bind(franchiseKey)
-      .all<Record<string, any>>();
-    return (rowsRes.results || []).map(mapFranchiseEntryRow);
-  } catch (err) {
-    if (!isMissingColumnError(err)) throw err;
-    const fallbackRes = await db
-      .prepare(
-        `SELECT l.id, l.franchise_key, l.anime_id, l.relation_label, l.watch_order, l.note, l.updated_at,
-                a.title, a.slug, a.cover_image, a.year, a.status, a.episodes_count, a.languages
-         FROM anime_franchise_links l
-         LEFT JOIN anime a ON CAST(a.id AS TEXT) = l.anime_id
-         WHERE l.franchise_key = ?
-         ORDER BY l.watch_order ASC, l.id ASC`
-      )
-      .bind(franchiseKey)
-      .all<Record<string, any>>();
-    return (fallbackRes.results || []).map(mapFranchiseEntryRow);
+  const linksRes = await db
+    .prepare(
+      `SELECT id, franchise_key, anime_id, relation_label, watch_order, note, updated_at
+       FROM anime_franchise_links
+       WHERE franchise_key = ?
+       ORDER BY watch_order ASC, id ASC`
+    )
+    .bind(franchiseKey)
+    .all<Record<string, any>>();
+  const links = linksRes.results || [];
+  if (links.length === 0) return [];
+
+  const numericIds = Array.from(
+    new Set(
+      links
+        .map((r) => String(r.anime_id ?? '').trim())
+        .filter((v) => /^\d+$/.test(v))
+        .map((v) => Number(v))
+    )
+  );
+  const animeById = new Map<string, Record<string, any>>();
+  if (numericIds.length > 0) {
+    const ph = numericIds.map(() => '?').join(', ');
+    try {
+      const aRes = await db
+        .prepare(
+          `SELECT id, title, slug, cover_image, type, year, status, approval_status, episodes_count, languages
+           FROM anime
+           WHERE id IN (${ph})`
+        )
+        .bind(...numericIds)
+        .all<Record<string, any>>();
+      for (const a of aRes.results || []) {
+        animeById.set(String(a.id), a);
+      }
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      const fallbackRes = await db
+        .prepare(
+          `SELECT id, title, slug, cover_image, year, status, episodes_count, languages
+           FROM anime
+           WHERE id IN (${ph})`
+        )
+        .bind(...numericIds)
+        .all<Record<string, any>>();
+      for (const a of fallbackRes.results || []) {
+        animeById.set(String(a.id), a);
+      }
+    }
   }
+
+  return links.map((l, idx) => {
+    const a = animeById.get(String(l.anime_id ?? '').trim());
+    return mapFranchiseEntryRow(
+      {
+        ...l,
+        title: a?.title,
+        slug: a?.slug,
+        cover_image: a?.cover_image,
+        type: a?.type,
+        year: a?.year,
+        status: a?.status,
+        approval_status: a?.approval_status,
+        episodes_count: a?.episodes_count,
+        languages: a?.languages,
+      },
+      idx
+    );
+  });
 }
 
 async function resequenceFranchiseWatchOrder(

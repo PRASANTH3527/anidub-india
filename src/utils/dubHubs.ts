@@ -564,19 +564,36 @@ export interface D1DubHubDbLike {
   };
 }
 
+export interface KvDubHubLike {
+  get?: {
+    <T = unknown>(key: string, type: 'json'): Promise<T | null>;
+    (key: string, type?: 'text'): Promise<string | null>;
+  };
+  put?: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
+}
+
+const DUB_HUB_MEMORY_TTL_MS = 10 * 60 * 1000;
+const DUB_HUB_KV_TTL_SECONDS = 21600; // 6 hours
+const dubHubCacheByDb = new WeakMap<
+  object,
+  Map<string, { expiresAt: number; items: Array<Record<string, unknown>> }>
+>();
+
 /**
  * Edge HTMLRewriter SEO injector for /dubs/:lang, /ott/:platform, /ott/:platform/:lang,
- * and /free-dubbed-anime. Queries live published D1 catalog count when DB is available
- * to enrich meta descriptions and JSON-LD CollectionPage metadata.
+ * and /free-dubbed-anime. Uses ANIDUB_CACHE KV (and reuses `cache:catalog:index`) so
+ * repeat crawler/user visits execute 0 D1 reads.
  */
 export async function resolveDubHubSeoResponse(params: {
   request: Request;
   db?: D1DubHubDbLike | null;
+  kv?: KvDubHubLike | null;
+  waitUntil?: (promise: Promise<unknown>) => void;
   baseHtmlResponse: Response;
   RewriterCtor?: HTMLRewriterConstructorLike;
   publicSiteUrl?: string | null;
 }): Promise<Response> {
-  const { request, db, baseHtmlResponse, RewriterCtor, publicSiteUrl } = params;
+  const { request, db, kv, waitUntil, baseHtmlResponse, RewriterCtor, publicSiteUrl } = params;
   const contentType = baseHtmlResponse.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
     return baseHtmlResponse;
@@ -594,8 +611,48 @@ export async function resolveDubHubSeoResponse(params: {
     );
   }
 
+  const hubCacheId = `${hub.kind}:${hub.platformSlug || ''}:${hub.languageSlug || ''}`;
   let matchedItems: Array<Record<string, unknown>> = [];
-  if (db && typeof db.prepare === 'function') {
+  let resolvedFromCache = false;
+  let kvHubKey = '';
+
+  // 1. Fast path: isolate-local memory cache
+  if (db && typeof db === 'object') {
+    const dbMap = dubHubCacheByDb.get(db);
+    const hit = dbMap?.get(hubCacheId);
+    if (hit && hit.expiresAt > Date.now()) {
+      matchedItems = hit.items;
+      resolvedFromCache = true;
+    }
+  }
+
+  // 2. Shared KV cache: check hub entry first, then reuse `cache:catalog:index` (0 D1 reads!)
+  if (!resolvedFromCache && kv && typeof kv.get === 'function') {
+    try {
+      const qverRaw = await kv.get('cache:catalog:qver', 'text');
+      const qver = typeof qverRaw === 'string' && qverRaw.trim() ? qverRaw.trim() : '0';
+      kvHubKey = `cache:seo:v${qver}:hub:${hubCacheId}`;
+      const kvHubItems = await kv.get<Array<Record<string, unknown>>>(kvHubKey, 'json');
+      if (Array.isArray(kvHubItems)) {
+        matchedItems = kvHubItems;
+        resolvedFromCache = true;
+      } else {
+        const cachedIndex = await kv.get<{ data?: Array<Record<string, unknown>> }>(
+          'cache:catalog:index',
+          'json'
+        );
+        if (cachedIndex && Array.isArray(cachedIndex.data) && cachedIndex.data.length > 0) {
+          matchedItems = filterCatalogForDubHub(cachedIndex.data, hub);
+          resolvedFromCache = true;
+        }
+      }
+    } catch {
+      // Fall through to D1
+    }
+  }
+
+  // 3. Cold D1 fallback (strictly once per TTL window per hub)
+  if (!resolvedFromCache && db && typeof db.prepare === 'function') {
     try {
       const caps = await getAnimeModerationCapabilities(db);
       const liveClause = buildPublicLiveSqlClause(caps);
@@ -603,13 +660,13 @@ export async function resolveDubHubSeoResponse(params: {
       try {
         res = await db
           .prepare(
-            `SELECT id, slug, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
+            `SELECT id, slug, title, languages, platform, platforms_data, streaming_partners, type, rating, popularity FROM anime WHERE ${liveClause}`
           )
           .all<Record<string, unknown>>();
       } catch {
         res = await db
           .prepare(
-            `SELECT id, title, languages, platform, streaming_links, type, rating, popularity FROM anime WHERE ${liveClause}`
+            `SELECT id, slug, title, languages, platform, type, rating, popularity FROM anime WHERE ${liveClause}`
           )
           .all<Record<string, unknown>>();
       }
@@ -618,6 +675,49 @@ export async function resolveDubHubSeoResponse(params: {
       }
     } catch {
       matchedItems = [];
+    }
+  }
+
+  // Save compact matched items into memory & KV (including empty results to prevent repeat scans)
+  if (db && typeof db === 'object' && !resolvedFromCache) {
+    let dbMap = dubHubCacheByDb.get(db);
+    if (!dbMap) {
+      dbMap = new Map();
+      dubHubCacheByDb.set(db, dbMap);
+    }
+    dbMap.set(hubCacheId, {
+      expiresAt: Date.now() + DUB_HUB_MEMORY_TTL_MS,
+      items: matchedItems,
+    });
+  }
+  if (!resolvedFromCache && kv && typeof kv.put === 'function' && kvHubKey) {
+    const compactItems = matchedItems.slice(0, 60).map((item) => ({
+      id: item.id,
+      slug: item.slug,
+      title: item.title,
+      languages: item.languages,
+      platform: item.platform,
+      type: item.type,
+      rating: item.rating,
+      popularity: item.popularity,
+    }));
+    const putTask = Promise.resolve()
+      .then(() =>
+        kv.put!(kvHubKey, JSON.stringify(compactItems), {
+          expirationTtl: DUB_HUB_KV_TTL_SECONDS,
+        })
+      )
+      .catch(() => {
+        // Ignore KV write error
+      });
+    if (typeof waitUntil === 'function') {
+      try {
+        waitUntil(putTask);
+      } catch {
+        await putTask;
+      }
+    } else {
+      await putTask;
     }
   }
 

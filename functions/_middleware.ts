@@ -14,6 +14,7 @@ export interface PagesMiddlewareContext {
     [key: string]: unknown;
   };
   next: () => Promise<Response>;
+  waitUntil?: (promise: Promise<unknown>) => void;
   RewriterCtor?: HTMLRewriterConstructorLike;
 }
 
@@ -30,7 +31,7 @@ const STATIC_ASSET_EXTENSIONS_RE =
  *   the default `index.html` response with zero 500 errors.
  */
 export async function onRequest(context: PagesMiddlewareContext): Promise<Response> {
-  const { request, env, next, RewriterCtor } = context;
+  const { request, env, next, waitUntil, RewriterCtor } = context;
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return next();
@@ -74,6 +75,66 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
   } = await import('../src/utils/seoMeta');
   const sameAsUrls = extractConfiguredSameAsUrls(env);
 
+  const canUseEdgeCache =
+    request.method === 'GET' &&
+    !request.headers.get('Authorization') &&
+    !url.searchParams.has('fresh') &&
+    !url.searchParams.has('_t');
+  const edgeCache =
+    canUseEdgeCache && typeof (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default?.match === 'function'
+      ? (globalThis as unknown as { caches: { default: Cache } }).caches.default
+      : null;
+  let edgeCacheKey: Request | null = null;
+  if (edgeCache) {
+    try {
+      const qver = await (
+        env?.ANIDUB_CACHE as { get?: (key: string, type?: 'text') => Promise<string | null> } | null | undefined
+      )?.get?.('cache:catalog:qver', 'text');
+      const keyUrl = new URL(url.pathname, url.origin);
+      const langParam = url.searchParams.get('lang') || url.searchParams.get('locale');
+      if (langParam) keyUrl.searchParams.set('lang', langParam.trim().toLowerCase());
+      keyUrl.searchParams.set('__qver', typeof qver === 'string' && qver.trim() ? qver.trim() : '0');
+      edgeCacheKey = new Request(keyUrl.toString(), { method: 'GET' });
+      const cachedResp = await edgeCache.match(edgeCacheKey);
+      if (cachedResp) {
+        const hitHeaders = new Headers(cachedResp.headers);
+        hitHeaders.set('X-AniDub-Edge-HTML', 'HIT');
+        return new Response(cachedResp.body, {
+          status: cachedResp.status,
+          statusText: cachedResp.statusText,
+          headers: hitHeaders,
+        });
+      }
+    } catch {
+      edgeCacheKey = null;
+    }
+  }
+
+  const storeInEdgeCache = async (response: Response): Promise<Response> => {
+    if (!edgeCache || !edgeCacheKey || response.status !== 200) return response;
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('text/html')) return response;
+    const headers = new Headers(response.headers);
+    headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+    headers.set('X-AniDub-Edge-HTML', 'MISS');
+    const cacheableResp = new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+    const putTask = edgeCache.put(edgeCacheKey, cacheableResp.clone()).catch(() => {});
+    if (typeof waitUntil === 'function') {
+      try {
+        waitUntil(putTask);
+      } catch {
+        await putTask;
+      }
+    } else {
+      await putTask;
+    }
+    return cacheableResp;
+  };
+
   const animeRouteMatch = pathname.match(/^\/anime\/([^/]+)\/?$/i);
   if (!animeRouteMatch) {
     const res = await next();
@@ -86,14 +147,26 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
         );
         const hubRoute = parseDubHubPath(pathname);
         if (hubRoute) {
+          const kvBinding = env?.ANIDUB_CACHE as
+            | {
+                get?: {
+                  <T = unknown>(key: string, type: 'json'): Promise<T | null>;
+                  (key: string, type?: 'text'): Promise<string | null>;
+                };
+                put?: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
+              }
+            | null
+            | undefined;
           const hubRes = await resolveDubHubSeoResponse({
             request,
             db: (env?.DB as unknown as D1DubHubDbLike | null) ?? null,
+            kv: kvBinding ?? null,
+            waitUntil,
             baseHtmlResponse: res,
             RewriterCtor,
             publicSiteUrl,
           });
-          return withSecurityHeaders(hubRes, 'page');
+          return storeInEdgeCache(withSecurityHeaders(hubRes, 'page'));
         }
 
         const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');
@@ -110,16 +183,32 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
         if (cleanPath === '/' || cleanPath === '/explore') {
           let previewItems: Array<{ id?: unknown; slug?: unknown; title?: unknown; languages?: unknown }> = [];
           const kvBinding = env?.ANIDUB_CACHE as
-            | { get?: (key: string, type?: string) => Promise<unknown> }
+            | {
+                get?: (key: string, type?: string) => Promise<unknown>;
+                put?: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
+              }
             | null
             | undefined;
 
           if (kvBinding && typeof kvBinding.get === 'function') {
-            for (const kvKey of ['cache:catalog:p1:l24', 'cache:catalog']) {
+            for (const kvKey of [
+              'cache:catalog:p1:l24',
+              'cache:catalog',
+              'cache:catalog:index',
+              'cache:seo:home_preview',
+            ]) {
               try {
-                const cached = (await kvBinding.get(kvKey, 'json')) as { data?: unknown } | null;
-                if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
-                  previewItems = cached.data.slice(0, 24) as Array<{
+                const cached = (await kvBinding.get(kvKey, 'json')) as
+                  | { data?: unknown }
+                  | Array<unknown>
+                  | null;
+                const list = Array.isArray(cached)
+                  ? cached
+                  : cached && Array.isArray(cached.data)
+                    ? cached.data
+                    : null;
+                if (list && list.length > 0) {
+                  previewItems = list.slice(0, 24) as Array<{
                     id?: unknown;
                     slug?: unknown;
                     title?: unknown;
@@ -152,6 +241,26 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
                 .all<Record<string, unknown>>();
               if (Array.isArray(result?.results)) {
                 previewItems = result.results;
+                if (previewItems.length > 0 && kvBinding && typeof kvBinding.put === 'function') {
+                  const putTask = Promise.resolve()
+                    .then(() =>
+                      kvBinding.put!(
+                        'cache:seo:home_preview',
+                        JSON.stringify(previewItems),
+                        { expirationTtl: 21600 }
+                      )
+                    )
+                    .catch(() => {});
+                  if (typeof waitUntil === 'function') {
+                    try {
+                      waitUntil(putTask);
+                    } catch {
+                      await putTask;
+                    }
+                  } else {
+                    await putTask;
+                  }
+                }
               }
             } catch {
               previewItems = [];
@@ -178,16 +287,18 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
           );
         }
 
-        return withSecurityHeaders(
-          applySeoMetaWithHtmlRewriter(
-            res,
-            {
-              ...routeMeta,
-              ...(noscriptHtml ? { noscriptHtml } : {}),
-            },
-            RewriterCtor
-          ),
-          'page'
+        return storeInEdgeCache(
+          withSecurityHeaders(
+            applySeoMetaWithHtmlRewriter(
+              res,
+              {
+                ...routeMeta,
+                ...(noscriptHtml ? { noscriptHtml } : {}),
+              },
+              RewriterCtor
+            ),
+            'page'
+          )
         );
       } catch {
         return withSecurityHeaders(res, 'page');
@@ -250,16 +361,28 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
   }
 
   try {
+    const kvBinding = env?.ANIDUB_CACHE as
+      | {
+          get?: {
+            <T = unknown>(key: string, type: 'json'): Promise<T | null>;
+            (key: string, type?: 'text'): Promise<string | null>;
+          };
+          put?: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
+        }
+      | null
+      | undefined;
     const seoRes = await resolveAnimeSeoResponse({
       request,
       db: env?.DB ?? null,
+      kv: kvBinding ?? null,
+      waitUntil,
       idOrSlug,
       baseHtmlResponse,
       RewriterCtor,
       publicSiteUrl,
       sameAsUrls,
     });
-    return withSecurityHeaders(seoRes, 'page');
+    return storeInEdgeCache(withSecurityHeaders(seoRes, 'page'));
   } catch {
     return withSecurityHeaders(baseHtmlResponse, 'page');
   }

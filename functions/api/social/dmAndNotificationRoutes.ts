@@ -576,12 +576,16 @@ export async function fanOutDubUpdateNotifications(
   const animeIdStr = String(params.animeId || '').trim();
   if (!animeIdStr) return 0;
 
+  const numericAnimeId = Number(animeIdStr);
+  const hasNumericAnimeId = Number.isInteger(numericAnimeId) && numericAnimeId > 0;
+  if (!hasNumericAnimeId) return 0;
+
   const recipientIds = new Set<string>();
 
   try {
     const wlRes = await db
-      .prepare(`SELECT DISTINCT user_id FROM watchlist WHERE CAST(anime_id AS TEXT) = ? LIMIT 200`)
-      .bind(animeIdStr)
+      .prepare(`SELECT DISTINCT user_id FROM watchlist WHERE anime_id = ? LIMIT 200`)
+      .bind(numericAnimeId)
       .all<{ user_id: string }>();
     for (const r of wlRes?.results || []) {
       if (r.user_id) recipientIds.add(String(r.user_id));
@@ -593,9 +597,9 @@ export async function fanOutDubUpdateNotifications(
   try {
     const afRes = await db
       .prepare(
-        `SELECT DISTINCT user_id FROM anime_follows WHERE CAST(anime_id AS TEXT) = ? LIMIT 200`
+        `SELECT DISTINCT user_id FROM anime_follows WHERE anime_id = ? LIMIT 200`
       )
-      .bind(animeIdStr)
+      .bind(numericAnimeId)
       .all<{ user_id: string }>();
     for (const r of afRes?.results || []) {
       if (r.user_id) recipientIds.add(String(r.user_id));
@@ -926,19 +930,40 @@ async function hydrateDmMessages(
     )
   );
   const animeById = new Map<string, Record<string, any>>();
-  for (const aid of animeIds) {
+  const numericLookupIds = animeIds.filter((v) => /^\d+$/.test(v)).map((v) => Number(v));
+  const slugLookupIds = animeIds.filter((v) => !/^\d+$/.test(v)).map((v) => v.toLowerCase());
+  if (numericLookupIds.length > 0) {
     try {
-      const animeRow = await db
+      const ph = numericLookupIds.map(() => '?').join(', ');
+      const res = await db
         .prepare(
           `SELECT id, title, slug, releaseYear, languages, streamPlatform, poster, cover_image
            FROM anime
-           WHERE CAST(id AS TEXT) = ? OR LOWER(slug) = LOWER(?)
-           LIMIT 1`
+           WHERE id IN (${ph})`
         )
-        .bind(aid, aid)
-        .first<Record<string, any>>();
-      if (animeRow) {
-        animeById.set(aid, animeRow);
+        .bind(...numericLookupIds)
+        .all<Record<string, any>>();
+      for (const animeRow of res?.results || []) {
+        animeById.set(String(animeRow.id), animeRow);
+      }
+    } catch {
+      // ignore if anime table unavailable
+    }
+  }
+  if (slugLookupIds.length > 0) {
+    try {
+      const ph = slugLookupIds.map(() => '?').join(', ');
+      const res = await db
+        .prepare(
+          `SELECT id, title, slug, releaseYear, languages, streamPlatform, poster, cover_image
+           FROM anime
+           WHERE LOWER(slug) IN (${ph})`
+        )
+        .bind(...slugLookupIds)
+        .all<Record<string, any>>();
+      for (const animeRow of res?.results || []) {
+        if (animeRow.slug) animeById.set(String(animeRow.slug).toLowerCase(), animeRow);
+        animeById.set(String(animeRow.id), animeRow);
       }
     } catch {
       // ignore if anime table unavailable
@@ -1700,12 +1725,16 @@ export function createDmAndNotificationRouteHandler(deps?: DmAndNotificationDeps
 
       // Verify attached_anime_id exists in D1 anime catalog if provided (Strict Data Integrity)
       if (attachedAnimeId) {
-        const verifiedAnime = await db
-          .prepare(
-            `SELECT id FROM anime WHERE CAST(id AS TEXT) = ? OR LOWER(slug) = LOWER(?) LIMIT 1`
-          )
-          .bind(attachedAnimeId, attachedAnimeId)
-          .first<{ id: number | string }>();
+        const isNumericAttachedId = /^\d+$/.test(attachedAnimeId);
+        const verifiedAnime = isNumericAttachedId
+          ? await db
+              .prepare(`SELECT id FROM anime WHERE id = ? LIMIT 1`)
+              .bind(Number(attachedAnimeId))
+              .first<{ id: number | string }>()
+          : await db
+              .prepare(`SELECT id FROM anime WHERE LOWER(slug) = LOWER(?) LIMIT 1`)
+              .bind(attachedAnimeId)
+              .first<{ id: number | string }>();
         if (!verifiedAnime) {
           return jsonResponse(
             { error: 'Attached anime was not found in the verified catalog.' },

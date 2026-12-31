@@ -152,8 +152,8 @@ export async function syncAnimeUserRatingAggregates(
   if (!Number.isInteger(numericCandidate) || numericCandidate <= 0) {
     try {
       const row = await db
-        .prepare('SELECT id FROM anime WHERE slug = ? OR CAST(id AS TEXT) = ? LIMIT 1')
-        .bind(rawKey, rawKey)
+        .prepare('SELECT id FROM anime WHERE slug = ? LIMIT 1')
+        .bind(rawKey)
         .first();
       if (row?.id !== undefined && row?.id !== null) {
         resolvedAnimeId = String(row.id);
@@ -188,13 +188,14 @@ export async function syncAnimeUserRatingAggregates(
   // 2. Fallback to `user_ratings` if `anime_user_ratings` has 0 rows for this anime
   if (ratingCount === 0) {
     try {
+      const numericAnimeId = Number(resolvedAnimeId);
       const legacyStats = await db
         .prepare(
           `SELECT ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS total_ratings
            FROM user_ratings
-           WHERE CAST(anime_id AS TEXT) = ?`
+           WHERE anime_id = ?`
         )
-        .bind(resolvedAnimeId)
+        .bind(Number.isInteger(numericAnimeId) && numericAnimeId > 0 ? numericAnimeId : resolvedAnimeId)
         .first();
       const cnt = Number(legacyStats?.total_ratings || 0);
       if (cnt > 0) {
@@ -216,9 +217,9 @@ export async function syncAnimeUserRatingAggregates(
     } else {
       await db
         .prepare(
-          'UPDATE anime SET user_rating_avg = ?, user_rating_count = ? WHERE CAST(id AS TEXT) = ? OR slug = ?'
+          'UPDATE anime SET user_rating_avg = ?, user_rating_count = ? WHERE slug = ?'
         )
-        .bind(ratingAvg, ratingCount, resolvedAnimeId, resolvedAnimeId)
+        .bind(ratingAvg, ratingCount, resolvedAnimeId)
         .run();
     }
   } catch {

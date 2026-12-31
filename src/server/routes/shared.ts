@@ -129,6 +129,21 @@ export function isSchemaMissingError(err: unknown): boolean {
   );
 }
 
+export function isD1QuotaError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('rows read') ||
+    msg.includes('daily limit') ||
+    msg.includes('exceeded') ||
+    msg.includes('quota') ||
+    msg.includes('free tier') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('too many requests') ||
+    msg.includes('7403') ||
+    msg.includes('7429')
+  );
+}
+
 interface WrappedLazyD1 extends D1DatabaseLike {
   __rawDb?: D1DatabaseLike;
 }

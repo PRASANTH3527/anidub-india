@@ -180,7 +180,12 @@ test('1. Paginated catalog requests do NOT execute global summary/language scan 
   assert.equal(ranGlobalSummaryAgg, false, 'Must not run global aggregate query on standard paginated catalog load');
   assert.equal(ranFullLanguageScan, false, 'Must not scan all languages on standard paginated catalog load');
   const dataQueries = executedSql.filter((s) => !s.toUpperCase().startsWith('PRAGMA'));
-  assert.equal(dataQueries.length, 2, 'Paginated catalog load should execute only 2 data queries (COUNT + paged SELECT)');
+  assert.equal(dataQueries.length <= 3, true, 'Paginated catalog load should execute at most 3 data queries (optional pre-fetched dub matrix IDs + COUNT + paged SELECT)');
+  assert.equal(
+    dataQueries.some((s) => /SELECT\s+COUNT\(\*\)/i.test(s) && /EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+anime_dub_matrix/i.test(s)),
+    false,
+    'COUNT(*) query must not run correlated per-row EXISTS subquery against anime_dub_matrix'
+  );
 
   // Now request with ?include_summary=1
   clearSqlLog();

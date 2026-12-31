@@ -503,12 +503,12 @@ export async function hydrateChatMessages(
 
     const isDeleted = Boolean(r.deleted_at);
     const aId = !isDeleted && r.attached_anime_id ? String(r.attached_anime_id) : '';
-    if (aId && !animeCache.has(aId)) {
+    if (aId && !animeCache.has(aId) && /^\d+$/.test(aId)) {
       const aRow = await db
         .prepare(
-          `SELECT id, title, slug, releaseYear, year, languages, platform, genres, poster, cover_image FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+          `SELECT id, title, slug, releaseYear, year, languages, platform, genres, poster, cover_image FROM anime WHERE id = ? LIMIT 1`
         )
-        .bind(aId)
+        .bind(Number(aId))
         .first<Record<string, any>>()
         .catch(() => null);
       if (aRow) animeCache.set(aId, aRow);

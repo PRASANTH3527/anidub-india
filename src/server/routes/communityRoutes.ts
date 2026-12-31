@@ -908,40 +908,62 @@ export async function handleCommunityRoutes(ctx: RouteContext): Promise<Response
 
       await ensureAnimeReportsTable(env.DB);
 
+      const hydrateReporters = async (rows: Array<Record<string, any>>) => {
+        const ids = Array.from(
+          new Set(
+            rows
+              .map((r) => String(r.reporter_user_id ?? '').trim())
+              .filter(Boolean)
+          )
+        );
+        if (ids.length === 0) return rows;
+        const numericIds = ids.filter((v) => /^\d+$/.test(v)).map((v) => Number(v));
+        const userById = new Map<string, { username?: string; email?: string }>();
+        if (numericIds.length > 0) {
+          try {
+            const ph = numericIds.map(() => '?').join(', ');
+            const uRes = await env.DB!.prepare(
+              `SELECT id, username, email FROM users WHERE id IN (${ph})`
+            )
+              .bind(...numericIds)
+              .all<{ id: number | string; username?: string; email?: string }>();
+            for (const u of uRes.results || []) {
+              userById.set(String(u.id), u);
+            }
+          } catch {
+            // users table optional
+          }
+        }
+        return rows.map((r) => {
+          const u = userById.get(String(r.reporter_user_id ?? '').trim());
+          return u
+            ? {
+                ...r,
+                reporter_username: u.username ?? r.reporter_username ?? null,
+                reporter_email: u.email ?? r.reporter_email ?? null,
+              }
+            : r;
+        });
+      };
+
       let animeReportRows: Array<Record<string, any>> = [];
       try {
         const arRes = await env.DB.prepare(
-          `SELECT ar.*, u.username AS reporter_username, u.email AS reporter_email
-           FROM anime_reports ar
-           LEFT JOIN users u ON CAST(u.id AS TEXT) = CAST(ar.reporter_user_id AS TEXT)
-           ORDER BY ar.id DESC LIMIT 200`
-        ).all();
-        animeReportRows = (arRes.results || []) as Array<Record<string, any>>;
-      } catch {
-        const arRes = await env.DB.prepare(
           'SELECT * FROM anime_reports ORDER BY id DESC LIMIT 200'
         ).all();
-        animeReportRows = (arRes.results || []) as Array<Record<string, any>>;
+        animeReportRows = await hydrateReporters((arRes.results || []) as Array<Record<string, any>>);
+      } catch {
+        animeReportRows = [];
       }
 
       let legacyReportsRows: Array<Record<string, any>> = [];
       try {
-        const res = await env.DB.prepare(
-          `SELECT r.*, u.username AS reporter_username, u.email AS reporter_email
-           FROM reports r
-           LEFT JOIN users u ON CAST(u.id AS TEXT) = CAST(r.reporter_user_id AS TEXT)
-           ORDER BY r.id DESC LIMIT 200`
-        ).all();
-        legacyReportsRows = (res.results || []) as Array<Record<string, any>>;
-      } catch {
-        try {
-          const res = await env.DB.prepare('SELECT * FROM reports ORDER BY id DESC LIMIT 200').all();
-          legacyReportsRows = (res.results || []) as Array<Record<string, any>>;
-        } catch (repErr) {
-          const msg = getErrorMessage(repErr).toLowerCase();
-          if (!msg.includes('no such table')) {
-            throw repErr;
-          }
+        const res = await env.DB.prepare('SELECT * FROM reports ORDER BY id DESC LIMIT 200').all();
+        legacyReportsRows = await hydrateReporters((res.results || []) as Array<Record<string, any>>);
+      } catch (repErr) {
+        const msg = getErrorMessage(repErr).toLowerCase();
+        if (!msg.includes('no such table')) {
+          throw repErr;
         }
       }
 

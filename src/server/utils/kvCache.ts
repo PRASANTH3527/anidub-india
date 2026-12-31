@@ -18,6 +18,9 @@ export const KV_KEY_CATALOG = 'cache:catalog';
 export const KV_KEY_CATALOG_INDEX = 'cache:catalog:index';
 export const KV_KEY_CATALOG_SUMMARY = 'cache:catalog:summary';
 export const KV_KEY_SCHEDULE = 'cache:schedule';
+export const KV_KEY_CATALOG_QUERY_VERSION = 'cache:catalog:qver';
+export const KV_KEY_HOME_PREVIEW = 'cache:seo:home_preview';
+export const KV_SEO_TTL_SECONDS = 21600; // 6 hours
 
 export const KV_CATALOG_VARIANT_KEYS = [
   KV_KEY_CATALOG,
@@ -27,6 +30,32 @@ export const KV_CATALOG_VARIANT_KEYS = [
   'cache:catalog:p1:l24',
   'cache:catalog:p1:l24:summary',
 ] as const;
+
+export async function getCatalogQueryVersion(
+  env: Pick<CloudflareEnv, 'ANIDUB_CACHE'> | null | undefined
+): Promise<string> {
+  if (!env?.ANIDUB_CACHE) return '0';
+  try {
+    const raw = await env.ANIDUB_CACHE.get(KV_KEY_CATALOG_QUERY_VERSION, 'text');
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    return clean || '0';
+  } catch {
+    return '0';
+  }
+}
+
+export async function bumpCatalogQueryVersion(
+  env: Pick<CloudflareEnv, 'ANIDUB_CACHE'> | null | undefined
+): Promise<void> {
+  if (!env?.ANIDUB_CACHE) return;
+  try {
+    await env.ANIDUB_CACHE.put(KV_KEY_CATALOG_QUERY_VERSION, String(Date.now()), {
+      expirationTtl: 86400 * 7,
+    });
+  } catch {
+    // Silent fallback
+  }
+}
 
 export function withCacheInvalidatedHeader(
   invalidated: boolean,
@@ -148,6 +177,7 @@ export async function invalidateAnimeKvCache(
   const keysToDelete = new Set<string>([
     ...KV_CATALOG_VARIANT_KEYS,
     KV_KEY_SCHEDULE,
+    KV_KEY_HOME_PREVIEW,
   ]);
 
   const rawIdentifiers: string[] = [];
@@ -167,23 +197,27 @@ export async function invalidateAnimeKvCache(
     rawIdentifiers.push(clean);
   }
 
-  // Best-effort lookup in D1 to resolve paired id <-> slug keys so deleting by ID also clears slug cache
+  // Best-effort indexed lookup in D1 to resolve paired id <-> slug keys
   if (options?.resolveFromDb !== false && env.DB && rawIdentifiers.length > 0) {
     const uniqueLookups = Array.from(new Set(rawIdentifiers));
+    const numericIds = uniqueLookups
+      .filter((v) => /^\d+$/.test(v))
+      .map((v) => Number(v))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
+    const slugLookups = uniqueLookups
+      .filter((v) => !/^\d+$/.test(v))
+      .map((v) => v.toLowerCase());
     const CHUNK_SIZE = 40;
-    for (let offset = 0; offset < uniqueLookups.length; offset += CHUNK_SIZE) {
-      const chunk = uniqueLookups.slice(offset, offset + CHUNK_SIZE);
+
+    for (let offset = 0; offset < numericIds.length; offset += CHUNK_SIZE) {
+      const chunk = numericIds.slice(offset, offset + CHUNK_SIZE);
       try {
         const placeholders = chunk.map(() => '?').join(', ');
         const rows = await env.DB.prepare(
-          `SELECT id, slug FROM anime WHERE CAST(id AS TEXT) IN (${placeholders}) OR LOWER(slug) IN (${placeholders})`
+          `SELECT id, slug FROM anime WHERE id IN (${placeholders})`
         )
-          .bind(
-            ...chunk,
-            ...chunk.map((v) => v.toLowerCase())
-          )
+          .bind(...chunk)
           .all<{ id?: string | number | null; slug?: string | null }>();
-
         for (const row of rows?.results || []) {
           if (row.id !== null && row.id !== undefined && String(row.id).trim()) {
             keysToDelete.add(getAnimeDetailKvKey(row.id));
@@ -193,10 +227,33 @@ export async function invalidateAnimeKvCache(
           }
         }
       } catch {
-        // Safe no-op if D1 lookup fails or row was already deleted
+        // Safe no-op if D1 lookup fails
+      }
+    }
+
+    for (let offset = 0; offset < slugLookups.length; offset += CHUNK_SIZE) {
+      const chunk = slugLookups.slice(offset, offset + CHUNK_SIZE);
+      try {
+        const placeholders = chunk.map(() => '?').join(', ');
+        const rows = await env.DB.prepare(
+          `SELECT id, slug FROM anime WHERE LOWER(slug) IN (${placeholders})`
+        )
+          .bind(...chunk)
+          .all<{ id?: string | number | null; slug?: string | null }>();
+        for (const row of rows?.results || []) {
+          if (row.id !== null && row.id !== undefined && String(row.id).trim()) {
+            keysToDelete.add(getAnimeDetailKvKey(row.id));
+          }
+          if (typeof row.slug === 'string' && row.slug.trim()) {
+            keysToDelete.add(getAnimeDetailKvKey(row.slug));
+          }
+        }
+      } catch {
+        // Safe no-op if D1 lookup fails
       }
     }
   }
 
+  await bumpCatalogQueryVersion(env);
   return kvDeleteKeys(env, Array.from(keysToDelete));
 }

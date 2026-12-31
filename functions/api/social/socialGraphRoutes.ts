@@ -500,22 +500,27 @@ async function collectUserTasteSignals(
 
   const animeIds = Array.from(animeIdSet);
   const genreSet = new Set<string>();
-  if (animeIds.length > 0) {
-    for (const aId of animeIds.slice(0, 8)) {
-      try {
-        const aRow = await db
-          .prepare(`SELECT genres FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`)
-          .bind(aId)
-          .first<{ genres?: string }>();
+  const numericGenreIds = animeIds
+    .slice(0, 8)
+    .filter((v) => /^\d+$/.test(v))
+    .map((v) => Number(v));
+  if (numericGenreIds.length > 0) {
+    try {
+      const ph = numericGenreIds.map(() => '?').join(', ');
+      const aRes = await db
+        .prepare(`SELECT genres FROM anime WHERE id IN (${ph})`)
+        .bind(...numericGenreIds)
+        .all<{ genres?: string }>();
+      for (const aRow of aRes?.results || []) {
         if (aRow?.genres) {
           for (const g of String(aRow.genres).split(',')) {
             const clean = g.trim().toLowerCase();
             if (clean) genreSet.add(clean);
           }
         }
-      } catch {
-        // anime table optional
       }
+    } catch {
+      // anime table optional
     }
   }
 
@@ -1842,23 +1847,37 @@ export function createSocialGraphRouteHandler(deps?: SocialGraphDeps) {
         (r) => !blockedSet.has(String(r.author_id || ''))
       );
 
-      // Hydrate anime info
-      for (const row of rows) {
-        const aId = row.anime_id ? String(row.anime_id) : '';
-        if (!aId) continue;
+      // Batch-hydrate anime info using native numeric PRIMARY KEY (zero N+1 / CAST scans)
+      const hydrateAnimeIds = Array.from(
+        new Set(
+          rows
+            .map((r) => (r.anime_id ? String(r.anime_id).trim() : ''))
+            .filter((v) => /^\d+$/.test(v))
+            .map((v) => Number(v))
+        )
+      );
+      if (hydrateAnimeIds.length > 0) {
         try {
-          const aRow = await db
+          const ph = hydrateAnimeIds.map(() => '?').join(', ');
+          const aRes = await db
             .prepare(
-              `SELECT id, title, slug, releaseYear, languages, streamPlatform FROM anime WHERE CAST(id AS TEXT) = ? LIMIT 1`
+              `SELECT id, title, slug, releaseYear, languages, streamPlatform FROM anime WHERE id IN (${ph})`
             )
-            .bind(aId)
-            .first<Record<string, any>>();
-          if (aRow) {
-            row.anime_title = aRow.title;
-            row.anime_slug = aRow.slug;
-            row.anime_year = aRow.releaseYear;
-            row.anime_languages = aRow.languages;
-            row.anime_platform = aRow.streamPlatform;
+            .bind(...hydrateAnimeIds)
+            .all<Record<string, any>>();
+          const aById = new Map<string, Record<string, any>>();
+          for (const aRow of aRes?.results || []) {
+            aById.set(String(aRow.id), aRow);
+          }
+          for (const row of rows) {
+            const aRow = row.anime_id ? aById.get(String(row.anime_id).trim()) : undefined;
+            if (aRow) {
+              row.anime_title = aRow.title;
+              row.anime_slug = aRow.slug;
+              row.anime_year = aRow.releaseYear;
+              row.anime_languages = aRow.languages;
+              row.anime_platform = aRow.streamPlatform;
+            }
           }
         } catch {
           // ignore

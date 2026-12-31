@@ -825,17 +825,54 @@ export async function handleAnimeDetailsV2Routes(ctx: RouteContext): Promise<Res
       }
 
       const franchiseKey = String(linkRow.franchise_key);
-      const rowsRes = await env.DB.prepare(
-        `SELECT l.id, l.franchise_key, l.anime_id, l.relation_label, l.watch_order, l.note,
-                a.title, a.slug, a.cover_image, a.year, a.status, a.episodes_count, a.languages,
-                a.is_published, a.approval_status
-         FROM anime_franchise_links l
-         LEFT JOIN anime a ON CAST(a.id AS TEXT) = l.anime_id
-         WHERE l.franchise_key = ?
-         ORDER BY l.watch_order ASC, l.id ASC`
+      const linkRowsRes = await env.DB.prepare(
+        `SELECT id, franchise_key, anime_id, relation_label, watch_order, note
+         FROM anime_franchise_links
+         WHERE franchise_key = ?
+         ORDER BY watch_order ASC, id ASC`
       )
         .bind(franchiseKey)
-        .all();
+        .all<Record<string, any>>();
+      const linkRows = linkRowsRes.results || [];
+      const franchiseAnimeIds = Array.from(
+        new Set(
+          linkRows
+            .map((r) => String(r.anime_id ?? '').trim())
+            .filter((v) => /^\d+$/.test(v))
+            .map((v) => Number(v))
+        )
+      );
+      const animeById = new Map<string, Record<string, any>>();
+      if (franchiseAnimeIds.length > 0) {
+        const ph = franchiseAnimeIds.map(() => '?').join(', ');
+        const animeRowsRes = await env.DB.prepare(
+          `SELECT id, title, slug, cover_image, year, status, episodes_count, languages, is_published, approval_status
+           FROM anime
+           WHERE id IN (${ph})`
+        )
+          .bind(...franchiseAnimeIds)
+          .all<Record<string, any>>();
+        for (const a of animeRowsRes.results || []) {
+          animeById.set(String(a.id), a);
+        }
+      }
+      const rowsRes: { results: Array<Record<string, any>> } = {
+        results: linkRows.map((l) => {
+          const a = animeById.get(String(l.anime_id ?? '').trim());
+          return {
+            ...l,
+            title: a?.title,
+            slug: a?.slug,
+            cover_image: a?.cover_image,
+            year: a?.year,
+            status: a?.status,
+            episodes_count: a?.episodes_count,
+            languages: a?.languages,
+            is_published: a?.is_published,
+            approval_status: a?.approval_status,
+          };
+        }),
+      };
 
       const rawEntries: FranchiseLinkItem[] = [];
       for (const r of rowsRes.results || []) {
