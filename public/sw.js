@@ -1,7 +1,8 @@
-const CACHE_VERSION = 'anidub-static-v5';
+const CACHE_VERSION = 'anidub-static-v6';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
+  '/theme-init.js',
   '/manifest.webmanifest?v=3',
   '/anidub-icon.svg?v=3',
   '/anidub-icon-48.png?v=3',
@@ -61,14 +62,96 @@ const OFFLINE_FALLBACK_HTML = `<!doctype html>
 </body>
 </html>`;
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
-      .catch(() => {})
-      .then(() => self.skipWaiting())
+/**
+ * Ensures cached/returned HTML responses are clean (non-redirected, status 200,
+ * non-empty text/html). Browsers reject redirected responses returned directly
+ * for navigation requests from a Service Worker.
+ */
+async function normalizeHtmlShellResponse(response) {
+  if (!response || !response.ok) return null;
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType && !contentType.includes('text/html')) return null;
+
+  const body = await response.clone().text();
+  if (!body || !body.trim()) return null;
+
+  if (!response.redirected && response.status === 200) {
+    return response.clone();
+  }
+
+  const headers = new Headers(response.headers);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'text/html; charset=utf-8');
+  }
+  return new Response(body, {
+    status: 200,
+    statusText: 'OK',
+    headers,
+  });
+}
+
+async function cacheAppShell(cache, response) {
+  const clean = await normalizeHtmlShellResponse(response);
+  if (!clean) return false;
+  await Promise.all([
+    cache.put('/index.html', clean.clone()),
+    cache.put('/', clean.clone()),
+  ]);
+  return true;
+}
+
+async function getCachedAppShell() {
+  const candidates = [
+    await caches.match('/index.html', { ignoreSearch: true }),
+    await caches.match('/', { ignoreSearch: true }),
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const clean = await normalizeHtmlShellResponse(candidate);
+    if (clean) return clean;
+  }
+
+  return null;
+}
+
+async function precacheAppAssets() {
+  const cache = await caches.open(CACHE_VERSION);
+
+  await Promise.allSettled(
+    PRECACHE_ASSETS.map(async (assetUrl) => {
+      try {
+        const isShellPath = assetUrl === '/' || assetUrl === '/index.html';
+        const response = await fetch(assetUrl, {
+          cache: isShellPath ? 'reload' : 'default',
+        });
+        if (!response || !response.ok) return;
+
+        if (isShellPath) {
+          await cacheAppShell(cache, response);
+          return;
+        }
+
+        if (response.redirected) {
+          const body = await response.arrayBuffer();
+          const headers = new Headers(response.headers);
+          await cache.put(
+            assetUrl,
+            new Response(body, { status: 200, statusText: 'OK', headers })
+          );
+          return;
+        }
+
+        await cache.put(assetUrl, response);
+      } catch {
+        // Ignore individual asset precache errors so the app shell still caches
+      }
+    })
   );
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(precacheAppAssets().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -111,19 +194,35 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigation with clean offline fallback
-  if (request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html')) {
+  // Network-first for HTML SPA navigation with robust cached app-shell fallback
+  if (
+    request.mode === 'navigate' ||
+    (request.headers.get('accept') || '').includes('text/html')
+  ) {
     event.respondWith(
       fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+            const clean = await normalizeHtmlShellResponse(response.clone());
+            if (clean) {
+              caches
+                .open(CACHE_VERSION)
+                .then((cache) => cacheAppShell(cache, clean.clone()))
+                .catch(() => {});
+              return response;
+            }
           }
+
+          // Fall back to cached shell on 5xx or empty/broken navigation responses
+          if (!response || response.status >= 500) {
+            const cachedShell = await getCachedAppShell();
+            if (cachedShell) return cachedShell;
+          }
+
           return response;
         })
         .catch(async () => {
-          const cachedShell = await caches.match('/index.html');
+          const cachedShell = await getCachedAppShell();
           if (cachedShell) return cachedShell;
           return new Response(OFFLINE_FALLBACK_HTML, {
             status: 200,
@@ -135,7 +234,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Lightweight cache-first with background update for static same-origin assets
-  const isStaticAsset = /\.(js|css|png|jpg|jpeg|svg|webp|woff2?|ico|webmanifest)$/i.test(url.pathname);
+  const isStaticAsset = /\.(js|css|png|jpg|jpeg|svg|webp|woff2?|ico|webmanifest)$/i.test(
+    url.pathname
+  );
   if (!isStaticAsset) return;
 
   event.respondWith(
@@ -144,7 +245,10 @@ self.addEventListener('fetch', (event) => {
         .then((networkResponse) => {
           if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
             const responseClone = networkResponse.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put(request, responseClone)).catch(() => {});
+            caches
+              .open(CACHE_VERSION)
+              .then((cache) => cache.put(request, responseClone))
+              .catch(() => {});
           }
           return networkResponse;
         })

@@ -20,7 +20,9 @@ import {
   CHAT_DIRECTORY_ROOMS,
   ChatMessageItem,
   ChatRoomConfig,
+  OFFICIAL_BROADCAST_AUTHOR,
   formatRelativeRoomTimestamp,
+  isOfficialBroadcastRoom,
   resolveRoomPreviewAndTime,
 } from './chatTypes';
 
@@ -184,8 +186,8 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
           }`}
         />
 
-        <div className="relative flex items-center justify-between gap-2 w-full">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 w-full min-w-0">
+          <div className="flex items-center gap-2 min-w-0 max-w-full">
             <div
               className={`w-8 h-8 rounded-xl border flex items-center justify-center text-[13px] font-bold shrink-0 ${room.iconTintClass}`}
             >
@@ -196,7 +198,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
             {isMuted && (
               <VolumeX
                 className="w-3.5 h-3.5 text-[var(--text-muted)]"
@@ -228,12 +230,12 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
         </div>
 
         <div className="relative min-w-0 w-full">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[13.5px] font-bold text-[var(--text-primary)] whitespace-normal leading-snug">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[13.5px] font-bold text-[var(--text-primary)] whitespace-normal break-words leading-snug min-w-0">
               {label}
             </span>
           </div>
-          <p className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 leading-snug">
+          <p className="w-full min-w-0 text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5 leading-snug">
             {preview}
           </p>
         </div>
@@ -447,7 +449,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-bold text-[var(--accent-primary)] truncate">
-                      @{msg.user} • #{msg.room || 'General'}
+                      {isOfficialBroadcastRoom(msg.room) ? OFFICIAL_BROADCAST_AUTHOR : `@${msg.user}`} • #{msg.room || 'General'}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       {onJumpToSavedMessage && (

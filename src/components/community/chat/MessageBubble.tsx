@@ -16,6 +16,7 @@ import { findMatchingCatalogAnime } from '../../../utils/communityPosterMatch';
 import {
   ChatMessageItem,
   DubRadarCardPayload,
+  OFFICIAL_BROADCAST_AUTHOR,
   extractReplyPrefix,
   getInitials,
   getSenderNameColorClass,
@@ -31,6 +32,7 @@ interface MessageBubbleProps {
   isGroupedWithNext?: boolean;
   isSelf: boolean;
   isAdmin: boolean;
+  isOfficialBroadcast?: boolean;
   spoilerShieldEnabled: boolean;
   isSpoilerRevealed: boolean;
   onRevealSpoiler: (msgId: string) => void;
@@ -95,6 +97,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   isGroupedWithNext = false,
   isSelf,
   isAdmin,
+  isOfficialBroadcast = false,
   spoilerShieldEnabled,
   isSpoilerRevealed,
   onRevealSpoiler,
@@ -215,25 +218,34 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         {!isSelf && (
           <div className="w-8 shrink-0 flex flex-col justify-end items-center">
             {!isGroupedWithNext ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenUserProfile?.(message.user);
-                }}
-                aria-label={`View @${message.user} profile`}
-                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] transition-colors overflow-hidden cursor-pointer shadow-2xs"
-              >
-                {message.avatar ? (
-                  <img
-                    src={message.avatar}
-                    alt={message.user}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  getInitials(message.user)
-                )}
-              </button>
+              isOfficialBroadcast ? (
+                <div
+                  aria-label={OFFICIAL_BROADCAST_AUTHOR}
+                  className="w-8 h-8 rounded-full bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center text-[11px] font-extrabold text-[var(--accent-primary)] overflow-hidden shadow-2xs"
+                >
+                  AD
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenUserProfile?.(message.user);
+                  }}
+                  aria-label={`View @${message.user} profile`}
+                  className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[11px] font-bold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] transition-colors overflow-hidden cursor-pointer shadow-2xs"
+                >
+                  {message.avatar ? (
+                    <img
+                      src={message.avatar}
+                      alt={message.user}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    getInitials(message.user)
+                  )}
+                </button>
+              )
             ) : (
               <div className="w-8" />
             )}
@@ -273,17 +285,27 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {/* Sender Header (ONLY on first incoming message of a group): Colored Username + Subtle Role Pill */}
           {!isGroupedWithPrev && !isSelf && (
             <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenUserProfile?.(message.user);
-                }}
-                className={`text-[12.5px] font-bold hover:underline truncate max-w-[200px] cursor-pointer ${senderNameColor}`}
-              >
-                @{message.user}
-              </button>
-              {message.isAdmin ? (
+              {isOfficialBroadcast ? (
+                <span className="text-[12.5px] font-bold truncate max-w-[200px] text-[var(--accent-primary)]">
+                  {OFFICIAL_BROADCAST_AUTHOR}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenUserProfile?.(message.user);
+                  }}
+                  className={`text-[12.5px] font-bold hover:underline truncate max-w-[200px] cursor-pointer ${senderNameColor}`}
+                >
+                  @{message.user}
+                </button>
+              )}
+              {isOfficialBroadcast ? (
+                <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-extrabold uppercase tracking-wider bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25">
+                  Official
+                </span>
+              ) : message.isAdmin ? (
                 <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-extrabold uppercase tracking-wider bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] border border-[var(--accent-primary)]/25">
                   Admin
                 </span>

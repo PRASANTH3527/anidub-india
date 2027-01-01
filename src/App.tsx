@@ -113,6 +113,8 @@ export default function App() {
     if (p === '/profile') return 'profile';
     if (p === '/schedule') return 'schedule';
     if (p === '/chat' || p.startsWith('/u/')) return 'chat';
+    if (parseDubHubPath(p)) return 'dubhub';
+    if (parseLanguageFromPath(p)) return 'language';
     return 'explore';
   });
   const [selectedSeoLanguage, setSelectedSeoLanguage] = useState<string | null>(() => {

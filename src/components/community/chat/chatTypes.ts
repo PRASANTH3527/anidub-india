@@ -398,9 +398,31 @@ export function formatRelativeRoomTimestamp(
   });
 }
 
+export const OFFICIAL_BROADCAST_AUTHOR = 'AniDub India';
+
+/**
+ * Returns true for official read-only platform broadcast channels (Announcements, Dub Radar).
+ * Personal moderator/owner handles must never be exposed on these channels.
+ */
+export function isOfficialBroadcastRoom(
+  roomOrId?: Pick<ChatRoomConfig, 'section' | 'readOnlyForNonAdmin'> | string | null
+): boolean {
+  if (!roomOrId) return false;
+  if (typeof roomOrId === 'string') {
+    const normalized = roomOrId.toLowerCase().trim();
+    return (
+      normalized === 'announcements' ||
+      normalized === 'dubradar' ||
+      normalized === 'dub-radar'
+    );
+  }
+  return Boolean(roomOrId.section === 'official' || roomOrId.readOnlyForNonAdmin);
+}
+
 /**
  * Resolves the 1-line preview text and right-side timestamp for a room row in the directory.
  * Never returns meaningless filler labels like "Hindi Dub Fan".
+ * Official broadcast channels never expose personal @handles in previews.
  */
 export function resolveRoomPreviewAndTime(
   room: ChatRoomConfig,
@@ -409,7 +431,9 @@ export function resolveRoomPreviewAndTime(
 ): { preview: string; timeLabel: string; hasLiveMessage: boolean } {
   if (latestMessage && !latestMessage.isDeleted && latestMessage.text.trim()) {
     const cleanText = latestMessage.text.replace(/\s+/g, ' ').trim();
-    const authorPrefix = latestMessage.user ? `@${latestMessage.user}: ` : '';
+    const isOfficial = isOfficialBroadcastRoom(room);
+    const authorPrefix =
+      !isOfficial && latestMessage.user ? `@${latestMessage.user}: ` : '';
     const timeLabel =
       formatRelativeRoomTimestamp(
         latestMessage.createdAtIso || latestMessage.updatedAt,

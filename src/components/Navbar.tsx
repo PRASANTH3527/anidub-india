@@ -188,14 +188,25 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
   }, [isToolsOpen]);
 
-  const isForYouActive =
-    activeTab === 'foryou' ||
-    activeTab === 'recommendations' ||
-    ((activeTab === 'explore' || activeTab === 'catalog') && feedView === 'foryou');
-  const isExploreActive =
-    ((activeTab === 'explore' || activeTab === 'catalog') && feedView !== 'foryou') ||
+  const currentPath =
+    typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+  const isHubPath =
+    /^\/(?:ott|dubs|dubbed-anime)(?:\/|$)/i.test(currentPath) ||
+    /^\/free-dubbed-anime\/?$/i.test(currentPath) ||
+    /^\/[a-z0-9-]+-dubbed-anime\/?$/i.test(currentPath);
+  const isHubRouteActive =
     activeTab === 'dubhub' ||
-    activeTab === 'language';
+    activeTab === 'language' ||
+    (isHubPath && (activeTab === 'explore' || activeTab === 'catalog' || !activeTab));
+
+  const isForYouActive =
+    !isHubRouteActive &&
+    (activeTab === 'foryou' ||
+      activeTab === 'recommendations' ||
+      ((activeTab === 'explore' || activeTab === 'catalog') && feedView === 'foryou'));
+  const isExploreActive =
+    isHubRouteActive ||
+    ((activeTab === 'explore' || activeTab === 'catalog') && feedView !== 'foryou');
   const isScheduleActive = activeTab === 'schedule';
   const isLibraryActive = activeTab === 'watchlist' || activeTab === 'library';
   const isProfileActive = activeTab === 'profile';

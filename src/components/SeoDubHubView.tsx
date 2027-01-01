@@ -67,6 +67,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   const [mediaType, setMediaType] = useState<DubHubMediaType>('ALL');
   const [upcomingOnly, setUpcomingOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState<number>(24);
   const [remoteHubItems, setRemoteHubItems] = useState<any[]>([]);
   const [remoteHubMeta, setRemoteHubMeta] = useState<{
     catalogCount?: number;
@@ -86,6 +87,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   useEffect(() => {
     setSearchQuery('');
     setUpcomingOnly(false);
+    setVisibleCount(24);
     setRemoteHubItems([]);
     setRemoteHubMeta(null);
     const origin = resolveActiveSiteOrigin();
@@ -415,9 +417,9 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear hub search"
-                className="w-7 h-7 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
             <button
@@ -439,7 +441,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                     ? 'Search by voice'
                     : 'Voice search is not supported in this browser'
               }
-              className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+              className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                 voiceSearch.isListening
                   ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
                   : voiceSearch.isSupported
@@ -448,9 +450,9 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
               }`}
             >
               {voiceSearch.isSupported ? (
-                <Mic className="w-3.5 h-3.5" />
+                <Mic className="w-4 h-4" />
               ) : (
-                <MicOff className="w-3.5 h-3.5" />
+                <MicOff className="w-4 h-4" />
               )}
             </button>
           </div>
@@ -470,8 +472,11 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                 key={item.id}
                 type="button"
                 data-testid={`hub-type-${item.id.toLowerCase()}`}
-                onClick={() => setMediaType(item.id)}
-                className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                onClick={() => {
+                  setMediaType(item.id);
+                  setVisibleCount(24);
+                }}
+                className={`min-h-[44px] px-3 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                   mediaType === item.id
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -487,8 +492,11 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             type="button"
             data-testid="hub-filter-upcoming"
             aria-pressed={upcomingOnly}
-            onClick={() => setUpcomingOnly((prev) => !prev)}
-            className={`min-h-[34px] px-3 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+            onClick={() => {
+              setUpcomingOnly((prev) => !prev);
+              setVisibleCount(24);
+            }}
+            className={`min-h-[44px] px-3.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
               upcomingOnly
                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
@@ -512,8 +520,11 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                   key={s.id}
                   type="button"
                   data-testid={`hub-sort-${s.id}`}
-                  onClick={() => setSortBy(s.id)}
-                  className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  onClick={() => {
+                    setSortBy(s.id);
+                    setVisibleCount(24);
+                  }}
+                  className={`min-h-[44px] px-3 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                     sortBy === s.id
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -542,12 +553,12 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             data-testid="dub-hub-grid"
             className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
           >
-            {matchingAnime.map((anime: any, idx: number) => (
+            {matchingAnime.slice(0, visibleCount).map((anime: any, idx: number) => (
               <AnimeCard
                 key={anime.id}
                 anime={anime}
                 index={idx}
-                priority={idx < 8}
+                priority={idx < 4}
                 onSelect={onSelectAnime}
                 isBookmarked={watchlist.includes(Number(anime.id))}
                 onToggleBookmark={onToggleWatchlist}
@@ -555,6 +566,18 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
               />
             ))}
           </div>
+          {matchingAnime.length > visibleCount && (
+            <div className="flex justify-center pt-4">
+              <button
+                type="button"
+                data-testid="dub-hub-load-more-btn"
+                onClick={() => setVisibleCount((prev) => prev + 24)}
+                className="min-h-[44px] px-6 rounded-xl bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                Show More ({matchingAnime.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
         </section>
       ) : (
         <div

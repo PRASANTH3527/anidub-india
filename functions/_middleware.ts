@@ -134,7 +134,8 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
       const qver = await (
         env?.ANIDUB_CACHE as { get?: (key: string, type?: 'text') => Promise<string | null> } | null | undefined
       )?.get?.('cache:catalog:qver', 'text');
-      const keyUrl = new URL(url.pathname, url.origin);
+      const normalizedCachePath = url.pathname.replace(/\/+$/, '') || '/';
+      const keyUrl = new URL(normalizedCachePath, url.origin);
       const langParam = url.searchParams.get('lang') || url.searchParams.get('locale');
       if (langParam) keyUrl.searchParams.set('lang', langParam.trim().toLowerCase());
       keyUrl.searchParams.set('__qver', typeof qver === 'string' && qver.trim() ? qver.trim() : '0');
@@ -156,9 +157,13 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
 
   const storeInEdgeCache = async (response: Response): Promise<Response> => {
     if (!edgeCache || !edgeCacheKey || response.status !== 200) return response;
+    if (response.headers.get('X-AniDub-Edge-HTML') === 'HIT') return response;
     const ct = (response.headers.get('content-type') || '').toLowerCase();
     if (!ct.includes('text/html')) return response;
+    const vary = (response.headers.get('vary') || '').trim();
+    if (vary === '*') return response;
     const headers = new Headers(response.headers);
+    headers.delete('Set-Cookie');
     headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
     headers.set('X-AniDub-Edge-HTML', 'MISS');
     const cacheableResp = new Response(response.body, {
@@ -358,7 +363,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
         return withSecurityHeaders(res, 'page');
       }
     }
-    return withSecurityHeaders(res, 'page');
+    return storeInEdgeCache(withSecurityHeaders(res, 'page'));
   }
 
   let baseHtmlResponse: Response | null = null;
@@ -400,7 +405,7 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
 
   // Avoid duplicate rewriting if downstream route handler (`functions/anime/[id].ts`) already rewrote the HTML
   if (baseHtmlResponse.headers.get('X-AniDub-Seo') === '1') {
-    return withSecurityHeaders(baseHtmlResponse, 'page');
+    return storeInEdgeCache(withSecurityHeaders(baseHtmlResponse, 'page'));
   }
 
   let idOrSlug = '';

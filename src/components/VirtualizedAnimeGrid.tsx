@@ -74,7 +74,7 @@ export const VirtualizedAnimeGrid: React.FC<VirtualizedAnimeGridProps> = ({
                       key={anime.id}
                       anime={anime}
                       index={cardIndex}
-                      priority={cardIndex < 8}
+                      priority={cardIndex < 4}
                       onSelect={(a) => onSelectAnime(a as any)}
                       isBookmarked={isBookmarked}
                       onToggleBookmark={onToggleWatchlist}

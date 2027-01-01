@@ -481,6 +481,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isFetchingRef = useRef<boolean>(false);
+  const inFlightResetSignatureRef = useRef<string | null>(null);
   const restoredFilterSignatureRef = useRef<string | null>(
     hasMatchingCache ? filterSignature : null
   );
@@ -903,6 +904,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       } finally {
         if (!controller.signal.aborted) {
           isFetchingRef.current = false;
+          inFlightResetSignatureRef.current = null;
           setLoading(false);
           setIsFetchingNextPage(false);
         }
@@ -937,14 +939,21 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       restoredFilterSignatureRef.current = null;
       return;
     }
+    if (inFlightResetSignatureRef.current === filterSignature && isFetchingRef.current) {
+      // Deduplicate React StrictMode double-mount or redundant effect runs for the same signature
+      return;
+    }
     restoredFilterSignatureRef.current = null;
+    inFlightResetSignatureRef.current = filterSignature;
     setBatchesInCycle(0);
     setIsCyclePaused(false);
     setAppendError(null);
     fetchCatalogBatch(1, 'reset');
 
     return () => {
-      abortControllerRef.current?.abort();
+      if (inFlightResetSignatureRef.current !== filterSignature) {
+        abortControllerRef.current?.abort();
+      }
     };
   }, [filterSignature]);
 
@@ -1883,7 +1892,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedPlatform(platformOpt)}
                           aria-pressed={active}
-                          className={`min-h-[40px] min-w-[60px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                          className={`min-h-[44px] min-w-[60px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                             active
                               ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--text-primary)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1913,7 +1922,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                             type="button"
                             onClick={() => setSelectedType(typeOpt)}
                             aria-pressed={active}
-                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
+                            className={`min-h-[44px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                               active
                                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1949,7 +1958,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                             data-testid={`release-status-pill-${statusOpt.toLowerCase().replace(/\s+/g, '-')}`}
                             onClick={() => setSelectedStatus(statusOpt)}
                             aria-pressed={active}
-                            className={`min-h-[40px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
+                            className={`min-h-[44px] min-w-[60px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                               active
                                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -1992,14 +2001,14 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                       onChange={(e) => setGenreSearchQuery(e.target.value)}
                       placeholder="Filter genres (e.g. Action, Isekai, Romance)..."
                       aria-label="Filter genres"
-                      className="w-full h-[40px] min-h-[40px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] rounded-xl pl-9 pr-10 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180"
+                      className="w-full h-[44px] min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] rounded-xl pl-9 pr-12 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180"
                     />
                     {genreSearchQuery && (
                       <button
                         type="button"
                         onClick={() => setGenreSearchQuery('')}
                         aria-label="Clear genre filter"
-                        className="absolute right-0.5 w-10 h-10 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg cursor-pointer"
+                        className="absolute right-0.5 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -2022,7 +2031,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => setSelectedGenre(genreOpt)}
                           aria-pressed={active}
-                          className={`min-h-[38px] min-w-[56px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
+                          className={`min-h-[44px] min-w-[56px] px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                             active
                               ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
@@ -2297,7 +2306,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 type="button"
                 onClick={() => handleRemoveChip(chip)}
                 aria-label={`Remove filter ${chip.label}`}
-                className="min-h-[40px] sm:min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--accent-primary)]/40 text-xs font-semibold text-[var(--accent-hover)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-colors duration-180 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--accent-primary)]/40 text-xs font-semibold text-[var(--accent-hover)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-colors duration-180 cursor-pointer"
               >
                 <span>{chip.label}</span>
                 <X className="w-3.5 h-3.5" />
@@ -2306,7 +2315,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             <button
               type="button"
               onClick={handleShareFilterUrl}
-              className="min-h-[40px] sm:min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors duration-180 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors duration-180 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span>Share Link</span>
@@ -2314,7 +2323,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             <button
               type="button"
               onClick={handleClearAllFilters}
-              className="min-h-[40px] sm:min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[#F87171]/15 border border-[#F87171]/35 text-xs font-semibold text-[#F87171] hover:bg-[#F87171]/25 transition-colors duration-180 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[#F87171]/15 border border-[#F87171]/35 text-xs font-semibold text-[#F87171] hover:bg-[#F87171]/25 transition-colors duration-180 cursor-pointer"
             >
               <span>Clear All</span>
             </button>
@@ -2457,7 +2466,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     key={`catalog_anime_${anime.id}`}
                     anime={anime}
                     index={idx}
-                    priority={idx < 8}
+                    priority={idx < 4}
                     onSelect={(a) => handleSelectAnimeWithScrollSave(a as any)}
                     isBookmarked={isWatchlisted}
                     onToggleBookmark={onToggleWatchlist}

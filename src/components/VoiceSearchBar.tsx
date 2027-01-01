@@ -55,7 +55,7 @@ export const VoiceSearchBar: React.FC<VoiceSearchBarProps> = ({
               ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
               : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
           } rounded-[12px] pl-10 ${
-            value ? 'pr-[92px]' : 'pr-12'
+            value ? 'pr-[96px]' : 'pr-[52px]'
           } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors`}
         />
         <div className="absolute right-0.5 flex items-center">
@@ -64,7 +64,7 @@ export const VoiceSearchBar: React.FC<VoiceSearchBarProps> = ({
               type="button"
               onClick={() => onChange('')}
               aria-label="Clear search query"
-              className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -87,7 +87,7 @@ export const VoiceSearchBar: React.FC<VoiceSearchBarProps> = ({
                   ? 'Search by voice'
                   : 'Voice search is not supported in this browser'
             }
-            className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[10px] transition-colors cursor-pointer ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[10px] transition-colors cursor-pointer ${
               isListening
                 ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
                 : isSupported

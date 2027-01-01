@@ -5,8 +5,10 @@ import { shouldGroupChatMessages } from '../../../utils/chatModeration';
 import {
   ChatMessageItem,
   ChatRoomConfig,
+  OFFICIAL_BROADCAST_AUTHOR,
   ROOM_STARTER_TOPICS,
   formatMessageDateSeparator,
+  isOfficialBroadcastRoom,
 } from './chatTypes';
 import { MessageBubble } from './MessageBubble';
 
@@ -91,6 +93,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   const [showJumpPill, setShowJumpPill] = useState(false);
   const [unreadWhileScrolledCount, setUnreadWhileScrolledCount] = useState(0);
   const [dismissedPinBannerId, setDismissedPinBannerId] = useState<string | null>(null);
+
+  const isOfficialRoom = isOfficialBroadcastRoom(room);
 
   const activePinnedBannerMsg =
     pinnedMessages.find((p) => !p.isDeleted) ||
@@ -189,7 +193,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                   Pinned
                 </span>
                 <span className="font-bold text-[var(--accent-primary)] mr-1">
-                  @{activePinnedBannerMsg.user}:
+                  {isOfficialRoom || (!currentUserId && activePinnedBannerMsg.isAdmin)
+                    ? `${OFFICIAL_BROADCAST_AUTHOR}:`
+                    : `@${activePinnedBannerMsg.user}:`}
                 </span>
                 <span className="text-[var(--text-secondary)] truncate">
                   {activePinnedBannerMsg.text}
@@ -408,6 +414,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                     isGroupedWithNext={isGroupedWithNext}
                     isSelf={isSelf}
                     isAdmin={isAdmin}
+                    isOfficialBroadcast={
+                      isOfficialRoom || (!currentUserId && Boolean(msg.isAdmin))
+                    }
                     spoilerShieldEnabled={spoilerShieldEnabled}
                     isSpoilerRevealed={Boolean(revealedSpoilers[msg.id])}
                     onRevealSpoiler={onRevealSpoiler}

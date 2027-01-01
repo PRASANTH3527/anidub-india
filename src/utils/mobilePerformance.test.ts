@@ -47,7 +47,7 @@ describe('Mobile Lighthouse Performance Optimizations', () => {
     const cardContent = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AnimeCard.tsx'), 'utf-8');
     assert.ok(cardContent.includes("from './OptimizedImage'"), 'AnimeCard must import OptimizedImage');
     assert.ok(cardContent.includes('priority={isPriorityCard}'), 'AnimeCard must set priority for above-the-fold cards');
-    assert.ok(cardContent.includes('ABOVE_THE_FOLD_PRIORITY_COUNT = 8'), 'AnimeCard must prioritize the first 8 above-the-fold cards');
+    assert.ok(cardContent.includes('ABOVE_THE_FOLD_PRIORITY_COUNT = 4'), 'AnimeCard must prioritize only the first 4 above-the-fold cards');
     assert.ok(cardContent.includes('bg-zinc-200/70 dark:bg-white/5'), 'AnimeCard poster container must use static zero-cost background color');
     assert.ok(!cardContent.includes('animate-shimmer'), 'AnimeCard must not run continuous shimmer animations on individual cards');
     assert.ok(!cardContent.includes('opacity-0'), 'AnimeCard must not hide poster images with opacity-0 waiting for onLoad');

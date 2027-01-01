@@ -52,7 +52,9 @@ import {
   ChatConnectionState,
   ChatMessageItem,
   DubRadarCardPayload,
+  OFFICIAL_BROADCAST_AUTHOR,
   formatMessageDateSeparator,
+  isOfficialBroadcastRoom,
   resolveCanonicalRoomConfig,
 } from './community/chat/chatTypes';
 import { AdaptivePoller, attachAdaptivePollerListeners } from '../utils/adaptivePolling';
@@ -352,13 +354,21 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           }
         : parsedAttachment.attachment;
 
-      const authorDisplay =
+      const messageRoomId = m.roomId || room;
+      const isOfficialTarget = isOfficialBroadcastRoom(messageRoomId);
+      const rawAuthorDisplay =
         m.authorName ||
         m.authorHandle ||
         anyMsg.username ||
         anyMsg.user_handle ||
         'AnimeFan';
       const authorRank = m.authorRank || anyMsg.author_rank;
+      const isAdminAuthor = authorRank === 'Admin' || authorRank === 'Moderator';
+      const authorDisplay = isOfficialTarget
+        ? OFFICIAL_BROADCAST_AUTHOR
+        : !user?.id && isAdminAuthor
+          ? OFFICIAL_BROADCAST_AUTHOR
+          : rawAuthorDisplay;
       const dubCard =
         m.cardPayload && (m.cardPayload as any).type === 'dub_radar_update'
           ? (m.cardPayload as DubRadarCardPayload)
@@ -371,7 +381,9 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         user: authorDisplay,
         authorId: m.authorId || anyMsg.user_id,
         authorRank,
-        avatar: m.authorAvatar || anyMsg.author_avatar || undefined,
+        avatar: isOfficialTarget
+          ? undefined
+          : m.authorAvatar || anyMsg.author_avatar || undefined,
         text: m.isDeleted ? 'This message was deleted' : cleanRawText,
         timestamp: timeStr,
         createdAtIso: rawCreatedAt || createdDate.toISOString(),
@@ -382,10 +394,11 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         isSelf: Boolean(
           (user?.id && (m.authorId === user.id || anyMsg.user_id === user.id)) ||
             (verifiedUsername &&
-              (authorDisplay.toLowerCase() === verifiedUsername.toLowerCase() ||
+              !isOfficialTarget &&
+              (rawAuthorDisplay.toLowerCase() === verifiedUsername.toLowerCase() ||
                 m.authorHandle?.toLowerCase() === verifiedUsername.toLowerCase()))
         ),
-        isAdmin: authorRank === 'Admin' || authorRank === 'Moderator',
+        isAdmin: isAdminAuthor,
         isSpoilerFlag: Boolean(m.isSpoiler ?? anyMsg.is_spoiler) || isSpoilerDetected,
         spoilerAnimeId: m.spoilerAnimeId || null,
         spoilerSeason: m.spoilerSeason || null,

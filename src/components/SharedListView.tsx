@@ -179,7 +179,7 @@ export const SharedListView: React.FC<SharedListViewProps> = ({
                 key={`shared_anime_${anime.id}_${idx}`}
                 anime={anime}
                 index={idx}
-                priority={idx < 8}
+                priority={idx < 4}
                 onSelect={(a) => onSelectAnime(a as any)}
                 isBookmarked={isBookmarked}
                 onToggleBookmark={onToggleWatchlist}

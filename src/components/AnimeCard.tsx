@@ -140,7 +140,7 @@ export function extractCompactLanguageCodes(rawLangs: unknown): string[] {
   return ordered.map((norm) => LANG_ABBR[norm] || norm.slice(0, 3).toUpperCase());
 }
 
-export const ABOVE_THE_FOLD_PRIORITY_COUNT = 8;
+export const ABOVE_THE_FOLD_PRIORITY_COUNT = 4;
 
 const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   anime,

@@ -16,7 +16,12 @@ import { Anime } from '../../../types';
 import { ChatAnimeAttachment } from '../../../utils/chatModeration';
 import { findMatchingCatalogAnime } from '../../../utils/communityPosterMatch';
 import { AnimePosterThumb } from '../AnimePosterThumb';
-import { ChatMessageItem, ChatRoomConfig } from './chatTypes';
+import {
+  ChatMessageItem,
+  ChatRoomConfig,
+  OFFICIAL_BROADCAST_AUTHOR,
+  isOfficialBroadcastRoom,
+} from './chatTypes';
 
 interface RoomInfoDrawerProps {
   room: ChatRoomConfig;
@@ -56,6 +61,7 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
   onSelectAnime,
 }) => {
   const [expandedSection, setExpandedSection] = useState<InfoSectionKey | null>(null);
+  const isOfficialRoom = isOfficialBroadcastRoom(room);
 
   const sharedAnimeList = useMemo(() => {
     const seen = new Set<string>();
@@ -195,7 +201,7 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[12px] font-semibold text-[var(--accent-primary)] truncate">
-                            @{pm.user}
+                            {isOfficialRoom ? OFFICIAL_BROADCAST_AUTHOR : `@${pm.user}`}
                           </span>
                           {isAdmin && onTogglePinMessage && (
                             <button
@@ -259,7 +265,9 @@ export const RoomInfoDrawer: React.FC<RoomInfoDrawerProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[12px] font-semibold text-[var(--accent-primary)] truncate">
-                          @{sm.user}
+                          {isOfficialRoom || isOfficialBroadcastRoom(sm.room)
+                            ? OFFICIAL_BROADCAST_AUTHOR
+                            : `@${sm.user}`}
                         </span>
                         {onToggleSaveMessage && (
                           <button

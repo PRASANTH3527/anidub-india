@@ -188,8 +188,11 @@ test('Theme Engine 4: Zero-flash boot script, tokens.css 12 theme blocks, light-
   assert.ok(indexCss.includes('@import "./styles/tokens.css";'));
 
   const indexHtml = read('index.html');
-  assert.ok(indexHtml.includes('anidub_theme_state_v1'), 'index.html must include zero-flash boot script');
-  assert.ok(indexHtml.includes('data-theme'), 'boot script must set data-theme before React renders');
+  assert.ok(indexHtml.includes('<script src="/theme-init.js"></script>'), 'index.html must load external /theme-init.js boot script');
+  assert.equal(indexHtml.includes('anidub_theme_state_v1'), false, 'index.html must not inline the theme boot script');
+  const themeInitJs = read('public/theme-init.js');
+  assert.ok(themeInitJs.includes('anidub_theme_state_v1'), 'theme-init.js must include zero-flash boot script');
+  assert.ok(themeInitJs.includes('data-theme'), 'boot script must set data-theme before React renders');
   assert.ok(indexHtml.includes('var(--bg-canvas)'), 'body must bind to var(--bg-canvas)');
 
   const navbar = read('src/components/Navbar.tsx');

@@ -510,7 +510,7 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
                 key={anime.id}
                 anime={anime}
                 index={index}
-                priority={index < 8}
+                priority={index < 4}
                 onSelect={onSelectAnime}
                 isBookmarked={watchlist.some((id) => String(id) === String(anime.id))}
                 onToggleBookmark={onToggleWatchlist}
