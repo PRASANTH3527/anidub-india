@@ -83,7 +83,19 @@ body,
   overflow-x: clip;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: var(--font-ui-script, 'Inter', system-ui, -apple-system, sans-serif);
+  font-family: var(
+    --font-ui-script,
+    'Inter',
+    'Noto Sans Tamil',
+    'Noto Sans Devanagari',
+    'Noto Sans Telugu',
+    'Noto Sans Malayalam',
+    'Noto Sans Kannada',
+    'Noto Sans Bengali',
+    system-ui,
+    -apple-system,
+    sans-serif
+  );
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;

@@ -791,6 +791,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         setCatalogStatus('loading');
         setCatalogError(null);
         setAppendError(null);
+        setRawAnimeList([]);
       } else {
         setIsFetchingNextPage(true);
         setAppendError(null);
@@ -1172,6 +1173,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     [onToggleMySubscriptionsEnabled, setSelectedLanguage, handleSearchChange]
   );
 
+  const isSearchPending = (effectiveSearch || '').trim() !== (debouncedSearch || '').trim();
+  const isResetLoading = loading || isSearchPending;
   const displayedAnime = rawAnimeList;
 
   // Compute dynamic regional dub language filter buttons from backend summary or loaded list
@@ -1759,22 +1762,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       {
-                        id: 'tv-series',
-                        label: 'TV Series',
-                        active: selectedType === 'TV Series',
-                        spanFull: false,
-                        onToggle: () =>
-                          setSelectedType((prev) => (prev === 'TV Series' ? 'All Types' : 'TV Series')),
-                      },
-                      {
-                        id: 'movies',
-                        label: 'Movies',
-                        active: selectedType === 'Movie',
-                        spanFull: false,
-                        onToggle: () =>
-                          setSelectedType((prev) => (prev === 'Movie' ? 'All Types' : 'Movie')),
-                      },
-                      {
                         id: 'free-official-streaming',
                         label: 'Free Official Streaming',
                         active: freeLegalOnly,
@@ -2298,7 +2285,11 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             className="flex flex-wrap items-center gap-1.5 pt-0.5"
           >
             <span className="text-xs font-bold text-[var(--text-secondary)] mr-1">
-              {totalCatalogCount} {totalCatalogCount === 1 ? 'match' : 'matches'}:
+              {isResetLoading
+                ? (effectiveSearch || '').trim()
+                  ? 'Searching...'
+                  : 'Filtering...'
+                : `${totalCatalogCount} ${totalCatalogCount === 1 ? 'match' : 'matches'}:`}
             </span>
             {activeFilterChips.map((chip) => (
               <button
@@ -2381,12 +2372,16 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                 <span className="text-[#F87171] font-semibold">
                   {catalogStatus === 'offline' ? 'Offline — unable to reach catalog' : 'Unable to load catalog'}
                 </span>
+              ) : isResetLoading ? (
+                <span>
+                  {(effectiveSearch || '').trim()
+                    ? 'Searching titles...'
+                    : t('explore:loadingCatalog', 'Loading catalog...')}
+                </span>
               ) : displayedAnime.length > 0 ? (
                 <span className="tabular-nums font-medium">
                   {`Showing ${formatLocaleNumber(displayedShownCount, uiLocale)} of ${formatLocaleNumber(totalCatalogCount, uiLocale)} titles`}
                 </span>
-              ) : loading ? (
-                <span>{t('explore:loadingCatalog', 'Loading catalog...')}</span>
               ) : (
                 <span className="tabular-nums">
                   {`Showing ${formatLocaleNumber(0, uiLocale)} titles`}
@@ -2396,7 +2391,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         </div>
 
-        {loading && displayedAnime.length === 0 ? (
+        {isResetLoading ? (
           <div className="space-y-4">
             <SkeletonGrid count={12} />
           </div>

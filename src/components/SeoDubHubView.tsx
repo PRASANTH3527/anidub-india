@@ -68,6 +68,10 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   const [upcomingOnly, setUpcomingOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteHubItems, setRemoteHubItems] = useState<any[]>([]);
+  const [remoteHubMeta, setRemoteHubMeta] = useState<{
+    catalogCount?: number;
+    paginationTotal?: number;
+  } | null>(null);
 
   const voiceSearch = useVoiceSearch({
     locale: uiLocale,
@@ -83,6 +87,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     setSearchQuery('');
     setUpcomingOnly(false);
     setRemoteHubItems([]);
+    setRemoteHubMeta(null);
     const origin = resolveActiveSiteOrigin();
     const seoPayload = buildDubHubSeoMeta(hubRoute, origin);
     updateDocumentSeoMeta(seoPayload);
@@ -102,6 +107,22 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           status: upcomingOnly ? 'Upcoming' : undefined,
         });
         if (!cancelled) {
+          if (res?.meta) {
+            setRemoteHubMeta({
+              catalogCount:
+                typeof res.meta.catalogCount === 'number'
+                  ? res.meta.catalogCount
+                  : typeof res.meta.releasedTotal === 'number'
+                    ? res.meta.releasedTotal
+                    : undefined,
+              paginationTotal:
+                typeof res.meta.paginationTotal === 'number'
+                  ? res.meta.paginationTotal
+                  : typeof res.meta.totalItems === 'number'
+                    ? res.meta.totalItems
+                    : undefined,
+            });
+          }
           if (Array.isArray(res?.data) && res.data.length > 0) {
             setRemoteHubItems(res.data);
           } else if (res?.ok) {
@@ -130,14 +151,30 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     return Array.from(byId.values());
   }, [catalogList, remoteHubItems]);
 
+  const hasActiveSearchQuery = Boolean(searchQuery.trim());
+  const excludePurelyUpcoming = !upcomingOnly && !hasActiveSearchQuery;
+
   const matchingAnime = useMemo(() => {
     return filterCatalogForDubHub(combinedSourceCatalog, hubRoute, {
       sortBy,
       mediaType,
       upcomingOnly,
+      excludePurelyUpcoming,
       searchQuery,
     });
-  }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, upcomingOnly, searchQuery]);
+  }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, upcomingOnly, excludePurelyUpcoming, searchQuery]);
+
+  const hubDisplayCount = useMemo(() => {
+    if (mediaType === 'ALL' && !hasActiveSearchQuery && remoteHubMeta) {
+      const apiCount = upcomingOnly
+        ? remoteHubMeta.paginationTotal
+        : remoteHubMeta.catalogCount ?? remoteHubMeta.paginationTotal;
+      if (typeof apiCount === 'number' && Number.isFinite(apiCount) && apiCount >= 0) {
+        return Math.floor(apiCount);
+      }
+    }
+    return matchingAnime.length;
+  }, [mediaType, hasActiveSearchQuery, upcomingOnly, remoteHubMeta, matchingAnime.length]);
 
   const heroTitle = useMemo(() => {
     if (hubRoute.kind === 'free') {
@@ -256,7 +293,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             data-testid="dub-hub-count-badge"
             className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--text-primary)] tabular-nums"
           >
-            {matchingAnime.length} {matchingAnime.length === 1 ? 'Anime Title' : 'Anime Titles'}
+            {hubDisplayCount} {hubDisplayCount === 1 ? 'Anime Title' : 'Anime Titles'}
           </span>
         </div>
 
@@ -506,6 +543,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
               onSelect={onSelectAnime}
               isBookmarked={watchlist.includes(Number(anime.id))}
               onToggleBookmark={onToggleWatchlist}
+              priorityPlatform={hubRoute.canonicalPlatform || null}
             />
           ))}
         </div>

@@ -193,7 +193,7 @@ test('Telegram / Discord-style Rooms metadata: vibrant tinted badges, relative t
   } = await import('../src/components/community/chat/chatTypes');
 
   const regionalLounges = CHAT_DIRECTORY_ROOMS.filter((r) => r.section === 'regional');
-  const expectedBadges = ['IN', 'த', 'हि', 'తె', 'മ', 'ಕ', 'বা'];
+  const expectedBadges = ['IN', 'TA', 'HI', 'TE', 'ML', 'KN', 'BN'];
   assert.deepEqual(
     regionalLounges.map((r) => r.badgeText),
     expectedBadges

@@ -76,6 +76,7 @@ describe('Mobile Lighthouse Performance Optimizations', () => {
 
     const htmlContent = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
     assert.ok(htmlContent.includes('rel="preload"'), 'index.html must preload font stylesheet');
-    assert.ok(htmlContent.includes('media="print"'), 'index.html must load Google Fonts non-blockingly');
+    assert.ok(htmlContent.includes('display=swap'), 'index.html must use font-display swap');
+    assert.ok(htmlContent.includes('Noto+Sans+Tamil'), 'index.html must load Noto Sans Indic fonts');
   });
 });

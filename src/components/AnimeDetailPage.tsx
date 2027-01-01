@@ -186,13 +186,18 @@ const FULL_NATIVE_LANGUAGE_LABELS: Record<string, string> = {
   Bengali: 'বাংলা',
 };
 
-const SYNOPSIS_REGIONAL_LOCALES: Array<{ code: string; label: string; englishName: string }> = [
-  { code: 'ta', label: 'தமிழ்', englishName: 'Tamil' },
-  { code: 'hi', label: 'हिन्दी', englishName: 'Hindi' },
-  { code: 'te', label: 'తెలుగు', englishName: 'Telugu' },
-  { code: 'ml', label: 'മലയാളം', englishName: 'Malayalam' },
-  { code: 'kn', label: 'ಕನ್ನಡ', englishName: 'Kannada' },
-  { code: 'bn', label: 'বাংলা', englishName: 'Bengali' },
+const SYNOPSIS_REGIONAL_LOCALES: Array<{
+  code: string;
+  label: string;
+  englishName: string;
+  shortCode: string;
+}> = [
+  { code: 'ta', label: 'தமிழ்', englishName: 'Tamil', shortCode: 'TA' },
+  { code: 'hi', label: 'हिन्दी', englishName: 'Hindi', shortCode: 'HI' },
+  { code: 'te', label: 'తెలుగు', englishName: 'Telugu', shortCode: 'TE' },
+  { code: 'ml', label: 'മലയാളം', englishName: 'Malayalam', shortCode: 'ML' },
+  { code: 'kn', label: 'ಕನ್ನಡ', englishName: 'Kannada', shortCode: 'KN' },
+  { code: 'bn', label: 'বাংলা', englishName: 'Bengali', shortCode: 'BN' },
 ];
 
 /**
@@ -1909,7 +1914,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
   const availableSynopsisLocales = useMemo(() => {
     return [
-      { code: 'en', label: 'English', englishName: 'English' },
+      { code: 'en', label: 'English', englishName: 'English', shortCode: '' },
       ...SYNOPSIS_REGIONAL_LOCALES,
     ];
   }, []);
@@ -2141,8 +2146,12 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         )}
       </button>
 
-      {/* Clean 4-item action bar directly underneath (Save, Follow, Share, Report) */}
-      <div className="flex items-center gap-1.5 w-full">
+      {/* Clean 4-item action grid directly underneath (Save, Follow, Share, Report) — 2x2 on desktop sidebar so labels never clip */}
+      <div
+        className={`grid gap-2 w-full ${
+          isDesktopSidebar ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
+        }`}
+      >
         <button
           type="button"
           onClick={(e) => {
@@ -2155,11 +2164,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               ? t('animeDetails:inLibrary', 'Saved in library')
               : t('animeDetails:addToLibrary', 'Save to library')
           }
-          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+          title={
+            isInWatchlist
+              ? t('animeDetails:inLibrary', 'Saved in library')
+              : t('animeDetails:addToLibrary', 'Save to library')
+          }
+          className={`min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
             watchlistPopped ? 'animate-micro-pop ' : ''
           }${
             isInWatchlist
-              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/45'
               : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
           }`}
         >
@@ -2168,9 +2182,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               isInWatchlist ? 'fill-current text-[var(--accent-primary)]' : ''
             }`}
           />
-          <span className="truncate">
-            {isInWatchlist ? 'Saved' : 'Save'}
-          </span>
+          <span>{isInWatchlist ? 'Saved' : 'Save'}</span>
         </button>
 
         <button
@@ -2182,9 +2194,14 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               ? t('animeDetails:following', 'Following')
               : t('animeDetails:follow', 'Follow')
           }
-          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 border transition-colors duration-180 cursor-pointer ${
+          title={
             isFollowed
-              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+              ? t('animeDetails:following', 'Following')
+              : t('animeDetails:follow', 'Follow')
+          }
+          className={`min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-colors duration-180 cursor-pointer ${
+            isFollowed
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/45'
               : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
           }`}
         >
@@ -2193,9 +2210,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           ) : (
             <Bell className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
           )}
-          <span className="truncate">
-            {isFollowed ? 'Following' : 'Follow'}
-          </span>
+          <span>{isFollowed ? 'Following' : 'Follow'}</span>
         </button>
 
         <button
@@ -2204,10 +2219,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           data-testid={isDesktopSidebar ? 'detail-share-btn' : 'detail-share-btn-mobile'}
           aria-label={t('animeDetails:share', 'Share')}
           title={t('animeDetails:share', 'Share')}
-          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] cursor-pointer"
+          className="min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer"
         >
           <Share2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-          <span className="truncate">Share</span>
+          <span>Share</span>
         </button>
 
         <button
@@ -2218,10 +2233,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           }}
           aria-label={t('animeDetails:reportWrongInfo', 'Report wrong info')}
           title={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-          className="flex-1 min-w-0 min-h-[40px] px-2 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-colors duration-180 cursor-pointer"
+          className="min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[#F87171]/12 text-[var(--text-primary)] border border-[var(--border-strong)] hover:border-[#F87171]/60 font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-180 cursor-pointer"
         >
           <Flag className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
-          <span className="truncate">Report</span>
+          <span>Report</span>
         </button>
       </div>
 
@@ -2709,6 +2724,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               type="button"
                               data-testid={`synopsis-lang-${loc.code}`}
                               aria-pressed={active}
+                              title={loc.englishName}
                               onClick={() => void handleSelectSynopsisLanguage(loc.code)}
                               className={`min-h-[32px] px-3 py-1 rounded-full text-[12px] font-bold shrink-0 inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
                                 active
@@ -2716,7 +2732,9 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                   : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40'
                               }`}
                             >
-                              <span>{loc.label}</span>
+                              <span>
+                                {loc.shortCode ? `${loc.label} (${loc.shortCode})` : loc.label}
+                              </span>
                             </button>
                           );
                         })}

@@ -50,5 +50,6 @@
     "soft": "মসৃণ (20px)",
     "copyJson": "থিম JSON কপি করুন",
     "resetDefault": "ডিফল্টে রিসেট"
-  }
+  },
+  "notificationsGuestSubtitle": "বিজ্ঞপ্তি পরিচালনা করতে সাইন ইন করুন"
 }

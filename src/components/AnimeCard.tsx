@@ -79,6 +79,7 @@ export interface AnimeCardProps {
   onToggleUpvote?: (id: number, upvoted?: boolean, newCount?: number) => void;
   isTrending?: boolean;
   isCached?: boolean;
+  priorityPlatform?: string | null;
 }
 
 export const ParallaxCard: React.FC<{ children: React.ReactNode; className?: string }> = ({
@@ -150,6 +151,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   onToggleBookmark,
   onCompare,
   isCached = false,
+  priorityPlatform = null,
 }) => {
   const isPriorityCard = Boolean(
     priority || (typeof index === 'number' && index < ABOVE_THE_FOLD_PRIORITY_COUNT)
@@ -231,7 +233,18 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   };
 
   // Never default to Crunchyroll when platform is missing; normalize legacy OTT names canonically
-  const platforms = normalizeCanonicalOttList(anime);
+  const rawPlatforms = normalizeCanonicalOttList(anime);
+  const priorityLower = priorityPlatform ? priorityPlatform.trim().toLowerCase() : '';
+  const platforms =
+    priorityLower && rawPlatforms.length > 1
+      ? [...rawPlatforms].sort((a, b) => {
+          const aMatch = a.trim().toLowerCase() === priorityLower;
+          const bMatch = b.trim().toLowerCase() === priorityLower;
+          if (aMatch && !bMatch) return -1;
+          if (!aMatch && bMatch) return 1;
+          return 0;
+        })
+      : rawPlatforms;
   const isPlatformVerified = platforms.length > 0;
   const primaryPlatformLabel = isPlatformVerified
     ? platforms[0]
@@ -527,7 +540,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                       bookmarkPopped ? 'animate-micro-pop' : ''
                     } ${
                       isBookmarked
-                        ? 'bg-[#0B0A10]/90 border-[var(--accent-primary)] text-[var(--accent-primary)]'
+                        ? 'bg-[#5B21B6] border-[#A78BFA]/80 text-white shadow-sm'
                         : 'bg-[#0B0A10]/80 border-white/15 text-white hover:bg-[#0B0A10]/95 hover:border-[var(--accent-primary)]/70'
                     }`}
                   >
@@ -539,9 +552,9 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                     >
                       <path
                         d="M6 4.75C6 3.7835 6.7835 3 7.75 3H16.25C17.2165 3 18 3.7835 18 4.75V20.25L12 16.5L6 20.25V4.75Z"
-                        fill={isBookmarked ? 'var(--accent-primary)' : 'none'}
-                        fillOpacity={isBookmarked ? 0.3 : 0}
-                        stroke={isBookmarked ? 'var(--accent-primary)' : 'currentColor'}
+                        fill={isBookmarked ? '#FFFFFF' : 'none'}
+                        fillOpacity={isBookmarked ? 0.95 : 0}
+                        stroke={isBookmarked ? '#FFFFFF' : 'currentColor'}
                         strokeWidth="1.8"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -615,11 +628,16 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                 onClick={() => onSelect(anime)}
                 tabIndex={-1}
                 aria-hidden="true"
-                className="min-w-0 flex items-center gap-1.5 truncate text-left cursor-pointer"
+                title={
+                  isPlatformVerified
+                    ? `${platforms.join(', ')}${isMovie ? ` · ${displayTypeLabel}` : ''}`
+                    : primaryPlatformLabel
+                }
+                className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left cursor-pointer"
               >
                 <span
                   data-testid="anime-card-platform"
-                  className={`text-[11px] sm:text-[12px] font-medium truncate ${
+                  className={`text-[11px] sm:text-[12px] font-medium leading-tight break-words ${
                     !isPlatformVerified
                       ? 'text-[var(--text-secondary)]/75 italic'
                       : 'text-[var(--text-secondary)]'

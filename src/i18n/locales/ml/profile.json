@@ -50,5 +50,6 @@
     "soft": "മൃദു (20px)",
     "copyJson": "തീം JSON പകർത്തുക",
     "resetDefault": "ഡിഫോൾട്ടിലേക്ക് റീസെറ്റ്"
-  }
+  },
+  "notificationsGuestSubtitle": "അറിയിപ്പുകൾ നിയന്ത്രിക്കാൻ സൈൻ ഇൻ ചെയ്യുക"
 }

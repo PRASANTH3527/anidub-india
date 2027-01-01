@@ -57,5 +57,11 @@
     "dmca": "DMCA / স্বত্বাধিকারী নীতি",
     "madeForFans": "ভারতীয় অ্যানিমে ভক্তদের জন্য অফিসিয়াল OTT নির্দেশিকা",
     "dubbedAnimeSuffix": "{{language}} ডাবড অ্যানিমে"
+  },
+  "pwa": {
+    "installTitle": "AniDub India অ্যাপ ইনস্টল করুন",
+    "installSubtitle": "হোম স্ক্রিনে দ্রুত আঞ্চলিক ডাব ট্র্যাকার",
+    "installCta": "ইনস্টল",
+    "dismissAriaLabel": "ইনস্টল ব্যানার বন্ধ করুন"
   }
 }

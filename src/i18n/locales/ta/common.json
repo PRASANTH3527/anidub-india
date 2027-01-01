@@ -57,5 +57,11 @@
     "dmca": "DMCA / உரிமையாளர் கொள்கை",
     "madeForFans": "இந்திய அனிமே ரசிகர்களுக்கான அதிகாரப்பூர்வ OTT வழிகாட்டி",
     "dubbedAnimeSuffix": "{{language}} டப் அனிமே"
+  },
+  "pwa": {
+    "installTitle": "AniDub India செயலியை நிறுவு",
+    "installSubtitle": "முகப்புத் திரையில் வேகமான பிராந்திய டப் கண்காணிப்பி",
+    "installCta": "நிறுவு",
+    "dismissAriaLabel": "செயலி நிறுவல் அறிவிப்பை மூடு"
   }
 }

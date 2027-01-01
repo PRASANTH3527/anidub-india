@@ -9,6 +9,7 @@ import type {
 
 export const DEFAULT_THEME_ID: ThemeId = 'arctic-white';
 export const DEFAULT_LIGHT_THEME_ID: ThemeId = 'arctic-white';
+export const DEFAULT_DARK_THEME_ID: ThemeId = 'eclipse';
 export const THEME_STORAGE_KEY = 'anidub_theme_state_v1';
 
 export const THEME_REGISTRY: readonly ThemeDefinition[] = [

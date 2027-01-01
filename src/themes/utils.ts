@@ -1,6 +1,7 @@
 import {
   CUSTOM_BG_PRESETS,
   DEFAULT_CUSTOM_CONFIG,
+  DEFAULT_DARK_THEME_ID,
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_PERSISTED_THEME_STATE,
   DEFAULT_THEME_ID,
@@ -111,7 +112,7 @@ export function resolveEffectiveThemeId(
       return isValidThemeId(state.lastDarkThemeId) &&
         THEME_BY_ID[state.lastDarkThemeId].mode === 'dark'
         ? state.lastDarkThemeId
-        : DEFAULT_THEME_ID;
+        : DEFAULT_DARK_THEME_ID;
     }
     return isValidThemeId(state.lastLightThemeId) &&
       THEME_BY_ID[state.lastLightThemeId].mode === 'light'

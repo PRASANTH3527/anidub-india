@@ -53,8 +53,8 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
   retryLabel = 'Failed — Retry',
 }) => {
   const current = data.currentUserRating;
-  const [selectedScore, setSelectedScore] = useState<number>(() =>
-    current?.rating ? normalizeHalfPointScore(current.rating, 9) : 9
+  const [selectedScore, setSelectedScore] = useState<number | null>(() =>
+    current?.rating ? normalizeHalfPointScore(current.rating, 8) : null
   );
   const [reviewText, setReviewText] = useState<string>(() => current?.review_text || '');
   const [hasSpoilers, setHasSpoilers] = useState<boolean>(() => Boolean(current?.has_spoilers));
@@ -74,7 +74,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
       setHasSpoilers(Boolean(current.has_spoilers));
       setIsEditing(false);
     } else {
-      setSelectedScore(9);
+      setSelectedScore(null);
       setReviewText('');
       setHasSpoilers(false);
       setIsEditing(false);
@@ -82,7 +82,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
   }, [current?.id, current?.rating, current?.review_text, current?.has_spoilers, data.anime_id]);
 
   const showCompactRatedState = Boolean(current && !isEditing);
-  const verdictLabel = getAnimeScoreVerdictLabel(selectedScore);
+  const verdictLabel = selectedScore !== null ? getAnimeScoreVerdictLabel(selectedScore) : '';
 
   const handleSubmit = async (
     e?: React.FormEvent,
@@ -95,8 +95,10 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
       return;
     }
 
+    if (!retryPayload && selectedScore === null) return;
+
     const payload: AnimeUserRatingSubmitPayload = retryPayload || {
-      rating: selectedScore,
+      rating: selectedScore as number,
       review_text: reviewText.trim() || undefined,
       has_spoilers: hasSpoilers,
     };
@@ -443,7 +445,7 @@ export const AnimeUserRatingsSection: React.FC<AnimeUserRatingsSectionProps> = (
 
                   <button
                     type="submit"
-                    disabled={submitState === 'posting'}
+                    disabled={submitState === 'posting' || (Boolean(user?.id) && selectedScore === null)}
                     data-testid="submit-anime-user-rating-btn"
                     className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] shrink-0 cursor-pointer shadow-xs"
                   >

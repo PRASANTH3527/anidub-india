@@ -57,5 +57,11 @@
     "dmca": "DMCA / హక్కుదారుల విధానం",
     "madeForFans": "భారతీయ అనిమే అభిమానుల కోసం అధికారిక OTT గైడ్",
     "dubbedAnimeSuffix": "{{language}} డబ్డ్ అనిమే"
+  },
+  "pwa": {
+    "installTitle": "AniDub India యాప్‌ను ఇన్‌స్టాల్ చేయండి",
+    "installSubtitle": "మీ హోమ్ స్క్రీన్‌లో వేగవంతమైన డబ్ ట్రాకర్",
+    "installCta": "ఇన్‌స్టాల్",
+    "dismissAriaLabel": "యాప్ ఇన్‌స్టాల్ బ్యానర్ మూసివేయి"
   }
 }

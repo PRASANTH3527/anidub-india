@@ -193,7 +193,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     activeTab === 'recommendations' ||
     ((activeTab === 'explore' || activeTab === 'catalog') && feedView === 'foryou');
   const isExploreActive =
-    (activeTab === 'explore' || activeTab === 'catalog') && feedView !== 'foryou';
+    ((activeTab === 'explore' || activeTab === 'catalog') && feedView !== 'foryou') ||
+    activeTab === 'dubhub' ||
+    activeTab === 'language';
   const isScheduleActive = activeTab === 'schedule';
   const isLibraryActive = activeTab === 'watchlist' || activeTab === 'library';
   const isProfileActive = activeTab === 'profile';

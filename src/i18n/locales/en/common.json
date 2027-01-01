@@ -57,5 +57,11 @@
     "dmca": "DMCA & Rights-Holder",
     "madeForFans": "Rights-holder metadata directory built for Indian anime fans",
     "dubbedAnimeSuffix": "{{language}} Dubbed Anime"
+  },
+  "pwa": {
+    "installTitle": "Install AniDub India App",
+    "installSubtitle": "Fast, standalone regional dub tracker on your Home Screen",
+    "installCta": "Install",
+    "dismissAriaLabel": "Dismiss install app banner"
   }
 }

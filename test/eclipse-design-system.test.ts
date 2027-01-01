@@ -123,8 +123,8 @@ test('Eclipse 5: Reusable EmptyState, ErrorState, Modal/BottomSheet (with scroll
   assert.ok(toastCode.includes('bg-[var(--bg-surface)]'), 'DynamicIsland toast must use semantic surface token');
   assert.ok(toastCode.includes('border-[var(--border-subtle)]'), 'DynamicIsland toast must use semantic border token');
   assert.ok(
-    toastCode.includes('top-[calc(env(safe-area-inset-top,0px)+0.75rem)]'),
-    'Toast must appear cleanly in the top safe-area without overlapping mobile bottom navigation or sheets'
+    toastCode.includes('top-[calc(env(safe-area-inset-top,0px)+4.1rem)]'),
+    'Toast must appear cleanly below the top navbar safe-area without overlapping navigation or bottom sheets'
   );
   assert.ok(
     toastCode.includes('min-w-[44px] min-h-[44px]'),
@@ -230,7 +230,7 @@ test('Eclipse 9: Phase 3 AnimeCard uses 2:3 poster, 14px title with 40px min-hei
   assert.ok(cardCode.includes('Poster unavailable') && cardCode.includes('Retry image'), 'AnimeCard must provide Poster unavailable fallback with Retry image action');
   assert.ok(cardCode.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), 'Bookmark and Overflow buttons must have 44x44px touch target');
   assert.ok(cardCode.includes('duration-180'), 'AnimeCard interactions must use 180ms transitions');
-  assert.ok(cardCode.includes("fill={isBookmarked ? 'var(--accent-primary)' : 'none'}"), 'Bookmark icon must transition to duotone accent fill when saved');
+  assert.ok(cardCode.includes("bg-[#5B21B6]") && cardCode.includes("fill={isBookmarked ? '#FFFFFF' : 'none'}") && cardCode.includes("stroke={isBookmarked ? '#FFFFFF' : 'currentColor'}"), 'Bookmark icon must render crisp white on dark purple background when saved');
   assert.ok(cardCode.includes('line-clamp-2') && cardCode.includes('text-[var(--text-primary)]'), 'Title must use primary text token clamped to 2 lines');
   assert.ok(cardCode.includes("'Not verified'"), 'Missing platform must display Not verified instead of defaulting to Crunchyroll');
   assert.ok(cardCode.includes('data-testid="anime-card-overflow-sheet"'), 'AnimeCard must render Mobile Bottom Sheet for overflow menu');

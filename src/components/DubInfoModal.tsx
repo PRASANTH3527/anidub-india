@@ -1129,6 +1129,22 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (hasUnsavedChanges) {
+          setShowUnsavedConfirm(true);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, hasUnsavedChanges, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -1139,7 +1155,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.16, ease: "easeOut" }}
         onClick={handleRequestClose}
-        className="fixed inset-0 bg-[var(--bg-canvas)]/85"
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
       />
 
       <motion.div 
@@ -1165,8 +1181,8 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                     : t('forms:submitDub.title', 'Submit Dub Info')}
               </h3>
               {isPublicSubmitMode && (
-                <p className="text-[11px] text-[#F9C876] font-semibold flex items-center gap-1 mt-0.5">
-                  <ShieldAlert className="w-3.5 h-3.5" />
+                <p className="text-[11px] text-amber-700 dark:text-[#F9C876] font-semibold flex items-center gap-1 mt-0.5">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                   <span>Only Anime Title is required · All other details are optional</span>
                 </p>
               )}
@@ -1791,7 +1807,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
                     statusState === 'Airing' || statusState === 'Ongoing' || statusState === 'Upcoming';
                   return (
                     <div className="space-y-3">
-                      <div className={`grid grid-cols-1 ${showScheduleFields ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'} gap-3`}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block font-bold text-[var(--text-primary)] mb-1">Type</label>
                           <select 
@@ -2293,7 +2309,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
               type="submit"
               form="dub-info-form"
               disabled={isSubmitting || !title.trim()}
-              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-purple-600 hover:from-amber-400 hover:via-orange-400 hover:to-purple-500 text-white shadow-lg shadow-purple-600/25 font-black text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-purple-700 via-violet-600 to-indigo-600 hover:from-purple-600 hover:via-violet-500 hover:to-indigo-500 text-white shadow-lg shadow-purple-600/25 font-black text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all duration-150 disabled:opacity-55 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <div className="flex items-center gap-2 text-white">

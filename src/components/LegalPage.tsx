@@ -519,13 +519,14 @@ export const LegalPage: React.FC<LegalPageProps> = ({
               <a
                 key={section.id}
                 href={`#${section.id}`}
+                title={section.title}
                 onClick={(e) => handleTocClick(e, section.id)}
-                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[12px] font-semibold flex items-center gap-2 transition-colors"
+                className="min-h-[38px] px-3 py-2 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[12px] font-semibold flex items-start gap-2 transition-colors"
               >
-                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/12 text-[var(--accent-primary)] font-mono text-[10px] font-extrabold shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/12 text-[var(--accent-primary)] font-mono text-[10px] font-extrabold shrink-0 mt-0.5">
                   {section.number}
                 </span>
-                <span className="truncate">{section.title}</span>
+                <span className="leading-snug break-words">{section.title}</span>
               </a>
             ))}
           </div>

@@ -50,5 +50,6 @@
     "soft": "మృదువు (20px)",
     "copyJson": "థీమ్ JSON కాపీ చేయి",
     "resetDefault": "డిఫాల్ట్‌కు రీసెట్"
-  }
+  },
+  "notificationsGuestSubtitle": "నోటిఫికేషన్లను నిర్వహించడానికి సైన్ ఇన్ చేయండి"
 }

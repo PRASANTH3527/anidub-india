@@ -169,6 +169,18 @@ export const ReportModal: React.FC<ReportModalProps> = ({
     return 'Not verified';
   }, [currentPlatforms, animeProp]);
 
+  React.useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const anime = animeProp
@@ -389,11 +401,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({
           </div>
 
           {/* Affected Season & Language (Optional Context) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div className="flex flex-col h-full">
               <label
                 htmlFor="report-affected-season"
-                className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5 leading-snug"
               >
                 Affected Season (Optional)
               </label>
@@ -402,7 +414,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                 data-testid="report-affected-season-select"
                 value={affectedSeason}
                 onChange={(e) => setAffectedSeason(e.target.value)}
-                className="w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                className="mt-auto w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
               >
                 <option value="">All / General</option>
                 {seasonOptions.map((seasonLabel) => (
@@ -413,19 +425,19 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               </select>
             </div>
 
-            <div>
+            <div className="flex flex-col h-full">
               <label
                 htmlFor="report-affected-language"
-                className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5 leading-snug sm:whitespace-nowrap"
               >
-                Affected Dub Language (Optional)
+                Dub Language (Optional)
               </label>
               <select
                 id="report-affected-language"
                 data-testid="report-affected-language-select"
                 value={affectedLanguage}
                 onChange={(e) => setAffectedLanguage(e.target.value)}
-                className="w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                className="mt-auto w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
               >
                 {REPORT_LANGUAGES.map((lang) => (
                   <option key={lang} value={lang === 'All / Not specific' ? '' : lang}>

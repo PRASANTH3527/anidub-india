@@ -72,8 +72,8 @@ const REGIONAL_FOOTER_LANGUAGES = [
   { name: 'Hindi', slug: 'hindi', native: 'हिन्दी' },
   { name: 'Telugu', slug: 'telugu', native: 'తెలుగు' },
   { name: 'Malayalam', slug: 'malayalam', native: 'മലയാളം' },
-  { name: 'Bengali', slug: 'bengali', native: 'বাংলা' },
   { name: 'Kannada', slug: 'kannada', native: 'ಕನ್ನಡ' },
+  { name: 'Bengali', slug: 'bengali', native: 'বাংলা' },
 ] as const;
 
 export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
@@ -374,7 +374,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
 
             <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-[11px] sm:text-[12px] text-[var(--text-secondary)]">
               <span className="font-medium text-[var(--text-primary)]/90">
-                © 2026 AniDub India. All rights reserved.
+                © {new Date().getFullYear()} AniDub India. All rights reserved.
               </span>
               {showFullDirectory && (
                 <>

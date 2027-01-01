@@ -1,5 +1,6 @@
 import React from 'react';
 import { Download, Share, PlusSquare, Smartphone, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { usePwaInstall } from '../hooks/usePWAInstall';
 
 export interface PwaInstallGuideModalProps {
@@ -13,13 +14,14 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
   onClose,
   isIos = false,
 }) => {
+  const { t } = useTranslation(['common']);
   if (!isOpen) return null;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Install AniDub India App"
+      aria-label={t('common:pwa.installTitle', 'Install AniDub India App')}
       data-testid="pwa-install-guide-modal"
       className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm text-[var(--text-primary)]"
     >
@@ -31,7 +33,7 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
             </div>
             <div>
               <h3 className="text-[16px] font-extrabold text-[var(--text-primary)]">
-                Install AniDub India App
+                {t('common:pwa.installTitle', 'Install AniDub India App')}
               </h3>
               <p className="text-[12px] text-[var(--text-secondary)]">
                 Full-screen home screen experience — no Play Store needed
@@ -103,6 +105,7 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
 };
 
 export const PwaInstallBanner: React.FC = () => {
+  const { t } = useTranslation(['common']);
   const {
     isStandalone,
     isIos,
@@ -129,10 +132,10 @@ export const PwaInstallBanner: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <div className="text-[12px] sm:text-[13px] font-bold text-[var(--text-primary)] truncate">
-                  Install AniDub India App
+                  {t('common:pwa.installTitle', 'Install AniDub India App')}
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                  Fast, standalone regional dub tracker on your Home Screen
+                  {t('common:pwa.installSubtitle', 'Fast, standalone regional dub tracker on your Home Screen')}
                 </div>
               </div>
             </div>
@@ -145,12 +148,12 @@ export const PwaInstallBanner: React.FC = () => {
                 className="min-h-[36px] px-3 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11px] sm:text-[12px] font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Install</span>
+                <span>{t('common:pwa.installCta', 'Install')}</span>
               </button>
               <button
                 type="button"
                 onClick={dismissBanner}
-                aria-label="Dismiss install app banner"
+                aria-label={t('common:pwa.dismissAriaLabel', 'Dismiss install app banner')}
                 data-testid="pwa-banner-dismiss-btn"
                 className="w-8 h-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
               >

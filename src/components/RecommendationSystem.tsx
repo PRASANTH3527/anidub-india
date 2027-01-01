@@ -24,7 +24,7 @@ export interface RecommendationSystemProps {
   onToggleMySubscriptionsEnabled?: (enabled: boolean) => void;
 }
 
-const DUB_LANGUAGES = ['All', 'Tamil', 'Hindi', 'Telugu', 'Malayalam'] as const;
+const DUB_LANGUAGES = ['All', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Kannada', 'Bengali'] as const;
 const MOOD_GENRES = ['All', 'Action', 'Fantasy', 'Comedy', 'Sci-Fi', 'Romance', 'Drama'] as const;
 const LENGTH_FILTERS = [
   { id: 'any', label: 'Any Length' },

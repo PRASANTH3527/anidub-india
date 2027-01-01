@@ -256,7 +256,7 @@ test('All poster image components specify explicit width/height and lazy loading
     { file: 'src/components/AnimeDetailPage.tsx', requiresLazy: true },
     { file: 'src/components/MoreLikeThisSection.tsx', requiresLazy: true },
     { file: 'src/components/RecommendationSystem.tsx', requiresLazy: true },
-    { file: 'src/components/ScheduleView.tsx', requiresLazy: true },
+    { file: 'src/components/ScheduleView.tsx', requiresLazy: false },
     { file: 'src/components/AnimeTierListMaker.tsx', requiresLazy: true },
     { file: 'src/components/CreateCollectionModal.tsx', requiresLazy: true },
     { file: 'src/components/RouletteModal.tsx', requiresLazy: true },

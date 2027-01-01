@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   DEFAULT_CUSTOM_CONFIG,
+  DEFAULT_DARK_THEME_ID,
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_PERSISTED_THEME_STATE,
   DEFAULT_THEME_ID,
@@ -252,10 +253,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           custom: { ...prev.custom, enabled: false },
         };
       }
-      const nextDark =
-        THEME_BY_ID[prev.lastDarkThemeId]?.mode === 'dark'
-          ? prev.lastDarkThemeId
-          : DEFAULT_THEME_ID;
+      const nextDark = DEFAULT_DARK_THEME_ID;
       return {
         ...prev,
         themeId: nextDark,

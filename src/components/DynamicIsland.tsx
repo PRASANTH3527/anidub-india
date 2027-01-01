@@ -28,7 +28,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   return (
     <div
       data-testid="eclipse-toast-container"
-      className="fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:top-4 left-0 right-0 z-[100] flex justify-center pointer-events-none px-3 sm:px-4 font-sans"
+      className="fixed top-[calc(env(safe-area-inset-top,0px)+4.1rem)] lg:top-[4.6rem] left-0 right-0 z-[100] flex justify-center pointer-events-none px-3 sm:px-4 font-sans"
     >
       <AnimatePresence>
         {toast && (

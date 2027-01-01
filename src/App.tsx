@@ -1169,6 +1169,20 @@ export default function App() {
     writeWatchlistToStorage(nextIds, ownerTag);
 
     if (!isCurrentlySaved) {
+      // Ensure newly bookmarked unwatched titles default to 'Plan to Watch'
+      try {
+        const localProgress = readLocalProgressSnapshot(ownerTag);
+        const existingProg = localProgress[idNum];
+        const watchedCount = Number(existingProg?.episode || 0);
+        const savedMap = JSON.parse(localStorage.getItem('anidub_watchlist_status_v2') || '{}');
+        if (!savedMap[String(idNum)] && watchedCount <= 0 && !existingProg?.completed) {
+          savedMap[String(idNum)] = 'Plan to Watch';
+          localStorage.setItem('anidub_watchlist_status_v2', JSON.stringify(savedMap));
+          setAnimeLibraryStatus(idNum, 'plan_to_watch', ownerTag);
+        }
+      } catch {
+        // Ignore storage errors
+      }
       const matched = findLoadedAnimeBySlugOrId(idNum);
       if (matched) {
         recordAnimeAffinityAction(matched, 'bookmark');
@@ -1542,8 +1556,14 @@ export default function App() {
         />
       )}
 
-      {/* COMPACT DISMISSIBLE PWA INSTALL BANNER */}
-      {!isAdminRouteActive && activeTab !== 'chat' && <PwaInstallBanner />}
+      {/* COMPACT DISMISSIBLE PWA INSTALL BANNER (primary views only; never crowds secondary tool/legal pages) */}
+      {!isAdminRouteActive &&
+        (activeTab === 'explore' ||
+          activeTab === 'catalog' ||
+          activeTab === 'schedule' ||
+          activeTab === 'watchlist' ||
+          activeTab === 'library' ||
+          activeTab === 'profile') && <PwaInstallBanner />}
 
       {/* 2. ADMIN DASHBOARD (Protected strictly by Clerk Admin Auth) */}
       {isAdminWorkspaceMounted && (
@@ -1982,7 +2002,7 @@ export default function App() {
 
             {/* PUBLIC LEGAL PAGES: PRIVACY POLICY (/privacy), TERMS (/terms) & COPYRIGHT/TAKEDOWN (/copyright) */}
             {(activeTab === 'privacy' || activeTab === 'copyright' || activeTab === 'terms') && (
-              <Suspense fallback={<ViewLoadingFallback />}>
+              <Suspense fallback={<ViewLoadingFallback tab="legal" />}>
                 <LegalPage
                   page={
                     activeTab === 'copyright'

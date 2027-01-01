@@ -342,6 +342,14 @@ export function normalizeWatchlistProp(
           const norm = normalizeAnimeRecord(entry);
           byId.set(String(norm.id), norm);
         }
+        const isCatalogAnimeObject = Boolean(
+          (entry as any).title ||
+            (entry as any).cover_image ||
+            (entry as any).poster ||
+            (entry as any).languages !== undefined ||
+            (entry as any).episodes_count !== undefined ||
+            (entry as any).episodesCount !== undefined
+        );
         const rawStatus = (entry as any).watchStatus || statusMap[id];
         const validStatuses: WatchlistStatus[] = [
           'Watching',
@@ -353,7 +361,7 @@ export function normalizeWatchlistProp(
         ];
         const status: WatchlistStatus = validStatuses.includes(rawStatus)
           ? rawStatus
-          : validStatuses.includes((entry as any).status)
+          : !isCatalogAnimeObject && validStatuses.includes((entry as any).status)
             ? (entry as any).status
             : 'Plan to Watch';
         items.push({

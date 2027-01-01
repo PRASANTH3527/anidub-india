@@ -159,7 +159,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] mb-1">
             <Trophy className="w-3.5 h-3.5" />
-            <span>Interactive Ranking</span>
+            <span>{t('tools:tierList.interactiveRanking', 'Interactive Ranking')}</span>
           </div>
           <h1 className="text-[24px] sm:text-[30px] font-bold text-[var(--text-primary)] leading-[1.2] tracking-[-0.02em]">
             {t('tools:tierList.title', 'Regional Dub Tier List')}
@@ -175,17 +175,17 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
             onClick={handleUndo}
             disabled={historyStack.length === 0}
             aria-label="Undo last tier assignment"
-            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] disabled:opacity-65 disabled:cursor-not-allowed text-[var(--text-primary)] border border-[var(--border-strong)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
           >
             <Undo2 className="w-4 h-4 text-[var(--accent-primary)]" />
-            <span>Undo</span>
+            <span>{t('tools:tierList.undo', 'Undo')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowConfirmReset(true)}
             disabled={rankedIdsSet.size === 0}
-            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] disabled:opacity-65 disabled:cursor-not-allowed text-rose-600 dark:text-rose-400 border border-[var(--border-strong)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             <span>{t('tools:tierList.resetBoard', 'Reset')}</span>
@@ -197,7 +197,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
             className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center gap-2 transition-colors shadow-sm"
           >
             {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-            <span>{copiedShare ? 'Copied!' : 'Export / Share'}</span>
+            <span>{copiedShare ? t('tools:tierList.copied', 'Copied!') : t('tools:tierList.exportShare', 'Export / Share')}</span>
           </button>
         </div>
       </div>
@@ -233,7 +233,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
             </>
           ) : (
             <div className="text-[13px] text-[var(--text-secondary)]">
-              Select any anime poster below to quickly rank it into <strong className="text-[var(--text-primary)]">S, A, B, C, or D</strong> tier.
+              {t('tools:tierList.selectPosterHint', 'Select any anime poster below to quickly rank it into')} <strong className="text-[var(--text-primary)]">S, A, B, C, or D</strong> {t('tools:tierList.tierSuffix', 'tier.')}
             </div>
           )}
         </div>
@@ -256,7 +256,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
               onClick={() => assignToTier(selectedAnimeId, 'UNRANKED')}
               className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-surface)] text-[#F87171] border border-[var(--border-subtle)] text-[12px] font-semibold"
             >
-              Unrank
+              {t('tools:tierList.unrank', 'Unrank')}
             </button>
           )}
           {selectedAnimeId && (
@@ -332,7 +332,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
                   })
                 ) : (
                   <span className="text-[12px] text-[var(--text-secondary)] pl-2">
-                    Drop or tap-assign {tier.label}-tier anime here
+                    {t('tools:tierList.dropOrTapAssign', { tier: tier.label, defaultValue: `Drop or tap-assign ${tier.label}-tier anime here.` })}
                   </span>
                 )}
               </div>
@@ -346,10 +346,10 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-[16px] sm:text-[18px] font-bold text-[var(--text-primary)]">
-              Unranked Anime Pool ({filteredUnrankedPool.length})
+              {t('tools:tierList.unrankedPool', { count: filteredUnrankedPool.length, defaultValue: `Unranked Anime Pool (${filteredUnrankedPool.length})` })}
             </h2>
             <p className="text-[12px] text-[var(--text-secondary)]">
-              Tap a poster to highlight it, then tap S / A / B / C / D above
+              {t('tools:tierList.tapPosterHint', 'Tap a poster to highlight it, then tap S / A / B / C / D above')}
             </p>
           </div>
 
@@ -390,7 +390,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
                   setSearchQuery(e.target.value);
                   setPoolVisibleCount(24);
                 }}
-                placeholder="Search unranked pool..."
+                placeholder={t('tools:tierList.searchUnrankedPlaceholder', 'Search unranked pool...')}
                 className="w-full min-h-[44px] pl-9 pr-4 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
@@ -444,7 +444,7 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
             >
               <Plus className="w-4 h-4" />
               <span>
-                Load more ({filteredUnrankedPool.length - poolVisibleCount} remaining)
+                {t('tools:tierList.loadMore', { count: filteredUnrankedPool.length - poolVisibleCount, defaultValue: `Load more (${filteredUnrankedPool.length - poolVisibleCount} remaining)` })}
               </span>
             </button>
           </div>
@@ -454,9 +454,9 @@ export const AnimeTierListMaker: React.FC<AnimeTierListMakerProps> = ({
       {/* Protected Reset Confirmation */}
       <ConfirmDialog
         open={showConfirmReset}
-        title="Reset Tier List?"
-        description="Clear all S–D tier rankings and return all anime to the unranked pool?"
-        confirmLabel="Reset Tiers"
+        title={t('tools:tierList.resetDialogTitle', 'Reset Tier List?')}
+        description={t('tools:tierList.resetDialogDesc', 'Clear all S–D tier rankings and return all anime to the unranked pool?')}
+        confirmLabel={t('tools:tierList.resetConfirm', 'Reset Tiers')}
         isDestructive={true}
         onCancel={() => setShowConfirmReset(false)}
         onConfirm={handleConfirmReset}

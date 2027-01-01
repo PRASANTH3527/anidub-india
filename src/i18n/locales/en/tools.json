@@ -10,8 +10,23 @@
   "tierList": {
     "title": "Anime Tier List Maker",
     "subtitle": "Rank your favorite Indian dubbed anime and export your board",
+    "interactiveRanking": "Interactive Ranking",
+    "undo": "Undo",
     "resetBoard": "Reset Board",
-    "tapToAssign": "Tap a tier to assign selected anime"
+    "exportShare": "Export / Share",
+    "copied": "Copied!",
+    "tapToAssign": "Tap a tier to assign selected anime",
+    "dropOrTapAssign": "Drop or tap-assign {{tier}}-tier anime here.",
+    "unrankedPool": "Unranked Anime Pool ({{count}})",
+    "tapPosterHint": "Tap a poster to highlight it, then tap S / A / B / C / D above",
+    "searchUnrankedPlaceholder": "Search unranked pool...",
+    "selectPosterHint": "Select any anime poster below to quickly rank it into",
+    "tierSuffix": "tier.",
+    "unrank": "Unrank",
+    "loadMore": "Load more ({{count}} remaining)",
+    "resetDialogTitle": "Reset Tier List?",
+    "resetDialogDesc": "Clear all S–D tier rankings and return all anime to the unranked pool?",
+    "resetConfirm": "Reset Tiers"
   },
   "matchmaker": {
     "title": "For You Matchmaker",

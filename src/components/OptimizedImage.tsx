@@ -105,6 +105,7 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
       decoding={perfAttrs.decoding}
       fetchPriority={perfAttrs.fetchPriority}
       sizes={perfAttrs.sizes}
+      referrerPolicy={rest.referrerPolicy ?? 'no-referrer'}
       style={fillStyles}
       className={className}
       onError={(e) => {

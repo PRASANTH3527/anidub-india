@@ -57,5 +57,11 @@
     "dmca": "DMCA / कॉपीराइट नीति",
     "madeForFans": "भारतीय एनीमे प्रशंसकों के लिए आधिकारिक OTT निर्देशिका",
     "dubbedAnimeSuffix": "{{language}} डब्ड एनीमे"
+  },
+  "pwa": {
+    "installTitle": "AniDub India ऐप इंस्टॉल करें",
+    "installSubtitle": "अपनी होम स्क्रीन पर तेज़ क्षेत्रीय डब ट्रैकर",
+    "installCta": "इंस्टॉल करें",
+    "dismissAriaLabel": "इंस्टॉल बैनर बंद करें"
   }
 }

@@ -50,5 +50,6 @@
     "soft": "ಮೃದು (20px)",
     "copyJson": "ಥೀಮ್ JSON ನಕಲಿಸಿ",
     "resetDefault": "ಡೀಫಾಲ್ಟ್‌ಗೆ ಮರುಹೊಂದಿಸಿ"
-  }
+  },
+  "notificationsGuestSubtitle": "ಅಧಿಸೂಚನೆಗಳನ್ನು ನಿರ್ವಹಿಸಲು ಸೈನ್ ಇನ್ ಮಾಡಿ"
 }

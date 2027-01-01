@@ -50,5 +50,6 @@
     "soft": "मुलायम (20px)",
     "copyJson": "थीम JSON कॉपी करें",
     "resetDefault": "डिफ़ॉल्ट पर रीसेट"
-  }
+  },
+  "notificationsGuestSubtitle": "सूचनाएँ प्रबंधित करने के लिए साइन इन करें"
 }

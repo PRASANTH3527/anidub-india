@@ -142,6 +142,36 @@ export const ChatPageSkeleton: React.FC = () => (
   </div>
 );
 
+export const LegalPageSkeleton: React.FC = () => (
+  <div
+    data-testid="legal-page-skeleton"
+    className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
+  >
+    <div className="space-y-3">
+      <div className="h-4 w-36 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] animate-shimmer" />
+      <div className="h-9 w-2/3 max-w-md rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] animate-shimmer" />
+      <div className="h-4 w-full max-w-xl rounded-[8px] bg-[var(--bg-elevated)] animate-shimmer" />
+    </div>
+    <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6">
+      <div className="hidden lg:block rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-2.5 h-fit">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div key={idx} className="h-4 rounded-[6px] bg-[var(--bg-elevated)] animate-shimmer" />
+        ))}
+      </div>
+      <div className="rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 sm:p-8 space-y-5">
+        {Array.from({ length: 4 }).map((_, sectionIdx) => (
+          <div key={sectionIdx} className="space-y-2.5">
+            <div className="h-5 w-48 rounded-[8px] bg-[var(--bg-elevated)] animate-shimmer" />
+            <div className="h-3.5 w-full rounded-[6px] bg-[var(--bg-elevated)]/80 animate-shimmer" />
+            <div className="h-3.5 w-11/12 rounded-[6px] bg-[var(--bg-elevated)]/80 animate-shimmer" />
+            <div className="h-3.5 w-4/5 rounded-[6px] bg-[var(--bg-elevated)]/80 animate-shimmer" />
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+);
+
 export const PageViewSkeleton: React.FC<{ tab?: string }> = ({ tab }) => {
   switch (tab) {
     case 'schedule':
@@ -153,6 +183,12 @@ export const PageViewSkeleton: React.FC<{ tab?: string }> = ({ tab }) => {
       return <ProfilePageSkeleton />;
     case 'chat':
       return <ChatPageSkeleton />;
+    case 'privacy':
+    case 'terms':
+    case 'copyright':
+    case 'dmca':
+    case 'legal':
+      return <LegalPageSkeleton />;
     default:
       return (
         <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 space-y-4">

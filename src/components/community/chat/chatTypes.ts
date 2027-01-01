@@ -148,8 +148,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.tamil',
     fallback: 'Tamil Lounge',
-    shortTag: 'தமிழ்',
-    badgeText: 'த',
+    shortTag: 'தமிழ் · TA',
+    badgeText: 'TA',
     iconTintClass:
       'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30',
     subtitle: 'Tamil dub drops, voice cast reviews & Crunchyroll / JioHotstar',
@@ -164,8 +164,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.hindi',
     fallback: 'Hindi Lounge',
-    shortTag: 'हिन्दी',
-    badgeText: 'हि',
+    shortTag: 'हिन्दी · HI',
+    badgeText: 'HI',
     iconTintClass:
       'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30',
     subtitle: 'Hindi simulcasts, voice actors & weekly OTT episode threads',
@@ -179,8 +179,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.telugu',
     fallback: 'Telugu Lounge',
-    shortTag: 'తెలుగు',
-    badgeText: 'తె',
+    shortTag: 'తెలుగు · TE',
+    badgeText: 'TE',
     iconTintClass:
       'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
     subtitle: 'Telugu dub releases, voice cast appreciation & OTT updates',
@@ -194,8 +194,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.malayalam',
     fallback: 'Malayalam Lounge',
-    shortTag: 'മലയാളം',
-    badgeText: 'മ',
+    shortTag: 'മലയാളം · ML',
+    badgeText: 'ML',
     iconTintClass:
       'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
     subtitle: 'Malayalam anime dub releases, news & community picks',
@@ -208,8 +208,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.kannada',
     fallback: 'Kannada Lounge',
-    shortTag: 'ಕನ್ನಡ',
-    badgeText: 'ಕ',
+    shortTag: 'ಕನ್ನಡ · KN',
+    badgeText: 'KN',
     iconTintClass:
       'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
     subtitle: 'Kannada anime dub fans, regional voice cast wishes & OTT picks',
@@ -223,8 +223,8 @@ export const CHAT_DIRECTORY_ROOMS: ChatRoomConfig[] = [
     section: 'regional',
     key: 'community:rooms.bengali',
     fallback: 'Bengali Lounge',
-    shortTag: 'বাংলা',
-    badgeText: 'বা',
+    shortTag: 'বাংলা · BN',
+    badgeText: 'BN',
     iconTintClass:
       'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30',
     subtitle: 'Bengali anime dub fans, regional streaming updates & top picks',
@@ -362,9 +362,10 @@ export function formatMessageDateSeparator(isoOrDate?: string | null): string {
   if (targetKey === todayKey) return 'Today';
   if (targetKey === yesterdayKey) return 'Yesterday';
 
-  return parsed.toLocaleDateString([], {
-    month: 'short',
+  return parsed.toLocaleDateString('en-IN', {
     day: 'numeric',
+    month: 'short',
+    year: 'numeric',
   });
 }
 

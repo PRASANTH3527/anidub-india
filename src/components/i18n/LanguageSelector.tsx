@@ -20,7 +20,7 @@ const LanguageListBody: React.FC<LanguageListBodyProps> = ({
   autoFocusSearch = false,
   compact = false,
 }) => {
-  const { t } = useTranslation(['common']);
+  const { t, i18n } = useTranslation(['common']);
   const {
     preference,
     language,
@@ -50,10 +50,11 @@ const LanguageListBody: React.FC<LanguageListBodyProps> = ({
     const matched = searchLanguages('', false).find((item) => item.code === resolvedCode);
     const label = matched ? `${matched.nativeName}` : resolvedCode.toUpperCase();
 
+    const nextT = i18n.getFixedT(resolvedCode, 'common');
     if (nextPref === 'auto') {
       showToast(
-        t('common:languageSelector.switchedToastTitle', 'Language Updated'),
-        t('common:languageSelector.autoSwitchedToastBody', {
+        nextT('languageSelector.switchedToastTitle', 'Language Updated'),
+        nextT('languageSelector.autoSwitchedToastBody', {
           language: label,
           defaultValue: `Using device language (${label})`,
         }),
@@ -61,8 +62,8 @@ const LanguageListBody: React.FC<LanguageListBodyProps> = ({
       );
     } else {
       showToast(
-        t('common:languageSelector.switchedToastTitle', 'Language Updated'),
-        t('common:languageSelector.switchedToastBody', {
+        nextT('languageSelector.switchedToastTitle', 'Language Updated'),
+        nextT('languageSelector.switchedToastBody', {
           language: label,
           defaultValue: `Interface switched to ${label}`,
         }),

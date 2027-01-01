@@ -460,6 +460,14 @@ export function ProfileView({
   };
 
   const handleToggleNotifications = () => {
+    if (!user) {
+      if (onOpenAuth) {
+        onOpenAuth();
+      } else if (onShowToast) {
+        onShowToast('Sign in to manage notifications', 'info');
+      }
+      return;
+    }
     const next = !notificationsEnabled;
     setNotificationsEnabled(next);
     try {
@@ -833,10 +841,10 @@ export function ProfileView({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Install AniDub India App
+                    {t('common:pwa.installTitle', 'Install AniDub India App')}
                   </div>
                   <div className="text-[12px] text-[var(--text-secondary)] truncate">
-                    Add to Home Screen for an instant full-screen mobile app experience
+                    {t('common:pwa.installSubtitle', 'Add to Home Screen for an instant full-screen mobile app experience')}
                   </div>
                 </div>
               </div>
@@ -962,27 +970,35 @@ export function ProfileView({
                 {t('profile:notificationsTitle', 'Notifications & Notification Preferences')}
               </div>
               <div className="text-[12px] text-[var(--text-secondary)]">
-                {t(
-                  'profile:notificationsSubtitle',
-                  'Weekly Simulcast Drops & Notification Sound Chime for followed regional dubs'
-                )}
+                {user
+                  ? t(
+                      'profile:notificationsSubtitle',
+                      'Weekly Simulcast Drops & Notification Sound Chime for followed regional dubs'
+                    )
+                  : t(
+                      'profile:notificationsGuestSubtitle',
+                      'Sign in to manage notifications'
+                    )}
               </div>
             </div>
           </div>
           <button
             type="button"
             role="switch"
-            aria-checked={notificationsEnabled}
+            aria-checked={Boolean(user && notificationsEnabled)}
+            data-testid="profile-notifications-toggle"
             onClick={handleToggleNotifications}
             className={`min-h-[44px] px-4 rounded-[10px] text-[12px] font-bold border transition-colors shrink-0 cursor-pointer ${
-              notificationsEnabled
+              user && notificationsEnabled
                 ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-hover)] border-[var(--accent-primary)]/40'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
             }`}
           >
-            {notificationsEnabled
-              ? t('common:enabled', 'Enabled')
-              : t('common:disabled', 'Disabled')}
+            {user
+              ? notificationsEnabled
+                ? t('common:enabled', 'Enabled')
+                : t('common:disabled', 'Disabled')
+              : t('common:off', 'Off')}
           </button>
         </div>
 

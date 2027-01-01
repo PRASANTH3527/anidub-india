@@ -10,7 +10,7 @@ import {
 const WHOLE_SCORE_VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 export interface HalfPointRatingPickerProps {
-  score: number;
+  score: number | null;
   onChangeScore: (nextScore: number) => void;
   verdictLabel: string;
   headingLabel: string;
@@ -28,7 +28,8 @@ export interface HalfPointRatingPickerProps {
 /**
  * Mobile-friendly 1–10 rating picker with synced half-point (.5) support:
  * - Spacious 2×5 (sm: 1×10) whole-number tap grid
- * - Compact `+0.5` toggle pill right beside the live score badge (auto-disabled at 10)
+ * - Neutral unselected state when `score === null`
+ * - Compact `+0.5` toggle pill right beside the live score badge (auto-disabled at 10 or unselected)
  * - Sleek `step="0.5"` range slider directly under the grid, fully synced with buttons & pill
  */
 export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
@@ -46,10 +47,19 @@ export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
   displayScoreOverride,
 }) => {
   const [poppedScore, setPoppedScore] = useState<number | null>(null);
-  const { snapped, base, hasHalf, canToggleHalf } = decomposeHalfPointScore(score);
-  const effectiveDisplay = displayScoreOverride !== undefined ? displayScoreOverride : snapped;
-  const formattedScore = formatRatingScore(effectiveDisplay);
-  const sliderFillPct = ((snapped - 1) / 9) * 100;
+  const hasSelection = score !== null && Number.isFinite(score);
+  const decomposed = hasSelection ? decomposeHalfPointScore(score) : null;
+  const snapped = decomposed ? decomposed.snapped : 1;
+  const base = decomposed ? decomposed.base : 0;
+  const hasHalf = decomposed ? decomposed.hasHalf : false;
+  const canToggleHalf = decomposed ? decomposed.canToggleHalf : false;
+  const effectiveDisplay = hasSelection
+    ? displayScoreOverride !== undefined
+      ? displayScoreOverride
+      : snapped
+    : null;
+  const formattedScore = effectiveDisplay !== null ? formatRatingScore(effectiveDisplay) : '';
+  const sliderFillPct = hasSelection ? ((snapped - 1) / 9) * 100 : 0;
 
   return (
     <div className="space-y-2.5">
@@ -61,16 +71,33 @@ export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
 
         <div className="flex items-center gap-1.5 flex-wrap">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 min-h-[30px] rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-            <Star className="w-3.5 h-3.5 text-[#D97706] dark:text-[#FBBF24] fill-current shrink-0" />
-            <span
-              data-testid={scoreBadgeTestId}
-              className="text-[13px] font-extrabold text-[var(--text-primary)] tabular-nums"
-            >
-              {formattedScore} / 10
-            </span>
-            <span className="text-[11px] font-bold text-[var(--accent-primary)]">
-              · {verdictLabel}
-            </span>
+            <Star
+              className={`w-3.5 h-3.5 shrink-0 ${
+                hasSelection
+                  ? 'text-[#D97706] dark:text-[#FBBF24] fill-current'
+                  : 'text-[var(--text-muted)]'
+              }`}
+            />
+            {hasSelection ? (
+              <>
+                <span
+                  data-testid={scoreBadgeTestId}
+                  className="text-[13px] font-extrabold text-[var(--text-primary)] tabular-nums"
+                >
+                  {formattedScore} / 10
+                </span>
+                <span className="text-[11px] font-bold text-[var(--accent-primary)]">
+                  · {verdictLabel}
+                </span>
+              </>
+            ) : (
+              <span
+                data-testid={scoreBadgeTestId}
+                className="text-[12px] font-semibold text-[var(--text-secondary)]"
+              >
+                Select a score
+              </span>
+            )}
           </div>
 
           <button
@@ -78,14 +105,19 @@ export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
             disabled={!canToggleHalf}
             aria-pressed={hasHalf}
             aria-label={
-              canToggleHalf
-                ? hasHalf
-                  ? `Remove half point from ${base}.5`
-                  : `Add half point to ${base} for ${base}.5`
-                : 'Half-point toggle disabled at maximum score 10'
+              !hasSelection
+                ? 'Choose a base score before adding half a point'
+                : canToggleHalf
+                  ? hasHalf
+                    ? `Remove half point from ${base}.5`
+                    : `Add half point to ${base} for ${base}.5`
+                  : 'Half-point toggle disabled at maximum score 10'
             }
             data-testid={halfToggleTestId}
-            onClick={() => onChangeScore(toggleHalfPointOnScore(score))}
+            onClick={() => {
+              if (!hasSelection) return;
+              onChangeScore(toggleHalfPointOnScore(score));
+            }}
             className={`min-h-[30px] px-2.5 rounded-[7px] border text-[11.5px] font-extrabold tabular-nums inline-flex items-center justify-center transition-all duration-150 active:scale-[0.96] ${
               !canToggleHalf
                 ? 'opacity-40 cursor-not-allowed bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)]'
@@ -106,8 +138,8 @@ export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
         className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
       >
         {WHOLE_SCORE_VALUES.map((val) => {
-          const isSelected = base === val;
-          const isFilledUpTo = val <= base;
+          const isSelected = hasSelection && base === val;
+          const isFilledUpTo = hasSelection && val <= base;
           const isPopped = poppedScore === val;
           return (
             <button
@@ -151,7 +183,9 @@ export const HalfPointRatingPicker: React.FC<HalfPointRatingPickerProps> = ({
           step={0.5}
           value={snapped}
           aria-label={sliderAriaLabel}
-          aria-valuetext={`${formattedScore} out of 10, ${verdictLabel}`}
+          aria-valuetext={
+            hasSelection ? `${formattedScore} out of 10, ${verdictLabel}` : 'No score selected'
+          }
           onChange={(e) => onChangeScore(normalizeHalfPointScore(Number(e.target.value), snapped))}
           style={{
             background: `linear-gradient(to right, var(--accent-primary) 0%, var(--accent-primary) ${sliderFillPct}%, var(--bg-surface) ${sliderFillPct}%, var(--bg-surface) 100%)`,

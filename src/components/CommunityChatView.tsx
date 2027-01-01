@@ -1461,32 +1461,33 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             </button>
           )}
 
-          {/* Active Community Members Avatar Pills */}
-          {liveCreatorsList.map((creator) => (
-            <button
-              key={creator.handle}
-              type="button"
-              data-testid={`creator-circle-${creator.handle}`}
-              onClick={() => handleOpenProfile(creator.handle)}
-              className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-            >
-              <span className="relative w-6 h-6 rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
-                {creator.avatar ? (
-                  <img
-                    src={creator.avatar}
-                    alt={creator.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
-                )}
-              </span>
-              <span className="text-[11.5px] font-semibold text-[var(--text-secondary)] truncate max-w-[96px]">
-                @{creator.handle}
-              </span>
-            </button>
-          ))}
+          {/* Active Community Members Avatar Pills (authenticated sessions only so guests never see a personal @handle chip next to Sign in) */}
+          {user?.id &&
+            liveCreatorsList.map((creator) => (
+              <button
+                key={creator.handle}
+                type="button"
+                data-testid={`creator-circle-${creator.handle}`}
+                onClick={() => handleOpenProfile(creator.handle)}
+                className="h-9 pl-1.5 pr-2.5 rounded-full bg-[var(--bg-elevated)]/70 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+              >
+                <span className="relative w-6 h-6 rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-[var(--accent-primary)] overflow-hidden shrink-0">
+                  {creator.avatar ? (
+                    <img
+                      src={creator.avatar}
+                      alt={creator.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span>{creator.displayName.slice(0, 2).toUpperCase()}</span>
+                  )}
+                </span>
+                <span className="text-[11.5px] font-semibold text-[var(--text-secondary)] truncate max-w-[96px]">
+                  @{creator.handle}
+                </span>
+              </button>
+            ))}
         </div>
 
         <button

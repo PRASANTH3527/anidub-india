@@ -58,7 +58,8 @@ export const LANGUAGE_REGISTRY: readonly LanguageMetadata[] = [
     nativeName: 'English',
     shortBadge: 'EN',
     dir: 'ltr',
-    fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
+    fontFamily:
+      "'Inter', 'Noto Sans Tamil', 'Noto Sans Devanagari', 'Noto Sans Telugu', 'Noto Sans Malayalam', 'Noto Sans Kannada', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif",
     enabled: true,
     regionLabel: 'India / Global',
   },

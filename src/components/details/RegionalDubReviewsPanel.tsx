@@ -211,7 +211,8 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
   const [selectedFormLang, setSelectedFormLang] = useState<string>(() =>
     resolvePreferredInitialLanguage(selectableLanguages)
   );
-  const [scores, setScores] = useState<DubReviewScores>(() => buildQuickDubScores(9));
+  const [scores, setScores] = useState<DubReviewScores>(() => buildQuickDubScores(8));
+  const [hasSelectedScore, setHasSelectedScore] = useState<boolean>(false);
   const [showDetailedSliders, setShowDetailedSliders] = useState<boolean>(false);
   const [isEditingExisting, setIsEditingExisting] = useState<boolean>(false);
   const [reviewText, setReviewText] = useState<string>('');
@@ -254,21 +255,24 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
       });
       setReviewText(existingUserReviewForLang.review_text || '');
       setHasSpoilers(Boolean(existingUserReviewForLang.has_spoilers));
+      setHasSelectedScore(true);
       setIsEditingExisting(true);
     }
   }, [forceOpenEditCounter, existingUserReviewForLang]);
 
   const liveOverallScore = useMemo(() => computeOverallDubScore(scores), [scores]);
   const verdictLabel = useMemo(
-    () => getDubScoreVerdictLabel(liveOverallScore),
-    [liveOverallScore]
+    () => (hasSelectedScore ? getDubScoreVerdictLabel(liveOverallScore) : ''),
+    [hasSelectedScore, liveOverallScore]
   );
 
   const handleQuickScoreChange = (scoreValue: number) => {
+    setHasSelectedScore(true);
     setScores(buildQuickDubScores(scoreValue));
   };
 
   const handleSliderChange = (key: DubReviewDimensionKey, value: number) => {
+    setHasSelectedScore(true);
     const normalized = normalizeHalfPointScore(value, 8);
     setScores((prev) => ({ ...prev, [key]: normalized }));
   };
@@ -281,6 +285,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
       lip_sync: normalizeHalfPointScore(review.lip_sync, 8),
       emotional_delivery: normalizeHalfPointScore(review.emotional_delivery, 8),
     });
+    setHasSelectedScore(true);
     setReviewText(review.review_text || '');
     setHasSpoilers(Boolean(review.has_spoilers));
     setIsEditingExisting(true);
@@ -291,6 +296,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
     retryPayload?: DubReviewSubmitPayload | null
   ) => {
     if (e) e.preventDefault();
+    if (!retryPayload && !hasSelectedScore) return;
     const payload: DubReviewSubmitPayload = retryPayload || {
       dub_language: selectedFormLang,
       ...scores,
@@ -488,8 +494,8 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
           {/* Step 2: Thumb-Friendly 1–10 + Half-Point (.5) Score Selector */}
           <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-2.5">
             <HalfPointRatingPicker
-              score={liveOverallScore}
-              displayScoreOverride={liveOverallScore}
+              score={hasSelectedScore ? liveOverallScore : null}
+              displayScoreOverride={hasSelectedScore ? liveOverallScore : undefined}
               onChangeScore={handleQuickScoreChange}
               verdictLabel={verdictLabel}
               headingLabel="2. Your Score:"
@@ -607,7 +613,7 @@ export const QuickDubRatingCard: React.FC<QuickDubRatingCardProps> = ({
 
               <button
                 type="submit"
-                disabled={submitState === 'posting'}
+                disabled={submitState === 'posting' || !hasSelectedScore}
                 data-testid="submit-dub-review-btn"
                 className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-on-primary)] font-bold text-[13px] inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] shrink-0 cursor-pointer shadow-xs"
               >

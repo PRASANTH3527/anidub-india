@@ -158,14 +158,14 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
           }`}
         />
 
-        <div className="relative flex items-center justify-between gap-1.5 w-full">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="relative flex items-center justify-between gap-2 w-full">
+          <div className="flex items-center gap-2 min-w-0">
             <div
-              className={`w-7.5 h-7.5 rounded-xl border flex items-center justify-center text-[13px] font-bold shrink-0 ${room.iconTintClass}`}
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center text-[13px] font-bold shrink-0 ${room.iconTintClass}`}
             >
               {room.badgeText}
             </div>
-            <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[9px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] truncate">
+            <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--accent-primary)] whitespace-nowrap shrink-0">
               {room.shortTag}
             </span>
           </div>
@@ -203,7 +203,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
 
         <div className="relative min-w-0 w-full">
           <div className="flex items-center gap-1.5">
-            <span className="text-[13.5px] font-bold text-[var(--text-primary)] truncate">
+            <span className="text-[13.5px] font-bold text-[var(--text-primary)] whitespace-normal leading-snug">
               {label}
             </span>
           </div>
@@ -345,7 +345,8 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
               data-testid="room-directory-search"
               value={directoryFilter}
               onChange={(e) => setDirectoryFilter(e.target.value)}
-              placeholder="Search rooms or anime threads..."
+              placeholder="Search rooms & anime..."
+              aria-label="Search rooms and anime threads"
               className="w-full h-10 pl-9 pr-8 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
             />
             {directoryFilter && (
@@ -462,7 +463,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
                     <span>Pinned &amp; Official</span>
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2">
                   {officialRooms.map(renderOfficialCard)}
                 </div>
               </div>

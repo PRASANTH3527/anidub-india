@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Calendar, Clock, RefreshCw, Tv, ChevronRight, Search, X, Globe } from 'lucide-react';
 import { Anime, normalizeAnimeList } from '../types';
 import { PlatformIcon } from './PlatformIcons';
-import { OptimizedImage } from './OptimizedImage';
 import { SchedulePageSkeleton } from './ui/EclipseState';
 import {
   countAiringSimulcasts,
@@ -65,6 +64,75 @@ function getLanguageAbbrev(lang: string): string {
   };
   return map[lang] || lang.slice(0, 3).toUpperCase();
 }
+
+export function collectSchedulePosterCandidates(anime: Partial<Anime> & Record<string, any>): string[] {
+  const rawList = [
+    anime.poster,
+    anime.cover_image,
+    anime.posterUrl,
+    anime.poster_url,
+    anime.image,
+    anime.banner_image,
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const val of rawList) {
+    const clean = typeof val === 'string' ? val.trim() : '';
+    if (!clean || clean === '/logo.png' || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+const SchedulePosterImage: React.FC<{ anime: Anime }> = ({ anime }) => {
+  const candidates = useMemo(() => collectSchedulePosterCandidates(anime), [anime]);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [allFailed, setAllFailed] = useState(false);
+
+  const candidatesKey = candidates.join('|');
+  useEffect(() => {
+    setCandidateIdx(0);
+    setAllFailed(false);
+  }, [candidatesKey]);
+
+  const currentSrc = !allFailed && candidates[candidateIdx] ? candidates[candidateIdx] : '';
+
+  if (!currentSrc) {
+    return (
+      <div
+        data-testid="schedule-poster-fallback"
+        aria-label={anime.title}
+        className="w-full h-full flex flex-col items-center justify-center p-1.5 text-center bg-gradient-to-br from-[#231942] via-[#1B1633] to-[#0F1020] text-[#E9E6FF]"
+      >
+        <Tv className="w-4 h-4 text-[#B49AF8] mb-1 shrink-0 opacity-85" />
+        <span className="text-[9px] font-bold leading-tight line-clamp-3 break-words">
+          {anime.title}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={currentSrc}
+      alt={anime.title}
+      width={144}
+      height={216}
+      loading="eager"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => {
+        if (candidateIdx + 1 < candidates.length) {
+          setCandidateIdx((prev) => prev + 1);
+        } else {
+          setAllFailed(true);
+        }
+      }}
+      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-180"
+    />
+  );
+};
 
 type ResolvedScheduleSlot = ResolvedAnimeScheduleSlot<Anime>;
 
@@ -289,15 +357,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       >
         {/* 2:3 Mini Poster */}
         <div className="w-16 sm:w-[72px] aspect-[2/3] rounded-[10px] overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
-          <OptimizedImage
-            src={anime.poster}
-            alt={anime.title}
-            width={144}
-            height={216}
-            loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-180"
-            aspectRatio="portrait"
-          />
+          <SchedulePosterImage anime={anime} />
         </div>
 
         {/* Details */}
@@ -391,13 +451,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div className="space-y-0.5">
               <span
                 data-testid="schedule-platform-airing-tag"
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10.5px] font-bold max-w-full"
+                title={airingPlatformTagText}
+                className="inline-flex items-start gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[#059669] dark:text-[#34D399] text-[10.5px] font-bold max-w-full"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
-                <span className="truncate">{airingPlatformTagText}</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0 mt-1" />
+                <span className="whitespace-normal break-words leading-snug">{airingPlatformTagText}</span>
               </span>
               {platformNote && (
-                <p className="text-[10.5px] text-[var(--text-muted)] line-clamp-1">
+                <p className="text-[10.5px] text-[var(--text-muted)] whitespace-normal break-words leading-relaxed">
                   {platformNote}
                 </p>
               )}

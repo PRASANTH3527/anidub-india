@@ -14,7 +14,7 @@ import {
   buildPublicLiveSqlClause,
   getAnimeModerationCapabilities,
 } from './moderationStatus';
-import { getEffectiveStatus, isEffectivelyAiring } from './animeStatus';
+import { getEffectiveStatus, isEffectivelyAiring, isPurelyUpcomingAnime } from './animeStatus';
 
 export interface DubHubPlatformMeta {
   slug: string;
@@ -88,8 +88,8 @@ export const DUB_HUB_LANGUAGES = [
   { slug: 'hindi', label: 'Hindi', native: 'हिन्दी' },
   { slug: 'telugu', label: 'Telugu', native: 'తెలుగు' },
   { slug: 'malayalam', label: 'Malayalam', native: 'മലയാളം' },
-  { slug: 'bengali', label: 'Bengali', native: 'বাংলা' },
   { slug: 'kannada', label: 'Kannada', native: 'ಕನ್ನಡ' },
+  { slug: 'bengali', label: 'Bengali', native: 'বাংলা' },
 ] as const;
 
 export const EXPLORE_QUICK_DUB_HUBS = [
@@ -467,6 +467,7 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
     sortBy?: DubHubSortBy;
     mediaType?: DubHubMediaType;
     upcomingOnly?: boolean;
+    excludePurelyUpcoming?: boolean;
     status?: 'ALL' | 'AIRING' | 'COMPLETED' | 'UPCOMING' | string;
     searchQuery?: string;
   }
@@ -529,6 +530,8 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
       } else if (rawStatus === 'completed' || rawStatus === 'finished') {
         if (getEffectiveStatus(anime) !== 'Completed') return false;
       }
+    } else if (options?.excludePurelyUpcoming && isPurelyUpcomingAnime(anime)) {
+      return false;
     }
 
     // 5. Optional Search Query
