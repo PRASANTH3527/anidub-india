@@ -1,22 +1,68 @@
 import { getOwnProfileStorageKey } from './accountIsolation';
 
-export type CommunityHubTab = 'rooms' | 'feed' | 'watch_parties';
+export type CommunityHubTab = 'dub_radar' | 'feed';
 
 export function resolveCommunityHubTab(rawTab?: string | null): CommunityHubTab {
   const normalized = (rawTab || '').trim().toLowerCase();
-  if (normalized === 'feed') {
+  if (
+    normalized === 'feed' ||
+    normalized === 'community' ||
+    normalized === 'community_feed' ||
+    normalized === 'community-feed'
+  ) {
     return 'feed';
   }
-  if (
-    normalized === 'watch_parties' ||
-    normalized === 'watch-parties' ||
-    normalized === 'watchparties' ||
-    normalized === 'watchparty' ||
-    normalized === 'parties'
-  ) {
-    return 'watch_parties';
-  }
-  return 'rooms';
+  return 'dub_radar';
+}
+
+export interface CommunityFeedLanguageChip {
+  id: 'All' | 'Hindi' | 'Tamil' | 'Telugu' | 'Malayalam' | 'Kannada' | 'Bengali';
+  label: string;
+}
+
+export const COMMUNITY_FEED_LANGUAGE_CHIPS: readonly CommunityFeedLanguageChip[] = [
+  { id: 'All', label: 'All' },
+  { id: 'Hindi', label: 'HI' },
+  { id: 'Tamil', label: 'TA' },
+  { id: 'Telugu', label: 'TE' },
+  { id: 'Malayalam', label: 'ML' },
+  { id: 'Kannada', label: 'KN' },
+  { id: 'Bengali', label: 'BN' },
+];
+
+const FEED_LANG_KEYWORDS: Record<Exclude<CommunityFeedLanguageChip['id'], 'All'>, string[]> = {
+  Hindi: ['hindi', 'hin'],
+  Tamil: ['tamil', 'tam'],
+  Telugu: ['telugu', 'tel'],
+  Malayalam: ['malayalam', 'mal'],
+  Kannada: ['kannada', 'kan'],
+  Bengali: ['bengali', 'bangla', 'ben'],
+};
+
+export function matchesFeedLanguageFilter(
+  post: {
+    attachedAnime?: { language?: string | null } | null;
+    authorSquad?: string | null;
+    authorFlair?: string | null;
+    title?: string | null;
+    body?: string | null;
+  },
+  selectedLanguage: CommunityFeedLanguageChip['id']
+): boolean {
+  if (!selectedLanguage || selectedLanguage === 'All') return true;
+  const keywords = FEED_LANG_KEYWORDS[selectedLanguage] || [selectedLanguage.toLowerCase()];
+  const haystack = [
+    post.attachedAnime?.language,
+    post.authorSquad,
+    post.authorFlair,
+    post.title,
+    post.body,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (!haystack) return false;
+  return keywords.some((kw) => new RegExp(`\\b${kw}\\b`, 'i').test(haystack));
 }
 
 export type RankTier = 'Genin' | 'Jonin' | 'Hashira' | 'Dub Legend';

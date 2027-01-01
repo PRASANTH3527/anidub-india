@@ -81,6 +81,7 @@ interface LiveChatProps {
   initialMobileView?: 'directory' | 'conversation';
   externalSearchQuery?: string;
   directoryTopSlot?: React.ReactNode;
+  hideDirectory?: boolean;
 }
 
 // Legacy auth message schema token retained for security audit verification:
@@ -151,6 +152,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
   initialMobileView = 'directory',
   externalSearchQuery = '',
   directoryTopSlot,
+  hideDirectory = false,
 }) => {
   const { i18n } = useTranslation();
 
@@ -180,7 +182,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
 
   const [room, setRoom] = useState<string>(initialRoomConfig.id);
   const [mobileView, setMobileView] = useState<'directory' | 'conversation'>(
-    urlRoomParam ? 'conversation' : initialMobileView
+    hideDirectory || urlRoomParam ? 'conversation' : initialMobileView
   );
   const [messagesByRoom, setMessagesByRoom] = useState<Record<string, ChatMessageItem[]>>(() => {
     const map: Record<string, ChatMessageItem[]> = {};
@@ -1502,6 +1504,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           isLoadingInitial={!loadedRoomMap[room]}
           mobileView={mobileView}
           onBackToDirectory={handleBackToDirectory}
+          hideDirectory={hideDirectory}
           onOpenWatchParties={onOpenWatchParties}
           onOpenDirectMessages={onOpenDirectMessages}
           dmUnreadCount={dmUnreadCount}

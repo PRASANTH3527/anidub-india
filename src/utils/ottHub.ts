@@ -121,7 +121,110 @@ export const MAJOR_INDIAN_OTTS: OttPlatformConfig[] = [
     accentText: 'text-indigo-300',
     badgeText: 'Included w/ Prime',
   },
+  {
+    id: 'Sony LIV',
+    name: 'Sony LIV',
+    shortName: 'SL',
+    tagline: 'Official Hindi, Tamil & Telugu dubbed anime catalog',
+    isFreeLegal: false,
+    aliases: ['sony liv', 'sonyliv'],
+    accentBg: 'from-violet-500/20 via-cyan-500/10 to-transparent',
+    accentBorder: 'border-violet-500/35 hover:border-violet-400/70',
+    accentText: 'text-violet-300',
+    badgeText: 'India Streaming',
+  },
 ];
+
+export const EXTRA_OFFICIAL_FREE_OTTS: OttPlatformConfig[] = [
+  {
+    id: 'Ani-One India',
+    name: 'Ani-One India',
+    shortName: 'A1',
+    tagline: 'Official free legal anime dubs & subs on YouTube',
+    isFreeLegal: true,
+    aliases: ['ani-one india', 'ani-one', 'anione', 'ani one', 'ani-one asia'],
+    accentBg: 'from-teal-500/20 via-emerald-500/10 to-transparent',
+    accentBorder: 'border-teal-500/35 hover:border-teal-400/70',
+    accentText: 'text-teal-300',
+    badgeText: 'Free Legal',
+  },
+  {
+    id: 'Amazon MX Player',
+    name: 'Amazon MX Player',
+    shortName: 'MX',
+    tagline: 'Free ad-supported Indian regional dubbed anime library',
+    isFreeLegal: true,
+    aliases: ['amazon mx player', 'mx player'],
+    accentBg: 'from-sky-500/20 via-blue-500/10 to-transparent',
+    accentBorder: 'border-sky-500/35 hover:border-sky-400/70',
+    accentText: 'text-sky-300',
+    badgeText: 'Free Legal',
+  },
+  {
+    id: 'Sony YAY!',
+    name: 'Sony YAY!',
+    shortName: 'YAY',
+    tagline: 'Official kids & shonen Hindi/Tamil/Telugu dubbed anime',
+    isFreeLegal: true,
+    aliases: ['sony yay!', 'sony yay'],
+    accentBg: 'from-pink-500/20 via-fuchsia-500/10 to-transparent',
+    accentBorder: 'border-pink-500/35 hover:border-pink-400/70',
+    accentText: 'text-pink-300',
+    badgeText: 'Free Official',
+  },
+  {
+    id: 'YouTube',
+    name: 'YouTube',
+    shortName: 'YT',
+    tagline: 'Official licensed free anime channels in India',
+    isFreeLegal: true,
+    aliases: ['youtube'],
+    accentBg: 'from-red-500/20 via-rose-500/10 to-transparent',
+    accentBorder: 'border-red-500/35 hover:border-red-400/70',
+    accentText: 'text-red-300',
+    badgeText: 'Free Legal',
+  },
+];
+
+export const ALL_OFFICIAL_INDIAN_OTTS: OttPlatformConfig[] = [
+  ...MAJOR_INDIAN_OTTS,
+  ...EXTRA_OFFICIAL_FREE_OTTS,
+];
+
+export const SUBSCRIPTION_OTT_IDS = [
+  'Crunchyroll',
+  'Netflix',
+  'JioHotstar',
+  'Prime Video',
+  'Sony LIV',
+  'Anime Times',
+] as const;
+
+export const FREE_OFFICIAL_OTT_IDS = [
+  'Muse India',
+  'Ani-One India',
+  'Amazon MX Player',
+  'Sony YAY!',
+  'YouTube',
+] as const;
+
+export const SAVE_MY_OTTS_STORAGE_KEY = 'anidub_save_my_otts_enabled';
+
+export function readSaveMyOttsPreference(userId?: string | null): boolean {
+  try {
+    return readScopedString(SAVE_MY_OTTS_STORAGE_KEY, userId, 'true') !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function writeSaveMyOttsPreference(enabled: boolean, userId?: string | null): boolean {
+  const val = Boolean(enabled);
+  try {
+    writeScopedString(SAVE_MY_OTTS_STORAGE_KEY, val ? 'true' : 'false', userId);
+  } catch {}
+  return val;
+}
 
 export const FREE_LEGAL_PLATFORM_PATTERNS = [
   'muse india',
@@ -129,6 +232,8 @@ export const FREE_LEGAL_PLATFORM_PATTERNS = [
   'ani-one',
   'anione',
   'ani one',
+  'amazon mx player',
+  'mx player',
   'youtube',
 ] as const;
 
@@ -346,7 +451,7 @@ export function matchesPlatformConfig(animePlatforms: string[], config: OttPlatf
 
 export function getPlatformSqlAliases(platformName: string): string[] {
   const lower = platformName.trim().toLowerCase();
-  const matched = MAJOR_INDIAN_OTTS.find(
+  const matched = ALL_OFFICIAL_INDIAN_OTTS.find(
     (p) =>
       p.id.toLowerCase() === lower ||
       p.name.toLowerCase() === lower ||
@@ -1550,7 +1655,7 @@ export function readMySubscriptions(userId?: string | null): string[] {
   try {
     const parsed = readScopedJson<unknown>(MY_SUBSCRIPTIONS_STORAGE_KEY, [], userId);
     if (!Array.isArray(parsed)) return [];
-    const validIds = new Set(MAJOR_INDIAN_OTTS.map((p) => p.id));
+    const validIds = new Set(ALL_OFFICIAL_INDIAN_OTTS.map((p) => p.id));
     return Array.from(
       new Set(
         parsed
@@ -1564,7 +1669,7 @@ export function readMySubscriptions(userId?: string | null): string[] {
 }
 
 export function writeMySubscriptions(platforms: string[], userId?: string | null): string[] {
-  const validIds = new Set(MAJOR_INDIAN_OTTS.map((p) => p.id));
+  const validIds = new Set(ALL_OFFICIAL_INDIAN_OTTS.map((p) => p.id));
   const clean = Array.from(
     new Set(
       (platforms || [])
@@ -1856,3 +1961,34 @@ export function resolveWhereToWatchHeaderSubLabel(
   return '';
 }
 
+export interface PartitionedWhereToWatchCards {
+  freeCards: WhereToWatchCardItem[];
+  subscriptionCards: WhereToWatchCardItem[];
+  tvBroadcastCards: WhereToWatchCardItem[];
+}
+
+/**
+ * Splits grouped Where to Watch cards into three clear user-facing buckets:
+ * 1. Official free platforms (Muse India, Ani-One India, Amazon MX Player, YouTube)
+ * 2. Paid/subscription OTT platforms (Crunchyroll, Netflix, JioHotstar, Prime Video, Sony LIV, etc.)
+ * 3. Linear Indian TV broadcasts (Sony YAY!, Cartoon Network, Hungama TV, etc.)
+ */
+export function partitionWhereToWatchCards(
+  cards: WhereToWatchCardItem[]
+): PartitionedWhereToWatchCards {
+  const freeCards: WhereToWatchCardItem[] = [];
+  const subscriptionCards: WhereToWatchCardItem[] = [];
+  const tvBroadcastCards: WhereToWatchCardItem[] = [];
+
+  for (const card of cards) {
+    if (card.isTvBroadcast || card.entry?.isTvBroadcast) {
+      tvBroadcastCards.push(card);
+    } else if (isFreeLegalStreaming({ platform: card.name })) {
+      freeCards.push(card);
+    } else {
+      subscriptionCards.push(card);
+    }
+  }
+
+  return { freeCards, subscriptionCards, tvBroadcastCards };
+}

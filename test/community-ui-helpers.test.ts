@@ -130,42 +130,60 @@ test('Step 1 Chat 3.0: resolveCanonicalRoomConfig preserves existing D1 room IDs
   assert.equal(formatMessageDateSeparator(new Date().toISOString()), 'Today');
 });
 
-test('Community Hub modernized 3-tab pill navigation (Rooms | Feed | Watch Parties) and legacy tab fallback', async () => {
+test('Community Hub streamlined 2-tab pill navigation (Dub Radar | Community Feed) and language filter chips', async () => {
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const { resolveCommunityHubTab } = await import('../src/utils/communityHubData');
+  const {
+    COMMUNITY_FEED_LANGUAGE_CHIPS,
+    matchesFeedLanguageFilter,
+    resolveCommunityHubTab,
+  } = await import('../src/utils/communityHubData');
 
   // Valid tabs resolve directly
-  assert.equal(resolveCommunityHubTab('rooms'), 'rooms');
+  assert.equal(resolveCommunityHubTab('dub_radar'), 'dub_radar');
   assert.equal(resolveCommunityHubTab('feed'), 'feed');
-  assert.equal(resolveCommunityHubTab('watch_parties'), 'watch_parties');
-  assert.equal(resolveCommunityHubTab('watch-parties'), 'watch_parties');
-  assert.equal(resolveCommunityHubTab('parties'), 'watch_parties');
+  assert.equal(resolveCommunityHubTab('community_feed'), 'feed');
   assert.equal(resolveCommunityHubTab(' FEED '), 'feed');
 
-  // Removed or unknown tabs safely fall back to 'rooms' (default active tab)
-  assert.equal(resolveCommunityHubTab('pulse'), 'rooms');
-  assert.equal(resolveCommunityHubTab('arena'), 'rooms');
-  assert.equal(resolveCommunityHubTab('ARENA'), 'rooms');
-  assert.equal(resolveCommunityHubTab('requests'), 'rooms');
-  assert.equal(resolveCommunityHubTab('dub-requests'), 'rooms');
-  assert.equal(resolveCommunityHubTab(null), 'rooms');
-  assert.equal(resolveCommunityHubTab(undefined), 'rooms');
+  // Legacy/removed tabs cleanly fall back to 'dub_radar'
+  assert.equal(resolveCommunityHubTab('rooms'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab('watch_parties'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab('watch-parties'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab('parties'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab('pulse'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab('arena'), 'dub_radar');
+  assert.equal(resolveCommunityHubTab(null), 'dub_radar');
+  assert.equal(resolveCommunityHubTab(undefined), 'dub_radar');
+
+  // Language filter chips in required order
+  assert.deepEqual(
+    COMMUNITY_FEED_LANGUAGE_CHIPS.map((c) => c.label),
+    ['All', 'HI', 'TA', 'TE', 'ML', 'KN', 'BN']
+  );
+  const tamilPost = {
+    title: 'Solo Leveling Tamil dub is live!',
+    body: 'Great voice acting.',
+    authorSquad: 'Tamil Shinobi',
+    attachedAnime: { language: 'Tamil' },
+  };
+  assert.equal(matchesFeedLanguageFilter(tamilPost, 'All'), true);
+  assert.equal(matchesFeedLanguageFilter(tamilPost, 'Tamil'), true);
+  assert.equal(matchesFeedLanguageFilter(tamilPost, 'Hindi'), false);
 
   const viewSource = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/CommunityChatView.tsx'),
     'utf8'
   );
 
-  // Sleek 3-tab segmented pill bar (Rooms | Feed | Watch Parties)
-  assert.match(viewSource, /grid-cols-3 gap-1 p-1 rounded-2xl/);
-  assert.match(viewSource, /id:\s*['"]rooms['"]/);
+  // Clean 2-tab segmented pill bar (Dub Radar | Community Feed)
+  assert.match(viewSource, /grid-cols-2 gap-1 p-1 rounded-2xl/);
+  assert.match(viewSource, /id:\s*['"]dub_radar['"]/);
+  assert.match(viewSource, /label:\s*['"]Dub Radar['"]/);
   assert.match(viewSource, /id:\s*['"]feed['"]/);
-  assert.match(viewSource, /id:\s*['"]watch_parties['"]/);
-  assert.doesNotMatch(viewSource, /id:\s*['"]pulse['"]/);
-  assert.doesNotMatch(viewSource, /id:\s*['"]arena['"]/);
-  assert.doesNotMatch(viewSource, /hub-arena-view/);
-  assert.doesNotMatch(viewSource, /hub-tab-arena/);
+  assert.match(viewSource, /label:\s*['"]Community Feed['"]/);
+  assert.doesNotMatch(viewSource, /label:\s*['"]Watch Parties['"]/);
+  assert.match(viewSource, /data-testid="hub-feed-language-chips"/);
+  assert.match(viewSource, /hideDirectory=\{!initialUrlRoom\}/);
 
   // Compact header + starter prompts + floating compose FAB
   assert.match(viewSource, /community-sticky-header/);

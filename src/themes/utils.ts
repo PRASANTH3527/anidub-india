@@ -5,6 +5,7 @@ import {
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_PERSISTED_THEME_STATE,
   DEFAULT_THEME_ID,
+  LEGACY_THEME_MIGRATION_MAP,
   THEME_BY_ID,
   THEME_REGISTRY,
 } from './registry';
@@ -20,6 +21,13 @@ import type {
 
 export function isValidThemeId(value: unknown): value is ThemeId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(THEME_BY_ID, value);
+}
+
+export function migrateLegacyThemeId(value: unknown): ThemeId | null {
+  if (typeof value !== 'string') return null;
+  if (isValidThemeId(value)) return value;
+  const migrated = LEGACY_THEME_MIGRATION_MAP[value];
+  return migrated && isValidThemeId(migrated) ? migrated : null;
 }
 
 export function normalizeHexColor(raw: string): string | null {
@@ -224,7 +232,7 @@ export function sanitizePersistedThemeState(raw: unknown): PersistedThemeState {
     };
   }
   const obj = raw as Partial<PersistedThemeState>;
-  const themeId = isValidThemeId(obj.themeId) ? obj.themeId : DEFAULT_THEME_ID;
+  const themeId = migrateLegacyThemeId(obj.themeId) || DEFAULT_THEME_ID;
   const modePreference =
     obj.modePreference === 'light' ||
     obj.modePreference === 'dark' ||
@@ -232,16 +240,18 @@ export function sanitizePersistedThemeState(raw: unknown): PersistedThemeState {
       ? obj.modePreference
       : THEME_BY_ID[themeId].mode;
 
+  const migratedLastDark = migrateLegacyThemeId(obj.lastDarkThemeId);
   const lastDarkThemeId =
-    isValidThemeId(obj.lastDarkThemeId) && THEME_BY_ID[obj.lastDarkThemeId].mode === 'dark'
-      ? obj.lastDarkThemeId
+    migratedLastDark && THEME_BY_ID[migratedLastDark].mode === 'dark'
+      ? migratedLastDark
       : THEME_BY_ID[themeId].mode === 'dark'
         ? themeId
-        : DEFAULT_THEME_ID;
+        : DEFAULT_DARK_THEME_ID;
 
+  const migratedLastLight = migrateLegacyThemeId(obj.lastLightThemeId);
   const lastLightThemeId =
-    isValidThemeId(obj.lastLightThemeId) && THEME_BY_ID[obj.lastLightThemeId].mode === 'light'
-      ? obj.lastLightThemeId
+    migratedLastLight && THEME_BY_ID[migratedLastLight].mode === 'light'
+      ? migratedLastLight
       : THEME_BY_ID[themeId].mode === 'light'
         ? themeId
         : DEFAULT_LIGHT_THEME_ID;
@@ -257,7 +267,8 @@ export function sanitizePersistedThemeState(raw: unknown): PersistedThemeState {
     lastDarkThemeId,
     lastLightThemeId,
     custom: {
-      enabled: Boolean(rawCustom.enabled),
+      // Custom Theme Studio is retired; keep accessibility preferences intact
+      enabled: false,
       bgPresetId: bgPreset.id,
       accentColor,
       radiusPx: clampRadiusPx(Number(rawCustom.radiusPx ?? 12)),

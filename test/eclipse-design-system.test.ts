@@ -209,11 +209,15 @@ test('Eclipse 8: Explore Page features sleek scrollable language rail, zero-sele
   assert.ok(catalogCode.includes('Show results'), 'Filter sheet must include sticky Show results CTA');
   assert.ok(catalogCode.includes('Reset'), 'Filter sheet must include Reset button');
   assert.ok(
-    catalogCode.includes('My Subscriptions &amp; OTT Coverage') ||
-      catalogCode.includes('My Subscriptions & OTT Coverage'),
-    'Explore page must include compact OTT coverage trigger strip'
+    catalogCode.includes('<PlatformsPicker'),
+    'Explore page must include single consolidated PlatformsPicker control'
   );
-  assert.ok(catalogCode.includes('data-testid="ott-subscriptions-sheet"'), 'Explore page must open dedicated OTT Subscriptions Bottom Sheet');
+  const pickerCode = read('src/components/PlatformsPicker.tsx');
+  assert.ok(
+    pickerCode.includes('data-testid="platforms-picker-sheet"') &&
+      pickerCode.includes('data-testid="platforms-picker-popover"'),
+    'PlatformsPicker must render mobile bottom sheet and desktop dropdown popover'
+  );
   assert.ok(catalogCode.includes('gap-3 sm:gap-4 lg:gap-5'), 'Catalog grid must use 12px mobile and 16-20px desktop gaps');
 });
 

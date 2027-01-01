@@ -768,3 +768,143 @@ export function writePersonalWatchStatus(
     // ignore
   }
 }
+
+export const SHORT_LANG_CODES: Record<string, string> = {
+  Hindi: 'HI',
+  Tamil: 'TA',
+  Telugu: 'TE',
+  Malayalam: 'ML',
+  Kannada: 'KN',
+  Bengali: 'BN',
+  Marathi: 'MR',
+  Gujarati: 'GU',
+  Punjabi: 'PA',
+  Odia: 'OR',
+  Assamese: 'AS',
+};
+
+export interface DubCoverageSummaryItem {
+  language: string;
+  code: string;
+  detail: string;
+  status: IndianDubStatus;
+}
+
+export function getShortLanguageCode(language: string): string {
+  const clean = String(language || '').trim();
+  if (!clean) return 'IN';
+  if (SHORT_LANG_CODES[clean]) return SHORT_LANG_CODES[clean];
+  const matchedKey = Object.keys(SHORT_LANG_CODES).find(
+    (k) => k.toLowerCase() === clean.toLowerCase()
+  );
+  if (matchedKey) return SHORT_LANG_CODES[matchedKey];
+  return clean.slice(0, 2).toUpperCase();
+}
+
+export function formatSeasonRangeCompact(seasonNumbers: number[]): string {
+  const sorted = Array.from(
+    new Set(seasonNumbers.filter((n) => Number.isInteger(n) && n > 0))
+  ).sort((a, b) => a - b);
+  if (sorted.length === 0) return '';
+
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let end = sorted[0];
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      ranges.push(start === end ? `S${start}` : `S${start}–S${end}`);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  ranges.push(start === end ? `S${start}` : `S${start}–S${end}`);
+  return ranges.join(', ');
+}
+
+function parseSeasonNumberFromLabel(season: {
+  seasonNumber?: number;
+  seasonLabel?: string;
+}): number | null {
+  if (typeof season.seasonNumber === 'number' && Number.isInteger(season.seasonNumber) && season.seasonNumber > 0) {
+    return season.seasonNumber;
+  }
+  const label = String(season.seasonLabel || '').trim();
+  const match = label.match(/(?:^|\b)(?:season|s)\s*(\d+)(?:\b|$)/i);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+/**
+ * Builds a compact, honest per-language dub coverage summary for the Anime Detail hero strip.
+ * Examples: "HI: S1–S2", "TA: S1", "TE: 12/24 ep", "ML: Soon".
+ */
+export function buildDubCoverageSummary(
+  dubProgress: DubProgressResult | null,
+  indianDubCards: IndianDubIntelligenceCard[],
+  options: { isMovie?: boolean } = {}
+): DubCoverageSummaryItem[] {
+  if (!Array.isArray(indianDubCards) || indianDubCards.length === 0) return [];
+
+  const seasonsByLang = new Map<string, number[]>();
+  if (dubProgress?.seasons && dubProgress.seasons.length > 0) {
+    for (const season of dubProgress.seasons) {
+      const seasonNum = parseSeasonNumberFromLabel(season);
+      if (!seasonNum) continue;
+      for (const lp of season.languages || []) {
+        if (lp.status === 'unavailable') continue;
+        const key = lp.language.trim().toLowerCase();
+        if (!key) continue;
+        const existing = seasonsByLang.get(key) || [];
+        existing.push(seasonNum);
+        seasonsByLang.set(key, existing);
+      }
+    }
+  }
+
+  return indianDubCards.map((card) => {
+    const code = getShortLanguageCode(card.language);
+    const key = card.language.trim().toLowerCase();
+    const seasonNums = Array.from(new Set(seasonsByLang.get(key) || [])).sort((a, b) => a - b);
+    const seasonRange = formatSeasonRangeCompact(seasonNums);
+
+    let detail: string;
+    if (options.isMovie) {
+      detail = card.status === 'Announced' ? 'Soon' : 'Movie';
+    } else if (seasonRange) {
+      if (card.status === 'Partial' && card.episodesDubbed !== null && card.episodesDubbed > 0) {
+        detail = card.totalEpisodes
+          ? `${seasonRange} (${card.episodesDubbed}/${card.totalEpisodes} ep)`
+          : `${seasonRange} (${card.episodesDubbed} ep)`;
+      } else if (
+        card.status === 'Complete' &&
+        card.episodesDubbed !== null &&
+        card.episodesDubbed > 0 &&
+        seasonNums.length === 1
+      ) {
+        detail = `${seasonRange} · ${card.episodesDubbed} ep`;
+      } else {
+        detail = seasonRange;
+      }
+    } else if (card.episodesDubbed !== null && card.episodesDubbed > 0) {
+      detail = card.totalEpisodes
+        ? `${card.episodesDubbed}/${card.totalEpisodes} ep`
+        : `${card.episodesDubbed} ep`;
+    } else if (card.status === 'Announced') {
+      detail = 'Soon';
+    } else {
+      detail = 'Available';
+    }
+
+    return {
+      language: card.language,
+      code,
+      detail,
+      status: card.status,
+    };
+  });
+}
+

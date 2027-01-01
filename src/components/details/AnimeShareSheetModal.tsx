@@ -2,17 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Link2,
+  Loader2,
   MessageCircle,
   Send,
   Share2,
+  Smartphone,
   Star,
   Tv,
   X,
 } from 'lucide-react';
 import { buildAnimeSharePayload, SITE_ORIGIN } from '../../utils/seoMeta';
+import { downloadAnimeStoryCardPng } from '../../utils/storyCardGenerator';
 
 export interface AnimeShareSheetModalProps {
   isOpen: boolean;
@@ -70,10 +74,12 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
   onShowToast,
 }) => {
   const [copiedAction, setCopiedAction] = useState<'post' | 'link' | null>(null);
+  const [storyCardState, setStoryCardState] = useState<'idle' | 'generating' | 'saved'>('idle');
 
   useEffect(() => {
     if (!isOpen) {
       setCopiedAction(null);
+      setStoryCardState('idle');
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -143,6 +149,37 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
       });
     } catch {
       // User dismissed native share sheet
+    }
+  };
+
+  const handleDownloadStoryCard = async () => {
+    if (storyCardState === 'generating') return;
+    setStoryCardState('generating');
+    try {
+      const result = await downloadAnimeStoryCardPng({
+        title,
+        slugOrId,
+        posterUrl,
+        releaseYear,
+        dubLanguages,
+        platforms,
+        score,
+        scoreCount,
+        origin: currentOrigin,
+      });
+      setStoryCardState('saved');
+      onShowToast?.(
+        result.usedPosterFallback
+          ? 'Saved 9:16 Story Card PNG! (Poster used clean fallback due to host CORS)'
+          : 'Saved 9:16 Story Card PNG for WhatsApp, Instagram & Telegram!',
+        'success'
+      );
+      window.setTimeout(() => {
+        setStoryCardState((prev) => (prev === 'saved' ? 'idle' : prev));
+      }, 2400);
+    } catch {
+      setStoryCardState('idle');
+      onShowToast?.('Could not generate Story Card PNG. Please try again.', 'error');
     }
   };
 
@@ -303,6 +340,50 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
               <ExternalLink className="w-3.5 h-3.5 opacity-80 ml-auto shrink-0" />
             </a>
           </div>
+
+          {/* 2b. Client-side 9:16 Story Card PNG Generator (WhatsApp Status / Instagram / Telegram) */}
+          <button
+            type="button"
+            onClick={() => void handleDownloadStoryCard()}
+            disabled={storyCardState === 'generating'}
+            data-testid="share-download-story-card-btn"
+            className={`w-full min-h-[50px] px-4 rounded-[12px] border font-bold text-[13px] flex items-center justify-between gap-3 transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-75 disabled:cursor-wait ${
+              storyCardState === 'saved'
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
+                : 'bg-gradient-to-r from-[#19142B] via-[#22193C] to-[#161227] hover:from-[#211A38] hover:to-[#1E1734] border-[var(--accent-primary)]/45 text-white shadow-sm'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0 text-left">
+              <span className="w-8 h-8 rounded-[9px] bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/40 flex items-center justify-center shrink-0">
+                {storyCardState === 'generating' ? (
+                  <Loader2 className="w-4 h-4 text-[var(--accent-hover)] animate-spin" />
+                ) : storyCardState === 'saved' ? (
+                  <Check className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Smartphone className="w-4 h-4 text-[#C4B5FD]" />
+                )}
+              </span>
+              <span className="min-w-0">
+                <span className="block leading-tight truncate">
+                  {storyCardState === 'generating'
+                    ? 'Generating Story Card PNG...'
+                    : storyCardState === 'saved'
+                      ? 'Story Card Saved!'
+                      : 'Download Story Card (9:16)'}
+                </span>
+                <span
+                  className={`block text-[10.5px] font-medium leading-tight truncate mt-0.5 ${
+                    storyCardState === 'saved'
+                      ? 'text-emerald-600/90 dark:text-emerald-300/80'
+                      : 'text-zinc-300/85'
+                  }`}
+                >
+                  Dark-mode PNG for Instagram, WhatsApp &amp; Telegram
+                </span>
+              </span>
+            </span>
+            <Download className="w-4 h-4 shrink-0 opacity-90" />
+          </button>
 
           {/* 3. Copy Formatted Post (for Channels / Groups) */}
           <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-2.5">

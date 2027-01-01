@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   User, Bookmark, CheckCircle, Play, LogOut, Shield, Sparkles, Lock,
-  MessageSquare, FileText, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette, Smartphone, Download, Upload, RefreshCw
+  MessageSquare, Globe, Languages, Bell, Cloud, ChevronRight, Check, Camera, X, Palette, Smartphone, Download, Upload, RefreshCw
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -145,7 +145,7 @@ export function ProfileView({
   onOpenAdmin: onOpenAdminProp,
   onOpenSubmitDub,
   onOpenFeedback,
-  onOpenLegal,
+  onOpenLegal: _onOpenLegal,
   onOpenPersonalTracker,
   onSyncNow,
   onShowToast,
@@ -804,7 +804,7 @@ export function ProfileView({
                   {t('profile:appearanceTitle', 'Appearance & Themes')}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)] truncate">
-                  {t('profile:appearanceSubtitle', '12 themes, light/dark modes, and Custom Theme Studio')}
+                  Eclipse Dark, AMOLED Black, Arctic White &amp; accessibility options
                 </div>
               </div>
             </div>
@@ -1119,50 +1119,7 @@ export function ProfileView({
           </div>
         </div>
 
-        {/* Row 5: Privacy & Security */}
-        <div className="p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
-              <Lock className="w-4 h-4 text-[var(--accent-primary)]" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                {t('profile:privacyTitle', 'Privacy & security')}
-              </div>
-              <div className="text-[12px] text-[var(--text-secondary)]">
-                {t('profile:privacySubtitle', 'Privacy Policy, Terms of Service, and DMCA / Rights-Holder takedowns')}
-              </div>
-            </div>
-          </div>
-          {onOpenLegal && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onOpenLegal('privacy')}
-                className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>{t('profile:privacy', 'Privacy')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('terms')}
-                className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold cursor-pointer"
-              >
-                {t('profile:terms', 'Terms')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('dmca')}
-                className="min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] text-[12px] font-semibold cursor-pointer"
-              >
-                {t('profile:dmca', 'DMCA')}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Row 6: Sign Out (Only when signed in) */}
+        {/* Row 5: Sign Out (Only when signed in) */}
         {user && (
           <div className="p-3 sm:p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">

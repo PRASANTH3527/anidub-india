@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimeCard } from './AnimeCard';
-import { OttHubSection } from './OttHubSection';
+import { PlatformsPicker } from './PlatformsPicker';
 import { Button } from './ui/Button';
 import { cloudflareApi, type CatalogMeta, type CatalogSummary } from '../services/cloudflareApi';
 import { computeDynamicLanguageFilters } from '../utils/languages';
@@ -38,6 +38,8 @@ import type { SupportedLanguage } from '../utils/i18n';
 import {
   CANONICAL_OTT_FILTER_OPTIONS,
   calculateSubscriptionCoverage,
+  readSaveMyOttsPreference,
+  writeSaveMyOttsPreference,
 } from '../utils/ottHub';
 import {
   addRecentSearch,
@@ -66,6 +68,7 @@ import {
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 import { ContinueWatchingStrip } from './ContinueWatchingStrip';
+import { NewDubsThisWeekStrip } from './NewDubsThisWeekStrip';
 
 export interface Anime {
   id: number;
@@ -346,46 +349,113 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [freeLegalOnly, setFreeLegalOnly] = useState<boolean>(false);
   const [tvBroadcastOnly, setTvBroadcastOnly] = useState<boolean>(false);
   const [isSmartFilterOpen, setIsSmartFilterOpen] = useState<boolean>(false);
-  const [isOttHubOpen, setIsOttHubOpen] = useState<boolean>(false);
+  const [isPlatformsOpen, setIsPlatformsOpen] = useState<boolean>(false);
+  const [saveAsMyOtts, setSaveAsMyOtts] = useState<boolean>(() =>
+    readSaveMyOttsPreference(userId)
+  );
+  const [sessionPlatforms, setSessionPlatforms] = useState<string[]>([]);
   const [genreSearchQuery, setGenreSearchQuery] = useState<string>('');
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
 
-  // Lazy-load lightweight full catalog index when the user opens OTT Hub coverage sheet OR types into the search bar
+  // Lazy-load lightweight full catalog index when the user opens Platforms picker OR types into the search bar
   useEffect(() => {
-    if (isOttHubOpen || (effectiveSearch && effectiveSearch.trim().length >= 1)) {
+    if (isPlatformsOpen || (effectiveSearch && effectiveSearch.trim().length >= 1)) {
       onRequestFullCatalogIndex?.();
     }
-  }, [isOttHubOpen, effectiveSearch, onRequestFullCatalogIndex]);
+  }, [isPlatformsOpen, effectiveSearch, onRequestFullCatalogIndex]);
 
-  // Lock background scroll & support Escape dismiss while Filter or OTT bottom sheet is open
+  // Lock background scroll & support Escape dismiss while Filter sheet or mobile Platforms sheet is open
   useEffect(() => {
-    if (!isSmartFilterOpen && !isOttHubOpen) return;
+    if (!isSmartFilterOpen && !isPlatformsOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsSmartFilterOpen(false);
-        setIsOttHubOpen(false);
+        setIsPlatformsOpen(false);
       }
     };
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 640;
+    const lockScroll = isSmartFilterOpen || (isPlatformsOpen && isMobileViewport);
     const previousOverflow = typeof document !== 'undefined' ? document.body.style.overflow : '';
-    if (typeof document !== 'undefined') {
+    if (lockScroll && typeof document !== 'undefined') {
       document.body.style.overflow = 'hidden';
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      if (typeof document !== 'undefined') {
+      if (lockScroll && typeof document !== 'undefined') {
         document.body.style.overflow = previousOverflow;
       }
     };
-  }, [isSmartFilterOpen, isOttHubOpen]);
+  }, [isSmartFilterOpen, isPlatformsOpen]);
 
   const [debouncedSearch, setDebouncedSearch] = useState(effectiveSearch || '');
 
-  const activeSubscriptionPlatforms = useMemo(
-    () => (mySubscriptionsEnabled && mySubscriptions.length > 0 ? mySubscriptions : []),
-    [mySubscriptionsEnabled, mySubscriptions]
+  const activeSubscriptionPlatforms = useMemo(() => {
+    if (!saveAsMyOtts) return sessionPlatforms;
+    return mySubscriptionsEnabled && mySubscriptions.length > 0 ? mySubscriptions : [];
+  }, [saveAsMyOtts, sessionPlatforms, mySubscriptionsEnabled, mySubscriptions]);
+
+  const handleTogglePlatformSelection = useCallback(
+    (platformId: string) => {
+      if (saveAsMyOtts) {
+        const wasSelected = mySubscriptions.includes(platformId);
+        onToggleSubscriptionPlatform?.(platformId);
+        if (!wasSelected && !mySubscriptionsEnabled) {
+          onToggleMySubscriptionsEnabled?.(true);
+        }
+      } else {
+        setSessionPlatforms((prev) =>
+          prev.includes(platformId)
+            ? prev.filter((id) => id !== platformId)
+            : [...prev, platformId]
+        );
+      }
+    },
+    [
+      saveAsMyOtts,
+      mySubscriptions,
+      mySubscriptionsEnabled,
+      onToggleSubscriptionPlatform,
+      onToggleMySubscriptionsEnabled,
+    ]
   );
+
+  const handleToggleSaveAsMyOtts = useCallback(
+    (nextSave: boolean) => {
+      const persisted = writeSaveMyOttsPreference(nextSave, userId);
+      setSaveAsMyOtts(persisted);
+      if (persisted) {
+        // Persist any temporary session picks into My OTTs
+        const toSave = sessionPlatforms.filter((id) => !mySubscriptions.includes(id));
+        if (toSave.length > 0) {
+          toSave.forEach((id) => onToggleSubscriptionPlatform?.(id));
+        }
+        if (sessionPlatforms.length > 0 && !mySubscriptionsEnabled) {
+          onToggleMySubscriptionsEnabled?.(true);
+        }
+      } else {
+        // Snapshot current saved picks as temporary session picks without deleting saved My OTTs
+        setSessionPlatforms(mySubscriptionsEnabled ? [...mySubscriptions] : []);
+      }
+    },
+    [
+      userId,
+      sessionPlatforms,
+      mySubscriptions,
+      mySubscriptionsEnabled,
+      onToggleSubscriptionPlatform,
+      onToggleMySubscriptionsEnabled,
+    ]
+  );
+
+  const handleClearPlatformSelection = useCallback(() => {
+    if (saveAsMyOtts) {
+      onClearSubscriptions?.();
+    } else {
+      setSessionPlatforms([]);
+    }
+  }, [saveAsMyOtts, onClearSubscriptions]);
 
   const normalizedApiSearch = useMemo(
     () => normalizeRegionalSearchQuery(debouncedSearch),
@@ -1090,8 +1160,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         verifiedOnly,
         freeLegalOnly,
         tvBroadcastOnly,
-        mySubscriptionsEnabled,
-        mySubscriptions,
+        mySubscriptionsEnabled: activeSubscriptionPlatforms.length > 0,
+        mySubscriptions: activeSubscriptionPlatforms,
       }),
     [
       effectiveSearch,
@@ -1106,8 +1176,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       verifiedOnly,
       freeLegalOnly,
       tvBroadcastOnly,
-      mySubscriptionsEnabled,
-      mySubscriptions,
+      activeSubscriptionPlatforms,
     ]
   );
 
@@ -1126,6 +1195,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     setTvBroadcastOnly(false);
     setGenreSearchQuery('');
     handleSearchChange('');
+    setSessionPlatforms([]);
     onToggleMySubscriptionsEnabled?.(false);
     setBatchesInCycle(0);
     setIsCyclePaused(false);
@@ -1172,6 +1242,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           setTvBroadcastOnly(false);
           break;
         case 'mySubscriptions':
+          setSessionPlatforms([]);
           onToggleMySubscriptionsEnabled?.(false);
           break;
       }
@@ -1242,16 +1313,11 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     [hasFullCatalogIndex, fullCatalogIndex]
   );
 
-  const isOttCoverageLoading = Boolean(
-    !hasFullCatalogIndex &&
-      (isFullCatalogIndexLoading || (isOttHubOpen && !fullCatalogIndexError))
-  );
-
   const ottSummaryCoverage = useMemo(() => {
-    if (!hasFullCatalogIndex) return null;
+    if (!hasFullCatalogIndex || activeSubscriptionPlatforms.length === 0) return null;
     const coverageLang = selectedLanguage && selectedLanguage !== 'All' ? selectedLanguage : 'All';
-    return calculateSubscriptionCoverage(ottCatalogIndex, mySubscriptions, coverageLang);
-  }, [hasFullCatalogIndex, ottCatalogIndex, mySubscriptions, selectedLanguage]);
+    return calculateSubscriptionCoverage(ottCatalogIndex, activeSubscriptionPlatforms, coverageLang);
+  }, [hasFullCatalogIndex, ottCatalogIndex, activeSubscriptionPlatforms, selectedLanguage]);
 
   const filteredGenreOptions = useMemo(() => {
     const q = genreSearchQuery.trim().toLowerCase();
@@ -1459,37 +1525,18 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               </div>
             </div>
 
-            {/* Compact 44px OTT Subscriptions Trigger (right of Search bar so posters sit above y=240/190px) */}
-            <button
-              type="button"
-              onClick={() => setIsOttHubOpen(true)}
-              aria-expanded={isOttHubOpen}
-              aria-label="Toggle OTT Coverage Hub"
-              data-testid="ott-coverage-trigger"
-              title={t('explore:mySubscriptionsHeader', 'My Subscriptions & OTT Coverage')}
-              className={`h-[44px] min-h-[44px] px-3 sm:px-3.5 rounded-[12px] border flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer ${
-                mySubscriptionsEnabled && mySubscriptions.length > 0
-                  ? 'bg-[var(--bg-elevated)] border-[#34D399]/60 text-[#34D399]'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              }`}
-            >
-              <Tv className={`w-4 h-4 shrink-0 ${mySubscriptionsEnabled && mySubscriptions.length > 0 ? 'text-[#34D399]' : 'text-[var(--accent-primary)]'}`} />
-              <span className="sr-only">{t('explore:mySubscriptionsHeader', 'My Subscriptions & OTT Coverage')}</span>
-              {mySubscriptionsEnabled && mySubscriptions.length > 0 ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold tabular-nums whitespace-nowrap">
-                  <span className="hidden md:inline">
-                    {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'}
-                    {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}%` : ''}
-                  </span>
-                  <span className="md:hidden">{mySubscriptions.length}</span>
-                </span>
-              ) : (
-                <span className="hidden sm:inline whitespace-nowrap">
-                  {mySubscriptions.length > 0 ? `OTTs (${mySubscriptions.length})` : 'My OTTs'}
-                </span>
-              )}
-              <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-            </button>
+            {/* Single Consolidated Platforms Picker (replaces redundant TV icon + separate OTT logo row) */}
+            <PlatformsPicker
+              isOpen={isPlatformsOpen}
+              onToggleOpen={() => setIsPlatformsOpen((prev) => !prev)}
+              onClose={() => setIsPlatformsOpen(false)}
+              selectedPlatforms={activeSubscriptionPlatforms}
+              onTogglePlatform={handleTogglePlatformSelection}
+              onClearPlatforms={handleClearPlatformSelection}
+              saveAsMyOtts={saveAsMyOtts}
+              onToggleSaveAsMyOtts={handleToggleSaveAsMyOtts}
+              coveragePercentage={ottSummaryCoverage?.percentage ?? null}
+            />
           </div>
 
           {recentSearches.length > 0 && (
@@ -1598,20 +1645,42 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             )}
           </span>
 
+          {/* Compact 44px Official Free Quick-Filter Pill */}
+          <button
+            type="button"
+            onClick={() => setFreeLegalOnly((prev) => !prev)}
+            aria-pressed={freeLegalOnly}
+            data-testid="explore-free-quick-pill"
+            aria-label="Filter free official Indian anime platforms"
+            title="Free on Muse India, Ani-One India, Amazon MX Player, Sony YAY! & YouTube"
+            className={`h-[44px] min-h-[44px] min-w-[44px] px-3 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 shrink-0 transition-all duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              freeLegalOnly
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
+                : 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+            }`}
+          >
+            {freeLegalOnly ? (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>Free</span>
+          </button>
+
           {/* Pinned 44px Elevated Filters Button (never pushed down or clipped on 360px/390px) */}
           <button
             type="button"
             onClick={() => setIsSmartFilterOpen((prev) => !prev)}
             aria-expanded={isSmartFilterOpen}
             aria-label="Toggle Smart Filters"
-            className={`h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
+            className={`h-[44px] min-h-[44px] min-w-[44px] px-3 sm:px-3.5 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0 ${
               isSmartFilterOpen || totalResettableFilterCount > 0
                 ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] text-[var(--text-primary)]'
                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
             }`}
           >
             <SlidersHorizontal className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-            <span className="truncate">{t('explore:filters', 'Filters')}</span>
+            <span className="hidden sm:inline truncate">{t('explore:filters', 'Filters')}</span>
             {totalResettableFilterCount > 0 && (
               <span
                 data-testid="active-filter-count-badge"
@@ -2147,97 +2216,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           </div>
         )}
 
-        {/* 4b. DEDICATED "MY SUBSCRIPTIONS & OTT COVERAGE" BOTTOM SHEET */}
-        {isOttHubOpen && (
-          <div className="fixed inset-0 z-[75] flex items-end sm:items-center sm:justify-center sm:p-4">
-            {/* Dimmed Backdrop */}
-            <div
-              onClick={() => setIsOttHubOpen(false)}
-              className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-xs animate-backdrop-fade motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="My Subscriptions & OTT Coverage"
-              data-testid="ott-subscriptions-sheet"
-              className="relative z-10 w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] shadow-2xl overflow-hidden animate-sheet-up motion-reduce:animate-none"
-            >
-              {/* Mobile Drag Handle Pill */}
-              <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-[var(--bg-surface)] shrink-0">
-                <div className="w-10 h-1 rounded-full bg-[var(--border-subtle)]" />
-              </div>
-
-              {/* Sticky Top Header */}
-              <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Tv className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                  <h2 className="text-base font-bold text-[var(--text-primary)] tracking-tight truncate">
-                    {t('explore:ottSheet.title', 'My Subscriptions & OTT Coverage')}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsOttHubOpen(false)}
-                  aria-label="Close OTT subscriptions sheet"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50 flex items-center justify-center transition-colors duration-180 motion-reduce:transition-none cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Scrollable Sheet Body */}
-              <div className="flex-1 overflow-y-auto px-4 sm:px-5 pt-4 pb-8">
-                <OttHubSection
-                  mode="sheet"
-                  catalogIndex={ottCatalogIndex}
-                  isLoadingCatalogIndex={isOttCoverageLoading}
-                  catalogIndexError={Boolean(fullCatalogIndexError && !hasFullCatalogIndex)}
-                  onRetryCatalogIndex={() => onRequestFullCatalogIndex?.()}
-                  selectedPlatform={selectedPlatform}
-                  activeLanguage={selectedLanguage}
-                  onCloseSheet={() => setIsOttHubOpen(false)}
-                  onSelectPlatform={(platformName) => {
-                    setSelectedPlatform(platformName);
-                    if (platformName !== 'All Platforms') {
-                      gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                  }}
-                  mySubscriptions={mySubscriptions}
-                  mySubscriptionsEnabled={mySubscriptionsEnabled}
-                  onToggleSubscriptionPlatform={(id) => onToggleSubscriptionPlatform?.(id)}
-                  onToggleMySubscriptionsEnabled={(enabled) => onToggleMySubscriptionsEnabled?.(enabled)}
-                  onClearSubscriptions={() => onClearSubscriptions?.()}
-                  onSelectAnime={(a) => handleSelectAnimeWithScrollSave(a as any)}
-                />
-              </div>
-
-              {/* Sticky Bottom Action Bar */}
-              <div
-                className="shrink-0 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 sm:px-5 py-3 flex items-center gap-3"
-                style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => onClearSubscriptions?.()}
-                  disabled={mySubscriptions.length === 0}
-                  className="min-h-[46px] px-4 rounded-xl text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-180 motion-reduce:transition-none cursor-pointer shrink-0"
-                >
-                  {t('common:clear', 'Clear')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsOttHubOpen(false)}
-                  className="min-h-[46px] flex-1 px-5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-sm font-bold transition-colors duration-180 motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center"
-                >
-                  {t('explore:ottSheet.done', 'Done')}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Selected Active Filters as Removable 40-44px Chips above the Anime Grid */}
         {activeFilterChips.length > 0 && (
           <div
@@ -2300,6 +2278,15 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               else if (type === 'info') toast.info('Watch Progress', msg);
               else toast.success('Continue Watching', msg);
             }}
+          />
+        )}
+
+        {/* 6. ZERO-D1-COST "NEW DUBS THIS WEEK" HORIZONTAL POSTER STRIP */}
+        {!(effectiveSearch || '').trim() && (
+          <NewDubsThisWeekStrip
+            catalogAnimePool={searchCatalogSource}
+            preferredLanguage={selectedLanguage}
+            onSelectAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
           />
         )}
       </div>
@@ -2418,6 +2405,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     anime={anime}
                     index={idx}
                     priority={idx < 4}
+                    priorityPlatform={
+                      selectedPlatform && !selectedPlatform.toLowerCase().startsWith('all')
+                        ? selectedPlatform
+                        : activeSubscriptionPlatforms[0] || null
+                    }
+                    priorityPlatforms={activeSubscriptionPlatforms}
                     onSelect={(a) => handleSelectAnimeWithScrollSave(a as any)}
                     isBookmarked={isWatchlisted}
                     onToggleBookmark={onToggleWatchlist}

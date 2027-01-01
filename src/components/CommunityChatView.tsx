@@ -32,6 +32,8 @@ import { useTranslation } from 'react-i18next';
 import { LiveChat } from './LiveChat';
 import { useUser, useClerk } from '../lib/clerk';
 import {
+  COMMUNITY_FEED_LANGUAGE_CHIPS,
+  type CommunityFeedLanguageChip,
   CommunityHubTab,
   CommunityProfile,
   FeedPost,
@@ -41,6 +43,7 @@ import {
   SquadId,
   RankTier,
   getOwnCommunityProfile,
+  matchesFeedLanguageFilter,
   resolveCommunityHubTab,
   saveOwnCommunityProfile,
 } from '../utils/communityHubData';
@@ -152,9 +155,8 @@ export const CHAT_ROOMS = [
 ] as const;
 
 const HUB_NAV_TABS: { id: CommunityHubTab; label: string; isLive?: boolean }[] = [
-  { id: 'rooms', label: 'Rooms', isLive: true },
-  { id: 'feed', label: 'Feed' },
-  { id: 'watch_parties', label: 'Watch Parties' },
+  { id: 'dub_radar', label: 'Dub Radar', isLive: true },
+  { id: 'feed', label: 'Community Feed' },
 ];
 
 const FEED_MODE_TABS: { id: CommunityFeedMode; label: string }[] = [
@@ -205,7 +207,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   onShowToast,
   onSelectAnime,
   initialProfileHandle = null,
-  initialHubTab = 'rooms',
+  initialHubTab = 'dub_radar',
   onMobileFullScreenChange,
 }) => {
   const { t } = useTranslation(['community']);
@@ -255,16 +257,14 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     return null;
   }, []);
 
-  // Core Hub Navigation State (Default active tab: 'rooms')
+  // Core Hub Navigation State (Default active tab: 'dub_radar')
   const [activeHubTab, setActiveHubTab] = useState<CommunityHubTab>(() => {
-    if (initialUrlRoom) return 'rooms';
+    if (initialUrlRoom) return 'dub_radar';
     if (initialUrlTab) return initialUrlTab;
     return resolveCommunityHubTab(initialHubTab);
   });
-  const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'Global');
-  const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(
-    Boolean(initialUrlRoom)
-  );
+  const [selectedRoom, setSelectedRoom] = useState<string>(initialUrlRoom || 'DubRadar');
+  const [isMobileRoomConversationOpen, setIsMobileRoomConversationOpen] = useState<boolean>(true);
   const [isHubSearchOpen, setIsHubSearchOpen] = useState(false);
   const [hubSearchQuery, setHubSearchQuery] = useState('');
 
@@ -378,6 +378,8 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   const [feedMode, setFeedMode] = useState<CommunityFeedMode>('for_you');
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedFilter, setFeedFilter] = useState<'All' | FeedPostCategory>('All');
+  const [feedLanguageFilter, setFeedLanguageFilter] =
+    useState<CommunityFeedLanguageChip['id']>('All');
   const [isFeedFilterMenuOpen, setIsFeedFilterMenuOpen] = useState(false);
   const [feedFetchError, setFeedFetchError] = useState(false);
   const [revealedPostSpoilers, setRevealedPostSpoilers] = useState<Record<string, boolean>>({});
@@ -543,9 +545,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
     };
   }, [user?.id]);
 
-  // Free-Tier Watch Party & Companion Chat Cursor Polling (ONLY while viewing Watch Parties tab & !document.hidden)
+  // Free-Tier Watch Party polling disabled after consolidating /chat into 2-tab layout
   useEffect(() => {
-    const isViewingParties = activeHubTab === 'watch_parties';
+    const isViewingParties = false;
     if (!isViewingParties) return;
 
     let active = true;
@@ -1303,16 +1305,17 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
       feedFilter === 'All'
         ? feedPosts
         : feedPosts.filter((p) => p.category === feedFilter);
+    const byLang = byCat.filter((p) => matchesFeedLanguageFilter(p, feedLanguageFilter));
     const q = hubSearchQuery.trim().toLowerCase();
-    if (!q) return byCat;
-    return byCat.filter(
+    if (!q) return byLang;
+    return byLang.filter(
       (p) =>
         p.title.toLowerCase().includes(q) ||
         p.body.toLowerCase().includes(q) ||
         p.authorHandle.toLowerCase().includes(q) ||
         (p.attachedAnime?.title && p.attachedAnime.title.toLowerCase().includes(q))
     );
-  }, [feedPosts, feedFilter, hubSearchQuery]);
+  }, [feedPosts, feedFilter, feedLanguageFilter, hubSearchQuery]);
 
   const filteredWatchParties = useMemo(() => {
     const q = hubSearchQuery.trim().toLowerCase();
@@ -1355,7 +1358,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
   }, [pulseTopCreators, ownProfile.handle]);
 
   const isMobileFullScreenChatRoom =
-    activeHubTab === 'rooms' && isMobileRoomConversationOpen;
+    activeHubTab === 'dub_radar' && Boolean(initialUrlRoom) && isMobileRoomConversationOpen;
   const [showFloatingFeedFab, setShowFloatingFeedFab] = useState(false);
 
   useEffect(() => {
@@ -1609,11 +1612,9 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                   value={hubSearchQuery}
                   onChange={(e) => setHubSearchQuery(e.target.value)}
                   placeholder={
-                    activeHubTab === 'rooms'
-                      ? 'Filter rooms, regional lounges, or anime threads...'
-                      : activeHubTab === 'feed'
-                        ? 'Search community discussions, dub reviews, or @handles...'
-                        : 'Filter active watch parties...'
+                    activeHubTab === 'dub_radar'
+                      ? 'Search dub announcements & verified drops...'
+                      : 'Search community discussions, dub reviews, or @handles...'
                   }
                   autoFocus
                   className="w-full h-10 pl-9 pr-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
@@ -1632,13 +1633,13 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
             </div>
           )}
 
-          {/* 2. ONE SLEEK SEGMENTED PILL TAB BAR (Rooms | Feed | Watch Parties) */}
+          {/* 2. SLEEK 2-TAB SEGMENTED PILL BAR (Dub Radar | Community Feed) */}
           <div className="px-3.5 pb-2.5">
             <nav
               role="tablist"
               aria-label="Community Hub sections"
               data-testid="community-hub-tabs"
-              className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/80"
+              className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/80"
             >
               {HUB_NAV_TABS.map((tab) => {
                 const active = activeHubTab === tab.id;
@@ -1673,352 +1674,28 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         </header>
 
         {/* 3. Active Sub-Tab Body */}
-        {activeHubTab === 'rooms' ? (
-          /* TAB 1: ROOMS (Telegram / Discord-Style Directory -> Full-Screen Native Mobile Conversation) */
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {activeHubTab === 'dub_radar' ? (
+          /* TAB 1: DUB RADAR (Full-width verified dub announcements & drops — no empty regional lounges) */
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden" data-testid="hub-dub-radar-view">
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <LiveChat
                 user={user}
                 onSignInClick={onOpenAuth}
-                defaultRoom={selectedRoom}
+                defaultRoom={initialUrlRoom || 'DubRadar'}
+                hideDirectory={!initialUrlRoom}
                 onActiveRoomChange={setSelectedRoom}
                 onOpenUserProfile={handleOpenProfile}
                 animeCatalog={catalogList}
                 onSelectAnime={onSelectAnime}
                 onMobileConversationChange={setIsMobileRoomConversationOpen}
-                onOpenWatchParties={() => setActiveHubTab('watch_parties')}
                 onOpenDirectMessages={() => setIsDmInboxOpen(true)}
                 dmUnreadCount={dmUnreadCount}
                 externalSearchQuery={hubSearchQuery}
-                directoryTopSlot={
-                  !isMobileFullScreenChatRoom ? renderActiveMembersStrip(true) : undefined
-                }
               />
             </div>
           </div>
-        ) : activeHubTab === 'watch_parties' ? (
-          /* TAB 3: WATCH PARTIES (Official OTT Companion Sync View) */
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                <span className="text-[12.5px] font-bold text-[var(--text-secondary)] truncate">
-                  Official OTT Companion Sync Rooms
-                </span>
-              </div>
-              {filteredWatchParties.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="host-watch-party-btn"
-                  onClick={() => setIsHostPartyModalOpen(true)}
-                  className="h-9 px-3.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Host a Watch Party</span>
-                </button>
-              )}
-            </div>
-
-            <div
-              data-testid="watch-parties-view"
-              className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4"
-            >
-              {filteredWatchParties.length === 0 ? (
-                <div
-                  data-testid="watch-parties-empty-state"
-                  className="rounded-2xl bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]/60 p-7 text-center flex flex-col items-center justify-center gap-3 my-2"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-primary)]">
-                    <Radio className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-1 max-w-md">
-                    <h3 className="text-[15px] font-extrabold text-[var(--text-primary)]">
-                      No Active Watch Parties Right Now
-                    </h3>
-                    <p className="text-[12.5px] text-[var(--text-secondary)]">
-                      Host an official OTT sync room for Crunchyroll, JioHotstar, or Netflix India and watch regional dubs together with live episode chat.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsHostPartyModalOpen(true)}
-                    className="mt-1 h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Host a Watch Party</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {/* Room Selector Strip */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {filteredWatchParties.map((wp) => {
-                      const isSelected = wp.id === activeWatchParty?.id;
-                      return (
-                        <button
-                          key={wp.id}
-                          type="button"
-                          onClick={() => setSelectedPartyId(wp.id)}
-                          className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-[var(--bg-elevated)]/80 border-[var(--accent-primary)]/60 shadow-xs'
-                              : 'bg-[var(--bg-elevated)]/45 border-[var(--border-subtle)]/55 hover:border-[var(--accent-primary)]/35'
-                          }`}
-                        >
-                          <AnimePosterThumb
-                            catalogList={catalogList}
-                            title={wp.animeTitle}
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2 mb-0.5">
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-500">
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                                {wp.status}
-                              </span>
-                            </div>
-                            <div className="text-[13.5px] font-extrabold text-[var(--text-primary)] truncate">
-                              {wp.animeTitle}
-                            </div>
-                            <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                              {wp.episodeLabel}
-                            </div>
-                            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                              <span className="font-semibold text-[var(--accent-primary)] truncate">
-                                {wp.language} · {wp.platform}
-                              </span>
-                              <span
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenProfile(wp.hostHandle);
-                                }}
-                                className="font-semibold hover:text-[var(--accent-primary)] shrink-0"
-                              >
-                                @{wp.hostHandle}
-                              </span>
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Active Watch Party Companion Console */}
-                  {activeWatchParty && (
-                    <div className="rounded-2xl bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)]/55 p-4 space-y-3.5">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]/50">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h2 className="text-[15.5px] font-extrabold text-[var(--text-primary)]">
-                              {activeWatchParty.title}
-                            </h2>
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-[10px] font-bold text-emerald-500">
-                              Official OTT Sync
-                            </span>
-                          </div>
-                          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                            {activeWatchParty.episodeLabel} · Hosted by{' '}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenProfile(activeWatchParty.hostHandle)}
-                              className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                            >
-                              @{activeWatchParty.hostHandle}
-                            </button>
-                          </p>
-                        </div>
-
-                        <a
-                          href={activeWatchParty.watchUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="h-8 px-3.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
-                        >
-                          <span>Watch on {activeWatchParty.platform}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
-
-                      {/* Synced Playback Timer + Host-Only Sync Controls */}
-                      <div className="p-3 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)]/50 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {isCurrentUserPartyHost ? (
-                              <>
-                                <button
-                                  type="button"
-                                  data-testid="watch-party-play-toggle"
-                                  onClick={() =>
-                                    handleHostSyncUpdate({ isPlaying: !isPartyPlaying })
-                                  }
-                                  className="w-8 h-8 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] flex items-center justify-center cursor-pointer"
-                                  aria-label={isPartyPlaying ? 'Pause sync timer' : 'Play sync timer'}
-                                >
-                                  {isPartyPlaying ? (
-                                    <Pause className="w-4 h-4" />
-                                  ) : (
-                                    <Play className="w-4 h-4" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleHostSyncUpdate({
-                                      playbackSeconds: Math.max(0, activeWatchParty.elapsedSeconds - 15),
-                                    })
-                                  }
-                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                  title="Rewind 15 seconds"
-                                >
-                                  -15s
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleHostSyncUpdate({
-                                      playbackSeconds: activeWatchParty.elapsedSeconds + 15,
-                                    })
-                                  }
-                                  className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)]/80 text-[10.5px] font-bold text-[var(--text-primary)] cursor-pointer"
-                                  title="Forward 15 seconds"
-                                >
-                                  +15s
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleHostSyncUpdate({ playbackSeconds: 0, isPlaying: false })
-                                  }
-                                  aria-label="Reset sync timer"
-                                  title="Reset to 00:00"
-                                  className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                </button>
-                                {activeWatchParty.isLiveD1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleHostSyncUpdate({ isActive: false })}
-                                    className="h-7 px-2.5 rounded-full bg-rose-500/12 hover:bg-rose-500/20 text-[10.5px] font-bold text-rose-500 inline-flex items-center gap-1 cursor-pointer"
-                                    title="End Watch Party"
-                                  >
-                                    <Power className="w-3 h-3" />
-                                    <span>End</span>
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <span className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)]/80 text-[11px] font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                                <Lock className="w-3 h-3 text-[var(--accent-primary)]" />
-                                <span>Synced to @{activeWatchParty.hostHandle}</span>
-                              </span>
-                            )}
-                            <div>
-                              <div className="text-[13px] font-extrabold tabular-nums text-[var(--text-primary)]">
-                                {formatTimer(activeWatchParty.elapsedSeconds)} /{' '}
-                                {formatTimer(activeWatchParty.durationSeconds)}
-                              </div>
-                              <div className="text-[10.5px] text-[var(--text-secondary)]">
-                                Match your {activeWatchParty.platform} player to this time
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Floating Emoji Reaction Bar */}
-                          <div className="flex items-center gap-1">
-                            {(['🔥', '😱', '😭', '👏'] as const).map((emoji) => (
-                              <button
-                                key={emoji}
-                                type="button"
-                                onClick={() =>
-                                  setPartyReactions((prev) => ({
-                                    ...prev,
-                                    [emoji]: prev[emoji] + 1,
-                                  }))
-                                }
-                                className="h-7 px-2 rounded-full bg-[var(--bg-elevated)]/75 hover:bg-[var(--bg-elevated)] text-[11px] font-semibold inline-flex items-center gap-1 transition-transform active:scale-95 cursor-pointer"
-                              >
-                                <span>{emoji}</span>
-                                {partyReactions[emoji] > 0 && (
-                                  <span className="tabular-nums text-[10px] text-[var(--text-secondary)]">
-                                    {partyReactions[emoji]}
-                                  </span>
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                Math.round(
-                                  (activeWatchParty.elapsedSeconds /
-                                    Math.max(1, activeWatchParty.durationSeconds)) *
-                                    100
-                                )
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Live Companion Chat Stream */}
-                      <div className="space-y-2">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                          Live Episode Reactions
-                        </div>
-                        <div className="max-h-44 overflow-y-auto divide-y divide-[var(--border-subtle)]/40 pr-1">
-                          {activeWatchParty.messages.map((c) => (
-                            <div
-                              key={c.id}
-                              className="py-2 flex items-start justify-between gap-2 text-[12.5px]"
-                            >
-                              <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenProfile(c.handle)}
-                                  className="font-bold text-[var(--accent-primary)] hover:underline mr-1.5 cursor-pointer"
-                                >
-                                  @{c.handle}
-                                </button>
-                                <span className="text-[var(--text-primary)]">{c.text}</span>
-                              </div>
-                              <span className="text-[10px] font-mono text-[var(--text-secondary)] shrink-0">
-                                {c.timestamp}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-
-                        <form onSubmit={handleSendPartyComment} className="flex items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={partyCommentDraft}
-                            onChange={(e) => setPartyCommentDraft(e.target.value)}
-                            placeholder={`React at ${formatTimer(activeWatchParty.elapsedSeconds)}...`}
-                            className="flex-1 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                          />
-                          <button
-                            type="submit"
-                            className="h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Send</span>
-                          </button>
-                        </form>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
         ) : (
-          /* TAB 2: FEED (Modernized Stream with Active Members Strip, Slim Filter Chips, Starter Prompts & Scroll-Aware Compose FAB) */
+          /* TAB 2: COMMUNITY FEED (Unified stream with language filter chips All · HI · TA · TE · ML · KN · BN) */
           <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
             <div
               className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
@@ -2117,6 +1794,34 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                         </div>
                       )}
                     </div>
+                  </div>
+
+                  {/* Language Filter Chips: All · HI · TA · TE · ML · KN · BN */}
+                  <div
+                    role="group"
+                    aria-label="Filter community feed by language"
+                    data-testid="hub-feed-language-chips"
+                    className="max-w-[680px] mx-auto px-3.5 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                  >
+                    {COMMUNITY_FEED_LANGUAGE_CHIPS.map((chip) => {
+                      const active = feedLanguageFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          aria-pressed={active}
+                          data-testid={`feed-lang-chip-${chip.label.toLowerCase()}`}
+                          onClick={() => setFeedLanguageFilter(chip.id)}
+                          className={`min-h-[30px] px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap inline-flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                            active
+                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -3029,11 +2734,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
         onNavigateTab={(target) => {
           setIsActivityOpen(false);
           if (target === 'feed') setActiveHubTab('feed');
-          else if (target === 'parties') {
-            setActiveHubTab('watch_parties');
-          } else {
-            setActiveHubTab('rooms');
-          }
+          else setActiveHubTab('dub_radar');
         }}
         onUnreadCountChange={(count) => setActivityUnreadCount(count)}
       />

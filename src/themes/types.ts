@@ -1,30 +1,14 @@
-export type ThemeId =
-  | 'eclipse'
-  | 'arctic-white'
-  | 'amoled-black'
-  | 'shadow-monarch'
-  | 'crimson-flame'
-  | 'infinity-void'
-  | 'ocean-king'
-  | 'black-grimoire'
-  | 'shinobi-ember'
-  | 'sakura-bloom'
-  | 'emerald-spirit'
-  | 'cyber-tokyo';
+export type ThemeId = 'eclipse' | 'amoled-black' | 'arctic-white';
 
 export type ThemeMode = 'dark' | 'light';
 
 export type ThemeModePreference = 'dark' | 'light' | 'system';
 
-export type ThemeCategory = 'Core & Minimal' | 'Anime-Inspired';
+export type ThemeCategory = 'Core & Minimal';
 
 export type CustomBackgroundPresetId =
   | 'eclipse-dark'
   | 'true-black'
-  | 'midnight-blue'
-  | 'deep-violet'
-  | 'deep-forest'
-  | 'warm-espresso'
   | 'clean-light';
 
 export interface ThemeTokens {

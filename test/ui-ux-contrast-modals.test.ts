@@ -45,8 +45,8 @@ test('1. Truncation fixes across Anime Detail, RoomDirectory, ScheduleView, Anim
   const cardSrc = fs.readFileSync(path.join(ROOT, 'src/components/AnimeCard.tsx'), 'utf8');
   assert.ok(
     cardSrc.includes('data-testid="anime-card-platform"') &&
-      cardSrc.includes('leading-tight break-words'),
-    'AnimeCard OTT footer must wrap cleanly instead of clipping long platform names'
+      cardSrc.includes('whitespace-nowrap truncate'),
+    'AnimeCard OTT footer must stay on one clean line with zero mid-word truncation'
   );
 
   const legalSrc = fs.readFileSync(path.join(ROOT, 'src/components/LegalPage.tsx'), 'utf8');

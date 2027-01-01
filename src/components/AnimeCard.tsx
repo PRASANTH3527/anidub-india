@@ -21,7 +21,11 @@ import {
   removeAnimeFromOffline,
   subscribeOfflineChanges,
 } from '../utils/offlineStorage';
-import { getAiringPlatformEntries, normalizeCanonicalOttList } from '../utils/ottHub';
+import {
+  getAiringPlatformEntries,
+  isFreeLegalStreaming,
+  normalizeCanonicalOttList,
+} from '../utils/ottHub';
 import {
   normalizeLanguageName,
   isExcludedLanguage,
@@ -80,6 +84,7 @@ export interface AnimeCardProps {
   isTrending?: boolean;
   isCached?: boolean;
   priorityPlatform?: string | null;
+  priorityPlatforms?: string[];
 }
 
 export const ParallaxCard: React.FC<{ children: React.ReactNode; className?: string }> = ({
@@ -97,6 +102,18 @@ const LANG_ABBR: Record<string, string> = {
   Marathi: 'MAR',
   Punjabi: 'PUN',
   Gujarati: 'GUJ',
+};
+
+const LANG_SHORT_CODE: Record<string, string> = {
+  Tamil: 'TA',
+  Hindi: 'HI',
+  Telugu: 'TE',
+  Malayalam: 'ML',
+  Kannada: 'KN',
+  Bengali: 'BN',
+  Marathi: 'MR',
+  Punjabi: 'PA',
+  Gujarati: 'GU',
 };
 
 const CANONICAL_LANG_ORDER: Record<string, number> = {
@@ -140,6 +157,11 @@ export function extractCompactLanguageCodes(rawLangs: unknown): string[] {
   return ordered.map((norm) => LANG_ABBR[norm] || norm.slice(0, 3).toUpperCase());
 }
 
+export function extractShortLanguageCodes(rawLangs: unknown): string[] {
+  const ordered = extractOrderedLanguages(rawLangs);
+  return ordered.map((norm) => LANG_SHORT_CODE[norm] || norm.slice(0, 2).toUpperCase());
+}
+
 export const ABOVE_THE_FOLD_PRIORITY_COUNT = 4;
 
 const AnimeCardComponent: React.FC<AnimeCardProps> = ({
@@ -152,6 +174,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   onCompare,
   isCached = false,
   priorityPlatform = null,
+  priorityPlatforms = [],
 }) => {
   const isPriorityCard = Boolean(
     priority || (typeof index === 'number' && index < ABOVE_THE_FOLD_PRIORITY_COUNT)
@@ -235,30 +258,39 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   // Never default to Crunchyroll when platform is missing; normalize legacy OTT names canonically
   const rawPlatforms = normalizeCanonicalOttList(anime);
   const priorityLower = priorityPlatform ? priorityPlatform.trim().toLowerCase() : '';
+  const activePrioritySet = new Set(
+    (priorityPlatforms || [])
+      .map((p) => String(p || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
   const platforms =
-    priorityLower && rawPlatforms.length > 1
+    (priorityLower || activePrioritySet.size > 0) && rawPlatforms.length > 1
       ? [...rawPlatforms].sort((a, b) => {
-          const aMatch = a.trim().toLowerCase() === priorityLower;
-          const bMatch = b.trim().toLowerCase() === priorityLower;
-          if (aMatch && !bMatch) return -1;
-          if (!aMatch && bMatch) return 1;
-          return 0;
+          const aLower = a.trim().toLowerCase();
+          const bLower = b.trim().toLowerCase();
+          const aPrimary = priorityLower && aLower === priorityLower ? 0 : activePrioritySet.has(aLower) ? 1 : 2;
+          const bPrimary = priorityLower && bLower === priorityLower ? 0 : activePrioritySet.has(bLower) ? 1 : 2;
+          return aPrimary - bPrimary;
         })
       : rawPlatforms;
   const isPlatformVerified = platforms.length > 0;
+  const isFreeEligible = isFreeLegalStreaming(anime);
   const primaryPlatformLabel = isPlatformVerified
     ? platforms[0]
     : t('common:notVerified', 'Not verified');
   const extraPlatformCount = platforms.length > 1 ? platforms.length - 1 : 0;
 
   const orderedLanguages = extractOrderedLanguages(anime.languages);
-  const visibleLanguageNames = orderedLanguages.slice(0, 3);
-  const extraLangCount = orderedLanguages.length > 3 ? orderedLanguages.length - 3 : 0;
+  const shortLanguageCodes = extractShortLanguageCodes(anime.languages);
+  const visibleLanguageCodes = shortLanguageCodes.slice(0, 3);
+  const extraLangCount = shortLanguageCodes.length > 3 ? shortLanguageCodes.length - 3 : 0;
   const orderedLanguageText =
-    visibleLanguageNames.length > 0
-      ? visibleLanguageNames
-          .map((lang) => t(`common:languages.${lang.toLowerCase()}`, lang))
-          .join(' · ')
+    visibleLanguageCodes.length > 0
+      ? visibleLanguageCodes.join(' · ')
+      : t('common:notVerified', 'Not verified');
+  const fullLanguageTooltip =
+    orderedLanguages.length > 0
+      ? orderedLanguages.map((lang) => t(`common:languages.${lang.toLowerCase()}`, lang)).join(', ')
       : t('common:notVerified', 'Not verified');
 
   const numericRating = Number(anime.rating);
@@ -566,63 +598,47 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
             )}
           </div>
 
-          {/* Clean, Honest Metadata Footer (12px padding) */}
-          <div className="p-3 flex flex-col flex-1 justify-between gap-2 bg-[var(--bg-surface)]">
+          {/* Clean, Honest 3-Line Metadata Footer (Title · Short Lang Codes · Active-OTT-First Platform) */}
+          <div className="p-3 flex flex-col flex-1 justify-between gap-1.5 bg-[var(--bg-surface)]">
             {/* Primary Card Selection Trigger (Non-nested button for keyboard & screen-reader accessibility) */}
             <button
               type="button"
               data-testid="anime-card-select"
               onClick={() => onSelect(anime)}
+              title={
+                platformAiringTagLabel
+                  ? `${anime.title} — ${platformAiringTagLabel}`
+                  : upcomingTagLabel
+                    ? `${anime.title} — ${upcomingTagLabel}`
+                    : anime.title
+              }
               aria-label={`Open details for ${anime.title}`}
               className="w-full text-left space-y-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/70 rounded-[8px]"
             >
-              {/* Title: 14px, font-weight 600, 20px line-height, #F4F3FA, clamped to 2 lines with fixed 40px min-height */}
+              {/* Line 1: 2-line Title with hover tooltip */}
               <h3
                 data-testid="anime-card-title"
+                title={anime.title}
                 className="text-[14px] font-semibold text-[var(--text-primary)] leading-[20px] line-clamp-2 min-h-[40px] group-hover:text-[var(--accent-hover)] transition-colors duration-180 motion-reduce:transition-none"
               >
                 {anime.title}
               </h3>
 
-              {/* Regional Language Labels in Consistent Order (Tamil · Hindi · Telugu) */}
+              {/* Line 2: Compact 2-letter language codes (HI · TA · TE +2) */}
               <div
                 data-testid="anime-card-languages"
-                className="flex items-center flex-wrap gap-1 min-h-[22px]"
+                title={fullLanguageTooltip}
+                className="flex items-center gap-1 min-h-[20px]"
               >
-                <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] sm:text-[12px] font-medium text-[var(--text-secondary)] leading-tight truncate max-w-full">
+                <span className="inline-flex items-center text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] whitespace-nowrap truncate max-w-full">
                   {orderedLanguageText}
                   {extraLangCount > 0 ? ` +${extraLangCount}` : ''}
                 </span>
               </div>
-
-              {/* Platform-specific Airing Tag when main anime status is Completed/other */}
-              {platformAiringTagLabel ? (
-                <div className="flex items-center">
-                  <span
-                    data-testid="card-platform-airing-tag"
-                    title={platformAiringTagLabel}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#34D399]/12 border border-[#34D399]/35 text-[10.5px] font-bold text-[#059669] dark:text-[#34D399] leading-tight truncate max-w-full"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-pulse shrink-0" />
-                    <span className="truncate">{platformAiringTagLabel}</span>
-                  </span>
-                </div>
-              ) : upcomingTagLabel ? (
-                <div className="flex items-center">
-                  <span
-                    data-testid="card-upcoming-start-tag"
-                    title={upcomingTagLabel}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#FBBF24]/12 border border-[#FBBF24]/35 text-[10.5px] font-bold text-[#B45309] dark:text-[#FBBF24] leading-tight truncate max-w-full"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#FBBF24] shrink-0" />
-                    <span className="truncate">{upcomingTagLabel}</span>
-                  </span>
-                </div>
-              ) : null}
             </button>
 
-            {/* Footer Bar: Verified OTT Platform + 44x44px Overflow (...) Menu (rating shown once on poster top-left) */}
-            <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5 text-[12px] min-h-[38px]">
+            {/* Line 3: Active-OTT-First Platform Footer (zero mid-word truncation) + 44x44px Overflow Menu */}
+            <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5 text-[12px] min-h-[36px]">
               <button
                 type="button"
                 onClick={() => onSelect(anime)}
@@ -633,11 +649,11 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                     ? `${platforms.join(', ')}${isMovie ? ` · ${displayTypeLabel}` : ''}`
                     : primaryPlatformLabel
                 }
-                className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left cursor-pointer"
+                className="min-w-0 flex-1 flex items-center gap-1.5 text-left cursor-pointer"
               >
                 <span
                   data-testid="anime-card-platform"
-                  className={`text-[11px] sm:text-[12px] font-medium leading-tight break-words ${
+                  className={`text-[11px] sm:text-[12px] font-medium leading-tight whitespace-nowrap truncate min-w-0 ${
                     !isPlatformVerified
                       ? 'text-[var(--text-secondary)]/75 italic'
                       : 'text-[var(--text-secondary)]'
@@ -646,9 +662,13 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                   {primaryPlatformLabel}
                   {extraPlatformCount > 0 ? ` +${extraPlatformCount}` : ''}
                 </span>
-                {isMovie && (
-                  <span className="text-[11px] text-[var(--text-secondary)]/80 font-semibold shrink-0">
-                    · {displayTypeLabel}
+                {isFreeEligible && (
+                  <span
+                    data-testid="anime-card-free-badge"
+                    title="Available free on an official Indian platform"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-emerald-500/12 border border-emerald-500/35 text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 leading-none shrink-0"
+                  >
+                    FREE
                   </span>
                 )}
               </button>

@@ -20,8 +20,10 @@ import {
   formatWhereToWatchCtaBadge,
   groupWhereToWatchCards,
   normalizeCanonicalOttName,
+  partitionWhereToWatchCards,
   resolveAllPlatformWatchEntries,
   resolveWhereToWatchHeaderSubLabel,
+  type WhereToWatchCardItem,
 } from '../utils/ottHub';
 import { OptimizedImage } from './OptimizedImage';
 import {
@@ -44,6 +46,7 @@ import {
   stripUpcomingPartMarker,
 } from '../utils/seasonParts';
 import {
+  buildDubCoverageSummary,
   buildIndianDubIntelligenceCards,
   computeEpisodeProgressStats,
   createWatchedSetFromCount,
@@ -120,6 +123,7 @@ import { AnimeUniverseSection } from './details/AnimeUniverseSection';
 import { VerifiedCastSection } from './details/VerifiedCastSection';
 import { RegionalDubReviewsPanel } from './details/RegionalDubReviewsPanel';
 import { AnimeShareSheetModal } from './details/AnimeShareSheetModal';
+import { StatusDropdownSelect } from './details/StatusDropdownSelect';
 import type { AnimeUserRatingSubmitPayload } from './details/AnimeUserRatingsSection';
 import { hasExplicitPlatformVerification } from '../utils/ottHub';
 import {
@@ -1899,6 +1903,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     [resolvedWatchPlatforms, istNowMs, anime, effectiveAnimeStatus]
   );
 
+  const partitionedWatchCards = useMemo(
+    () => partitionWhereToWatchCards(groupedWatchCards),
+    [groupedWatchCards]
+  );
+
   const platformOccurrenceCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const card of groupedWatchCards) {
@@ -1979,6 +1988,10 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const movieRuntimeLabel = isMovie ? extractMovieRuntimeLabel(anime as any) : null;
 
   const totalReviewCount = animeUserRatings.reviews.length + dubReviews.length + reviews.length;
+  const dubCoverageSummary = useMemo(
+    () => buildDubCoverageSummary(dubProgress, indianDubCards, { isMovie }),
+    [dubProgress, indianDubCards, isMovie]
+  );
 
   const tabs: { id: DetailTabId; label: string; shortLabel?: string }[] = [
     { id: 'overview', label: t('animeDetails:tabs.overview', 'Overview') },
@@ -1994,13 +2007,17 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         ? t('animeDetails:tabs.watchStatus', 'Watch Status')
         : t('animeDetails:tabs.watchProgress', 'Watch Progress'),
     },
-    {
-      id: 'reviews',
-      label: t('animeDetails:tabs.reviews', {
-        count: formatLocaleNumber(totalReviewCount, uiLocale),
-        defaultValue: `Reviews (${totalReviewCount})`,
-      }),
-    },
+    ...(totalReviewCount > 0
+      ? [
+          {
+            id: 'reviews' as DetailTabId,
+            label: t('animeDetails:tabs.reviews', {
+              count: formatLocaleNumber(totalReviewCount, uiLocale),
+              defaultValue: `Reviews (${totalReviewCount})`,
+            }),
+          },
+        ]
+      : []),
   ];
 
   const availableSynopsisLocales = useMemo(() => {
@@ -2350,19 +2367,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
 
       {isDesktopSidebar && (
         <div className="pt-1">
-          <select
+          <StatusDropdownSelect
             id="desktop-personal-status-select"
-            aria-label="Personal watch status"
+            ariaLabel="Personal watch status"
             value={personalWatchStatus}
-            onChange={(e) => handlePersonalStatusChange(e.target.value as WatchlistStatus)}
-            className="w-full min-h-[40px] px-3 rounded-[var(--radius-control)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
-          >
-            {statusOptions.map((st) => (
-              <option key={st} value={st}>
-                {getLocalizedStatusLabel(st)}
-              </option>
-            ))}
-          </select>
+            options={statusOptions.map((st) => ({
+              value: st,
+              label: getLocalizedStatusLabel(st),
+            }))}
+            onChange={(nextStatus) => handlePersonalStatusChange(nextStatus)}
+          />
         </div>
       )}
     </div>
@@ -2582,6 +2596,36 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                         </>
                       )}
                     </div>
+
+                    {/* Compact Dub Coverage Summary Strip (HI: S1–S2 · TA: S1) */}
+                    {dubCoverageSummary.length > 0 && (
+                      <div
+                        data-testid="hero-dub-coverage-strip"
+                        className="mt-2 inline-flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] sm:text-[12px]"
+                      >
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] shrink-0">
+                          Dub Coverage
+                        </span>
+                        <span className="text-[var(--text-muted)]/60" aria-hidden="true">|</span>
+                        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-semibold text-[var(--text-primary)] tabular-nums">
+                          {dubCoverageSummary.map((item, idx) => (
+                            <React.Fragment key={item.language}>
+                              {idx > 0 && (
+                                <span className="text-[var(--text-muted)]" aria-hidden="true">
+                                  ·
+                                </span>
+                              )}
+                              <span title={`${item.language}: ${item.detail}`}>
+                                <span className="text-[var(--accent-primary)] font-bold">
+                                  {item.code}:
+                                </span>{' '}
+                                <span className="text-[var(--text-secondary)]">{item.detail}</span>
+                              </span>
+                            </React.Fragment>
+                          ))}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2867,9 +2911,8 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       )}
                     </div>
 
-                    {groupedWatchCards.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {groupedWatchCards.map((cardItem, idx) => {
+                    {groupedWatchCards.length > 0 ? (() => {
+                      const renderWatchCard = (cardItem: WhereToWatchCardItem, idx: number) => {
                           const entry = cardItem.entry;
                           const platform = cardItem.name;
                           const isMultiLinkPlatform =
@@ -3260,9 +3303,66 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               </span>
                             </a>
                           );
-                        })}
-                      </div>
-                    ) : (
+                        };
+
+                      return (
+                        <div className="space-y-4">
+                          {partitionedWatchCards.freeCards.length > 0 && (
+                            <div data-testid="watch-free-official-group" className="space-y-2">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-emerald-500/12 border border-emerald-500/35 text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                                  Watch Free (Official)
+                                </span>
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  Legal ad-supported streaming in India
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {partitionedWatchCards.freeCards.map((cardItem, idx) =>
+                                  renderWatchCard(cardItem, idx)
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {partitionedWatchCards.subscriptionCards.length > 0 && (
+                            <div data-testid="subscription-otts-group" className="space-y-2">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  Subscription OTTs
+                                </span>
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  Membership required
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {partitionedWatchCards.subscriptionCards.map((cardItem, idx) =>
+                                  renderWatchCard(cardItem, idx)
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {partitionedWatchCards.tvBroadcastCards.length > 0 && (
+                            <div data-testid="tv-broadcast-group" className="space-y-2">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  TV Broadcast
+                                </span>
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  Indian television channels
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {partitionedWatchCards.tvBroadcastCards.map((cardItem, idx) =>
+                                  renderWatchCard(cardItem, idx)
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : (
                       <div
                         data-testid="ott-not-verified"
                         className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -3429,6 +3529,38 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     languages={verifiedCastLanguages}
                     byLanguage={verifiedCastByLanguage}
                   />
+
+                  {/* Compact Empty Reviews (0) Merged into Overview Bottom */}
+                  {totalReviewCount === 0 && (
+                    <section
+                      data-testid="overview-empty-reviews-section"
+                      className="rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <h2 className="text-[15px] font-bold text-[var(--text-primary)]">
+                          {t('animeDetails:tabs.reviews', {
+                            count: formatLocaleNumber(0, uiLocale),
+                            defaultValue: 'Reviews (0)',
+                          })}
+                        </h2>
+                        <p className="text-[12.5px] text-[var(--text-secondary)]">
+                          No community dub or series reviews yet. Be the first to share your thoughts on {anime.title}.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="overview-write-first-review-btn"
+                        onClick={() => {
+                          setReviewsRateMode('dub');
+                          setQuickRateForceEditCounter((c) => c + 1);
+                          setActiveTab('reviews');
+                        }}
+                        className="min-h-[40px] px-4 rounded-[var(--radius-control)] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[12.5px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        Write the first review
+                      </button>
+                    </section>
+                  )}
                 </div>
               )}
 
@@ -4126,22 +4258,19 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           </p>
                         </div>
 
-                        <select
+                        <StatusDropdownSelect
                           id="progress-personal-status-select"
-                          aria-label="Personal watchlist status"
-                          data-testid="personal-watch-status-select"
+                          ariaLabel="Personal watchlist status"
+                          dataTestId="personal-watch-status-select"
                           value={personalWatchStatus}
-                          onChange={(e) =>
-                            handlePersonalStatusChange(e.target.value as WatchlistStatus)
-                          }
-                          className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
-                        >
-                          {statusOptions.map((st) => (
-                            <option key={st} value={st}>
-                              {st === 'Completed' ? 'Watched' : getLocalizedStatusLabel(st)}
-                            </option>
-                          ))}
-                        </select>
+                          options={statusOptions.map((st) => ({
+                            value: st,
+                            label: st === 'Completed' ? 'Watched' : getLocalizedStatusLabel(st),
+                          }))}
+                          onChange={(nextStatus) => handlePersonalStatusChange(nextStatus)}
+                          className="min-w-[170px]"
+                          menuAlign="right"
+                        />
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">

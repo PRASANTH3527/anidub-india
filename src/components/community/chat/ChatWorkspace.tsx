@@ -24,6 +24,7 @@ interface ChatWorkspaceProps {
   isLoadingInitial?: boolean;
   mobileView: 'directory' | 'conversation';
   onBackToDirectory: () => void;
+  hideDirectory?: boolean;
   onOpenWatchParties?: () => void;
   onOpenDirectMessages?: () => void;
   dmUnreadCount?: number;
@@ -118,6 +119,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   isLoadingInitial = false,
   mobileView,
   onBackToDirectory,
+  hideDirectory = false,
   onOpenWatchParties,
   onOpenDirectMessages,
   dmUnreadCount = 0,
@@ -209,36 +211,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       data-testid="chat-workspace"
       className="relative w-full h-full flex bg-[var(--bg-surface)] lg:rounded-2xl lg:border lg:border-[var(--border-subtle)] overflow-hidden"
     >
-      {/* Left Column: Room Directory */}
-      <RoomDirectory
-        activeRoomId={activeRoom.id}
-        onSelectRoom={onSelectRoom}
-        topSlot={directoryTopSlot}
-        onOpenWatchParties={onOpenWatchParties}
-        onOpenDirectMessages={onOpenDirectMessages}
-        dmUnreadCount={dmUnreadCount}
-        unreadByRoom={unreadByRoom}
-        latestMessageByRoom={latestMessageByRoom}
-        externalSearchQuery={externalSearchQuery}
-        animeThreads={animeThreads}
-        animeCatalog={animeCatalog}
-        onStartAnimeThread={onStartAnimeThread}
-        savedMessagesCount={savedMessages.length}
-        savedMessages={savedMessages}
-        onUnsaveMessage={onToggleSaveMessage}
-        onOpenSavedMessages={() => {
-          if (!isRoomInfoOpen) onToggleRoomInfo();
-        }}
-        className={`${
-          mobileView === 'directory' ? 'flex w-full' : 'hidden'
-        } lg:flex lg:w-[272px] xl:w-[292px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
-      />
+      {/* Left Column: Room Directory (hidden in standalone Dub Radar tab) */}
+      {!hideDirectory && (
+        <RoomDirectory
+          activeRoomId={activeRoom.id}
+          onSelectRoom={onSelectRoom}
+          topSlot={directoryTopSlot}
+          onOpenWatchParties={onOpenWatchParties}
+          onOpenDirectMessages={onOpenDirectMessages}
+          dmUnreadCount={dmUnreadCount}
+          unreadByRoom={unreadByRoom}
+          latestMessageByRoom={latestMessageByRoom}
+          externalSearchQuery={externalSearchQuery}
+          animeThreads={animeThreads}
+          animeCatalog={animeCatalog}
+          onStartAnimeThread={onStartAnimeThread}
+          savedMessagesCount={savedMessages.length}
+          savedMessages={savedMessages}
+          onUnsaveMessage={onToggleSaveMessage}
+          onOpenSavedMessages={() => {
+            if (!isRoomInfoOpen) onToggleRoomInfo();
+          }}
+          className={`${
+            mobileView === 'directory' ? 'flex w-full' : 'hidden'
+          } lg:flex lg:w-[272px] xl:w-[292px] lg:shrink-0 lg:border-r lg:border-[var(--border-subtle)] h-full`}
+        />
+      )}
 
       {/* Center Column: Active Conversation Canvas */}
       <div
         data-testid="chat-conversation-column"
         className={`${
-          mobileView === 'conversation' ? 'flex w-full' : 'hidden'
+          hideDirectory || mobileView === 'conversation' ? 'flex w-full' : 'hidden'
         } lg:flex flex-1 min-w-0 lg:min-w-[360px] h-full flex-col bg-[var(--bg-surface)]`}
       >
         <ChatHeader
@@ -252,7 +256,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           onToggleSpoilerShield={onToggleSpoilerShield}
           isRoomInfoOpen={isRoomInfoOpen}
           onToggleRoomInfo={onToggleRoomInfo}
-          onBackToDirectory={onBackToDirectory}
+          onBackToDirectory={hideDirectory ? undefined : onBackToDirectory}
           isRoomMuted={isRoomMuted}
           onToggleMuteRoom={onToggleMuteRoom}
           pinnedCount={pinnedMessages.length}
