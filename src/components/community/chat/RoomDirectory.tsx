@@ -112,11 +112,37 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
     [effectiveFilter]
   );
 
+  const resolvedAnimeThreads = useMemo(() => {
+    const byId = new Map<string, Anime>();
+    for (const a of Array.isArray(animeCatalog) ? animeCatalog : []) {
+      if (a && a.id !== undefined && a.id !== null) {
+        byId.set(String(a.id), a);
+      }
+    }
+    return animeThreads.map((th) => {
+      const idStr = String(th.animeId || th.roomId.replace(/^anime:/i, '') || '').trim();
+      const matched = idStr ? byId.get(idStr) : undefined;
+      if (!matched) return th;
+      const isRawIdTitle = !th.title || /^Anime\s+#\d+$/i.test(th.title.trim());
+      return {
+        ...th,
+        title: isRawIdTitle && matched.title ? matched.title : th.title,
+        poster: th.poster || matched.poster || undefined,
+        languages:
+          Array.isArray(th.languages) && th.languages.length > 0
+            ? th.languages
+            : Array.isArray(matched.languages)
+              ? matched.languages.slice(0, 6)
+              : th.languages,
+      };
+    });
+  }, [animeThreads, animeCatalog]);
+
   const filteredAnimeThreads = useMemo(() => {
     const q = effectiveFilter.toLowerCase();
-    if (!q) return animeThreads;
-    return animeThreads.filter((th) => th.title.toLowerCase().includes(q));
-  }, [animeThreads, effectiveFilter]);
+    if (!q) return resolvedAnimeThreads;
+    return resolvedAnimeThreads.filter((th) => th.title.toLowerCase().includes(q));
+  }, [resolvedAnimeThreads, effectiveFilter]);
 
   const pickableCatalogAnime = useMemo(() => {
     const q = threadPickerQuery.trim().toLowerCase();
@@ -498,7 +524,7 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
                   type="button"
                   data-testid="start-anime-thread-btn"
                   onClick={() => setIsStartThreadOpen((prev) => !prev)}
-                  className="h-7 px-2.5 rounded-full bg-[var(--accent-primary)]/12 hover:bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/30 text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-full bg-[var(--accent-primary)]/12 hover:bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/30 text-[11px] font-bold text-[var(--accent-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                   <span>New Thread</span>
@@ -512,16 +538,17 @@ export const RoomDirectory: React.FC<RoomDirectoryProps> = ({
                 data-testid="start-anime-thread-picker"
                 className="p-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-[var(--text-secondary)]">
                     Select an anime to open its discussion room
                   </span>
                   <button
                     type="button"
+                    aria-label="Close thread picker"
                     onClick={() => setIsStartThreadOpen(false)}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer shrink-0"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
                 <input

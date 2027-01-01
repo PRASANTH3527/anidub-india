@@ -143,16 +143,92 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   const [isAnimeCardModalOpen, setIsAnimeCardModalOpen] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleUpdateStatus = (id: string, status: WatchlistStatus) => {
+  const handleUpdateStatus = (
+    id: string,
+    status: WatchlistStatus,
+    options?: { skipAutoCompleteSync?: boolean }
+  ) => {
     const idNum = Number(id);
     const currentWatched = progressMap[id] ?? 0;
+    let nextWatched = currentWatched;
+    let totalVerifiedEpisodes: number | null = null;
+    let nextSeasonMap: Record<number, number> | undefined;
+
     try {
       const saved = JSON.parse(localStorage.getItem('anidub_watchlist_status_v2') || '{}');
+      const previousStatus = saved[String(id)] as WatchlistStatus | undefined;
       saved[String(id)] = status;
       localStorage.setItem('anidub_watchlist_status_v2', JSON.stringify(saved));
       const personal = JSON.parse(localStorage.getItem('anime_personal_watch_status_v1') || '{}');
       personal[String(id)] = status;
       localStorage.setItem('anime_personal_watch_status_v1', JSON.stringify(personal));
+
+      if (status === 'Completed' && !options?.skipAutoCompleteSync) {
+        const matched = enrichedItems.find((item) => String(item.id) === String(id));
+        totalVerifiedEpisodes = matched?.totalVerifiedEpisodes ?? null;
+        if (matched && totalVerifiedEpisodes && totalVerifiedEpisodes > 0 && currentWatched < totalVerifiedEpisodes) {
+          const seasonProgressAll = JSON.parse(localStorage.getItem('anime_season_progress_v2') || '{}');
+          const prevSeasonObj: Record<number, number> =
+            seasonProgressAll[id] && typeof seasonProgressAll[id] === 'object'
+              ? { ...seasonProgressAll[id] }
+              : { 1: currentWatched };
+
+          const seasons = normalizeDubSeasonBreakdowns(matched.anime);
+          const rebuiltSeasons: Record<number, number> = {};
+          let remaining = totalVerifiedEpisodes;
+          if (seasons.length > 0) {
+            for (const s of seasons) {
+              const cap = s.totalEpisodes && s.totalEpisodes > 0 ? s.totalEpisodes : remaining;
+              const filled = Math.max(0, Math.min(cap, remaining));
+              rebuiltSeasons[s.seasonNumber] = filled;
+              remaining = Math.max(0, remaining - filled);
+            }
+            if (remaining > 0) {
+              const firstKey = seasons[0].seasonNumber;
+              rebuiltSeasons[firstKey] = (rebuiltSeasons[firstKey] || 0) + remaining;
+            }
+          } else {
+            rebuiltSeasons[1] = totalVerifiedEpisodes;
+          }
+
+          nextWatched = totalVerifiedEpisodes;
+          nextSeasonMap = rebuiltSeasons;
+          seasonProgressAll[id] = rebuiltSeasons;
+          localStorage.setItem('anime_season_progress_v2', JSON.stringify(seasonProgressAll));
+
+          const legacyProgress = JSON.parse(localStorage.getItem('anime_progress') || '{}');
+          legacyProgress[id] = nextWatched;
+          localStorage.setItem('anime_progress', JSON.stringify(legacyProgress));
+
+          try {
+            const epSets = JSON.parse(localStorage.getItem('anime_episode_set_v1') || '{}');
+            const rebuiltEpSets: Record<number, number[]> = {};
+            for (const [sKey, count] of Object.entries(rebuiltSeasons)) {
+              rebuiltEpSets[Number(sKey)] = Array.from(
+                { length: Math.max(0, Math.floor(Number(count) || 0)) },
+                (_, idx) => idx + 1
+              );
+            }
+            epSets[id] = rebuiltEpSets;
+            localStorage.setItem('anime_episode_set_v1', JSON.stringify(epSets));
+          } catch {
+            // ignore
+          }
+
+          setProgressMap((prev) => ({ ...prev, [id]: nextWatched }));
+          setUndoBanner({
+            animeId: id,
+            animeTitle: matched.anime.title,
+            previousTotal: currentWatched,
+            newTotal: nextWatched,
+            previousSeasonMap: prevSeasonObj,
+            seasonNumber: 1,
+            maxEpisodes: totalVerifiedEpisodes,
+            previousStatus,
+          });
+        }
+      }
+
       if (Number.isInteger(idNum) && idNum > 0) {
         setAnimeLibraryStatus(idNum, watchlistStatusToLibraryStatus(status), userId);
         saveAnimeWatchProgress(
@@ -160,7 +236,8 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
           {
             animeId: idNum,
             season: 1,
-            episode: currentWatched,
+            episode: nextWatched,
+            totalEpisodes: totalVerifiedEpisodes ?? undefined,
             completed: status === 'Completed',
           },
           localStorage,
@@ -174,7 +251,8 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     }
     if (onUpdateStatusProp) {
       onUpdateStatusProp(id, status);
-    } else if (isSignedIn && Number.isInteger(idNum) && idNum > 0) {
+    }
+    if (isSignedIn && Number.isInteger(idNum) && idNum > 0 && (!onUpdateStatusProp || nextWatched !== currentWatched)) {
       void (async () => {
         try {
           const token = await getClerkSessionToken();
@@ -182,9 +260,11 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
             {
               animeId: idNum,
               season: 1,
-              episode: currentWatched,
+              episode: nextWatched,
+              totalEpisodes: totalVerifiedEpisodes ?? undefined,
               completed: status === 'Completed',
               status,
+              seasonProgress: nextSeasonMap,
             },
             token
           );
@@ -404,7 +484,7 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     });
 
     if (isCompleted) {
-      handleUpdateStatus(anime.id, 'Completed');
+      handleUpdateStatus(anime.id, 'Completed', { skipAutoCompleteSync: true });
     } else {
       dispatchProgressSynced({ source: 'library-increment', animeId: numericId });
     }
@@ -1135,12 +1215,12 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
 
                     <button
                       type="button"
-                      disabled={isAtMax}
+                      disabled={isAtMax || status === 'Completed'}
                       aria-label={`Increment episode for ${anime.title}`}
                       onClick={() =>
                         handleIncrementEpisode(anime, watched, totalVerifiedEpisodes)
                       }
-                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--accent-on-primary)] font-bold text-[12px] inline-flex items-center justify-center gap-1 transition-colors"
+                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-[10px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed text-[var(--accent-on-primary)] font-bold text-[12px] inline-flex items-center justify-center gap-1 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>{t('library:plusOneEpisode', '+1 Ep')}</span>

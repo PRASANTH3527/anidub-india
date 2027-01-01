@@ -1465,7 +1465,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     }}
                     aria-label={t('common:clear', 'Clear search query')}
                     data-testid="catalog-search-clear-btn"
-                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1489,7 +1489,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         ? 'Search anime by voice'
                         : 'Voice search is not supported in this browser'
                   }
-                  className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                  className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
                     voiceSearch.isListening
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
                       : voiceSearch.isSupported
@@ -1518,12 +1518,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               {recentSearches.slice(0, 5).map((term) => (
                 <div
                   key={`recent_explore_${term}`}
-                  className="inline-flex items-center min-h-[40px] rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] shrink-0 overflow-hidden"
+                  className="inline-flex items-center min-h-[44px] rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] shrink-0 overflow-hidden"
                 >
                   <button
                     type="button"
                     onClick={() => handleSearchChange(term)}
-                    className="min-h-[40px] px-3 py-1 hover:bg-[var(--bg-elevated)] text-xs font-medium transition-colors duration-180 cursor-pointer"
+                    className="min-h-[44px] px-3 py-1 hover:bg-[var(--bg-elevated)] text-xs font-medium transition-colors duration-180 cursor-pointer"
                   >
                     {term}
                   </button>
@@ -1531,7 +1531,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     type="button"
                     aria-label={`Remove recent search ${term}`}
                     onClick={() => setRecentSearches(removeRecentSearch(term, userId))}
-                    className="w-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[#F87171] hover:bg-[var(--bg-elevated)] transition-colors duration-180 cursor-pointer"
+                    className="w-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[#F87171] hover:bg-[var(--bg-elevated)] transition-colors duration-180 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1540,7 +1540,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRecentSearches(clearRecentSearches(userId))}
-                className="min-h-[40px] px-2.5 rounded-[12px] text-xs text-[var(--text-secondary)] hover:text-[#F87171] font-semibold ml-0.5 shrink-0 cursor-pointer"
+                className="min-h-[44px] px-3 rounded-[12px] text-xs text-[var(--text-secondary)] hover:text-[#F87171] font-semibold ml-0.5 shrink-0 cursor-pointer"
               >
                 {t('common:clear', 'Clear')}
               </button>
@@ -1570,7 +1570,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                     type="button"
                     onClick={() => setSelectedLanguage(langItem.value)}
                     aria-pressed={active}
-                    className={`h-[40px] min-h-[40px] min-w-[56px] px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
+                    className={`h-[44px] min-h-[44px] min-w-[56px] px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
@@ -1604,19 +1604,19 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             aria-expanded={isSmartFilterOpen}
             aria-label="Toggle Smart Filters"
             className={`h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
-              isSmartFilterOpen || activeAdvancedFilterCount > 0
+              isSmartFilterOpen || totalResettableFilterCount > 0
                 ? 'bg-[var(--bg-elevated)] border-[var(--accent-primary)] text-[var(--text-primary)]'
                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
             }`}
           >
             <SlidersHorizontal className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
             <span className="truncate">{t('explore:filters', 'Filters')}</span>
-            {activeAdvancedFilterCount > 0 && (
+            {totalResettableFilterCount > 0 && (
               <span
                 data-testid="active-filter-count-badge"
                 className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] text-[10px] font-extrabold tabular-nums inline-flex items-center justify-center shrink-0"
               >
-                {activeAdvancedFilterCount}
+                {totalResettableFilterCount}
               </span>
             )}
           </button>

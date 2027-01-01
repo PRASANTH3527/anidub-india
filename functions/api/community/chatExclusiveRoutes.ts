@@ -144,7 +144,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
       const catalogRow = /^\d+$/.test(animeId)
         ? await db
             .prepare(
-              `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+              `SELECT id, title, slug, year, languages, platform, cover_image
                FROM anime
                WHERE id = ?
                LIMIT 1`
@@ -556,7 +556,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
         const ph = threadAnimeIds.map(() => '?').join(', ');
         const aRes = await db
           .prepare(
-            `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+            `SELECT id, title, slug, year, languages, platform, cover_image
              FROM anime
              WHERE id IN (${ph})`
           )
@@ -594,7 +594,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
         const likePattern = `%${searchQ.toLowerCase()}%`;
         const catRes = await db
           .prepare(
-            `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+            `SELECT id, title, slug, year, languages, platform, cover_image
              FROM anime
              WHERE LOWER(COALESCE(title, '')) LIKE ?
              ORDER BY id DESC
@@ -667,7 +667,7 @@ export function createChatExclusiveRouteHandler(deps?: ChatReliabilityDeps) {
       const catalogFallback = /^\d+$/.test(animeId)
         ? await db
             .prepare(
-              `SELECT id, title, slug, releaseYear, year, languages, platform, poster, cover_image
+              `SELECT id, title, slug, year, languages, platform, cover_image
                FROM anime WHERE id = ? LIMIT 1`
             )
             .bind(Number(animeId))

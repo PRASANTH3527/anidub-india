@@ -106,6 +106,13 @@ export function applyThemeStateToDocument(
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const bundle = resolveThemeBundle(state, systemPrefersDark);
+  const prevTheme = root.getAttribute('data-theme');
+  const prevMode = root.getAttribute('data-theme-mode');
+  const isThemeChange = prevTheme !== null && (prevTheme !== bundle.themeId || prevMode !== bundle.mode);
+
+  if (isThemeChange) {
+    root.classList.add('theme-switching');
+  }
 
   root.setAttribute('data-theme', bundle.themeId);
   root.setAttribute('data-theme-mode', bundle.mode);
@@ -136,6 +143,20 @@ export function applyThemeStateToDocument(
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta) {
     themeMeta.setAttribute('content', bundle.tokens.bgCanvas);
+  }
+
+  if (isThemeChange && typeof window !== 'undefined') {
+    // Force style flush while transitions are disabled so surfaces and text swap in the same frame
+    void root.getBoundingClientRect();
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          root.classList.remove('theme-switching');
+        });
+      });
+    } else {
+      root.classList.remove('theme-switching');
+    }
   }
 }
 

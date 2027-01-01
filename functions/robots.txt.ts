@@ -11,7 +11,7 @@ export interface PagesRobotsContext {
 /**
  * Dynamic `/robots.txt` Cloudflare Pages Function.
  * Allows search crawlers and public read-only catalog API routes (`/api/anime`,
- * `/api/catalog`, `/api/schedule`), disallows `/admin` and private/admin API routes,
+ * `/api/schedule`), disallows `/admin` and private/admin API routes,
  * and advertises `Sitemap: <origin>/sitemap.xml` using `PUBLIC_SITE_URL` when
  * configured (otherwise the active request origin).
  */
@@ -39,7 +39,6 @@ export async function onRequest(context: PagesRobotsContext): Promise<Response> 
     'User-agent: *',
     'Allow: /',
     'Allow: /api/anime',
-    'Allow: /api/catalog',
     'Allow: /api/schedule',
     'Allow: /anidub-icon.svg',
     'Allow: /anidub-icon-48.png',

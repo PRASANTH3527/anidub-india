@@ -21,6 +21,50 @@ export interface PagesMiddlewareContext {
 const STATIC_ASSET_EXTENSIONS_RE =
   /\.(?:js|mjs|cjs|css|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|otf|eot|json|webmanifest|txt|xml|map|mp4|webm)$/i;
 
+const KNOWN_EXACT_SPA_ROUTES = new Set<string>([
+  '/',
+  '/home',
+  '/explore',
+  '/catalog',
+  '/personal-tracker',
+  '/watchlist',
+  '/library',
+  '/schedule',
+  '/privacy',
+  '/privacy-policy',
+  '/terms',
+  '/terms-of-service',
+  '/copyright',
+  '/dmca',
+  '/takedown',
+  '/feedback',
+  '/compare',
+  '/submit',
+  '/dub-radar',
+  '/radar',
+  '/dub-requests',
+  '/requests',
+  '/chat',
+  '/hub',
+  '/community',
+  '/tierlist',
+  '/tier-list',
+  '/recommendations',
+  '/for-you',
+  '/profile',
+  '/admin',
+]);
+
+export function isKnownSpaRoute(pathname: string): boolean {
+  const clean = (pathname || '/').split(/[?#]/)[0].toLowerCase().replace(/\/+$/, '') || '/';
+  if (KNOWN_EXACT_SPA_ROUTES.has(clean)) return true;
+  if (clean.startsWith('/admin/')) return true;
+  if (/^\/u\/[^/]+$/.test(clean)) return true;
+  if (/^\/shared\/[^/]+$/.test(clean)) return true;
+  if (/^\/list\/[^/]+$/.test(clean)) return true;
+  return false;
+}
+
 /**
  * Cloudflare Pages Middleware (`functions/_middleware.ts`).
  * - Passes through `/api/*`, `/ws*`, `/sitemap.xml`, `/robots.txt`, and static assets untouched.
@@ -167,6 +211,16 @@ export async function onRequest(context: PagesMiddlewareContext): Promise<Respon
             publicSiteUrl,
           });
           return storeInEdgeCache(withSecurityHeaders(hubRes, 'page'));
+        }
+
+        const { parseLanguageFromPath, buildNotFoundSeoMeta } = await import('../src/utils/seoMeta');
+        const langMatch = parseLanguageFromPath(pathname);
+        if (!langMatch && !isKnownSpaRoute(pathname)) {
+          const notFoundMeta = buildNotFoundSeoMeta(url.origin, pathname, publicSiteUrl);
+          return withSecurityHeaders(
+            applySeoMetaWithHtmlRewriter(res, notFoundMeta, RewriterCtor),
+            'page'
+          );
         }
 
         const requestedLocale = url.searchParams.get('lang') || url.searchParams.get('locale');

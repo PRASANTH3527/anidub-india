@@ -1011,6 +1011,97 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     };
   }, [anime?.id, user, getToken]);
 
+  useEffect(() => {
+    if (!anime || typeof document === 'undefined' || !asPage) return;
+    const origin = resolveActiveSiteOrigin();
+    const primaryJsonLd = buildAnimeJsonLd(
+      {
+        id: anime.id,
+        slug: anime.slug,
+        title: anime.title,
+        synopsis: anime.synopsis,
+        poster: anime.poster,
+        type: anime.type,
+        releaseYear: anime.releaseYear,
+        rating: anime.rating,
+        episodesCount: anime.episodesCount,
+        languages: anime.languages,
+        genres: anime.genres,
+        studio: anime.studio,
+      },
+      origin,
+      undefined,
+      {
+        locale: uiLocale,
+        translation: publishedTranslation,
+      }
+    );
+    const breadcrumbJsonLd = buildAnimeBreadcrumbJsonLd(
+      {
+        id: anime.id,
+        slug: anime.slug,
+        title: anime.title,
+      },
+      origin,
+      undefined,
+      {
+        locale: uiLocale,
+        translation: publishedTranslation,
+      }
+    );
+    const faqJsonLd = buildAnimeFaqJsonLd(
+      {
+        id: anime.id,
+        slug: anime.slug,
+        title: anime.title,
+        type: anime.type,
+        languages: anime.languages,
+        platform: (anime as unknown as Record<string, unknown>).platform,
+        platforms: (anime as unknown as Record<string, unknown>).platforms,
+        platforms_data:
+          (anime as unknown as Record<string, unknown>).platformsData ??
+          (anime as unknown as Record<string, unknown>).platforms_data,
+        streaming_links:
+          (anime as unknown as Record<string, unknown>).streamingLinks ??
+          (anime as unknown as Record<string, unknown>).streaming_links,
+        mixed_entries:
+          (anime as unknown as Record<string, unknown>).mixedEntries ??
+          (anime as unknown as Record<string, unknown>).mixed_entries,
+        episodes_count: anime.episodesCount,
+        seasons_count:
+          (anime as unknown as Record<string, unknown>).seasonsCount ??
+          (anime as unknown as Record<string, unknown>).seasons_count,
+      },
+      origin
+    );
+    const upsertSlot = (selector: string, payload: string, attrs: Record<string, string>) => {
+      const matches = Array.from(document.head.querySelectorAll(selector));
+      const el = matches[0] ?? document.createElement('script');
+      matches.slice(1).forEach((dup) => dup.remove());
+      el.setAttribute('type', 'application/ld+json');
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, v);
+      }
+      el.textContent = payload;
+      if (!matches[0]) document.head.appendChild(el);
+    };
+    upsertSlot(
+      'script[type="application/ld+json"]:not([data-seo-breadcrumb="true"]):not([data-seo-faq="true"])',
+      primaryJsonLd,
+      { 'data-ssr-jsonld': 'true' }
+    );
+    upsertSlot(
+      'script[type="application/ld+json"][data-seo-breadcrumb="true"]',
+      breadcrumbJsonLd,
+      { 'data-ssr-jsonld': 'true', 'data-seo-breadcrumb': 'true' }
+    );
+    upsertSlot(
+      'script[type="application/ld+json"][data-seo-faq="true"]',
+      faqJsonLd,
+      { 'data-ssr-jsonld': 'true', 'data-seo-faq': 'true' }
+    );
+  }, [anime, asPage, uiLocale, publishedTranslation]);
+
   if (isLoading) {
     return (
       <div
@@ -2287,75 +2378,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           : 'relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-5xl max-h-[92vh] overflow-x-clip bg-[var(--bg-canvas)] rounded-t-[20px] sm:rounded-[20px] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col animate-sheet-up'
       }
     >
-      {/* Structured Data SEO */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: buildAnimeJsonLd(
-            {
-              id: anime.id,
-              slug: anime.slug,
-              title: anime.title,
-              synopsis: anime.synopsis,
-              poster: anime.poster,
-              type: anime.type,
-              releaseYear: anime.releaseYear,
-              rating: anime.rating,
-              episodesCount: anime.episodesCount,
-              languages: anime.languages,
-              genres: anime.genres,
-              studio: anime.studio,
-            },
-            resolveActiveSiteOrigin(),
-            undefined,
-            {
-              locale: uiLocale,
-              translation: publishedTranslation,
-            }
-          ),
-        }}
-      />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: buildAnimeBreadcrumbJsonLd(
-            {
-              id: anime.id,
-              slug: anime.slug,
-              title: anime.title,
-            },
-            resolveActiveSiteOrigin(),
-            undefined,
-            {
-              locale: uiLocale,
-              translation: publishedTranslation,
-            }
-          ),
-        }}
-      />
-      <script
-        type="application/ld+json"
-        data-seo-faq="true"
-        dangerouslySetInnerHTML={{
-          __html: buildAnimeFaqJsonLd(
-            {
-              id: anime.id,
-              slug: anime.slug,
-              title: anime.title,
-              type: anime.type,
-              languages: anime.languages,
-              platform: (anime as unknown as Record<string, unknown>).platform,
-              platforms: (anime as unknown as Record<string, unknown>).platforms,
-              platforms_data: (anime as unknown as Record<string, unknown>).platformsData ?? (anime as unknown as Record<string, unknown>).platforms_data,
-              streaming_links: (anime as unknown as Record<string, unknown>).streamingLinks ?? (anime as unknown as Record<string, unknown>).streaming_links,
-              mixed_entries: (anime as unknown as Record<string, unknown>).mixedEntries ?? (anime as unknown as Record<string, unknown>).mixed_entries,
-              episodes_count: anime.episodesCount,
-              seasons_count: (anime as unknown as Record<string, unknown>).seasonsCount ?? (anime as unknown as Record<string, unknown>).seasons_count,
-            },
-            resolveActiveSiteOrigin()
-          ),
-        }}
-      />
+      {/* Structured data JSON-LD is synced in <head> (deduplicated with SSR tags) */}
 
       {/* Main Scrollable Content Area */}
       <div className={asPage ? 'w-full' : 'overflow-y-auto flex-1 pb-10'}>

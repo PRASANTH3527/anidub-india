@@ -187,6 +187,9 @@ export interface SeoMetaPayload {
   breadcrumbJsonLd?: string;
   faqJsonLd?: string;
   noscriptHtml?: string;
+  robots?: string;
+  omitCanonical?: boolean;
+  status?: number;
 }
 
 export interface HTMLRewriterElementLike {
@@ -357,11 +360,24 @@ function resolveAbsoluteImageUrl(rawImage: unknown, origin: string): string {
   return fallbackImg;
 }
 
-function truncateDescription(text: string, maxLen = 158): string {
+function truncateDescription(text: string, maxLen = 155): string {
   const cleaned = text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   if (cleaned.length <= maxLen) return cleaned;
-  return `${cleaned.slice(0, maxLen - 3).trimEnd()}...`;
+  const limit = Math.max(1, maxLen - 3);
+  const slice = cleaned.slice(0, limit);
+  const nextChar = cleaned[limit] || '';
+  let cut = slice;
+  // If we cut mid-word, step back to the last whitespace or word separator
+  if (nextChar && !/[\s,;:.!?—–\-]/.test(nextChar)) {
+    const lastSpace = slice.lastIndexOf(' ');
+    if (lastSpace >= Math.floor(limit * 0.45)) {
+      cut = slice.slice(0, lastSpace);
+    }
+  }
+  cut = cut.replace(/[\s,;:.!?—–\-•|/(]+$/, '').trimEnd();
+  if (!cut) return `${slice.trimEnd()}...`;
+  return `${cut}...`;
 }
 
 function serializeSafeJsonLd(payload: Record<string, unknown>): string {
@@ -1358,6 +1374,35 @@ export function buildDefaultSeoMeta(
   };
 }
 
+export function buildNotFoundSeoMeta(
+  originInput?: string,
+  pathnameInput = '/',
+  configuredSiteUrl?: string | null
+): SeoMetaPayload {
+  const origin = resolveOrigin(originInput, configuredSiteUrl);
+  const cleanPathname =
+    typeof pathnameInput === 'string' && pathnameInput.startsWith('/')
+      ? pathnameInput.split(/[?#]/)[0] || '/'
+      : '/';
+  const title = 'Page Not Found | AniDub India';
+  const description =
+    'The page you requested could not be found on AniDub India. Browse officially licensed regional dubbed anime in Tamil, Hindi, Telugu, Malayalam, Kannada, and Bengali.';
+  return {
+    title,
+    ogTitle: title,
+    description: truncateDescription(description, 155),
+    image: `${origin}/social-banner.png`,
+    canonicalUrl: `${origin}${cleanPathname}`,
+    ogType: 'website',
+    htmlLang: 'en',
+    ogLocale: 'en_IN',
+    alternates: [],
+    robots: 'noindex, nofollow',
+    omitCanonical: true,
+    status: 404,
+  };
+}
+
 export function buildRouteSeoMeta(
   pathname: string,
   originInput?: string,
@@ -1473,8 +1518,8 @@ export function buildAnimeSeoMeta(
       ? `Watch ${title}${yearBadge} officially dubbed in ${langsFormatted} on ${platformsFormatted} in India — ${ratingBadge}. Verified OTT links & episode guide.`
       : `Watch ${title} officially dubbed in ${langsFormatted} on ${primaryPlatform} in India. Check verified season dub counts, watch order, and episode guide.`;
   const description = localizedSummary
-    ? truncateDescription(`${localizedSummary} (${langsFormatted} Dub)`, 160)
-    : truncateDescription(standardDescription, 160);
+    ? truncateDescription(`${localizedSummary} (${langsFormatted} Dub)`, 155)
+    : truncateDescription(standardDescription, 155);
 
   const image = resolveAbsoluteImageUrl(
     anime.cover_image ?? anime.poster_url ?? anime.poster ?? anime.banner_image,
@@ -1600,16 +1645,31 @@ class FallbackStringHtmlRewriter implements HTMLRewriterLike {
               }
             } else if (selector === 'script[type="application/ld+json"]') {
               let inner: string | null = null;
+              let shouldRemove = false;
+              const attrsToSet: Record<string, string> = {};
               await handlers.element({
                 setInnerContent(content) {
                   inner = content;
                 },
-                setAttribute() {},
+                setAttribute(name, val) {
+                  attrsToSet[name] = val;
+                },
+                remove() {
+                  shouldRemove = true;
+                },
               });
-              if (inner !== null) {
+              if (shouldRemove) {
                 html = html.replace(
-                  /<script\s+type=["']application\/ld\+json["']>[\s\S]*?<\/script>/i,
-                  `<script type="application/ld+json">${inner}</script>`
+                  /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>\s*/i,
+                  ''
+                );
+              } else if (inner !== null) {
+                const extraAttrs = Object.entries(attrsToSet)
+                  .map(([k, v]) => ` ${k}="${escapeXml(v)}"`)
+                  .join('');
+                html = html.replace(
+                  /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i,
+                  `<script type="application/ld+json"${extraAttrs}>${inner}</script>`
                 );
               }
             } else if (selector === 'head') {
@@ -1661,28 +1721,36 @@ class FallbackStringHtmlRewriter implements HTMLRewriterLike {
               if (attrMatch) {
                 const [, tagName, matchAttr, matchVal] = attrMatch;
                 const updates: Record<string, string> = {};
+                let shouldRemove = false;
                 await handlers.element({
                   setInnerContent() {},
                   setAttribute(name, val) {
                     updates[name] = val;
+                  },
+                  remove() {
+                    shouldRemove = true;
                   },
                 });
                 const tagRe = new RegExp(
                   `<${tagName}\\b[^>]*\\b${matchAttr}=["']${matchVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'][^>]*>`,
                   'i'
                 );
-                html = html.replace(tagRe, (tagHtml) => {
-                  let updatedTag = tagHtml;
-                  for (const [uAttr, uVal] of Object.entries(updates)) {
-                    const attrRe = new RegExp(`\\b${uAttr}=["'][^"']*["']`, 'i');
-                    if (attrRe.test(updatedTag)) {
-                      updatedTag = updatedTag.replace(attrRe, `${uAttr}="${escapeXml(uVal)}"`);
-                    } else {
-                      updatedTag = updatedTag.replace(/\/?>$/, ` ${uAttr}="${escapeXml(uVal)}" />`);
+                if (shouldRemove) {
+                  html = html.replace(new RegExp(`${tagRe.source}\\s*`, 'i'), '');
+                } else {
+                  html = html.replace(tagRe, (tagHtml) => {
+                    let updatedTag = tagHtml;
+                    for (const [uAttr, uVal] of Object.entries(updates)) {
+                      const attrRe = new RegExp(`\\b${uAttr}=["'][^"']*["']`, 'i');
+                      if (attrRe.test(updatedTag)) {
+                        updatedTag = updatedTag.replace(attrRe, `${uAttr}="${escapeXml(uVal)}"`);
+                      } else {
+                        updatedTag = updatedTag.replace(/\/?>$/, ` ${uAttr}="${escapeXml(uVal)}" />`);
+                      }
                     }
-                  }
-                  return updatedTag;
-                });
+                    return updatedTag;
+                  });
+                }
               }
             }
           }
@@ -1738,7 +1806,18 @@ export function applySeoMetaWithHtmlRewriter(
     })
     .on('link[rel="canonical"]', {
       element(el) {
+        if (meta.omitCanonical) {
+          if (typeof el.remove === 'function') el.remove();
+          return;
+        }
         el.setAttribute('href', meta.canonicalUrl);
+      },
+    })
+    .on('meta[name="robots"]', {
+      element(el) {
+        if (meta.robots && typeof el.remove === 'function') {
+          el.remove();
+        }
       },
     })
     .on('meta[name="application-name"]', {
@@ -1768,6 +1847,10 @@ export function applySeoMetaWithHtmlRewriter(
     })
     .on('meta[property="og:url"]', {
       element(el) {
+        if (meta.omitCanonical) {
+          if (typeof el.remove === 'function') el.remove();
+          return;
+        }
         el.setAttribute('content', meta.canonicalUrl);
       },
     })
@@ -1798,7 +1881,12 @@ export function applySeoMetaWithHtmlRewriter(
     })
     .on('script[type="application/ld+json"]', {
       element(el) {
+        if (meta.status === 404 || meta.robots?.includes('noindex')) {
+          if (typeof el.remove === 'function') el.remove();
+          return;
+        }
         if (meta.jsonLd) {
+          el.setAttribute('data-ssr-jsonld', 'true');
           el.setInnerContent(meta.jsonLd, { html: true });
         }
       },
@@ -1814,6 +1902,9 @@ export function applySeoMetaWithHtmlRewriter(
       element(el) {
         if (typeof el.append !== 'function') return;
         const headTags: string[] = [];
+        if (meta.robots) {
+          headTags.push(`<meta name="robots" content="${escapeXml(meta.robots)}" />`);
+        }
         if (meta.ogLocale) {
           headTags.push(`<meta property="og:locale" content="${escapeXml(meta.ogLocale)}" />`);
         }
@@ -1822,7 +1913,7 @@ export function applySeoMetaWithHtmlRewriter(
             headTags.push(`<meta property="og:locale:alternate" content="${escapeXml(altLocale)}" />`);
           }
         }
-        if (Array.isArray(meta.alternates)) {
+        if (Array.isArray(meta.alternates) && !meta.omitCanonical) {
           const seenHreflangs = new Set<string>();
           for (const alt of meta.alternates) {
             const hlKey = String(alt.hreflang || '').toLowerCase();
@@ -1835,12 +1926,12 @@ export function applySeoMetaWithHtmlRewriter(
         }
         if (meta.breadcrumbJsonLd) {
           headTags.push(
-            `<script type="application/ld+json" data-seo-breadcrumb="true">${meta.breadcrumbJsonLd}</script>`
+            `<script type="application/ld+json" data-ssr-jsonld="true" data-seo-breadcrumb="true">${meta.breadcrumbJsonLd}</script>`
           );
         }
         if (meta.faqJsonLd) {
           headTags.push(
-            `<script type="application/ld+json" data-seo-faq="true">${meta.faqJsonLd}</script>`
+            `<script type="application/ld+json" data-ssr-jsonld="true" data-seo-faq="true">${meta.faqJsonLd}</script>`
           );
         }
         if (headTags.length > 0) {
@@ -1861,11 +1952,18 @@ export function applySeoMetaWithHtmlRewriter(
   if (!headers.has('Content-Type')) {
     headers.set('Content-Type', 'text/html; charset=UTF-8');
   }
-  headers.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  const effectiveStatus = meta.status ?? transformed.status;
+  const isNoIndexOrNotFound = effectiveStatus === 404 || Boolean(meta.robots?.includes('noindex'));
+  headers.set(
+    'Cache-Control',
+    isNoIndexOrNotFound
+      ? 'no-store'
+      : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+  );
   headers.set('X-AniDub-Seo', '1');
   return new Response(transformed.body, {
-    status: transformed.status,
-    statusText: transformed.statusText,
+    status: effectiveStatus,
+    statusText: effectiveStatus === 404 ? 'Not Found' : transformed.statusText,
     headers,
   });
 }
@@ -1972,6 +2070,7 @@ export async function resolveAnimeSeoResponse(params: {
   }
 
   let animeRow: Record<string, unknown> | null = null;
+  let dbQueryFailed = false;
   if (db && cleanLookup) {
     try {
       const caps = await getAnimeModerationCapabilities(db as unknown as { prepare: (sql: string) => { all: <T = Record<string, unknown>>() => Promise<{ results?: T[] }> } });
@@ -1989,6 +2088,7 @@ export async function resolveAnimeSeoResponse(params: {
         'id, title, slug, synopsis, cover_image, banner_image, languages, platform, year, rating, type, studio, genres, episodes_count, popularity',
         'id, title, slug, synopsis, cover_image, banner_image, languages, year, rating, type, studio, genres, episodes_count, popularity',
       ];
+      let anySucceeded = false;
       for (const variant of lookupVariants) {
         if (animeRow) break;
         for (const cols of columnSets) {
@@ -1997,14 +2097,19 @@ export async function resolveAnimeSeoResponse(params: {
               .prepare(`SELECT ${cols} FROM anime WHERE ${variant.where} AND ${liveClause} LIMIT 1`)
               .bind(variant.bind)
               .first();
+            anySucceeded = true;
             break;
           } catch {
             // Retry with leaner legacy column set
           }
         }
       }
+      if (!anySucceeded) {
+        dbQueryFailed = true;
+      }
     } catch {
       animeRow = null;
+      dbQueryFailed = true;
     }
   }
 
@@ -2086,7 +2191,9 @@ export async function resolveAnimeSeoResponse(params: {
           publicSiteUrl,
           sameAsUrls,
         })
-      : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname, publicSiteUrl, sameAsUrls);
+      : db && !dbQueryFailed
+        ? buildNotFoundSeoMeta(origin, reqUrl.pathname, publicSiteUrl)
+        : buildDefaultSeoMeta(origin, requestedLocale, reqUrl.pathname, publicSiteUrl, sameAsUrls);
 
     if (animeRow && db && typeof db === 'object' && cleanLookup) {
       let dbMap = seoMetaCacheByDb.get(db);
@@ -2174,7 +2281,31 @@ export function updateDocumentSeoMeta(meta: SeoMetaPayload): void {
   setMeta('meta[name="twitter:title"]', 'content', meta.ogTitle);
   setMeta('meta[name="twitter:description"]', 'content', meta.description);
   setMeta('meta[name="twitter:image"]', 'content', meta.image);
-  setMeta('link[rel="canonical"]', 'href', meta.canonicalUrl);
+  const canonicalEl = document.head.querySelector('link[rel="canonical"]');
+  if (meta.omitCanonical) {
+    canonicalEl?.remove();
+  } else if (canonicalEl) {
+    canonicalEl.setAttribute('href', meta.canonicalUrl);
+  } else {
+    const createdCanonical = document.createElement('link');
+    createdCanonical.setAttribute('rel', 'canonical');
+    createdCanonical.setAttribute('href', meta.canonicalUrl);
+    document.head.appendChild(createdCanonical);
+  }
+
+  const robotsEl = document.head.querySelector('meta[name="robots"]');
+  if (meta.robots) {
+    if (robotsEl) {
+      robotsEl.setAttribute('content', meta.robots);
+    } else {
+      const createdRobots = document.createElement('meta');
+      createdRobots.setAttribute('name', 'robots');
+      createdRobots.setAttribute('content', meta.robots);
+      document.head.appendChild(createdRobots);
+    }
+  } else if (robotsEl) {
+    robotsEl.remove();
+  }
 
   // Sync og:locale
   const effectiveLocale =
@@ -2191,48 +2322,65 @@ export function updateDocumentSeoMeta(meta: SeoMetaPayload): void {
   document.head
     .querySelectorAll('link[rel="alternate"][hreflang]')
     .forEach((node) => node.remove());
-  const alternates = meta.alternates || buildHreflangAlternates(meta.canonicalUrl);
-  const seenHreflangs = new Set<string>();
-  for (const alt of alternates) {
-    const hlKey = String(alt.hreflang || '').toLowerCase();
-    if (!hlKey || seenHreflangs.has(hlKey)) continue;
-    seenHreflangs.add(hlKey);
-    const linkEl = document.createElement('link');
-    linkEl.setAttribute('rel', 'alternate');
-    linkEl.setAttribute('hreflang', alt.hreflang);
-    linkEl.setAttribute('href', alt.href);
-    linkEl.setAttribute('data-managed-hreflang', 'true');
-    document.head.appendChild(linkEl);
-  }
-
-  if (meta.jsonLd) {
-    const ldEl = document.head.querySelector('script[type="application/ld+json"]');
-    if (ldEl) {
-      ldEl.textContent = meta.jsonLd;
+  if (!meta.omitCanonical) {
+    const alternates = meta.alternates || buildHreflangAlternates(meta.canonicalUrl);
+    const seenHreflangs = new Set<string>();
+    for (const alt of alternates) {
+      const hlKey = String(alt.hreflang || '').toLowerCase();
+      if (!hlKey || seenHreflangs.has(hlKey)) continue;
+      seenHreflangs.add(hlKey);
+      const linkEl = document.createElement('link');
+      linkEl.setAttribute('rel', 'alternate');
+      linkEl.setAttribute('hreflang', alt.hreflang);
+      linkEl.setAttribute('href', alt.href);
+      linkEl.setAttribute('data-managed-hreflang', 'true');
+      document.head.appendChild(linkEl);
     }
   }
 
-  document.head
-    .querySelectorAll('script[type="application/ld+json"][data-seo-breadcrumb="true"]')
-    .forEach((node) => node.remove());
-  if (meta.breadcrumbJsonLd) {
-    const breadcrumbScript = document.createElement('script');
-    breadcrumbScript.setAttribute('type', 'application/ld+json');
-    breadcrumbScript.setAttribute('data-seo-breadcrumb', 'true');
-    breadcrumbScript.textContent = meta.breadcrumbJsonLd;
-    document.head.appendChild(breadcrumbScript);
-  }
+  // Deduplicate and update JSON-LD scripts in-place so each slot has at most 1 script (SSR + client never duplicate)
+  const upsertHeadJsonLd = (
+    selector: string,
+    payload: string | undefined,
+    extraAttrs: Record<string, string>
+  ) => {
+    const matches = Array.from(document.head.querySelectorAll(selector));
+    if (!payload) {
+      matches.forEach((node) => node.remove());
+      return;
+    }
+    const target = matches[0] ?? document.createElement('script');
+    matches.slice(1).forEach((dup) => dup.remove());
+    target.setAttribute('type', 'application/ld+json');
+    for (const [attr, val] of Object.entries(extraAttrs)) {
+      target.setAttribute(attr, val);
+    }
+    target.textContent = payload;
+    if (!matches[0]) {
+      document.head.appendChild(target);
+    }
+  };
 
-  document.head
-    .querySelectorAll('script[type="application/ld+json"][data-seo-faq="true"]')
+  // Remove any legacy inline JSON-LD scripts accidentally left in body
+  document.body
+    ?.querySelectorAll?.('script[type="application/ld+json"]')
     .forEach((node) => node.remove());
-  if (meta.faqJsonLd) {
-    const faqScript = document.createElement('script');
-    faqScript.setAttribute('type', 'application/ld+json');
-    faqScript.setAttribute('data-seo-faq', 'true');
-    faqScript.textContent = meta.faqJsonLd;
-    document.head.appendChild(faqScript);
-  }
+
+  upsertHeadJsonLd(
+    'script[type="application/ld+json"]:not([data-seo-breadcrumb="true"]):not([data-seo-faq="true"])',
+    meta.jsonLd,
+    { 'data-ssr-jsonld': 'true' }
+  );
+  upsertHeadJsonLd(
+    'script[type="application/ld+json"][data-seo-breadcrumb="true"]',
+    meta.breadcrumbJsonLd,
+    { 'data-ssr-jsonld': 'true', 'data-seo-breadcrumb': 'true' }
+  );
+  upsertHeadJsonLd(
+    'script[type="application/ld+json"][data-seo-faq="true"]',
+    meta.faqJsonLd,
+    { 'data-ssr-jsonld': 'true', 'data-seo-faq': 'true' }
+  );
 }
 
 export interface SitemapAnimeRow {

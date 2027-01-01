@@ -332,7 +332,7 @@ export function buildDubHubSeoMeta(
   const canonicalOrigin = resolveCanonicalOrigin(originInput, publicSiteUrl);
   const canonicalUrl = `${canonicalOrigin}${hub.path}`;
   const defaultImage = `${canonicalOrigin}/social-banner.png`;
-  const seoYear = '2026';
+  const seoYear = String(new Date().getFullYear());
 
   const buildCollectionJsonLd = (name: string, description: string): string => {
     const itemListElements = Array.isArray(items)

@@ -46,7 +46,7 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
             onClick={onClose}
             aria-label="Close install guide"
             data-testid="close-pwa-guide-modal"
-            className="w-9 h-9 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -145,7 +145,7 @@ export const PwaInstallBanner: React.FC = () => {
                 type="button"
                 onClick={() => void triggerInstall()}
                 data-testid="pwa-banner-install-btn"
-                className="min-h-[36px] px-3 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11px] sm:text-[12px] font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-[11px] sm:text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('common:pwa.installCta', 'Install')}</span>
@@ -155,9 +155,9 @@ export const PwaInstallBanner: React.FC = () => {
                 onClick={dismissBanner}
                 aria-label={t('common:pwa.dismissAriaLabel', 'Dismiss install app banner')}
                 data-testid="pwa-banner-dismiss-btn"
-                className="w-8 h-8 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>

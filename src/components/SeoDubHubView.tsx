@@ -530,23 +530,32 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
 
       {/* Responsive Anime Grid or Clean Empty State */}
       {matchingAnime.length > 0 ? (
-        <div
-          data-testid="dub-hub-grid"
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
-        >
-          {matchingAnime.map((anime: any, idx: number) => (
-            <AnimeCard
-              key={anime.id}
-              anime={anime}
-              index={idx}
-              priority={idx < 8}
-              onSelect={onSelectAnime}
-              isBookmarked={watchlist.includes(Number(anime.id))}
-              onToggleBookmark={onToggleWatchlist}
-              priorityPlatform={hubRoute.canonicalPlatform || null}
-            />
-          ))}
-        </div>
+        <section aria-labelledby="dub-hub-results-heading" className="space-y-3">
+          <h2
+            id="dub-hub-results-heading"
+            data-testid="dub-hub-results-heading"
+            className="text-sm sm:text-base font-bold text-[var(--text-primary)] tracking-tight"
+          >
+            {heroTitle} Catalog ({matchingAnime.length})
+          </h2>
+          <div
+            data-testid="dub-hub-grid"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
+          >
+            {matchingAnime.map((anime: any, idx: number) => (
+              <AnimeCard
+                key={anime.id}
+                anime={anime}
+                index={idx}
+                priority={idx < 8}
+                onSelect={onSelectAnime}
+                isBookmarked={watchlist.includes(Number(anime.id))}
+                onToggleBookmark={onToggleWatchlist}
+                priorityPlatform={hubRoute.canonicalPlatform || null}
+              />
+            ))}
+          </div>
+        </section>
       ) : (
         <div
           data-testid="dub-hub-empty-state"

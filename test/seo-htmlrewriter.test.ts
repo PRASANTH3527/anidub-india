@@ -96,17 +96,37 @@ class MockHTMLRewriter implements HTMLRewriterLike {
           continue;
         }
 
+        if (selector === 'head') {
+          const appended: string[] = [];
+          handler.element?.({
+            setInnerContent() {},
+            setAttribute() {},
+            append(content: string) {
+              appended.push(content);
+            },
+          });
+          if (appended.length > 0) {
+            output = output.replace(/<\/head>/i, `${appended.join('')}</head>`);
+          }
+          continue;
+        }
+
         if (selector === 'script[type="application/ld+json"]') {
           output = output.replace(
             /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i,
             (full) => {
               let nextInner = '';
+              let removed = false;
               handler.element?.({
                 setInnerContent(content: string) {
                   nextInner = content;
                 },
                 setAttribute() {},
+                remove() {
+                  removed = true;
+                },
               });
+              if (removed) return '';
               return nextInner
                 ? `<script type="application/ld+json">${nextInner}</script>`
                 : full;
@@ -126,6 +146,7 @@ class MockHTMLRewriter implements HTMLRewriterLike {
 
           output = output.replace(tagRegex, (tagHtml) => {
             let updatedTag = tagHtml;
+            let removed = false;
             handler.element?.({
               setInnerContent() {},
               setAttribute(name: string, value: string) {
@@ -136,8 +157,11 @@ class MockHTMLRewriter implements HTMLRewriterLike {
                   updatedTag = updatedTag.replace(/\s*\/?>$/, ` ${name}="${value}" />`);
                 }
               },
+              remove() {
+                removed = true;
+              },
             });
-            return updatedTag;
+            return removed ? '' : updatedTag;
           });
         }
       }
@@ -399,10 +423,13 @@ test('functions/anime/[id].ts injects published anime metadata from D1 and never
     RewriterCtor: MockHTMLRewriter,
   });
 
+  assert.equal(pendingRes.status, 404);
+  assert.equal(pendingRes.headers.get('Cache-Control'), 'no-store');
   const pendingHtml = await pendingRes.text();
   assert.equal(pendingHtml.includes('Top Secret Pending Anime'), false);
   assert.equal(pendingHtml.includes('https://cdn.anidub.in/posters/secret.jpg'), false);
-  assert.ok(pendingHtml.includes('AniDub India — Official Indian-Language Anime Catalog'));
+  assert.ok(pendingHtml.includes('Page Not Found | AniDub India'));
+  assert.ok(pendingHtml.includes('noindex, nofollow'));
 
   // 3. D1 throwing an exception -> gracefully falls back to default metadata without 500
   const brokenDb = {
@@ -642,7 +669,7 @@ test('functions/_middleware.ts injects rich Open Graph, Twitter Card, and live c
   assert.equal(animeRes.status, 200);
   assert.equal(
     animeRes.headers.get('Cache-Control'),
-    'public, max-age=300, stale-while-revalidate=600'
+    'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
   );
   assert.equal(animeRes.headers.get('X-AniDub-Seo'), '1');
 
@@ -1026,9 +1053,9 @@ test('All 10 indexable language & OTT landing pages parse cleanly, emit Collecti
         }),
     });
     const html = await res.text();
-    assert.ok(html.includes(`Dubbed Anime List (2026) — Official OTT Guide | AniDub India`), route);
+    assert.ok(html.includes(`Dubbed Anime List (${new Date().getFullYear()}) — Official OTT Guide | AniDub India`), route);
     assert.ok(html.includes(`<link rel="canonical" href="https://anidub.in${route}" />`), route);
-    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const ldMatch = html.match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(ldMatch && ldMatch[1], `${route} must include JSON-LD`);
     const ld = JSON.parse(ldMatch[1]);
     assert.equal(ld['@type'], 'CollectionPage');
@@ -1096,7 +1123,7 @@ test('GSC Live Test fixes: active origin rewriting on /, KV noscript catalog lin
   assert.ok(homeHtml.includes('property="og:image" content="https://anidub-india-a1y.pages.dev/social-banner.png"'));
   assert.ok(homeHtml.includes('name="twitter:image" content="https://anidub-india-a1y.pages.dev/social-banner.png"'));
 
-  const ldMatch = homeHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  const ldMatch = homeHtml.match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
   assert.ok(ldMatch && ldMatch[1]);
   const ld = JSON.parse(ldMatch[1]);
   const wsNode = ld['@graph'].find((n: any) => n['@type'] === 'WebSite');
@@ -1437,8 +1464,10 @@ test('Sitemap XML hardening: valid headers, ISO lastmod on every url, XML escapi
     fs.readFileSync(path.join(process.cwd(), 'public/manifest.webmanifest'), 'utf-8')
   );
   assert.equal(manifest.background_color, '#0B0914');
-  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-192.png?v=3'));
-  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-512.png?v=3'));
-  assert.ok(manifest.icons.every((i: any) => i.purpose === 'any maskable'));
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-192.png?v=3' && i.purpose === 'any'));
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-192.png?v=3' && i.purpose === 'maskable'));
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-512.png?v=3' && i.purpose === 'any'));
+  assert.ok(manifest.icons.some((i: any) => i.src === '/anidub-icon-512.png?v=3' && i.purpose === 'maskable'));
+  assert.ok(manifest.icons.every((i: any) => i.purpose === 'any' || i.purpose === 'maskable'));
 });
 

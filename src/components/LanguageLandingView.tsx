@@ -261,15 +261,24 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
     [displayLanguage, languageSlug, meta.totalItems]
   );
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const selector =
+      'script[type="application/ld+json"]:not([data-seo-breadcrumb="true"]):not([data-seo-faq="true"])';
+    const matches = Array.from(document.head.querySelectorAll(selector));
+    const el = matches[0] ?? document.createElement('script');
+    matches.slice(1).forEach((dup) => dup.remove());
+    el.setAttribute('type', 'application/ld+json');
+    el.setAttribute('data-ssr-jsonld', 'true');
+    el.textContent = jsonLd;
+    if (!matches[0]) document.head.appendChild(el);
+  }, [jsonLd]);
+
   return (
     <section
       aria-labelledby="language-landing-heading"
       className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-8"
     >
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLd }}
-      />
 
       {/* Breadcrumb & Back Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -377,14 +386,14 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={`Search ${displayLanguage} dubbed anime by title or studio...`}
             aria-label={`Search ${displayLanguage} dubbed anime`}
-            className="w-full bg-[#121827] border border-neutral-800 focus:border-purple-500 rounded-xl pl-10 pr-9 py-2.5 text-sm text-white placeholder-neutral-500 outline-none transition-colors"
+            className="w-full bg-[#121827] border border-neutral-800 focus:border-purple-500 rounded-xl pl-10 pr-12 py-2.5 text-sm text-white placeholder-neutral-500 outline-none transition-colors"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear search query"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center absolute right-0 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -491,20 +500,25 @@ export const LanguageLandingView: React.FC<LanguageLandingViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-          {items.map((anime, index) => (
-            <AnimeCard
-              key={anime.id}
-              anime={anime}
-              index={index}
-              priority={index < 8}
-              onSelect={onSelectAnime}
-              isBookmarked={watchlist.some((id) => String(id) === String(anime.id))}
-              onToggleBookmark={onToggleWatchlist}
-              onToggleLike={onToggleLike}
-              onToggleUpvote={onToggleUpvote}
-            />
-          ))}
+        <div className="space-y-4">
+          <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
+            {displayLanguage} Dubbed Titles ({meta.totalItems || items.length})
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+            {items.map((anime, index) => (
+              <AnimeCard
+                key={anime.id}
+                anime={anime}
+                index={index}
+                priority={index < 8}
+                onSelect={onSelectAnime}
+                isBookmarked={watchlist.some((id) => String(id) === String(anime.id))}
+                onToggleBookmark={onToggleWatchlist}
+                onToggleLike={onToggleLike}
+                onToggleUpvote={onToggleUpvote}
+              />
+            ))}
+          </div>
         </div>
       )}
 

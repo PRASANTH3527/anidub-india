@@ -478,5 +478,10 @@ body,
     transform: none !important;
   }
 }
-
-
+/* Synchronously snap surfaces & text during theme changes to avoid mixed dark/light paint flashes */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
