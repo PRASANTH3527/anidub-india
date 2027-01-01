@@ -28,6 +28,8 @@ interface NavbarProps {
   onUnlockAdmin: () => void;
   onOpenCollection?: () => void;
   onOpenCompare?: () => void;
+  onOpenRoulette?: () => void;
+  onOpenRecommendations?: () => void;
   onSelectAnime?: (id: number) => void;
   onSubmitDub?: () => void;
   feedView?: string;
@@ -65,6 +67,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   watchlistCount,
   onUnlockAdmin,
   onOpenCompare,
+  onOpenRoulette,
+  onOpenRecommendations,
   onSubmitDub,
   feedView,
   setFeedView,
@@ -276,16 +280,23 @@ export const Navbar: React.FC<NavbarProps> = ({
     {
       id: 'foryou',
       label: t('navigation:secondary.forYou', 'For You'),
-      subtitle: t('navigation:secondary.forYouSubtitle', 'Personalized anime matchmaker'),
-      ariaLabel: `${t('navigation:secondary.forYou', 'For You')} — ${t('navigation:secondary.forYouSubtitle', 'Personalized anime matchmaker')}`,
+      subtitle: t('navigation:secondary.forYouSubtitle', 'Find Your Next Anime matchmaker'),
+      ariaLabel: `${t('navigation:secondary.forYou', 'For You')} — Find Your Next Anime`,
       active: isForYouActive,
-      onClick: () => navigate('recommendations', 'foryou'),
+      onClick: () => {
+        setIsToolsOpen(false);
+        if (onOpenRecommendations) {
+          onOpenRecommendations();
+        } else {
+          navigate('recommendations', 'foryou');
+        }
+      },
     },
     {
       id: 'compare',
       label: t('navigation:secondary.compare', 'Compare'),
-      subtitle: t('navigation:secondary.compareSubtitle', 'Compare two anime side by side'),
-      ariaLabel: `${t('navigation:secondary.compare', 'Compare')} — ${t('navigation:secondary.compareSubtitle', 'Compare two anime side by side')}`,
+      subtitle: t('navigation:secondary.compareSubtitle', 'Compare Anime side by side'),
+      ariaLabel: `${t('navigation:secondary.compare', 'Compare')} — Compare Anime side by side`,
       active: isCompareActive,
       onClick: () => {
         setIsToolsOpen(false);
@@ -294,6 +305,17 @@ export const Navbar: React.FC<NavbarProps> = ({
         } else {
           navigate('compare');
         }
+      },
+    },
+    {
+      id: 'random',
+      label: t('explore:randomAnime', 'Random Anime'),
+      subtitle: t('navigation:secondary.randomSubtitle', 'Spin roulette to pick a dubbed title'),
+      ariaLabel: `${t('explore:randomAnime', 'Random Anime')} — Spin roulette to pick a dubbed title`,
+      active: false,
+      onClick: () => {
+        setIsToolsOpen(false);
+        onOpenRoulette?.();
       },
     },
     {

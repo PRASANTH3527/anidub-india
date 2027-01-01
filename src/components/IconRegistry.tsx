@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type FeatureBarIconName = 'foryou' | 'compare' | 'tierlist' | 'chat' | 'submit';
+export type FeatureBarIconName = 'foryou' | 'compare' | 'random' | 'tierlist' | 'chat' | 'submit';
 export type NavTabIconName =
   | 'explore'
   | 'schedule'
@@ -479,6 +479,41 @@ export const SearchNavIcon: React.FC<{ active?: boolean; className?: string; siz
   </svg>
 );
 
+export const RandomIcon: React.FC<{ active?: boolean; className?: string; size?: number }> = ({
+  active = false,
+  className = 'w-6 h-6',
+  size = 24,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect
+      x="3.5"
+      y="3.5"
+      width="17"
+      height="17"
+      rx="4"
+      fill={active ? 'var(--accent-primary)' : 'none'}
+      fillOpacity={active ? 0.24 : 0}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="8.5" cy="8.5" r="1.35" fill="currentColor" />
+    <circle cx="15.5" cy="8.5" r="1.35" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.35" fill="currentColor" />
+    <circle cx="8.5" cy="15.5" r="1.35" fill="currentColor" />
+    <circle cx="15.5" cy="15.5" r="1.35" fill="currentColor" />
+  </svg>
+);
+
 export const SignatureNavIcon: React.FC<SignatureIconProps> = ({
   name,
   active = false,
@@ -498,6 +533,8 @@ export const SignatureNavIcon: React.FC<SignatureIconProps> = ({
       return <ForYouIcon active={active} className={className} size={size} />;
     case 'compare':
       return <CompareIcon active={active} className={className} size={size} />;
+    case 'random':
+      return <RandomIcon active={active} className={className} size={size} />;
     case 'tierlist':
       return <TierListIcon active={active} className={className} size={size} />;
     case 'chat':

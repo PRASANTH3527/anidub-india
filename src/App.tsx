@@ -1546,6 +1546,11 @@ export default function App() {
           }}
           onOpenCollection={() => setIsCollectionOpen(true)}
           onOpenCompare={() => handleOpenCompare(null)}
+          onOpenRoulette={() => {
+            setRouletteActiveFilters(undefined);
+            setIsRouletteOpen(true);
+          }}
+          onOpenRecommendations={() => handleNavigateTab('recommendations')}
           onSubmitDub={() => setIsDubModalOpen(true)}
           onSelectAnime={(id) => handleOpenAnime(id)}
           feedView={feedView}
@@ -1558,14 +1563,8 @@ export default function App() {
         />
       )}
 
-      {/* COMPACT DISMISSIBLE PWA INSTALL BANNER (primary views only; never crowds secondary tool/legal pages) */}
-      {!isAdminRouteActive &&
-        (activeTab === 'explore' ||
-          activeTab === 'catalog' ||
-          activeTab === 'schedule' ||
-          activeTab === 'watchlist' ||
-          activeTab === 'library' ||
-          activeTab === 'profile') && <PwaInstallBanner />}
+      {/* FLOATING DISMISSIBLE PWA INSTALL BOTTOM SHEET (Visit #2+ only; 0px beneath header on all routes) */}
+      {!isAdminRouteActive && <PwaInstallBanner />}
 
       {/* 2. ADMIN DASHBOARD (Protected strictly by Clerk Admin Auth) */}
       {isAdminWorkspaceMounted && (

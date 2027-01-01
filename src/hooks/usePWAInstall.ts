@@ -10,9 +10,47 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const DISMISS_STORAGE_KEY = 'anidub_pwa_banner_dismissed_v1';
+export const PWA_VISIT_COUNT_STORAGE_KEY = 'anidub_pwa_visit_count_v1';
+
+interface SimpleStorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}
 
 let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let sessionVisitRecorded = false;
 const listeners = new Set<() => void>();
+
+export function readPwaVisitCount(storage?: SimpleStorageLike | null): number {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!store) return 1;
+  try {
+    const parsed = Number.parseInt(store.getItem(PWA_VISIT_COUNT_STORAGE_KEY) || '0', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function incrementPwaVisitCount(storage?: SimpleStorageLike | null): number {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!store) return 1;
+  const next = readPwaVisitCount(store) + 1;
+  try {
+    store.setItem(PWA_VISIT_COUNT_STORAGE_KEY, String(next));
+  } catch {
+    // ignore quota / privacy errors
+  }
+  return next;
+}
+
+export function shouldDisplayPwaBottomSheet(params: {
+  isStandalone: boolean;
+  isDismissed: boolean;
+  visitCount: number;
+}): boolean {
+  return !params.isStandalone && !params.isDismissed && params.visitCount >= 2;
+}
 
 function notifyListeners() {
   listeners.forEach((fn) => fn());
@@ -56,6 +94,7 @@ export function usePWAInstall() {
   );
   const [isStandalone, setIsStandalone] = useState<boolean>(() => checkIsStandalonePwa());
   const [isIos] = useState<boolean>(() => checkIsIosDevice());
+  const [visitCount, setVisitCount] = useState<number>(() => readPwaVisitCount());
   const [isBannerDismissed, setIsBannerDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(DISMISS_STORAGE_KEY) === 'true';
@@ -64,6 +103,13 @@ export function usePWAInstall() {
     }
   });
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!sessionVisitRecorded) {
+      sessionVisitRecorded = true;
+      setVisitCount(incrementPwaVisitCount());
+    }
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -125,7 +171,11 @@ export function usePWAInstall() {
     return 'guide';
   }, []);
 
-  const shouldShowBanner = !isStandalone && !isBannerDismissed;
+  const shouldShowBottomSheetPrompt = shouldDisplayPwaBottomSheet({
+    isStandalone,
+    isDismissed: isBannerDismissed,
+    visitCount,
+  });
 
   return {
     isInstallable: Boolean(deferredPrompt),
@@ -135,7 +185,9 @@ export function usePWAInstall() {
     canNativePrompt: Boolean(deferredPrompt),
     isStandalone,
     isIos,
-    shouldShowBanner,
+    visitCount,
+    shouldShowBottomSheetPrompt,
+    shouldShowBanner: shouldShowBottomSheetPrompt,
     isGuideModalOpen,
     setIsGuideModalOpen,
     dismissBanner,

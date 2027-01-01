@@ -196,7 +196,7 @@ test('Eclipse 8: Explore Page features sleek scrollable language rail, zero-sele
   const catalogCode = read('src/components/CatalogView.tsx');
   assert.ok(catalogCode.includes('h-[44px]') && catalogCode.includes('rounded-[12px]'), 'Search input must have 44px height and 12px border radius');
   assert.ok(catalogCode.includes('duration-180'), 'Language pills and filters must use 180ms transitions');
-  assert.ok(catalogCode.includes("'all', 'tamil', 'hindi', 'telugu', 'malayalam', 'kannada', 'bengali'"), 'Language rail must include All, Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali in order');
+  assert.ok(catalogCode.includes("'all', 'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali'"), 'Language rail must include All, Hindi, Tamil, Telugu, Malayalam, Kannada, Bengali in order');
   assert.ok(catalogCode.includes('data-testid="explore-language-rail"'), 'Explore page must render single-row horizontal scrollable language rail');
   assert.ok(catalogCode.includes('data-testid="active-filter-count-badge"'), 'Filters button must show active filter count badge');
   assert.ok(catalogCode.includes('data-testid="smart-filter-drawer"'), 'Filters must open the filter bottom sheet');

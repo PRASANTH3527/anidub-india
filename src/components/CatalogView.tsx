@@ -7,9 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
-  Dices,
   RefreshCw,
-  Scale,
   Share2,
   Sparkles,
   Loader2,
@@ -26,7 +24,6 @@ import {
 import { AnimeCard } from './AnimeCard';
 import { OttHubSection } from './OttHubSection';
 import { Button } from './ui/Button';
-import { ExploreIcon } from './IconRegistry';
 import { cloudflareApi, type CatalogMeta, type CatalogSummary } from '../services/cloudflareApi';
 import { computeDynamicLanguageFilters } from '../utils/languages';
 import {
@@ -1194,17 +1191,17 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     return computeDynamicLanguageFilters(catalogList && catalogList.length > 0 ? catalogList : rawAnimeList);
   }, [catalogSummary, catalogList, rawAnimeList]);
 
-  // Single-row ordered language rail: All, Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali (+ any additional backend languages)
+  // Single-row ordered Pan-Indian language rail: All · हिन्दी · தமிழ் · తెలుగు · മലയാളം · ಕನ್ನಡ · বাংলা (+ any additional backend languages)
   const languageRailPills = useMemo(() => {
-    const coreOrder = ['all', 'tamil', 'hindi', 'telugu', 'malayalam', 'kannada', 'bengali'];
+    const coreOrder = ['all', 'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali'];
     const byKey = new Map(
       dynamicLanguageFilters.map((item) => [item.value.toLowerCase(), item])
     );
 
     const coreDefaults: Record<string, { label: string; value: string; count: number }> = {
       all: { label: 'All', value: 'All', count: 0 },
-      tamil: { label: 'Tamil', value: 'Tamil', count: 0 },
       hindi: { label: 'Hindi', value: 'Hindi', count: 0 },
+      tamil: { label: 'Tamil', value: 'Tamil', count: 0 },
       telugu: { label: 'Telugu', value: 'Telugu', count: 0 },
       malayalam: { label: 'Malayalam', value: 'Malayalam', count: 0 },
       kannada: { label: 'Kannada', value: 'Kannada', count: 0 },
@@ -1357,166 +1354,143 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       aria-label="Indian Dubbed Anime Discovery Catalog"
       className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 overflow-x-clip font-sans text-[var(--text-primary)] pb-8 box-border"
     >
-      {/* 1. COMPACT, DISCOVERY-FIRST TOP SECTION (Visible above the fold on 390x844) */}
-      <div className="pt-2 sm:pt-4 space-y-2">
-        {/* Heading + Discovery Tools Row */}
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-base sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <ExploreIcon active className="w-5 h-5 sm:w-6 sm:h-6 text-[var(--accent-primary)] shrink-0" />
-            <span className="line-clamp-2 leading-snug">{t('explore:heading', 'Find anime in your language')}</span>
-          </h1>
+      {/* 1. COMPACT, POSTER-FIRST TOP SECTION (Posters above y=240px mobile & y=190px desktop) */}
+      <div className="pt-1.5 space-y-1.5">
+        <h1 className="sr-only">{t('explore:heading', 'Find anime in your language')}</h1>
 
-          {/* Mobile Primary Action: Single Random button (44px height) so heading never truncates on 390px */}
-          <div className="flex sm:hidden items-center shrink-0">
-            <button
-              type="button"
-              data-testid="explore-random-btn-mobile"
-              onClick={() => onOpenRoulette(currentExploreFilters)}
-              aria-label={t('explore:randomAnime', 'Random Anime')}
-              className="h-[44px] min-h-[44px] max-w-[140px] px-3.5 rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-180 motion-reduce:transition-none cursor-pointer shrink-0"
-            >
-              <Dices className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('explore:random', 'Random')}</span>
-            </button>
-          </div>
-
-          {/* Desktop Discovery Tools Group */}
-          <div className="hidden sm:flex items-center gap-2 shrink-0">
-            {onOpenCompare && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onOpenCompare}
-                aria-label="Compare Anime"
-                leftIcon={<Scale className="w-3.5 h-3.5 text-[var(--accent-hover)]" />}
-              >
-                <span>{t('explore:compare', 'Compare')}</span>
-              </Button>
-            )}
-            {onOpenRecommendations && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onOpenRecommendations}
-                aria-label="Find Your Next Anime"
-                leftIcon={<Sparkles className="w-3.5 h-3.5 text-[var(--accent-hover)]" />}
-              >
-                <span>{t('explore:matchmaker', 'Matchmaker')}</span>
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              size="sm"
-              data-testid="explore-random-btn-desktop"
-              onClick={() => onOpenRoulette(currentExploreFilters)}
-              leftIcon={<Dices className="w-3.5 h-3.5" />}
-            >
-              <span>{t('explore:randomAnime', 'Random Anime')}</span>
-            </Button>
-          </div>
-        </div>
-
-        {/* 2. PROMINENT SEARCH BAR (44px height, 12px radius, voice mic + clear controls) */}
-        <div className="space-y-1.5">
-          <div className="relative">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
-              <input
-                type="text"
-                value={effectiveSearch}
-                onFocus={() => {
-                  onRequestFullCatalogIndex?.();
-                }}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  handleSearchChange(nextVal);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const nextQuery = effectiveSearch || '';
-                    setDebouncedSearch(nextQuery);
-                    const trimmed = nextQuery.trim();
-                    if (trimmed.length >= 2) {
-                      setRecentSearches(addRecentSearch(trimmed, userId));
+        {/* ROW 1 (44px): PROMINENT SEARCH BAR + COMPACT OTT COVERAGE TRIGGER */}
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-[var(--accent-primary)] absolute left-3.5 pointer-events-none shrink-0" />
+                <input
+                  type="text"
+                  value={effectiveSearch}
+                  onFocus={() => {
+                    onRequestFullCatalogIndex?.();
+                  }}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    handleSearchChange(nextVal);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const nextQuery = effectiveSearch || '';
+                      setDebouncedSearch(nextQuery);
+                      const trimmed = nextQuery.trim();
+                      if (trimmed.length >= 2) {
+                        setRecentSearches(addRecentSearch(trimmed, userId));
+                      }
+                      if (
+                        trimmed.length >= 4 &&
+                        catalogStatus === 'empty' &&
+                        !loading &&
+                        rawAnimeList.length === 0
+                      ) {
+                        logZeroResultSearchIfEligible(trimmed);
+                      }
+                      e.currentTarget.blur();
                     }
-                    if (
-                      trimmed.length >= 4 &&
-                      catalogStatus === 'empty' &&
-                      !loading &&
-                      rawAnimeList.length === 0
-                    ) {
-                      logZeroResultSearchIfEligible(trimmed);
-                    }
-                    e.currentTarget.blur();
+                  }}
+                  data-testid="catalog-search-input"
+                  placeholder={
+                    voiceSearch.isListening
+                      ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
+                      : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
                   }
-                }}
-                data-testid="catalog-search-input"
-                placeholder={
-                  voiceSearch.isListening
-                    ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
-                    : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
-                }
-                className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
-                  voiceSearch.isListening
-                    ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
-                    : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
-                } rounded-[12px] pl-10 ${
-                  effectiveSearch ? 'pr-[92px]' : 'pr-12'
-                } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none`}
-              />
-              <div className="absolute right-0.5 flex items-center">
-                {effectiveSearch && (
+                  className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
+                    voiceSearch.isListening
+                      ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/25'
+                      : 'border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 focus:border-[var(--accent-primary)]'
+                  } rounded-[12px] pl-10 ${
+                    effectiveSearch ? 'pr-[92px]' : 'pr-12'
+                  } text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors duration-180 motion-reduce:transition-none`}
+                />
+                <div className="absolute right-0.5 flex items-center">
+                  {effectiveSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSearchChange('');
+                        setDebouncedSearch('');
+                      }}
+                      aria-label={t('common:clear', 'Clear search query')}
+                      data-testid="catalog-search-clear-btn"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      handleSearchChange('');
-                      setDebouncedSearch('');
-                    }}
-                    aria-label={t('common:clear', 'Clear search query')}
-                    data-testid="catalog-search-clear-btn"
-                    className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[10px] hover:bg-[var(--bg-elevated)] transition-colors duration-180 motion-reduce:transition-none cursor-pointer"
+                    onClick={voiceSearch.toggleListening}
+                    data-testid="catalog-voice-search-btn"
+                    aria-label={
+                      voiceSearch.isListening
+                        ? 'Stop voice search'
+                        : voiceSearch.isSupported
+                          ? 'Search anime by voice'
+                          : 'Voice search unavailable in this browser'
+                    }
+                    aria-pressed={voiceSearch.isListening}
+                    title={
+                      voiceSearch.isListening
+                        ? 'Stop voice search'
+                        : voiceSearch.isSupported
+                          ? 'Search anime by voice'
+                          : 'Voice search is not supported in this browser'
+                    }
+                    className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
+                      voiceSearch.isListening
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
+                        : voiceSearch.isSupported
+                          ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]'
+                          : 'text-[var(--text-muted)] opacity-60 hover:opacity-90'
+                    }`}
                   >
-                    <X className="w-4 h-4" />
+                    {voiceSearch.isSupported ? (
+                      <Mic className="w-4 h-4" />
+                    ) : (
+                      <MicOff className="w-4 h-4" />
+                    )}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={voiceSearch.toggleListening}
-                  data-testid="catalog-voice-search-btn"
-                  aria-label={
-                    voiceSearch.isListening
-                      ? 'Stop voice search'
-                      : voiceSearch.isSupported
-                        ? 'Search anime by voice'
-                        : 'Voice search unavailable in this browser'
-                  }
-                  aria-pressed={voiceSearch.isListening}
-                  title={
-                    voiceSearch.isListening
-                      ? 'Stop voice search'
-                      : voiceSearch.isSupported
-                        ? 'Search anime by voice'
-                        : 'Voice search is not supported in this browser'
-                  }
-                  className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[10px] transition-colors duration-180 motion-reduce:transition-none cursor-pointer ${
-                    voiceSearch.isListening
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] animate-pulse'
-                      : voiceSearch.isSupported
-                        ? 'text-[var(--text-secondary)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]'
-                        : 'text-[var(--text-muted)] opacity-60 hover:opacity-90'
-                  }`}
-                >
-                  {voiceSearch.isSupported ? (
-                    <Mic className="w-4 h-4" />
-                  ) : (
-                    <MicOff className="w-4 h-4" />
-                  )}
-                </button>
+                </div>
               </div>
             </div>
+
+            {/* Compact 44px OTT Subscriptions Trigger (right of Search bar so posters sit above y=240/190px) */}
+            <button
+              type="button"
+              onClick={() => setIsOttHubOpen(true)}
+              aria-expanded={isOttHubOpen}
+              aria-label="Toggle OTT Coverage Hub"
+              data-testid="ott-coverage-trigger"
+              title={t('explore:mySubscriptionsHeader', 'My Subscriptions & OTT Coverage')}
+              className={`h-[44px] min-h-[44px] px-3 sm:px-3.5 rounded-[12px] border flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer ${
+                mySubscriptionsEnabled && mySubscriptions.length > 0
+                  ? 'bg-[var(--bg-elevated)] border-[#34D399]/60 text-[#34D399]'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+              }`}
+            >
+              <Tv className={`w-4 h-4 shrink-0 ${mySubscriptionsEnabled && mySubscriptions.length > 0 ? 'text-[#34D399]' : 'text-[var(--accent-primary)]'}`} />
+              <span className="sr-only">{t('explore:mySubscriptionsHeader', 'My Subscriptions & OTT Coverage')}</span>
+              {mySubscriptionsEnabled && mySubscriptions.length > 0 ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold tabular-nums whitespace-nowrap">
+                  <span className="hidden md:inline">
+                    {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'}
+                    {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}%` : ''}
+                  </span>
+                  <span className="md:hidden">{mySubscriptions.length}</span>
+                </span>
+              ) : (
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {mySubscriptions.length > 0 ? `OTTs (${mySubscriptions.length})` : 'My OTTs'}
+                </span>
+              )}
+              <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            </button>
           </div>
-
-
 
           {recentSearches.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs py-0.5">
@@ -1557,7 +1531,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           )}
         </div>
 
-        {/* 2b. SLEEK SINGLE-ROW HORIZONTAL LANGUAGE PILL RAIL + PINNED FILTERS BUTTON */}
+        {/* ROW 2 (44px): SINGLE SCROLLABLE PAN-INDIAN LANGUAGE PILL RAIL + PINNED FILTERS + DESKTOP COUNT */}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <div
@@ -1569,32 +1543,32 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   selectedLanguage.toLowerCase() === langItem.value.toLowerCase() ||
                   (selectedLanguage === 'All' && langItem.value === 'All');
                 const nativeScript = NATIVE_LANGUAGE_SCRIPT[langItem.value.toLowerCase()];
-                const pillLabel =
+                const englishName =
                   langItem.value === 'All'
                     ? t('common:all', 'All')
-                    : t(`common:languages.${langItem.value.toLowerCase()}`, langItem.label);
+                    : langItem.label;
+                const displayLabel =
+                  langItem.value === 'All'
+                    ? t('common:all', 'All')
+                    : nativeScript || t(`common:languages.${langItem.value.toLowerCase()}`, langItem.label);
                 return (
                   <button
                     key={langItem.value}
                     type="button"
                     onClick={() => setSelectedLanguage(langItem.value)}
                     aria-pressed={active}
-                    className={`h-[44px] min-h-[44px] min-w-[56px] px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center gap-1.5 border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer ${
+                    aria-label={
+                      nativeScript ? `${englishName} (${nativeScript})` : englishName
+                    }
+                    title={englishName}
+                    data-testid={`lang-pill-${langItem.value.toLowerCase()}`}
+                    className={`h-[44px] min-h-[44px] min-w-[52px] px-3.5 sm:px-4 rounded-full text-xs font-semibold shrink-0 inline-flex items-center justify-center border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                     }`}
                   >
-                    <span>{pillLabel}</span>
-                    {nativeScript && nativeScript !== pillLabel && (
-                      <span
-                        className={`hidden sm:inline text-[11px] font-medium ${
-                          active ? 'text-[var(--accent-on-primary)]/85' : 'text-[var(--accent-hover)]'
-                        }`}
-                      >
-                        {nativeScript}
-                      </span>
-                    )}
+                    <span>{displayLabel}</span>
                   </button>
                 );
               })}
@@ -1605,6 +1579,24 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[var(--bg-canvas)] via-[var(--bg-canvas)]/80 to-transparent"
             />
           </div>
+
+          {/* Inline Desktop Catalog Count (keeps desktop posters above y=190px) */}
+          <span
+            data-testid="catalog-count-indicator-desktop"
+            className="hidden lg:inline-flex items-center text-xs text-[var(--text-secondary)] whitespace-nowrap shrink-0 tabular-nums"
+          >
+            {catalogStatus === 'error' || catalogStatus === 'offline' ? (
+              <span className="text-[#F87171] font-semibold">
+                {catalogStatus === 'offline' ? 'Offline' : 'Load error'}
+              </span>
+            ) : isResetLoading ? (
+              <span>{(effectiveSearch || '').trim() ? 'Searching...' : 'Loading...'}</span>
+            ) : (
+              <span className="font-medium">
+                {`${formatLocaleNumber(displayedShownCount, uiLocale)} / ${formatLocaleNumber(totalCatalogCount, uiLocale)}`}
+              </span>
+            )}
+          </span>
 
           {/* Pinned 44px Elevated Filters Button (never pushed down or clipped on 360px/390px) */}
           <button
@@ -1630,47 +1622,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             )}
           </button>
         </div>
-
-        {/* 4. COMPACT SINGLE-LINE 44px OTT SUBSCRIPTIONS TRIGGER STRIP (Opens Dedicated Bottom Sheet) */}
-        <button
-          type="button"
-          onClick={() => setIsOttHubOpen(true)}
-          aria-expanded={isOttHubOpen}
-          aria-label="Toggle OTT Coverage Hub"
-          data-testid="ott-coverage-trigger"
-          className="w-full h-[44px] min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] flex items-center justify-between gap-2 text-xs text-left transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Tv className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-            <span className="font-semibold text-[var(--text-primary)] truncate">
-              {t('explore:mySubscriptionsHeader', 'My Subscriptions & OTT Coverage')}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {mySubscriptionsEnabled && mySubscriptions.length > 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#34D399] tabular-nums">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
-                <span className="sm:hidden">
-                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'}
-                  {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}%` : ' active'}
-                </span>
-                <span className="hidden sm:inline">
-                  {mySubscriptions.length} {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'} active
-                  {ottSummaryCoverage ? ` · ${ottSummaryCoverage.percentage}% coverage` : ''}
-                </span>
-              </span>
-            ) : mySubscriptions.length > 0 ? (
-              <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
-                My OTTs: Off · {mySubscriptions.length} saved
-              </span>
-            ) : (
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                {t('explore:myOttsOff', 'My OTTs: Off')}
-              </span>
-            )}
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </div>
-        </button>
 
         {/* 3. FLAGSHIP "FILTER & SORT ANIME" BOTTOM SHEET (Eclipse Dark, Zero Native select dropdown) */}
         {isSmartFilterOpen && (
@@ -2369,10 +2320,10 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       )}
 
       {/* 2. POSTER-FIRST ANIME CATALOG GRID (Hybrid Infinite Scroll) */}
-      <div ref={gridTopRef} className="pt-2.5 sm:pt-3.5">
-        {/* Single Clean Catalog Count Indicator */}
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <div className="flex items-center space-x-1.5 text-xs min-w-0">
+      <div ref={gridTopRef} className="pt-1.5 lg:pt-2">
+        {/* Single Clean Catalog Count Indicator (mobile/tablet only; desktop shows inline next to Filters) */}
+        <div className="flex lg:hidden items-center justify-between gap-2 mb-1">
+          <div className="flex items-center space-x-1.5 text-[11px] leading-4 min-w-0">
             <span
               data-testid="catalog-count-indicator"
               className="text-[var(--text-secondary)] truncate"
