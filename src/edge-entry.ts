@@ -1,7 +1,7 @@
-import { onRequest } from '../functions/api/[[route]]';
-import { onRequest as onSitemapRequest } from '../functions/sitemap.xml';
-import { onRequest as onSitemapIndexRequest } from '../functions/sitemap-index.xml';
-import { onRequest as onRobotsRequest } from '../functions/robots.txt';
+import { onRequest } from '../functions/api/[[route]].ts';
+import { onRequest as onSitemapRequest } from '../functions/sitemap.xml.ts';
+import { onRequest as onSitemapIndexRequest } from '../functions/sitemap-index.xml.ts';
+import { onRequest as onRobotsRequest } from '../functions/robots.txt.ts';
 import { ChatRoom } from './chat-room';
 import { isApprovedOrigin } from './utils/auth';
 import {
