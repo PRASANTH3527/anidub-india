@@ -113,12 +113,14 @@ export function NewDubsThisWeekStrip<T extends NewDubCandidateRecord = NewDubCan
                 <div className="relative aspect-[2/3] w-full rounded-[10px] overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] group-hover:border-[var(--accent-primary)]/60 shadow-xs">
                   <NewDubPoster src={entry.posterSrc} title={entry.title} />
 
-                  {/* Crisp NEW badge */}
+                  {/* Crisp NEW DUB / AIRING pill */}
                   <span
                     data-testid="new-dubs-strip-new-badge"
-                    className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-[5px] bg-emerald-600 text-white text-[9px] font-black uppercase leading-none tracking-wider shadow-sm"
+                    className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-[5px] text-white text-[8.5px] font-black uppercase leading-none tracking-wider shadow-sm ${
+                      entry.isAiring ? 'bg-violet-600' : 'bg-emerald-600'
+                    }`}
                   >
-                    {entry.badgeLabel}
+                    {entry.pillLabel}
                   </span>
 
                   {/* Subtle rating pill when available */}
@@ -143,6 +145,15 @@ export function NewDubsThisWeekStrip<T extends NewDubCandidateRecord = NewDubCan
                   <div className="text-[9.5px] font-semibold text-[var(--text-secondary)] leading-tight truncate">
                     {entry.compactLangLabel}
                   </div>
+                  {entry.primaryPlatformLabel && (
+                    <div
+                      data-testid="new-dubs-strip-ott-badge"
+                      className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[8.5px] font-bold text-[var(--text-secondary)] leading-none truncate"
+                    >
+                      {entry.primaryPlatformLabel}
+                      {entry.extraPlatformCount > 0 ? ` +${entry.extraPlatformCount}` : ''}
+                    </div>
+                  )}
                 </div>
               </button>
             );

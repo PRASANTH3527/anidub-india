@@ -126,32 +126,21 @@ export const PwaInstallBanner: React.FC = () => {
           aria-modal="false"
           aria-label={t('common:pwa.installTitle', 'Install AniDub India App')}
           data-testid="pwa-install-bottom-sheet"
-          className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+66px)] lg:bottom-4 z-[65] flex justify-center px-3 sm:px-6 pointer-events-none"
+          className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+72px)] lg:bottom-4 z-[65] flex justify-center px-3 sm:px-6 pointer-events-none"
         >
           <div className="pointer-events-auto w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 shadow-2xl space-y-3 animate-sheet-up motion-reduce:animate-none">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5 text-[var(--accent-hover)]" />
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 flex items-center justify-center shrink-0">
+                <Smartphone className="w-5 h-5 text-[var(--accent-hover)]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-extrabold text-[var(--text-primary)] leading-snug">
+                  {t('common:pwa.installTitle', 'Install AniDub India App')}
                 </div>
-                <div className="min-w-0">
-                  <div className="text-[14px] font-extrabold text-[var(--text-primary)] leading-snug">
-                    {t('common:pwa.installTitle', 'Install AniDub India App')}
-                  </div>
-                  <div className="text-[12px] text-[var(--text-secondary)] leading-snug mt-0.5">
-                    {t('common:pwa.installSubtitle', 'Fast, standalone regional dub tracker on your Home Screen')}
-                  </div>
+                <div className="text-[12px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                  {t('common:pwa.installSubtitle', 'Fast, standalone regional dub tracker on your Home Screen')}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={dismissBanner}
-                aria-label={t('common:pwa.dismissAriaLabel', 'Dismiss install app banner')}
-                data-testid="pwa-banner-dismiss-btn"
-                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
 
             <div className="flex items-center gap-2">

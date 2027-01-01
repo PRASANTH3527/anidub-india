@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Calendar, Clock, RefreshCw, Tv, ChevronRight, Search, X, Globe } from 'lucide-react';
+import { Calendar, CalendarPlus, Clock, Download, RefreshCw, Tv, ChevronRight, Search, X, Globe, Smartphone } from 'lucide-react';
 import { Anime, normalizeAnimeList } from '../types';
 import { PlatformIcon } from './PlatformIcons';
 import { SchedulePageSkeleton } from './ui/EclipseState';
@@ -11,9 +11,18 @@ import {
   matchesScheduleLanguageFilter,
   resolveAnimeScheduleSlots,
   resolveScheduleEpisodeRelease,
+  sortScheduleSlotsChronologically,
   type DayName,
   type ResolvedAnimeScheduleSlot,
 } from '../utils/schedule';
+import {
+  computeNextEpisodeIstCountdown,
+  downloadAnimeEpisodeIcs,
+} from '../utils/scheduleRetention';
+import {
+  downloadWeeklyScheduleCardPng,
+  type WeeklyScheduleCardItem,
+} from '../utils/storyCardGenerator';
 import {
   extractEffectiveAiringStartDate,
   getEffectiveStatus,
@@ -50,6 +59,16 @@ const DAYS = [
 
 const PRIMARY_LANG_FILTERS = ['All', 'Tamil', 'Hindi', 'Telugu'] as const;
 const EXTRA_LANG_FILTERS = ['Malayalam', 'Kannada', 'Bengali'] as const;
+
+const GRAPHIC_LANG_OPTIONS = [
+  { code: 'All', full: 'All' },
+  { code: 'HI', full: 'Hindi' },
+  { code: 'TA', full: 'Tamil' },
+  { code: 'TE', full: 'Telugu' },
+  { code: 'ML', full: 'Malayalam' },
+  { code: 'KN', full: 'Kannada' },
+  { code: 'BN', full: 'Bengali' },
+] as const;
 
 function getLanguageAbbrev(lang: string): string {
   const map: Record<string, string> = {
@@ -208,6 +227,26 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [showMoreLangs, setShowMoreLangs] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'day' | 'weekly'>('day');
+  const [isGraphicModalOpen, setIsGraphicModalOpen] = useState<boolean>(false);
+  const [graphicScope, setGraphicScope] = useState<'day' | 'week'>('day');
+  const [graphicLangCode, setGraphicLangCode] = useState<string>('All');
+  const [isExportingGraphic, setIsExportingGraphic] = useState<boolean>(false);
+  const [scheduleToast, setScheduleToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!scheduleToast) return;
+    const tId = window.setTimeout(() => setScheduleToast(null), 2800);
+    return () => window.clearTimeout(tId);
+  }, [scheduleToast]);
+
+  useEffect(() => {
+    if (!isGraphicModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsGraphicModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGraphicModalOpen]);
 
   const resolvedAiringSlots = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -271,8 +310,80 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         }
       });
     });
+    DAYS.forEach((d) => {
+      grouped[d.id] = sortScheduleSlotsChronologically(grouped[d.id]);
+    });
     return grouped;
   }, [verifiedScheduledAnime, istNowDate]);
+
+  const graphicLangMeta = useMemo(
+    () => GRAPHIC_LANG_OPTIONS.find((opt) => opt.code === graphicLangCode) || GRAPHIC_LANG_OPTIONS[0],
+    [graphicLangCode]
+  );
+
+  const graphicCardItems = useMemo<WeeklyScheduleCardItem[]>(() => {
+    const targetDays = graphicScope === 'day' ? [selectedDay] : DAYS.map((d) => d.id as DayName);
+    const items: WeeklyScheduleCardItem[] = [];
+    for (const dayName of targetDays) {
+      const slots = scheduleByDay[dayName] || [];
+      for (const slot of slots) {
+        if (!matchesScheduleLanguageFilter(slot.entryLanguages, graphicLangMeta.full)) {
+          continue;
+        }
+        const release = resolveScheduleEpisodeRelease({
+          anime: slot.anime as Record<string, any>,
+          primaryAiringPlatform: slot.primaryAiringPlatform,
+          isDaily: slot.isDaily,
+          cadence: slot.cadence,
+          episodesPerAir: slot.episodesPerAir,
+          verifiedTime: slot.verifiedTime,
+          targetDayName: dayName,
+          now: istNowDate,
+        });
+        const verifiedPlatforms = Array.isArray(slot.anime.platforms)
+          ? slot.anime.platforms.filter((p) => Boolean(p && p.trim().length > 0))
+          : [];
+        items.push({
+          title: slot.anime.title,
+          dayLabel: graphicScope === 'week' ? dayName : undefined,
+          timeIst: release.formattedTimeIst,
+          languages: slot.displayLanguages,
+          platform: slot.primaryAiringPlatform?.name || verifiedPlatforms[0] || '',
+          episodeLabel: release.episodeBadgeText || null,
+        });
+      }
+    }
+    return items;
+  }, [graphicScope, selectedDay, scheduleByDay, graphicLangMeta.full, istNowDate]);
+
+  const handleOpenGraphicModal = useCallback(() => {
+    setGraphicScope(viewMode === 'weekly' ? 'week' : 'day');
+    const matched = GRAPHIC_LANG_OPTIONS.find(
+      (opt) => opt.full.toLowerCase() === selectedLang.toLowerCase()
+    );
+    setGraphicLangCode(matched ? matched.code : 'All');
+    setIsGraphicModalOpen(true);
+  }, [viewMode, selectedLang]);
+
+  const handleDownloadScheduleGraphic = useCallback(async () => {
+    if (isExportingGraphic) return;
+    setIsExportingGraphic(true);
+    try {
+      const scopeLabel = graphicScope === 'day' ? `${selectedDay} Drops` : 'Weekly Dub Drops';
+      await downloadWeeklyScheduleCardPng({
+        scopeLabel,
+        languageFilter: graphicLangMeta.full,
+        items: graphicCardItems,
+        origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      setScheduleToast('9:16 schedule card downloaded!');
+      setIsGraphicModalOpen(false);
+    } catch {
+      setScheduleToast('Could not generate card. Please try again.');
+    } finally {
+      setIsExportingGraphic(false);
+    }
+  }, [isExportingGraphic, graphicScope, selectedDay, graphicLangMeta.full, graphicCardItems]);
 
   if (isLoading || (isScheduleFetching && animeList.length === 0)) {
     return (
@@ -323,6 +434,38 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       targetDayName,
       now: istNowDate,
     });
+
+    const countdown = !isFallbackUnverified
+      ? computeNextEpisodeIstCountdown({
+          broadcastDay: targetDayName,
+          broadcastTime: effectiveRawTime,
+          isDaily,
+          cadence,
+          now: istNowDate,
+        })
+      : null;
+
+    const handleAddToCalendar = (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        downloadAnimeEpisodeIcs({
+          title: anime.title,
+          slugOrId: anime.slug || anime.id,
+          broadcastDay: targetDayName,
+          broadcastTime: effectiveRawTime,
+          isDaily,
+          cadence,
+          dubLanguages: displayLanguages,
+          platformName: primaryPlatformName || undefined,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+          now: istNowDate,
+        });
+        setScheduleToast(`Added ${anime.title} (.ics)`);
+      } catch {
+        setScheduleToast('Could not export calendar file.');
+      }
+    };
 
     const airingPlatformTagText = primaryAiringPlatform
       ? `Airing on ${primaryAiringPlatform.name}${
@@ -428,6 +571,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </span>
             )}
 
+            {countdown && (
+              <span
+                data-testid="schedule-countdown-pill"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border text-[11px] font-bold tabular-nums ${
+                  countdown.state === 'drops-today'
+                    ? 'bg-emerald-500/12 text-[#059669] dark:text-[#34D399] border-emerald-500/35'
+                    : countdown.state === 'aired-today'
+                      ? 'bg-[var(--bg-elevated)] text-[#059669] dark:text-[#34D399] border-emerald-500/25'
+                      : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                }`}
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                {countdown.label}
+              </span>
+            )}
+
             <span
               data-testid="schedule-ep-count-pill"
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border text-[11px] tabular-nums ${
@@ -482,14 +641,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               )}
             </div>
 
-            {primaryPlatformName ? (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)]">
-                <PlatformIcon platform={primaryPlatformName} className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span className="truncate max-w-[115px]">{primaryPlatformName}</span>
-              </span>
-            ) : (
-              <span className="text-[11px] text-[var(--text-secondary)]">OTT not verified</span>
-            )}
+            <div className="flex items-center gap-1.5 ml-auto">
+              {primaryPlatformName ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)]">
+                  <PlatformIcon platform={primaryPlatformName} className="w-3 h-3 text-[var(--accent-primary)]" />
+                  <span className="truncate max-w-[115px]">{primaryPlatformName}</span>
+                </span>
+              ) : (
+                <span className="text-[11px] text-[var(--text-secondary)]">OTT not verified</span>
+              )}
+
+              {!isFallbackUnverified && (
+                <button
+                  type="button"
+                  data-testid="schedule-add-calendar-btn"
+                  onClick={handleAddToCalendar}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  aria-label={`Add ${anime.title} to calendar`}
+                  title="Add to Calendar (.ics)"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--bg-elevated)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[10.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer shrink-0"
+                >
+                  <CalendarPlus className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">Add to Calendar</span>
+                  <span className="sm:hidden">ICS</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -531,7 +708,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* View Mode Toggle: Day View vs Weekly Overview (44px targets) */}
             <div className="inline-flex rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-1">
               <button
@@ -557,6 +734,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 Weekly Overview
               </button>
             </div>
+
+            <button
+              type="button"
+              data-testid="schedule-download-graphic-btn"
+              onClick={handleOpenGraphicModal}
+              title="Download Weekly Schedule Card (9:16)"
+              className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--accent-primary)]/12 hover:bg-[var(--accent-primary)]/20 text-[var(--accent-hover)] border border-[var(--accent-primary)]/35 flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors duration-180 cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Download Card (9:16)</span>
+              <span className="sm:hidden">9:16 Card</span>
+            </button>
 
             {(onRefresh || animeListProp === undefined) && (
               <button
@@ -801,6 +990,134 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* 9:16 Weekly Dub Drop Graphic Exporter Modal */}
+      {isGraphicModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Weekly Schedule Card (9:16)"
+          data-testid="schedule-graphic-modal"
+          onClick={() => setIsGraphicModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-xs p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-[20px] sm:rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[17px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-[var(--accent-primary)]" />
+                  Weekly Dub Drop Graphic (9:16)
+                </h2>
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                  Crisp vertical PNG for WhatsApp Status, Instagram Reels, YouTube Shorts &amp; Telegram.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGraphicModalOpen(false)}
+                aria-label="Close graphic exporter"
+                className="p-2 rounded-[10px] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scope Selector: Selected Day vs Full Week */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Schedule Scope
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGraphicScope('day')}
+                  className={`min-h-[42px] px-3 rounded-[10px] text-[13px] font-semibold border transition-colors cursor-pointer ${
+                    graphicScope === 'day'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {selectedDay} Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGraphicScope('week')}
+                  className={`min-h-[42px] px-3 rounded-[10px] text-[13px] font-semibold border transition-colors cursor-pointer ${
+                    graphicScope === 'week'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Full Week
+                </button>
+              </div>
+            </div>
+
+            {/* Language Filter Chips */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Language Filter
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {GRAPHIC_LANG_OPTIONS.map((opt) => {
+                  const active = graphicLangCode === opt.code;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => setGraphicLangCode(opt.code)}
+                      className={`min-h-[36px] px-3 rounded-[9px] text-[12px] font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.code}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Preview Summary */}
+            <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+              <span className="text-[var(--text-secondary)]">
+                Ready to render{' '}
+                <strong className="text-[var(--text-primary)] tabular-nums">
+                  {graphicCardItems.length}
+                </strong>{' '}
+                {graphicCardItems.length === 1 ? 'verified drop' : 'verified drops'}
+              </span>
+              <span className="text-[var(--accent-primary)] font-bold">1080×1920 PNG</span>
+            </div>
+
+            <button
+              type="button"
+              data-testid="schedule-export-png-confirm-btn"
+              disabled={isExportingGraphic}
+              onClick={handleDownloadScheduleGraphic}
+              className="w-full min-h-[46px] rounded-[12px] bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-[var(--accent-on-primary)] text-[14px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              {isExportingGraphic ? 'Generating 9:16 PNG...' : 'Download Weekly Schedule Card (9:16)'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Toast Feedback */}
+      {scheduleToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--accent-primary)]/40 text-[var(--text-primary)] text-[12.5px] font-semibold shadow-xl whitespace-nowrap"
+        >
+          {scheduleToast}
         </div>
       )}
     </section>

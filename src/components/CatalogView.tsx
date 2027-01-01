@@ -41,6 +41,8 @@ import {
   readSaveMyOttsPreference,
   writeSaveMyOttsPreference,
 } from '../utils/ottHub';
+import { computeBestValueOttRecommendation } from '../utils/ottOptimizer';
+import { downloadCoverageStoryCardPng } from '../utils/storyCardGenerator';
 import {
   addRecentSearch,
   buildShareableFilterQuery,
@@ -69,6 +71,16 @@ import {
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 import { ContinueWatchingStrip } from './ContinueWatchingStrip';
 import { NewDubsThisWeekStrip } from './NewDubsThisWeekStrip';
+import { StarterCollectionsStrip } from './StarterCollectionsStrip';
+import {
+  STARTER_COLLECTIONS,
+  filterCatalogByStarterCollection,
+  type StarterCollectionId,
+} from '../utils/starterCollections';
+import {
+  WATCH_TOGETHER_LANGUAGES,
+  filterCatalogByDiscoveryToggles,
+} from '../utils/dubDiscoveryFilters';
 
 export interface Anime {
   id: number;
@@ -348,6 +360,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
   const [freeLegalOnly, setFreeLegalOnly] = useState<boolean>(false);
   const [tvBroadcastOnly, setTvBroadcastOnly] = useState<boolean>(false);
+  const [watchTogetherEnabled, setWatchTogetherEnabled] = useState<boolean>(false);
+  const [watchTogetherLanguages, setWatchTogetherLanguages] = useState<string[]>([]);
+  const [activeStarterCollection, setActiveStarterCollection] = useState<StarterCollectionId | null>(null);
   const [isSmartFilterOpen, setIsSmartFilterOpen] = useState<boolean>(false);
   const [isPlatformsOpen, setIsPlatformsOpen] = useState<boolean>(false);
   const [saveAsMyOtts, setSaveAsMyOtts] = useState<boolean>(() =>
@@ -358,12 +373,17 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
 
-  // Lazy-load lightweight full catalog index when the user opens Platforms picker OR types into the search bar
+  // Lazy-load lightweight full catalog index when the user opens Platforms picker, types into search, or activates Watch Together / Complete Dubs
   useEffect(() => {
-    if (isPlatformsOpen || (effectiveSearch && effectiveSearch.trim().length >= 1)) {
+    if (
+      isPlatformsOpen ||
+      watchTogetherEnabled ||
+      fullyDubbedOnly ||
+      (effectiveSearch && effectiveSearch.trim().length >= 1)
+    ) {
       onRequestFullCatalogIndex?.();
     }
-  }, [isPlatformsOpen, effectiveSearch, onRequestFullCatalogIndex]);
+  }, [isPlatformsOpen, watchTogetherEnabled, fullyDubbedOnly, effectiveSearch, onRequestFullCatalogIndex]);
 
   // Lock background scroll & support Escape dismiss while Filter sheet or mobile Platforms sheet is open
   useEffect(() => {
@@ -1193,6 +1213,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     setVerifiedOnly(false);
     setFreeLegalOnly(false);
     setTvBroadcastOnly(false);
+    setWatchTogetherEnabled(false);
+    setWatchTogetherLanguages([]);
+    setActiveStarterCollection(null);
     setGenreSearchQuery('');
     handleSearchChange('');
     setSessionPlatforms([]);
@@ -1252,7 +1275,76 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
   const isSearchPending = (effectiveSearch || '').trim() !== (debouncedSearch || '').trim();
   const isResetLoading = loading || isSearchPending;
-  const displayedAnime = rawAnimeList;
+
+  const isWatchTogetherActive = watchTogetherEnabled && watchTogetherLanguages.length >= 2;
+
+  const hasFullCatalogIndex = Array.isArray(fullCatalogIndex) && fullCatalogIndex.length > 0;
+
+  // Source list for Instant Search Preview Dropdown & client-side Watch Together AND matching
+  const searchCatalogSource = useMemo<Anime[]>(() => {
+    if (hasFullCatalogIndex) return fullCatalogIndex as Anime[];
+    if (catalogList && catalogList.length > 0) return catalogList as Anime[];
+    return rawAnimeList;
+  }, [hasFullCatalogIndex, fullCatalogIndex, catalogList, rawAnimeList]);
+
+  const displayedAnime = useMemo(() => {
+    let baseList = rawAnimeList;
+
+    if (activeStarterCollection) {
+      const normalizedPool = normalizeBatchItems(
+        searchCatalogSource.length > 0 ? searchCatalogSource : rawAnimeList
+      );
+      baseList = filterCatalogByStarterCollection(
+        normalizedPool,
+        activeStarterCollection,
+        selectedLanguage
+      );
+      const q = (effectiveSearch || '').trim().toLowerCase();
+      if (q) {
+        baseList = baseList.filter((item) =>
+          String(item.title || '').toLowerCase().includes(q)
+        );
+      }
+    }
+
+    if (!isWatchTogetherActive && !fullyDubbedOnly) {
+      return baseList;
+    }
+
+    if (isWatchTogetherActive) {
+      const sourceForAnd = activeStarterCollection
+        ? baseList
+        : normalizeBatchItems(
+            searchCatalogSource.length > 0 ? searchCatalogSource : rawAnimeList
+          );
+      const filtered = filterCatalogByDiscoveryToggles(sourceForAnd, {
+        completeDubsOnly: fullyDubbedOnly,
+        targetLanguage: watchTogetherLanguages[0] || selectedLanguage,
+        watchTogetherLanguages,
+      });
+      const q = (effectiveSearch || '').trim().toLowerCase();
+      return q
+        ? filtered.filter((item) =>
+            String(item.title || '').toLowerCase().includes(q)
+          )
+        : filtered;
+    }
+
+    return filterCatalogByDiscoveryToggles(baseList, {
+      completeDubsOnly: fullyDubbedOnly,
+      targetLanguage: selectedLanguage,
+    });
+  }, [
+    activeStarterCollection,
+    isWatchTogetherActive,
+    fullyDubbedOnly,
+    rawAnimeList,
+    searchCatalogSource,
+    normalizeBatchItems,
+    watchTogetherLanguages,
+    selectedLanguage,
+    effectiveSearch,
+  ]);
 
   // Compute dynamic regional dub language filter buttons from backend summary or loaded list
   const dynamicLanguageFilters = useMemo(() => {
@@ -1287,15 +1379,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     return [...orderedCore, ...remaining];
   }, [dynamicLanguageFilters]);
 
-  const hasFullCatalogIndex = Array.isArray(fullCatalogIndex) && fullCatalogIndex.length > 0;
-
-  // Source list for Instant Search Preview Dropdown (prefers full published catalog index of 325+ anime)
-  const searchCatalogSource = useMemo<Anime[]>(() => {
-    if (hasFullCatalogIndex) return fullCatalogIndex as Anime[];
-    if (catalogList && catalogList.length > 0) return catalogList as Anime[];
-    return rawAnimeList;
-  }, [hasFullCatalogIndex, fullCatalogIndex, catalogList, rawAnimeList]);
-
   const instantSearchMatches = useMemo(() => {
     const query = normalizeRegionalSearchQuery(effectiveSearch || '').trim();
     if (query.length < 2) return [];
@@ -1319,6 +1402,30 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     return calculateSubscriptionCoverage(ottCatalogIndex, activeSubscriptionPlatforms, coverageLang);
   }, [hasFullCatalogIndex, ottCatalogIndex, activeSubscriptionPlatforms, selectedLanguage]);
 
+  const bestValueOttRecommendation = useMemo(() => {
+    if (!hasFullCatalogIndex) return null;
+    const targetLang = selectedLanguage && selectedLanguage !== 'All' ? selectedLanguage : 'All';
+    return computeBestValueOttRecommendation(ottCatalogIndex, targetLang);
+  }, [hasFullCatalogIndex, ottCatalogIndex, selectedLanguage]);
+
+  const handleShareCoverageCard = useCallback(async () => {
+    if (!ottSummaryCoverage) return;
+    try {
+      await downloadCoverageStoryCardPng({
+        language: ottSummaryCoverage.language,
+        selectedPlatforms: ottSummaryCoverage.selectedPlatforms,
+        coveredCount: ottSummaryCoverage.coveredCount,
+        totalCount: ottSummaryCoverage.totalCount,
+        percentage: ottSummaryCoverage.percentage,
+        bestValueLine: bestValueOttRecommendation?.summaryLine || null,
+        origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      toast.success('Coverage Card Saved', 'Saved 9:16 My OTT Coverage PNG for Stories & WhatsApp!');
+    } catch {
+      toast.error('Export Failed', 'Could not generate your OTT coverage card. Please try again.');
+    }
+  }, [ottSummaryCoverage, bestValueOttRecommendation, toast]);
+
   const filteredGenreOptions = useMemo(() => {
     const q = genreSearchQuery.trim().toLowerCase();
     if (!q) return GENRES;
@@ -1335,6 +1442,13 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   }, [isAllPlatformsExpanded, selectedPlatform]);
 
   const { displayedShownCount, displayedTotalCount: totalCatalogCount } = useMemo(() => {
+    if (isWatchTogetherActive) {
+      return {
+        displayedShownCount: displayedAnime.length,
+        displayedTotalCount: displayedAnime.length,
+      };
+    }
+
     const hasActiveSearch = Boolean((effectiveSearch || '').trim()) || Boolean(normalizedApiSearch);
     const isUnfilteredDefaultCatalog =
       shouldExcludePurelyUpcomingForStatusFilter(selectedStatus) &&
@@ -1361,6 +1475,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       isUnfilteredDefaultCatalog,
     });
   }, [
+    isWatchTogetherActive,
     displayedAnime.length,
     paginationMeta.paginationTotal,
     paginationMeta.totalItems,
@@ -1396,6 +1511,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       verifiedOnly,
       freeLegalOnly,
       tvBroadcastOnly,
+      isWatchTogetherActive,
     ].filter(Boolean).length;
   }, [
     selectedGenre,
@@ -1409,6 +1525,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     verifiedOnly,
     freeLegalOnly,
     tvBroadcastOnly,
+    isWatchTogetherActive,
   ]);
 
   const totalResettableFilterCount = useMemo(() => {
@@ -1536,6 +1653,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               saveAsMyOtts={saveAsMyOtts}
               onToggleSaveAsMyOtts={handleToggleSaveAsMyOtts}
               coveragePercentage={ottSummaryCoverage?.percentage ?? null}
+              coverageData={ottSummaryCoverage}
+              bestValueRecommendation={bestValueOttRecommendation}
+              onShareCoverageCard={handleShareCoverageCard}
             />
           </div>
 
@@ -1665,6 +1785,28 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
             )}
             <span>Free</span>
+          </button>
+
+          {/* Compact 44px Complete Dubs Only Quick-Filter Pill */}
+          <button
+            type="button"
+            onClick={() => setFullyDubbedOnly((prev) => !prev)}
+            aria-pressed={fullyDubbedOnly}
+            data-testid="explore-complete-dubs-pill"
+            aria-label="Filter complete dubbed seasons only"
+            title="Show only anime with all released seasons dubbed in the selected language"
+            className={`hidden sm:inline-flex h-[44px] min-h-[44px] px-3 rounded-full text-xs font-bold border items-center gap-1.5 shrink-0 transition-all duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+              fullyDubbedOnly
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] shadow-xs'
+                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+            }`}
+          >
+            {fullyDubbedOnly ? (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+            )}
+            <span>Complete Dubs Only</span>
           </button>
 
           {/* Pinned 44px Elevated Filters Button (never pushed down or clipped on 360px/390px) */}
@@ -1874,6 +2016,81 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         </button>
                       );
                     })}
+                  </div>
+                  {/* Watch Together (AND) Multi-Language Discovery Toggle */}
+                  <div className="pt-2 space-y-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={watchTogetherEnabled}
+                      data-testid="watch-together-and-toggle"
+                      onClick={() => {
+                        setWatchTogetherEnabled((prev) => {
+                          const next = !prev;
+                          if (next && watchTogetherLanguages.length === 0 && selectedLanguage !== 'All') {
+                            setWatchTogetherLanguages([selectedLanguage]);
+                          }
+                          return next;
+                        });
+                      }}
+                      className="w-full min-h-[52px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-left hover:border-[var(--accent-primary)]/50 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[var(--text-primary)]">
+                          All Selected Languages (AND)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                          Watch Together: pick 2+ languages to match anime dubbed in all of them
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-180 ${
+                          watchTogetherEnabled
+                            ? 'bg-[var(--accent-primary)] border-[var(--accent-hover)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 rounded-full bg-white transition-transform duration-180 ${
+                            watchTogetherEnabled ? 'translate-x-5' : 'translate-x-1'
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    {watchTogetherEnabled && (
+                      <div className="flex flex-wrap gap-2 pt-0.5" data-testid="watch-together-lang-group">
+                        {WATCH_TOGETHER_LANGUAGES.map((langName) => {
+                          const isSelected = watchTogetherLanguages.some(
+                            (l) => l.toLowerCase() === langName.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={`wt_lang_${langName}`}
+                              type="button"
+                              aria-pressed={isSelected}
+                              data-testid={`watch-together-lang-${langName.toLowerCase()}`}
+                              onClick={() => {
+                                setWatchTogetherLanguages((prev) =>
+                                  prev.some((l) => l.toLowerCase() === langName.toLowerCase())
+                                    ? prev.filter((l) => l.toLowerCase() !== langName.toLowerCase())
+                                    : [...prev, langName]
+                                );
+                              }}
+                              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                                isSelected
+                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
+                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              <span>{langName}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -2217,7 +2434,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
         )}
 
         {/* Selected Active Filters as Removable 40-44px Chips above the Anime Grid */}
-        {activeFilterChips.length > 0 && (
+        {(activeFilterChips.length > 0 || isWatchTogetherActive) && (
           <div
             data-testid="active-filter-chips"
             className="flex flex-wrap items-center gap-1.5 pt-0.5"
@@ -2229,6 +2446,21 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   : 'Filtering...'
                 : `${totalCatalogCount} ${totalCatalogCount === 1 ? 'match' : 'matches'}:`}
             </span>
+            {isWatchTogetherActive && (
+              <button
+                type="button"
+                data-testid="watch-together-active-pill"
+                onClick={() => {
+                  setWatchTogetherEnabled(false);
+                  setWatchTogetherLanguages([]);
+                }}
+                aria-label="Clear Watch Together languages filter"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/50 text-xs font-bold text-[var(--accent-hover)] hover:bg-[var(--accent-primary)]/25 transition-colors duration-180 cursor-pointer"
+              >
+                <span>{`Watch Together: ${watchTogetherLanguages.map((l) => l.slice(0, 2).toUpperCase()).join(' + ')} (AND)`}</span>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
             {activeFilterChips.map((chip) => (
               <button
                 key={chip.key}
@@ -2288,6 +2520,40 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
             preferredLanguage={selectedLanguage}
             onSelectAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
           />
+        )}
+
+        {/* 7. ZERO-D1-COST PAN-INDIAN "STARTER COLLECTIONS" STRIP */}
+        {!(effectiveSearch || '').trim() && (
+          <StarterCollectionsStrip
+            catalogAnimePool={searchCatalogSource}
+            preferredLanguage={selectedLanguage}
+            activeCollection={activeStarterCollection}
+            onSelectCollection={(colId) => setActiveStarterCollection(colId)}
+          />
+        )}
+
+        {activeStarterCollection && (
+          <div
+            data-testid="active-starter-collection-banner"
+            className="mt-1.5 flex items-center justify-between gap-2 px-3 py-2 rounded-[11px] bg-[var(--accent-primary)]/10 border border-[var(--accent-primary)]/35 text-[12px]"
+          >
+            <span className="font-bold text-[var(--text-primary)] truncate">
+              Playlist:{' '}
+              <span className="text-[var(--accent-hover)]">
+                {STARTER_COLLECTIONS.find((c) => c.id === activeStarterCollection)?.label}
+              </span>{' '}
+              <span className="text-[var(--text-secondary)] font-semibold tabular-nums">
+                ({displayedAnime.length})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveStarterCollection(null)}
+              className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
+            >
+              Show All
+            </button>
+          </div>
         )}
       </div>
 
@@ -2411,6 +2677,11 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         : activeSubscriptionPlatforms[0] || null
                     }
                     priorityPlatforms={activeSubscriptionPlatforms}
+                    activeDubLanguage={
+                      isWatchTogetherActive
+                        ? watchTogetherLanguages[0] || selectedLanguage
+                        : selectedLanguage
+                    }
                     onSelect={(a) => handleSelectAnimeWithScrollSave(a as any)}
                     isBookmarked={isWatchlisted}
                     onToggleBookmark={onToggleWatchlist}

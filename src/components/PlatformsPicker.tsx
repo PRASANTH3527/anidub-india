@@ -1,9 +1,15 @@
-import React, { useEffect, useRef } from 'react';
-import { Check, ChevronDown, Sparkles, Tv, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Download, Loader2, Smartphone, Sparkles, Tv, X } from 'lucide-react';
 import {
   FREE_OFFICIAL_OTT_IDS,
   SUBSCRIPTION_OTT_IDS,
+  normalizeCanonicalOttName,
+  type SubscriptionCoverageResult,
 } from '../utils/ottHub';
+import {
+  getIndianOttPriceInfo,
+  type BestValueOttRecommendation,
+} from '../utils/ottOptimizer';
 
 export type OfficialPlatformId =
   | (typeof SUBSCRIPTION_OTT_IDS)[number]
@@ -230,6 +236,9 @@ export interface PlatformsPickerProps {
   saveAsMyOtts: boolean;
   onToggleSaveAsMyOtts: (save: boolean) => void;
   coveragePercentage?: number | null;
+  coverageData?: SubscriptionCoverageResult | null;
+  bestValueRecommendation?: BestValueOttRecommendation | null;
+  onShareCoverageCard?: () => Promise<void> | void;
 }
 
 export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
@@ -242,15 +251,20 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
   saveAsMyOtts,
   onToggleSaveAsMyOtts,
   coveragePercentage = null,
+  coverageData = null,
+  bestValueRecommendation = null,
+  onShareCoverageCard,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [coverageCardState, setCoverageCardState] = useState<'idle' | 'generating' | 'saved'>('idle');
 
-  const selectedVisuals = selectedPlatforms
+  const normalizedSelected = selectedPlatforms.map((id) => normalizeCanonicalOttName(id) || id);
+  const selectedVisuals = normalizedSelected
     .map((id) => PLATFORM_VISUAL_MAP.get(id.toLowerCase()))
     .filter((v): v is OfficialPlatformVisual => Boolean(v));
-  const selectedSet = new Set(selectedPlatforms.map((id) => id.toLowerCase()));
+  const selectedSet = new Set(normalizedSelected.map((id) => id.toLowerCase()));
   const selectedCount = selectedPlatforms.length;
-  const triggerLabel = formatPlatformsTriggerLabel(selectedPlatforms);
+  const triggerLabel = formatPlatformsTriggerLabel(normalizedSelected);
 
   // Close on Escape key & outside click (desktop popover)
   useEffect(() => {
@@ -302,11 +316,18 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
           <span className="block text-[12px] font-bold leading-tight truncate">
             {platform.name}
           </span>
-          {platform.group === 'free' && (
+          {platform.group === 'free' ? (
             <span className="block text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5">
               Free Official
             </span>
-          )}
+          ) : (() => {
+            const priceInfo = getIndianOttPriceInfo(platform.id);
+            return priceInfo ? (
+              <span className="block text-[9.5px] font-semibold text-[var(--text-secondary)] leading-tight mt-0.5 tabular-nums">
+                From {priceInfo.priceLabel}
+              </span>
+            ) : null;
+          })()}
         </span>
         <span
           aria-hidden="true"
@@ -374,6 +395,68 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
             {FREE_OFFICIAL_PLATFORM_CONFIGS.map(renderPlatformOption)}
           </div>
         </section>
+
+        {/* Best Value for [Selected Language] Optimizer Recommendation */}
+        {bestValueRecommendation && (
+          <div
+            data-testid="platforms-best-value-optimizer"
+            className="rounded-[12px] bg-emerald-500/10 border border-emerald-500/35 px-3 py-2.5 space-y-1"
+          >
+            <div className="flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Best Value for {bestValueRecommendation.displayLanguage}</span>
+            </div>
+            <p className="text-[11.5px] font-semibold text-[var(--text-primary)] leading-snug">
+              {bestValueRecommendation.summaryLine}
+            </p>
+          </div>
+        )}
+
+        {/* Shareable 9:16 "My OTT Coverage" Story Card */}
+        {onShareCoverageCard && (
+          <button
+            type="button"
+            disabled={coverageCardState === 'generating' || !coverageData || coverageData.totalCount === 0}
+            data-testid="platforms-share-coverage-card-btn"
+            onClick={() => {
+              if (coverageCardState === 'generating') return;
+              setCoverageCardState('generating');
+              Promise.resolve(onShareCoverageCard())
+                .then(() => {
+                  setCoverageCardState('saved');
+                  window.setTimeout(() => {
+                    setCoverageCardState((prev) => (prev === 'saved' ? 'idle' : prev));
+                  }, 2200);
+                })
+                .catch(() => {
+                  setCoverageCardState('idle');
+                });
+            }}
+            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-[12px] border text-xs font-bold flex items-center justify-between gap-2.5 transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              coverageCardState === 'saved'
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
+                : 'bg-gradient-to-r from-[#19142B] via-[#22193C] to-[#161227] border-[var(--accent-primary)]/45 text-white hover:from-[#211A38] hover:to-[#1E1734]'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {coverageCardState === 'generating' ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--accent-hover)]" />
+              ) : coverageCardState === 'saved' ? (
+                <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+              ) : (
+                <Smartphone className="w-4 h-4 shrink-0 text-[#C4B5FD]" />
+              )}
+              <span className="truncate">
+                {coverageCardState === 'generating'
+                  ? 'Generating 9:16 Card...'
+                  : coverageCardState === 'saved'
+                    ? 'Coverage Card Saved!'
+                    : 'Share My Coverage Card (9:16)'}
+              </span>
+            </span>
+            <Download className="w-3.5 h-3.5 shrink-0 opacity-90" />
+          </button>
+        )}
 
         {/* Save as My OTTs Toggle */}
         <div className="rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-3 py-2.5 flex items-center justify-between gap-3">

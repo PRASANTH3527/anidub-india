@@ -22,6 +22,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { cloudflareApi } from '../services/cloudflareApi';
+import { StatusDropdownSelect } from './details/StatusDropdownSelect';
 import { uploadPersonalTrackerPoster } from '../utils/personalPosterHelper';
 import type { TrackerSuggestionItem } from '../utils/communityCatalog';
 import { isImgbbUrl } from '../utils/imgbb';
@@ -1187,21 +1188,15 @@ export const PersonalAnimeTrackerView: React.FC<PersonalAnimeTrackerViewProps> =
 
                 {/* Status Selector Dropdown + Action Buttons */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Watch status"
-                    data-testid="modal-status-select"
+                  <StatusDropdownSelect<PersonalWatchStatus>
+                    id="personal-modal-status-select"
+                    ariaLabel="Watch status"
+                    dataTestId="modal-status-select"
                     value={activeProgressItem.status}
-                    onChange={(e) =>
-                      handleStatusChangeInModal(e.target.value as PersonalWatchStatus)
-                    }
-                    className="min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
-                  >
-                    {PERSONAL_WATCH_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
+                    options={PERSONAL_WATCH_STATUSES.map((st) => ({ value: st, label: st }))}
+                    onChange={(nextStatus) => handleStatusChangeInModal(nextStatus)}
+                    className="min-w-[152px] shrink-0"
+                  />
 
                   {activeProgressSummary.activeSeasonWatchedCount <
                     activeProgressSummary.activeSeasonTotalEpisodes && (

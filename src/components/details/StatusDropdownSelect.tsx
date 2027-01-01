@@ -2,23 +2,23 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { WatchlistStatus } from '../../types';
 
-export interface StatusDropdownOption {
-  value: WatchlistStatus;
+export interface StatusDropdownOption<T extends string = WatchlistStatus> {
+  value: T;
   label: string;
 }
 
-interface StatusDropdownSelectProps {
+interface StatusDropdownSelectProps<T extends string = WatchlistStatus> {
   id: string;
   ariaLabel: string;
   dataTestId?: string;
-  value: WatchlistStatus;
-  options: StatusDropdownOption[];
-  onChange: (nextStatus: WatchlistStatus) => void;
+  value: T;
+  options: StatusDropdownOption<T>[];
+  onChange: (nextStatus: T) => void;
   className?: string;
   menuAlign?: 'left' | 'right';
 }
 
-export const StatusDropdownSelect: React.FC<StatusDropdownSelectProps> = ({
+export function StatusDropdownSelect<T extends string = WatchlistStatus>({
   id,
   ariaLabel,
   dataTestId,
@@ -27,7 +27,7 @@ export const StatusDropdownSelect: React.FC<StatusDropdownSelectProps> = ({
   onChange,
   className = '',
   menuAlign = 'left',
-}) => {
+}: StatusDropdownSelectProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);

@@ -133,7 +133,7 @@ function resolveSelectableLanguages(
 }
 
 function resolvePreferredInitialLanguage(selectableLanguages: string[]): string {
-  if (selectableLanguages.length === 0) return 'Tamil';
+  if (selectableLanguages.length === 0) return '';
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       const explicitLang = window.localStorage.getItem('anidub_preferred_language');

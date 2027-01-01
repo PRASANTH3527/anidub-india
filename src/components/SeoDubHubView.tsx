@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimeCard } from './AnimeCard';
+import { OttComparisonHubView } from './OttComparisonHubView';
 import { cloudflareApi } from '../services/cloudflareApi';
 import {
   DUB_HUB_LANGUAGES,
@@ -97,6 +98,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
 
   // Also fetch matching catalog slice from D1 API if preloaded catalogList is still small/empty on direct URL landing
   useEffect(() => {
+    if (hubRoute.kind === 'ott-comparison') return;
     let cancelled = false;
     (async () => {
       try {
@@ -106,7 +108,11 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           language: hubRoute.languageLabel || undefined,
           platform: hubRoute.canonicalPlatform || undefined,
           freeLegal: hubRoute.freeOnly || undefined,
-          status: upcomingOnly ? 'Upcoming' : undefined,
+          status: hubRoute.completedOnly
+            ? 'Completed'
+            : upcomingOnly
+              ? 'Upcoming'
+              : undefined,
         });
         if (!cancelled) {
           if (res?.meta) {
@@ -138,7 +144,14 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [hubRoute.languageLabel, hubRoute.canonicalPlatform, hubRoute.freeOnly, upcomingOnly]);
+  }, [
+    hubRoute.kind,
+    hubRoute.languageLabel,
+    hubRoute.canonicalPlatform,
+    hubRoute.freeOnly,
+    hubRoute.completedOnly,
+    upcomingOnly,
+  ]);
 
   const combinedSourceCatalog = useMemo(() => {
     const byId = new Map<string, any>();
@@ -166,23 +179,20 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
     });
   }, [combinedSourceCatalog, hubRoute, sortBy, mediaType, upcomingOnly, excludePurelyUpcoming, searchQuery]);
 
-  const hubDisplayCount = useMemo(() => {
-    if (mediaType === 'ALL' && !hasActiveSearchQuery && remoteHubMeta) {
-      const apiCount = upcomingOnly
-        ? remoteHubMeta.paginationTotal
-        : remoteHubMeta.catalogCount ?? remoteHubMeta.paginationTotal;
-      if (typeof apiCount === 'number' && Number.isFinite(apiCount) && apiCount >= 0) {
-        return Math.floor(apiCount);
-      }
-    }
-    return matchingAnime.length;
-  }, [mediaType, hasActiveSearchQuery, upcomingOnly, remoteHubMeta, matchingAnime.length]);
+  const hubDisplayCount = matchingAnime.length;
 
   const heroTitle = useMemo(() => {
+    const seoYear = String(new Date().getFullYear());
+    if (hubRoute.kind === 'ott-comparison') {
+      return `Best OTT for Dubbed Anime in India (${seoYear})`;
+    }
+    if (hubRoute.kind === 'completed-language') {
+      return `Completed ${hubRoute.languageLabel || 'Regional'} Dubbed Anime (${seoYear})`;
+    }
     if (hubRoute.kind === 'free') {
       return hubRoute.languageLabel
-        ? `Free Official ${hubRoute.languageLabel} Dubbed Anime`
-        : 'Free Official Indian Dubbed Anime';
+        ? `Free Official ${hubRoute.languageLabel} Dubbed Anime in India (${seoYear})`
+        : `Free Official Indian Dubbed Anime (${seoYear})`;
     }
     if (hubRoute.kind === 'ott' && hubRoute.platformLabel) {
       return hubRoute.languageLabel
@@ -193,8 +203,11 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   }, [hubRoute]);
 
   const heroSubtitle = useMemo(() => {
+    if (hubRoute.kind === 'completed-language') {
+      return `100% completed ${hubRoute.languageLabel || 'Indian regional'} dubbed anime you can binge start-to-finish on official Indian OTTs.`;
+    }
     if (hubRoute.kind === 'free') {
-      return 'Official regional dubbed anime streaming free on Muse India, Ani-One Asia, and YouTube in India.';
+      return 'Official regional dubbed anime streaming free on Muse India, Ani-One India, Amazon MX Player, YouTube, and free JioHotstar streams in India.';
     }
     if (hubRoute.kind === 'ott' && hubRoute.platformLabel) {
       const platformMeta = DUB_HUB_PLATFORMS.find((p) => p.slug === hubRoute.platformSlug);
@@ -210,17 +223,27 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
   }, [hubRoute]);
 
   const badgeLabel = useMemo(() => {
+    if (hubRoute.kind === 'completed-language') {
+      return `COMPLETED ${(hubRoute.languageLabel || 'REGIONAL').toUpperCase()} DUBS`;
+    }
     if (hubRoute.kind === 'free') return 'FREE OFFICIAL DUBS';
     if (hubRoute.platformLabel && hubRoute.languageLabel) {
       return `${hubRoute.platformLabel.toUpperCase()} · ${hubRoute.languageLabel.toUpperCase()}`;
     }
-    if (hubRoute.platformLabel) return `${hubRoute.platformLabel.toUpperCase()} INDIA HUB`;
+    if (hubRoute.platformLabel) {
+      const upperPlatform = hubRoute.platformLabel.toUpperCase();
+      return /\bINDIA\b/.test(upperPlatform) ? `${upperPlatform} HUB` : `${upperPlatform} INDIA HUB`;
+    }
     return `${(hubRoute.languageLabel || 'REGIONAL').toUpperCase()} DUB HUB`;
   }, [hubRoute]);
 
   const handleLanguagePillClick = (langSlug: string | 'free') => {
     if (langSlug === 'free') {
-      onNavigateHub('/free-dubbed-anime');
+      onNavigateHub('/free-dubbed-anime-india');
+      return;
+    }
+    if (hubRoute.kind === 'completed-language') {
+      onNavigateHub(`/completed-${langSlug}-dubbed-anime`);
       return;
     }
     if (hubRoute.platformSlug) {
@@ -242,7 +265,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
       if (hubRoute.languageSlug) {
         onNavigateHub(`/dubs/${hubRoute.languageSlug}`);
       } else {
-        onNavigateHub('/free-dubbed-anime');
+        onNavigateHub('/free-dubbed-anime-india');
       }
       return;
     }
@@ -253,6 +276,16 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
       })
     );
   };
+
+  if (hubRoute.kind === 'ott-comparison') {
+    return (
+      <OttComparisonHubView
+        catalogList={combinedSourceCatalog}
+        onNavigateHub={onNavigateHub}
+        onBackToCatalog={onBackToCatalog}
+      />
+    );
+  }
 
   return (
     <section
@@ -636,6 +669,98 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {hubRoute.kind === 'free' && (
+        <section
+          aria-labelledby="free-india-platforms-heading"
+          data-testid="free-hub-platform-breakdown"
+          className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-3"
+        >
+          <h2
+            id="free-india-platforms-heading"
+            className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight"
+          >
+            Where to Watch Free Official Anime Dubs in India
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Muse India</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Free licensed regional dubs on YouTube with Hindi, Tamil, and Telugu simulcasts.
+              </p>
+            </article>
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Ani-One India</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Official ad-supported YouTube channel with rotating free Indian-dubbed episodes.
+              </p>
+            </article>
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Amazon MX Player</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Ad-supported free streaming of popular Hindi, Tamil, and Telugu anime dubs.
+              </p>
+            </article>
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-emerald-600 dark:text-emerald-400">YouTube &amp; Free JioHotstar</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Official publisher YouTube uploads and select free-tier JioHotstar dubbed series.
+              </p>
+            </article>
+          </div>
+        </section>
+      )}
+
+      {hubRoute.kind === 'completed-language' && (
+        <section
+          aria-labelledby="completed-hub-guide-heading"
+          data-testid="completed-hub-guide"
+          className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 sm:p-5 space-y-3"
+        >
+          <h2
+            id="completed-hub-guide-heading"
+            className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight"
+          >
+            About Completed {hubRoute.languageLabel} Dubbed Anime ({new Date().getFullYear()})
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-[var(--accent-hover)]">No Mid-Series Drops</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Every title here is marked 100% complete so you never hit an undubbed season finale midway.
+              </p>
+            </article>
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-[var(--accent-hover)]">Compare Official OTTs</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Use our{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigateHub('/ott-comparison-india')}
+                  className="text-[var(--accent-primary)] font-bold hover:underline cursor-pointer"
+                >
+                  OTT Comparison India Calculator
+                </button>{' '}
+                to see which subscription unlocks the most {hubRoute.languageLabel} dubs.
+              </p>
+            </article>
+            <article className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3 space-y-1">
+              <h3 className="text-xs font-bold text-[var(--accent-hover)]">Free Legal Streams</h3>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                Prefer zero-cost watching? Browse{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigateHub('/free-dubbed-anime-india')}
+                  className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer"
+                >
+                  Free Official Dubs in India
+                </button>{' '}
+                on Muse India, Ani-One &amp; MX Player.
+              </p>
+            </article>
+          </div>
+        </section>
       )}
 
       <VoiceVisualizer

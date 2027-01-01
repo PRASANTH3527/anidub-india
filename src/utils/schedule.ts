@@ -1134,6 +1134,9 @@ export function resolveScheduleEpisodeRelease(params: {
   let calculatedEpEnd: number | null = null;
   let source: ScheduleEpisodeReleaseInfo['source'] = 'none';
 
+  const verifiedExplicitEpisode =
+    platformCurrentEpisode ?? animeCurrentEpisode ?? matrixDubbedEpisodes;
+
   if (airingStartDate) {
     if (
       dayInfo.isoDate >= airingStartDate &&
@@ -1150,17 +1153,32 @@ export function resolveScheduleEpisodeRelease(params: {
         source = 'airingStartDate';
       }
     }
+    if (
+      verifiedExplicitEpisode !== null &&
+      dayInfo.isToday &&
+      (calculatedEp === null || verifiedExplicitEpisode > calculatedEp)
+    ) {
+      calculatedEp = verifiedExplicitEpisode;
+      calculatedEpEnd =
+        epsPerAir > 1
+          ? Math.max(verifiedExplicitEpisode, calculatedEpEnd ?? verifiedExplicitEpisode)
+          : verifiedExplicitEpisode;
+      source =
+        platformCurrentEpisode !== null || animeCurrentEpisode !== null
+          ? 'currentEpisode'
+          : 'dubMatrix';
+    }
   } else if (
     platformCurrentEpisode !== null ||
     animeCurrentEpisode !== null ||
-    platformStartEpisode !== null ||
-    matrixDubbedEpisodes !== null
+    matrixDubbedEpisodes !== null ||
+    platformStartEpisode !== null
   ) {
     const baseEp =
       platformCurrentEpisode ??
       animeCurrentEpisode ??
-      platformStartEpisode ??
-      (matrixDubbedEpisodes as number);
+      matrixDubbedEpisodes ??
+      (platformStartEpisode as number);
     source =
       platformCurrentEpisode !== null ||
       animeCurrentEpisode !== null ||
@@ -1984,5 +2002,30 @@ export function resolveEffectiveAnimeStatus(
   return getEffectiveStatus(anime, now);
 }
 
-
-
+/**
+ * Sorts daily schedule slots strictly chronologically by IST broadcast time
+ * (e.g. 07:00 PM -> 09:00 PM -> 09:30 PM -> 10:00 PM).
+ * Unscheduled / TBA / null-time entries are placed cleanly at the bottom,
+ * tie-breaking alphabetically by anime title.
+ */
+export function sortScheduleSlotsChronologically<
+  T extends {
+    verifiedTime?: string | null;
+    anime?: { title?: string | null } | null;
+  },
+>(slots: readonly T[]): T[] {
+  return [...slots].sort((a, b) => {
+    const minsA = parseBroadcastTimeMinutes(a?.verifiedTime ?? null);
+    const minsB = parseBroadcastTimeMinutes(b?.verifiedTime ?? null);
+    if (minsA !== null && minsB !== null) {
+      if (minsA !== minsB) return minsA - minsB;
+    } else if (minsA !== null) {
+      return -1;
+    } else if (minsB !== null) {
+      return 1;
+    }
+    const titleA = String(a?.anime?.title ?? '').trim().toLowerCase();
+    const titleB = String(b?.anime?.title ?? '').trim().toLowerCase();
+    return titleA.localeCompare(titleB);
+  });
+}

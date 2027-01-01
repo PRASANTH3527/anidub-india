@@ -783,3 +783,682 @@ export async function downloadAnimeStoryCardPng(
     height: STORY_CARD_HEIGHT,
   };
 }
+
+export interface OttCoverageStoryCardInput {
+  language: string;
+  selectedPlatforms: string[];
+  coveredCount: number;
+  totalCount: number;
+  percentage: number;
+  bestValueLine?: string | null;
+  origin?: string;
+}
+
+export interface OttCoverageStoryCardData {
+  languageLabel: string;
+  percentage: number;
+  coveredCount: number;
+  totalCount: number;
+  freePlatforms: string[];
+  subscriptionPlatforms: string[];
+  bestValueLine: string | null;
+  shortUrl: string;
+  filename: string;
+}
+
+/**
+ * Normalizes personalized OTT coverage stats into a deterministic payload
+ * for the 1080×1920 (9:16) dark-mode Story Card canvas.
+ */
+export function buildCoverageStoryCardData(
+  input: OttCoverageStoryCardInput
+): OttCoverageStoryCardData {
+  const cleanLang = String(input.language || 'All Indian').trim();
+  const languageLabel =
+    !cleanLang || cleanLang.toLowerCase() === 'all' ? 'All Indian' : cleanLang;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(input.percentage) || 0)));
+  const totalCount = Math.max(0, Math.floor(Number(input.totalCount) || 0));
+  const coveredCount = Math.max(
+    0,
+    totalCount > 0 ? Math.min(totalCount, Math.floor(Number(input.coveredCount) || 0)) : Math.floor(Number(input.coveredCount) || 0)
+  );
+
+  const cleanPlatforms = uniqueCleanList(input.selectedPlatforms);
+  const freePlatforms: string[] = [];
+  const subscriptionPlatforms: string[] = [];
+  for (const p of cleanPlatforms) {
+    if (isFreeLegalStreaming({ platform: p })) {
+      freePlatforms.push(p);
+    } else {
+      subscriptionPlatforms.push(p);
+    }
+  }
+
+  const originHost = (input.origin || SITE_ORIGIN)
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  const slugLang = languageLabel
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return {
+    languageLabel,
+    percentage: pct,
+    coveredCount,
+    totalCount,
+    freePlatforms,
+    subscriptionPlatforms,
+    bestValueLine: input.bestValueLine ? String(input.bestValueLine).trim() || null : null,
+    shortUrl: `${originHost}/`,
+    filename: `anidub-ott-coverage-${slugLang || 'india'}-${pct}pct.png`,
+  };
+}
+
+/**
+ * Renders a crisp 1080×1920 (9:16) dark-mode "My OTT Coverage" Story Card PNG
+ * for WhatsApp Status, Instagram Stories, and Telegram.
+ */
+export function renderCoverageStoryCardCanvas(
+  canvas: HTMLCanvasElement,
+  data: OttCoverageStoryCardData
+): void {
+  const W = STORY_CARD_WIDTH;
+  const H = STORY_CARD_HEIGHT;
+  const CX = W / 2;
+  canvas.width = W;
+  canvas.height = H;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const fontFamily =
+    '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
+  // 1. Background (Eclipse Dark + Subtle Radial Accent Glow)
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#090910');
+  bg.addColorStop(0.45, '#120F24');
+  bg.addColorStop(1, '#070A12');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(CX, 560, 60, CX, 560, 560);
+  glow.addColorStop(0, 'rgba(139, 92, 246, 0.32)');
+  glow.addColorStop(0.55, 'rgba(16, 185, 129, 0.14)');
+  glow.addColorStop(1, 'rgba(9, 9, 16, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle decorative card frame
+  drawRoundedRect(ctx, 56, 56, W - 112, H - 112, 48);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 2. Top Brand Pill
+  drawRoundedRect(ctx, CX - 190, 128, 380, 58, 29);
+  ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 22px ${fontFamily}`;
+  ctx.fillStyle = '#DDD6FE';
+  ctx.fillText('ANIDUB INDIA • OTT SCORECARD', CX, 158);
+
+  // 3. Headline
+  ctx.textBaseline = 'top';
+  ctx.font = `800 54px ${fontFamily}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText('My Indian Anime', CX, 232);
+  ctx.fillText('Dub Coverage', CX, 298);
+
+  ctx.font = `600 30px ${fontFamily}`;
+  ctx.fillStyle = '#A1A1AA';
+  ctx.fillText(`${data.languageLabel} Dubbed Catalog`, CX, 382);
+
+  // 4. Radial Progress Ring with Large Percentage
+  const ringY = 660;
+  const ringR = 195;
+  ctx.beginPath();
+  ctx.arc(CX, ringY, ringR, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+  ctx.lineWidth = 34;
+  ctx.stroke();
+
+  const sweep = (Math.max(0, Math.min(100, data.percentage)) / 100) * Math.PI * 2;
+  if (sweep > 0) {
+    const ringGrad = ctx.createLinearGradient(CX - ringR, ringY - ringR, CX + ringR, ringY + ringR);
+    ringGrad.addColorStop(0, '#8B5CF6');
+    ringGrad.addColorStop(1, '#10B981');
+    ctx.beginPath();
+    ctx.arc(CX, ringY, ringR, -Math.PI / 2, -Math.PI / 2 + sweep);
+    ctx.strokeStyle = ringGrad;
+    ctx.lineWidth = 34;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 118px ${fontFamily}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(`${data.percentage}%`, CX, ringY - 12);
+
+  ctx.font = `700 28px ${fontFamily}`;
+  ctx.fillStyle = '#34D399';
+  ctx.fillText(`${data.coveredCount} of ${data.totalCount} titles`, CX, ringY + 72);
+
+  // 5. Horizontal Coverage Bar
+  const barX = 128;
+  const barY = 918;
+  const barW = W - 256;
+  const barH = 22;
+  drawRoundedRect(ctx, barX, barY, barW, barH, 11);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fill();
+
+  const fillW = Math.max(data.percentage > 0 ? 22 : 0, Math.round((barW * data.percentage) / 100));
+  if (fillW > 0) {
+    const barGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    barGrad.addColorStop(0, '#8B5CF6');
+    barGrad.addColorStop(1, '#10B981');
+    drawRoundedRect(ctx, barX, barY, fillW, barH, 11);
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+  }
+
+  // 6. Selected OTT Platforms Grouped
+  let cursorY = 996;
+  const totalSelected = data.subscriptionPlatforms.length + data.freePlatforms.length;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = `800 22px ${fontFamily}`;
+  ctx.fillStyle = '#A1A1AA';
+  ctx.fillText(
+    `MY SELECTED PLATFORMS (${totalSelected})`,
+    CX,
+    cursorY
+  );
+  cursorY += 48;
+
+  if (data.subscriptionPlatforms.length > 0) {
+    cursorY = drawPillRow(ctx, data.subscriptionPlatforms, cursorY, {
+      centerX: CX,
+      maxRowWidth: W - 160,
+      pillHeight: 54,
+      paddingX: 26,
+      gapX: 14,
+      gapY: 14,
+      maxRows: 2,
+      bg: 'rgba(139, 92, 246, 0.2)',
+      border: 'rgba(167, 139, 250, 0.45)',
+      textColor: '#F5F3FF',
+      font: `700 24px ${fontFamily}`,
+    });
+    cursorY += 8;
+  }
+
+  if (data.freePlatforms.length > 0) {
+    cursorY = drawPillRow(ctx, data.freePlatforms, cursorY, {
+      centerX: CX,
+      maxRowWidth: W - 160,
+      pillHeight: 54,
+      paddingX: 26,
+      gapX: 14,
+      gapY: 14,
+      maxRows: 2,
+      bg: 'rgba(16, 185, 129, 0.18)',
+      border: 'rgba(52, 211, 153, 0.5)',
+      textColor: '#A7F3D0',
+      font: `700 24px ${fontFamily}`,
+      prefix: 'FREE • ',
+    });
+  }
+
+  if (totalSelected === 0) {
+    cursorY = drawPillRow(ctx, ['No OTTs selected yet'], cursorY, {
+      centerX: CX,
+      maxRowWidth: W - 160,
+      pillHeight: 52,
+      paddingX: 26,
+      gapX: 14,
+      gapY: 14,
+      maxRows: 1,
+      bg: 'rgba(255, 255, 255, 0.08)',
+      border: 'rgba(255, 255, 255, 0.18)',
+      textColor: '#E4E4E7',
+      font: `600 24px ${fontFamily}`,
+    });
+  }
+
+  // 7. Best Value Optimizer Callout
+  if (data.bestValueLine) {
+    const boxY = Math.max(cursorY + 34, 1360);
+    const boxX = 104;
+    const boxW = W - 208;
+    const boxH = 176;
+    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 26);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = `800 20px ${fontFamily}`;
+    ctx.fillStyle = '#34D399';
+    ctx.fillText(`BEST VALUE FOR ${data.languageLabel.toUpperCase()}`, CX, boxY + 26);
+
+    ctx.font = `600 25px ${fontFamily}`;
+    ctx.fillStyle = '#F4F4F5';
+    const lines = wrapTextLines(
+      data.bestValueLine,
+      (s) => ctx.measureText(s).width,
+      boxW - 64,
+      3
+    );
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, CX, boxY + 64 + idx * 34);
+    });
+  }
+
+  // 8. Bottom Branding Footer
+  const footerLineY = H - 196;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(96, footerLineY);
+  ctx.lineTo(W - 96, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 26px ${fontFamily}`;
+  ctx.fillStyle = '#E4E4E7';
+  ctx.fillText('Check your Indian anime dub coverage', CX, footerLineY + 28);
+
+  drawRoundedRect(ctx, CX - 300, footerLineY + 76, 600, 62, 31);
+  ctx.fillStyle = 'rgba(124, 92, 255, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.font = `700 26px ${fontFamily}`;
+  ctx.fillStyle = '#DDD6FE';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateToWidth(ctx, `${data.shortUrl} • AniDub India`, 540), CX, footerLineY + 108);
+}
+
+/**
+ * Generates and downloads a 9:16 "My OTT Coverage" Story Card PNG using an offscreen HTML5 <canvas>.
+ */
+export async function downloadCoverageStoryCardPng(
+  input: OttCoverageStoryCardInput
+): Promise<StoryCardExportResult> {
+  if (typeof document === 'undefined') {
+    throw new Error('Coverage story card generation requires a browser environment');
+  }
+
+  const data = buildCoverageStoryCardData(input);
+  const canvas = document.createElement('canvas');
+  renderCoverageStoryCardCanvas(canvas, data);
+
+  const blob: Blob | null = await new Promise((resolve) => {
+    try {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    } catch {
+      resolve(null);
+    }
+  });
+
+  const link = document.createElement('a');
+  link.download = data.filename;
+
+  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  } else {
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  return {
+    success: true,
+    filename: data.filename,
+    usedPosterFallback: false,
+    width: STORY_CARD_WIDTH,
+    height: STORY_CARD_HEIGHT,
+  };
+}
+
+export interface WeeklyScheduleCardItem {
+  title: string;
+  dayLabel?: string;
+  timeIst?: string | null;
+  languages: string[];
+  platform?: string | null;
+  episodeLabel?: string | null;
+}
+
+export interface WeeklyScheduleCardInput {
+  scopeLabel: string;
+  languageFilter?: string;
+  items: WeeklyScheduleCardItem[];
+  origin?: string;
+}
+
+export interface WeeklyScheduleCardData {
+  scopeLabel: string;
+  languageLabel: string;
+  totalCount: number;
+  visibleItems: Array<{
+    title: string;
+    dayTimeLabel: string;
+    langCodes: string;
+    platform: string;
+    episodeLabel: string | null;
+  }>;
+  overflowCount: number;
+  shortUrl: string;
+  filename: string;
+}
+
+const SCHEDULE_LANG_SHORT: Readonly<Record<string, string>> = {
+  hindi: 'HI',
+  tamil: 'TA',
+  telugu: 'TE',
+  malayalam: 'ML',
+  kannada: 'KN',
+  bengali: 'BN',
+  marathi: 'MR',
+  gujarati: 'GU',
+  punjabi: 'PA',
+};
+
+const MAX_WEEKLY_CARD_ROWS = 10;
+
+/**
+ * Normalizes scheduled anime drops into a deterministic payload for the 9:16 vertical PNG card.
+ */
+export function buildWeeklyScheduleCardData(
+  input: WeeklyScheduleCardInput
+): WeeklyScheduleCardData {
+  const scopeLabel = String(input.scopeLabel || 'Weekly Schedule').trim() || 'Weekly Schedule';
+  const rawLang = String(input.languageFilter || 'All').trim();
+  const languageLabel = !rawLang || rawLang.toLowerCase() === 'all' ? 'All Languages' : rawLang;
+
+  const cleanItems = (Array.isArray(input.items) ? input.items : [])
+    .filter((item) => item && String(item.title || '').trim())
+    .map((item) => {
+      const codes = uniqueCleanList(item.languages)
+        .map((l) => SCHEDULE_LANG_SHORT[l.toLowerCase()] || l.slice(0, 2).toUpperCase())
+        .slice(0, 4);
+      const timePart = item.timeIst ? String(item.timeIst).trim() : 'TBA IST';
+      const dayPart = item.dayLabel ? String(item.dayLabel).trim().slice(0, 3).toUpperCase() : '';
+      return {
+        title: String(item.title || '').trim(),
+        dayTimeLabel: dayPart ? `${dayPart} • ${timePart}` : timePart,
+        langCodes: codes.length > 0 ? codes.join(' · ') : 'DUB',
+        platform: String(item.platform || 'Official OTT').trim() || 'Official OTT',
+        episodeLabel: item.episodeLabel ? String(item.episodeLabel).trim() : null,
+      };
+    });
+
+  const visibleItems = cleanItems.slice(0, MAX_WEEKLY_CARD_ROWS);
+  const overflowCount = Math.max(0, cleanItems.length - visibleItems.length);
+
+  const originHost = (input.origin || SITE_ORIGIN)
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  const slugScope = scopeLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const slugLang = rawLang.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'all';
+
+  return {
+    scopeLabel,
+    languageLabel,
+    totalCount: cleanItems.length,
+    visibleItems,
+    overflowCount,
+    shortUrl: `${originHost}/schedule`,
+    filename: `anidub-schedule-${slugScope || 'weekly'}-${slugLang}.png`,
+  };
+}
+
+/**
+ * Renders a crisp 1080×1920 (9:16) dark-mode Weekly Dub Drop Graphic onto the provided canvas.
+ */
+export function renderWeeklyScheduleCardCanvas(
+  canvas: HTMLCanvasElement,
+  data: WeeklyScheduleCardData
+): void {
+  const W = STORY_CARD_WIDTH;
+  const H = STORY_CARD_HEIGHT;
+  const CX = W / 2;
+  canvas.width = W;
+  canvas.height = H;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const fontFamily =
+    '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
+  // 1. Background
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#090910');
+  bg.addColorStop(0.5, '#120F24');
+  bg.addColorStop(1, '#070A12');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(CX, 280, 40, CX, 280, 560);
+  glow.addColorStop(0, 'rgba(139, 92, 246, 0.32)');
+  glow.addColorStop(0.6, 'rgba(16, 185, 129, 0.12)');
+  glow.addColorStop(1, 'rgba(9, 9, 16, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  drawRoundedRect(ctx, 48, 48, W - 96, H - 96, 44);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 2. Top Brand Pill
+  drawRoundedRect(ctx, CX - 205, 96, 410, 52, 26);
+  ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 21px ${fontFamily}`;
+  ctx.fillStyle = '#DDD6FE';
+  ctx.fillText('ANIDUB INDIA • DUB SCHEDULE', CX, 123);
+
+  // 3. Header Title + Filter Pill
+  ctx.textBaseline = 'top';
+  ctx.font = `900 50px ${fontFamily}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(truncateToWidth(ctx, data.scopeLabel, W - 140), CX, 174);
+
+  ctx.font = `700 26px ${fontFamily}`;
+  ctx.fillStyle = '#34D399';
+  ctx.fillText(
+    `${data.languageLabel} • ${data.totalCount} ${data.totalCount === 1 ? 'Drop' : 'Drops'} (IST)`,
+    CX,
+    244
+  );
+
+  // 4. Structured Drop Rows
+  const rowX = 84;
+  const rowW = W - 168;
+  const startY = 312;
+  const rowH = 122;
+  const rowGap = 16;
+
+  if (data.visibleItems.length === 0) {
+    drawRoundedRect(ctx, rowX, startY + 120, rowW, 180, 24);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 28px ${fontFamily}`;
+    ctx.fillStyle = '#E4E4E7';
+    ctx.fillText('No confirmed drops for this filter yet', CX, startY + 210);
+  } else {
+    data.visibleItems.forEach((item, idx) => {
+      const y = startY + idx * (rowH + rowGap);
+      drawRoundedRect(ctx, rowX, y, rowW, rowH, 20);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Left accent stripe
+      drawRoundedRect(ctx, rowX, y + 16, 7, rowH - 32, 4);
+      ctx.fillStyle = idx % 2 === 0 ? '#8B5CF6' : '#10B981';
+      ctx.fill();
+
+      // Anime Title
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `800 27px ${fontFamily}`;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(truncateToWidth(ctx, item.title, rowW - 260), rowX + 28, y + 22);
+
+      // Meta line: Lang codes • Platform • Episode
+      const metaParts = [item.langCodes, item.platform];
+      if (item.episodeLabel) metaParts.push(item.episodeLabel);
+      ctx.font = `600 21px ${fontFamily}`;
+      ctx.fillStyle = '#A1A1AA';
+      ctx.fillText(truncateToWidth(ctx, metaParts.join('  •  '), rowW - 260), rowX + 28, y + 66);
+
+      // Right time pill
+      const pillW = 204;
+      const pillH = 44;
+      const pillX = rowX + rowW - pillW - 20;
+      const pillY = y + (rowH - pillH) / 2;
+      drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 12);
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 18px ${fontFamily}`;
+      ctx.fillStyle = '#DDD6FE';
+      ctx.fillText(truncateToWidth(ctx, item.dayTimeLabel, pillW - 18), pillX + pillW / 2, pillY + pillH / 2 + 1);
+    });
+  }
+
+  if (data.overflowCount > 0) {
+    const ovY = startY + data.visibleItems.length * (rowH + rowGap) + 6;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = `700 22px ${fontFamily}`;
+    ctx.fillStyle = '#A1A1AA';
+    ctx.fillText(
+      `+ ${data.overflowCount} more scheduled drops on anidub.in`,
+      CX,
+      Math.min(ovY, H - 230)
+    );
+  }
+
+  // 5. Bottom Branding Footer
+  const footerLineY = H - 178;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(96, footerLineY);
+  ctx.lineTo(W - 96, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 24px ${fontFamily}`;
+  ctx.fillStyle = '#E4E4E7';
+  ctx.fillText('Live IST countdowns & official Indian OTT links', CX, footerLineY + 26);
+
+  drawRoundedRect(ctx, CX - 260, footerLineY + 72, 520, 58, 29);
+  ctx.fillStyle = 'rgba(124, 92, 255, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.font = `700 24px ${fontFamily}`;
+  ctx.fillStyle = '#DDD6FE';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateToWidth(ctx, data.shortUrl, 470), CX, footerLineY + 102);
+}
+
+/**
+ * Generates and downloads a 9:16 Weekly Dub Drop Graphic PNG via offscreen HTML5 <canvas>.
+ */
+export async function downloadWeeklyScheduleCardPng(
+  input: WeeklyScheduleCardInput
+): Promise<StoryCardExportResult> {
+  if (typeof document === 'undefined') {
+    throw new Error('Weekly schedule card generation requires a browser environment');
+  }
+
+  const data = buildWeeklyScheduleCardData(input);
+  const canvas = document.createElement('canvas');
+  renderWeeklyScheduleCardCanvas(canvas, data);
+
+  const blob: Blob | null = await new Promise((resolve) => {
+    try {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    } catch {
+      resolve(null);
+    }
+  });
+
+  const link = document.createElement('a');
+  link.download = data.filename;
+
+  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  } else {
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  return {
+    success: true,
+    filename: data.filename,
+    usedPosterFallback: false,
+    width: STORY_CARD_WIDTH,
+    height: STORY_CARD_HEIGHT,
+  };
+}

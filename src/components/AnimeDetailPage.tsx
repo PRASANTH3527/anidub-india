@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
-  X, Star, Tv, Calendar, Heart, CheckCircle, Play, ExternalLink,
+  X, Star, Tv, Calendar, CalendarPlus, Clock, Heart, CheckCircle, Play, ExternalLink,
   Share2, Bell, BellOff, Edit, ThumbsUp, AlertTriangle, Plus,
   Minus, Flag, ArrowLeft, ShieldCheck, Globe, MessageSquare,
   ChevronDown, ChevronUp, Languages, RotateCcw, RefreshCw, CheckCheck, Trash2, Compass, Lock
@@ -19,6 +19,7 @@ import {
   formatPlatformScheduleMeta,
   formatWhereToWatchCtaBadge,
   groupWhereToWatchCards,
+  isFreeLegalStreaming,
   normalizeCanonicalOttName,
   partitionWhereToWatchCards,
   resolveAllPlatformWatchEntries,
@@ -76,6 +77,14 @@ import {
 } from '../utils/progressBackup';
 import { setCloudSyncStatus } from '../utils/watchProgressSync';
 import { extractSeasonNumber, resolveSeasonReleasedEpisodes } from '../utils/schedule';
+import {
+  computeNextEpisodeIstCountdown,
+  downloadAnimeEpisodeIcs,
+} from '../utils/scheduleRetention';
+import {
+  classifyPlatformDubCut,
+  summarizeAnimeDubCutTrust,
+} from '../utils/dubCutTrust';
 import {
   extractEffectiveAiringStartDate,
   formatUpcomingStartBadge,
@@ -1940,6 +1949,69 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
     [airingWatchPlatforms]
   );
 
+  const dubCutSummary = useMemo(() => {
+    const names = [
+      ...resolvedWatchPlatforms.map((p) => p.name),
+      ...(Array.isArray(verifiedPlatforms) ? verifiedPlatforms : []),
+    ].filter(Boolean);
+    return summarizeAnimeDubCutTrust(names);
+  }, [resolvedWatchPlatforms, verifiedPlatforms]);
+
+  const nextEpisodeScheduleMeta = useMemo(() => {
+    if (effectiveAnimeStatus !== 'Airing' && !hasAnyAiringPlatform) return null;
+    const animeRec = anime as Record<string, unknown>;
+    const scheduledEntry =
+      airingWatchPlatforms.find((p) => Boolean(p.broadcastDay || p.broadcastTime)) ||
+      airingWatchPlatforms[0] ||
+      null;
+    const entryRec = (scheduledEntry || {}) as unknown as Record<string, unknown>;
+    const broadcastDay =
+      (scheduledEntry?.broadcastDay || anime.broadcastDay || '')?.trim() || null;
+    const broadcastTime =
+      (scheduledEntry?.broadcastTime || anime.broadcastTime || '')?.trim() || null;
+    const cadence = String(
+      entryRec.cadence ?? animeRec.cadence ?? animeRec.releaseCadence ?? ''
+    ).trim() || null;
+    const isDaily = Boolean(entryRec.isDaily ?? animeRec.isDaily);
+
+    const countdown = computeNextEpisodeIstCountdown({
+      broadcastDay,
+      broadcastTime,
+      isDaily,
+      cadence,
+      now: istNowDate,
+    });
+    if (!countdown) return null;
+
+    const platformName =
+      scheduledEntry?.name ||
+      resolvedWatchPlatforms[0]?.name ||
+      (Array.isArray(anime.platforms) ? anime.platforms[0] : '') ||
+      '';
+    const languages =
+      scheduledEntry?.languages && scheduledEntry.languages.length > 0
+        ? scheduledEntry.languages
+        : indianDubCards.map((c) => c.language);
+
+    return {
+      countdown,
+      broadcastDay,
+      broadcastTime,
+      isDaily,
+      cadence,
+      platformName,
+      languages,
+    };
+  }, [
+    effectiveAnimeStatus,
+    hasAnyAiringPlatform,
+    airingWatchPlatforms,
+    anime,
+    istNowMs,
+    resolvedWatchPlatforms,
+    indianDubCards,
+  ]);
+
   const getLanguagesForPlatform = (platformName: string): string[] => {
     const pCanonical = (normalizeCanonicalOttName(platformName) || platformName).toLowerCase();
     const matched = indianDubCards
@@ -2624,6 +2696,79 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             </React.Fragment>
                           ))}
                         </span>
+                        {dubCutSummary.badges.length > 0 && (
+                          <>
+                            <span className="text-[var(--text-muted)]/60" aria-hidden="true">|</span>
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              {dubCutSummary.badges.map((cut) => (
+                                <span
+                                  key={cut.kind}
+                                  data-testid="dub-coverage-cut-badge"
+                                  data-cut-kind={cut.kind}
+                                  title={cut.tooltip}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold border ${
+                                    cut.kind === 'uncut-ott'
+                                      ? 'bg-emerald-500/12 border-emerald-500/35 text-[#059669] dark:text-[#34D399]'
+                                      : 'bg-amber-500/12 border-amber-500/35 text-[#B45309] dark:text-[#FBBF24]'
+                                  }`}
+                                >
+                                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                                  {cut.label}
+                                </span>
+                              ))}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Live Next-Episode IST Countdown Pill & 1-Tap Add to Calendar (.ics) */}
+                    {nextEpisodeScheduleMeta && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span
+                          data-testid="detail-next-ep-countdown-pill"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] border text-[11.5px] sm:text-[12px] font-bold tabular-nums ${
+                            nextEpisodeScheduleMeta.countdown.state === 'drops-today'
+                              ? 'bg-emerald-500/12 text-[#059669] dark:text-[#34D399] border-emerald-500/35'
+                              : nextEpisodeScheduleMeta.countdown.state === 'aired-today'
+                                ? 'bg-[var(--bg-surface)] text-[#059669] dark:text-[#34D399] border-emerald-500/30'
+                                : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          {nextEpisodeScheduleMeta.countdown.label}
+                        </span>
+
+                        <button
+                          type="button"
+                          data-testid="detail-add-calendar-btn"
+                          onClick={() => {
+                            try {
+                              downloadAnimeEpisodeIcs({
+                                title: anime.title,
+                                slugOrId: anime.slug || anime.id,
+                                broadcastDay: nextEpisodeScheduleMeta.broadcastDay,
+                                broadcastTime: nextEpisodeScheduleMeta.broadcastTime,
+                                isDaily: nextEpisodeScheduleMeta.isDaily,
+                                cadence: nextEpisodeScheduleMeta.cadence,
+                                dubLanguages: nextEpisodeScheduleMeta.languages,
+                                platformName: nextEpisodeScheduleMeta.platformName || undefined,
+                                origin:
+                                  typeof window !== 'undefined'
+                                    ? window.location.origin
+                                    : undefined,
+                                now: istNowDate,
+                              });
+                              onShowToast?.('Calendar event (.ics) downloaded!', 'success');
+                            } catch {
+                              onShowToast?.('Could not export calendar file.', 'error');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[11.5px] sm:text-[12px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer"
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                          Add to Calendar
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2990,6 +3135,27 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                             return null;
                           };
 
+                          const platformCutBadge = classifyPlatformDubCut(platform, {
+                            isTvBroadcast: entry.isTvBroadcast,
+                          });
+                          const renderPlatformCutBadge = () => {
+                            if (!platformCutBadge) return null;
+                            return (
+                              <span
+                                data-testid="platform-cut-trust-badge"
+                                data-cut-kind={platformCutBadge.kind}
+                                title={platformCutBadge.tooltip}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold border shrink-0 ${
+                                  platformCutBadge.kind === 'uncut-ott'
+                                    ? 'bg-emerald-500/10 border-emerald-500/30 text-[#059669] dark:text-[#34D399]'
+                                    : 'bg-amber-500/10 border-amber-500/30 text-[#B45309] dark:text-[#FBBF24]'
+                                }`}
+                              >
+                                {platformCutBadge.label}
+                              </span>
+                            );
+                          };
+
                           const renderPlatformAiringMeta = () => {
                             if (!scheduleMeta && cardNotes.length === 0) return null;
                             return (
@@ -3056,6 +3222,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           Verified India
                                         </span>
                                       )}
+                                      {renderPlatformCutBadge()}
                                     </div>
                                     {platformLanguages.length > 0 && (
                                       <div className="flex flex-wrap items-center gap-1">
@@ -3147,6 +3314,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           Verified India
                                         </span>
                                       )}
+                                      {renderPlatformCutBadge()}
                                     </div>
                                     {platformLanguages.length > 0 && (
                                       <div className="flex flex-wrap items-center gap-1">
@@ -3210,6 +3378,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                           Verified India
                                         </span>
                                       )}
+                                      {renderPlatformCutBadge()}
                                     </div>
                                     {platformLanguages.length > 0 && (
                                       <div className="flex flex-wrap items-center gap-1">
@@ -3281,6 +3450,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                         Verified India
                                       </span>
                                     )}
+                                    {renderPlatformCutBadge()}
                                   </div>
                                   {platformLanguages.length > 0 && (
                                     <div className="flex flex-wrap items-center gap-1">
@@ -4539,22 +4709,19 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                                 </div>
                               </div>
 
-                              <select
+                              <StatusDropdownSelect
                                 id="progress-personal-status-select"
-                                aria-label="Personal watchlist status"
-                                data-testid="personal-watch-status-select"
+                                ariaLabel="Personal watchlist status"
+                                dataTestId="personal-watch-status-select"
                                 value={personalWatchStatus}
-                                onChange={(e) =>
-                                  handlePersonalStatusChange(e.target.value as WatchlistStatus)
-                                }
-                                className="min-h-[38px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
-                              >
-                                {statusOptions.map((st) => (
-                                  <option key={st} value={st}>
-                                    {getLocalizedStatusLabel(st)}
-                                  </option>
-                                ))}
-                              </select>
+                                options={statusOptions.map((st) => ({
+                                  value: st,
+                                  label: getLocalizedStatusLabel(st),
+                                }))}
+                                onChange={(nextStatus) => handlePersonalStatusChange(nextStatus)}
+                                menuAlign="right"
+                                className="min-w-[152px] shrink-0"
+                              />
                             </div>
 
                             {currentSeasonMaxEpisodes !== null && (
@@ -5041,6 +5208,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
             ? Array.from(new Set(resolvedWatchPlatforms.map((p) => p.name)))
             : verifiedPlatforms
         }
+        officialWatchLinks={resolvedWatchPlatforms.map((p) => ({
+          name: p.name,
+          url: p.directUrl || null,
+          isFree: isFreeLegalStreaming({ platform: p.name }),
+        }))}
         score={
           animeUserRatings.totalRatings > 0 && animeUserRatings.averageRating !== null
             ? animeUserRatings.averageRating

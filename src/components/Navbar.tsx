@@ -196,7 +196,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
   const isHubPath =
     /^\/(?:ott|dubs|dubbed-anime)(?:\/|$)/i.test(currentPath) ||
-    /^\/free-dubbed-anime\/?$/i.test(currentPath) ||
+    /^\/free-dubbed-anime(?:-india)?\/?$/i.test(currentPath) ||
     /^\/[a-z0-9-]+-dubbed-anime\/?$/i.test(currentPath);
   const isHubRouteActive =
     activeTab === 'dubhub' ||

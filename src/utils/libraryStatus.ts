@@ -153,6 +153,27 @@ export function resolveEffectiveLibraryStatus(
   return 'plan_to_watch';
 }
 
+/**
+ * Ensures a watchlist card never displays 'Completed' while watched progress is below
+ * verified total episodes (e.g., 12 / 24 eps -> 'Watching', 0 / 24 -> 'Plan to Watch').
+ */
+export function reconcileWatchlistCardStatus<T extends string>(
+  rawStatus: T,
+  watched: number,
+  totalVerifiedEpisodes: number | null
+): T {
+  if (
+    rawStatus === 'Completed' &&
+    totalVerifiedEpisodes !== null &&
+    Number.isFinite(totalVerifiedEpisodes) &&
+    totalVerifiedEpisodes > 0 &&
+    watched < totalVerifiedEpisodes
+  ) {
+    return (watched > 0 ? 'Watching' : 'Plan to Watch') as T;
+  }
+  return rawStatus;
+}
+
 // ---------------------------------------------------------------------------
 // RFC-4180 CSV Export (with spreadsheet formula-injection neutralization)
 // ---------------------------------------------------------------------------

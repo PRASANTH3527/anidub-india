@@ -29,6 +29,7 @@ export interface AnimeShareSheetModalProps {
   platforms: string[];
   score?: number | null;
   scoreCount?: number | null;
+  officialWatchLinks?: Array<{ name: string; url?: string | null; isFree?: boolean }>;
   onShowToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -71,9 +72,10 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
   platforms,
   score,
   scoreCount,
+  officialWatchLinks,
   onShowToast,
 }) => {
-  const [copiedAction, setCopiedAction] = useState<'post' | 'link' | null>(null);
+  const [copiedAction, setCopiedAction] = useState<'post' | 'link' | 'creator' | null>(null);
   const [storyCardState, setStoryCardState] = useState<'idle' | 'generating' | 'saved'>('idle');
 
   useEffect(() => {
@@ -108,8 +110,9 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
         score,
         scoreCount,
         origin: currentOrigin,
+        officialWatchLinks,
       }),
-    [title, slugOrId, releaseYear, dubLanguages, platforms, score, scoreCount, currentOrigin]
+    [title, slugOrId, releaseYear, dubLanguages, platforms, score, scoreCount, currentOrigin, officialWatchLinks]
   );
 
   const supportsNativeShare =
@@ -125,6 +128,17 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
       setTimeout(() => setCopiedAction((prev) => (prev === 'post' ? null : prev)), 2200);
     } else {
       onShowToast?.('Could not copy formatted post', 'error');
+    }
+  };
+
+  const handleCopyCreatorDescription = async () => {
+    const ok = await copyTextToClipboard(payload.creatorDescriptionText);
+    if (ok) {
+      setCopiedAction('creator');
+      onShowToast?.('Telegram / YouTube description block copied!', 'success');
+      setTimeout(() => setCopiedAction((prev) => (prev === 'creator' ? null : prev)), 2200);
+    } else {
+      onShowToast?.('Could not copy description block', 'error');
     }
   };
 
@@ -421,6 +435,29 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
             >
               {payload.formattedPostText}
             </pre>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyCreatorDescription()}
+              data-testid="share-copy-creator-block-btn"
+              className={`w-full min-h-[42px] px-3.5 rounded-[10px] text-[12px] font-bold inline-flex items-center justify-center gap-2 border transition-transform duration-150 active:scale-[0.98] cursor-pointer ${
+                copiedAction === 'creator'
+                  ? 'bg-[#34D399]/15 text-[#059669] dark:text-[#34D399] border-[#34D399]/40'
+                  : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
+              }`}
+            >
+              {copiedAction === 'creator' ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Description Block Copied!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                  <span>Copy Telegram / YouTube Description Block</span>
+                </>
+              )}
+            </button>
           </div>
 
           {/* 4. Copy Clean Link (+ Native "More apps..." when navigator.share is supported) */}

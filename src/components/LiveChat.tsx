@@ -58,6 +58,10 @@ import {
   resolveCanonicalRoomConfig,
 } from './community/chat/chatTypes';
 import { AdaptivePoller, attachAdaptivePollerListeners } from '../utils/adaptivePolling';
+import {
+  buildDubRadarCatalogMessages,
+  mergeDubRadarMessages,
+} from '../utils/dubRadarAutoFeed';
 
 interface LiveChatProps {
   user?: any;
@@ -1337,10 +1341,31 @@ export const LiveChat: React.FC<LiveChatProps> = ({
     return map;
   }, [messagesByRoom]);
 
+  const isDubRadarRoom = useMemo(() => {
+    const lower = String(room || '').trim().toLowerCase();
+    return lower === 'dubradar' || lower === 'dub-radar';
+  }, [room]);
+
+  const dubRadarCatalogMessages = useMemo(() => {
+    if (!isDubRadarRoom) return [];
+    const source =
+      Array.isArray(catalogList) && catalogList.length > 0
+        ? catalogList
+        : Array.isArray(animeCatalog)
+          ? animeCatalog
+          : [];
+    return buildDubRadarCatalogMessages(source);
+  }, [isDubRadarRoom, catalogList, animeCatalog]);
+
   const currentMessages = useMemo(() => {
-    const rawList = serverSearchResults ?? (messagesByRoom[room] || []);
+    const persisted = messagesByRoom[room] || [];
+    const baseList =
+      serverSearchResults ??
+      (isDubRadarRoom
+        ? mergeDubRadarMessages(persisted, dubRadarCatalogMessages)
+        : persisted);
     const blockedLower = new Set(blockedUsers.map((u) => u.toLowerCase()));
-    const unblocked = rawList.filter((m) => !blockedLower.has(m.user.toLowerCase()));
+    const unblocked = baseList.filter((m) => !blockedLower.has(m.user.toLowerCase()));
     const q = searchQuery.trim().toLowerCase();
     if (!q || serverSearchResults) return unblocked;
     return unblocked.filter(
@@ -1349,7 +1374,15 @@ export const LiveChat: React.FC<LiveChatProps> = ({
         m.user.toLowerCase().includes(q) ||
         (m.animeAttachment?.title && m.animeAttachment.title.toLowerCase().includes(q))
     );
-  }, [messagesByRoom, room, blockedUsers, searchQuery, serverSearchResults]);
+  }, [
+    messagesByRoom,
+    room,
+    blockedUsers,
+    searchQuery,
+    serverSearchResults,
+    isDubRadarRoom,
+    dubRadarCatalogMessages,
+  ]);
 
   return (
     <div
@@ -1501,7 +1534,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
           activeRoom={activeRoomConfig}
           onSelectRoom={handleSelectRoom}
           directoryTopSlot={directoryTopSlot}
-          isLoadingInitial={!loadedRoomMap[room]}
+          isLoadingInitial={!loadedRoomMap[room] && (!isDubRadarRoom || dubRadarCatalogMessages.length === 0)}
           mobileView={mobileView}
           onBackToDirectory={handleBackToDirectory}
           hideDirectory={hideDirectory}

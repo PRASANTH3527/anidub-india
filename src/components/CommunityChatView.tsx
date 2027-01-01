@@ -1686,6 +1686,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                 onActiveRoomChange={setSelectedRoom}
                 onOpenUserProfile={handleOpenProfile}
                 animeCatalog={catalogList}
+                catalogList={catalogList}
                 onSelectAnime={onSelectAnime}
                 onMobileConversationChange={setIsMobileRoomConversationOpen}
                 onOpenDirectMessages={() => setIsDmInboxOpen(true)}

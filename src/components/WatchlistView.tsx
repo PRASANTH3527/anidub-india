@@ -15,7 +15,8 @@ import { normalizeDubSeasonBreakdowns } from '../utils/dubProgress';
 import { cloudflareApi } from '../services/cloudflareApi';
 import { getClerkSessionToken } from '../lib/clerk';
 import { saveAnimeWatchProgress } from '../utils/watchProgress';
-import { setAnimeLibraryStatus } from '../utils/libraryStatus';
+import { reconcileWatchlistCardStatus, setAnimeLibraryStatus } from '../utils/libraryStatus';
+import { StatusDropdownSelect } from './details/StatusDropdownSelect';
 import {
   buildWatchProgressBackup,
   dispatchProgressSynced,
@@ -350,8 +351,14 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
           anime.episodesCount && anime.episodesCount > 0
             ? anime.episodesCount
             : seasons.reduce((acc: number, s) => acc + (s.totalEpisodes || 0), 0) || null;
+        const effectiveStatus = reconcileWatchlistCardStatus(
+          item.status,
+          watched,
+          totalVerifiedEpisodes
+        );
         return {
           ...item,
+          status: effectiveStatus,
           anime,
           watched,
           totalVerifiedEpisodes,
@@ -1072,19 +1079,22 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <ArrowUpDown className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-          <select
-            aria-label="Sort library"
+          <StatusDropdownSelect<SortOption>
+            id="watchlist-sort-select"
+            ariaLabel="Sort library"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className="min-h-[44px] px-3.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
-          >
-            <option value="updated">Recently Added</option>
-            <option value="title">Title (A–Z)</option>
-            <option value="progress">Most Watched</option>
-            <option value="rating">Highest Rated</option>
-          </select>
+            options={[
+              { value: 'updated', label: 'Recently Added' },
+              { value: 'title', label: 'Title (A–Z)' },
+              { value: 'progress', label: 'Most Watched' },
+              { value: 'rating', label: 'Highest Rated' },
+            ]}
+            onChange={(nextSort) => setSortBy(nextSort)}
+            menuAlign="right"
+            className="min-w-[164px]"
+          />
         </div>
       </div>
 
@@ -1155,21 +1165,20 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
 
                       {activeOverflowId === anime.id && (
                         <div className="absolute right-0 top-12 z-20 w-48 rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl p-1.5 space-y-1">
-                          <select
-                            aria-label={`Change status for ${anime.title}`}
+                          <StatusDropdownSelect<WatchlistStatus>
+                            id={`watchlist-card-status-${anime.id}`}
+                            ariaLabel={`Change status for ${anime.title}`}
                             value={status}
-                            onChange={(e) => {
-                              handleUpdateStatus(anime.id, e.target.value as WatchlistStatus);
+                            options={STATUS_TABS.slice(1).map((st) => ({
+                              value: st as WatchlistStatus,
+                              label: st,
+                            }))}
+                            onChange={(nextStatus) => {
+                              handleUpdateStatus(anime.id, nextStatus);
                               setActiveOverflowId(null);
                             }}
-                            className="w-full min-h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)]"
-                          >
-                            {STATUS_TABS.slice(1).map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
+                            menuAlign="right"
+                          />
                           <button
                             type="button"
                             onClick={() => {

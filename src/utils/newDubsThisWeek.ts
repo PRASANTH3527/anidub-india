@@ -4,6 +4,8 @@
  */
 
 import { filterIndianDubLanguages } from './languages';
+import { isEffectivelyAiring } from './animeStatus';
+import { normalizeCanonicalOttList } from './ottHub';
 
 export const NEW_DUBS_MIN_ITEMS = 6;
 export const NEW_DUBS_MAX_ITEMS = 8;
@@ -39,6 +41,8 @@ export interface NewDubCandidateRecord {
   id: number | string;
   title?: string;
   slug?: string;
+  status?: string | null;
+  airing_status?: string | null;
   cover_image?: string;
   poster?: string;
   posterUrl?: string;
@@ -49,6 +53,9 @@ export interface NewDubCandidateRecord {
   releaseYear?: number | string | null;
   languages?: string | string[] | null;
   platform?: string | string[] | null;
+  platforms?: string[] | null;
+  platforms_data?: unknown;
+  streaming_partners?: unknown;
   updated_at?: string | null;
   updatedAt?: string | null;
   created_at?: string | null;
@@ -68,8 +75,22 @@ export interface NewDubStripItem<T extends NewDubCandidateRecord = NewDubCandida
   compactLangLabel: string;
   timestampMs: number;
   isWithinWeek: boolean;
+  isAiring: boolean;
   badgeLabel: 'NEW';
+  pillLabel: 'AIRING' | 'NEW DUB';
+  primaryPlatformLabel: string;
+  extraPlatformCount: number;
   recencyLabel: string;
+}
+
+function compactOttBadge(name: string): string {
+  const clean = String(name || '').trim();
+  const lower = clean.toLowerCase();
+  if (lower === 'amazon mx player' || lower === 'mx player') return 'MX Player';
+  if (lower.includes('muse india')) return 'Muse India';
+  if (lower.includes('ani-one')) return 'Ani-One';
+  if (lower === 'amazon prime video' || lower === 'amazon prime') return 'Prime Video';
+  return clean;
 }
 
 export interface SelectNewDubsOptions {
@@ -213,6 +234,13 @@ export function selectNewDubsThisWeek<T extends NewDubCandidateRecord>(
     const timestampMs = parseAnimeRecencyMs(anime);
     const isWithinWeek =
       timestampMs > 0 && nowMs - timestampMs <= NEW_DUBS_WINDOW_DAYS * MS_PER_DAY;
+    const isAiring = isEffectivelyAiring(anime as Record<string, unknown>);
+    const normalizedPlatforms = normalizeCanonicalOttList(anime as Record<string, unknown>);
+    const primaryPlatformLabel =
+      normalizedPlatforms.length > 0 ? compactOttBadge(normalizedPlatforms[0]) : '';
+    const extraPlatformCount =
+      normalizedPlatforms.length > 1 ? normalizedPlatforms.length - 1 : 0;
+
     allEntries.push({
       anime,
       id,
@@ -222,7 +250,11 @@ export function selectNewDubsThisWeek<T extends NewDubCandidateRecord>(
       compactLangLabel: formatCompactDubCodes(dubLanguages, 3),
       timestampMs,
       isWithinWeek,
+      isAiring,
       badgeLabel: 'NEW',
+      pillLabel: isAiring ? 'AIRING' : 'NEW DUB',
+      primaryPlatformLabel,
+      extraPlatformCount,
       recencyLabel: formatRecencyLabel(timestampMs, nowMs),
     });
   }

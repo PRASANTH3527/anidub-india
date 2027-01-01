@@ -79,7 +79,7 @@ describe('Where to Watch (India) — Same-Platform Same-Language Season Playlist
     assert.ok(crunchySingle);
     assert.equal(crunchySingle.kind, 'single');
 
-    assert.equal(formatWhereToWatchCtaBadge(grouped), '2 OTT');
+    assert.equal(formatWhereToWatchCtaBadge(grouped), '2 Platforms');
   });
 
   it('does NOT group same-platform entries when language sets differ (e.g. Muse India Hindi vs Tamil/Telugu)', () => {
@@ -111,7 +111,7 @@ describe('Where to Watch (India) — Same-Platform Same-Language Season Playlist
     assert.equal(grouped[1].kind, 'single');
     assert.deepEqual(grouped[0].languages, ['Hindi']);
     assert.deepEqual(grouped[1].languages, ['Tamil', 'Telugu']);
-    assert.equal(formatWhereToWatchCtaBadge(grouped), '2 OTT');
+    assert.equal(formatWhereToWatchCtaBadge(grouped), '2 Platforms');
   });
 
   it('combines 1 airing season (S4) + 3 completed seasons (S1-S3) into 1 Airing card without affecting Release Schedule', () => {

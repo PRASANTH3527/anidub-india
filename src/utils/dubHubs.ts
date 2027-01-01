@@ -15,6 +15,7 @@ import {
   getAnimeModerationCapabilities,
 } from './moderationStatus';
 import { getEffectiveStatus, isEffectivelyAiring, isPurelyUpcomingAnime } from './animeStatus';
+import { evaluateAnimeDubCompleteness } from './dubDiscoveryFilters';
 
 export interface DubHubPlatformMeta {
   slug: string;
@@ -93,7 +94,7 @@ export const DUB_HUB_LANGUAGES = [
 ] as const;
 
 export const EXPLORE_QUICK_DUB_HUBS = [
-  { label: 'Free Dubs', path: '/free-dubbed-anime', badge: 'FREE' },
+  { label: 'Free Dubs India', path: '/free-dubbed-anime-india', badge: 'FREE' },
   { label: 'Crunchyroll Tamil', path: '/ott/crunchyroll/tamil', badge: 'CR' },
   { label: 'JioHotstar Hindi', path: '/ott/jiohotstar/hindi', badge: 'JH' },
   { label: 'Netflix Hindi', path: '/ott/netflix/hindi', badge: 'NF' },
@@ -101,7 +102,8 @@ export const EXPLORE_QUICK_DUB_HUBS = [
 ] as const;
 
 export const FOOTER_POPULAR_DUB_HUBS = [
-  { label: 'Free Dubs', path: '/free-dubbed-anime', badge: 'FREE' },
+  { label: 'Free Dubs India', path: '/free-dubbed-anime-india', badge: 'FREE' },
+  { label: 'OTT Comparison', path: '/ott-comparison-india', badge: 'CMP' },
   { label: 'Crunchyroll Tamil', path: '/ott/crunchyroll/tamil', badge: 'CR' },
   { label: 'Crunchyroll Hindi', path: '/ott/crunchyroll/hindi', badge: 'CR' },
   { label: 'JioHotstar Hindi', path: '/ott/jiohotstar/hindi', badge: 'JH' },
@@ -115,7 +117,7 @@ export const FOOTER_POPULAR_DUB_HUBS = [
   { label: 'Sony YAY!', path: '/ott/sony-yay', badge: 'SY' },
 ] as const;
 
-export type DubHubKind = 'free' | 'language' | 'ott';
+export type DubHubKind = 'free' | 'language' | 'ott' | 'completed-language' | 'ott-comparison';
 
 export interface ParsedDubHubRoute {
   kind: DubHubKind;
@@ -126,6 +128,7 @@ export interface ParsedDubHubRoute {
   platformLabel: string | null;
   canonicalPlatform: string | null;
   freeOnly: boolean;
+  completedOnly?: boolean;
 }
 
 const PLATFORM_ALIAS_MAP: Record<string, DubHubPlatformMeta> = {};
@@ -186,7 +189,58 @@ export function parseDubHubPath(pathname: string): ParsedDubHubRoute | null {
 
   if (!cleanPath) return null;
 
-  // 1. /free-dubbed-anime (or /free-dubbed-anime/:language)
+  // 0. /ott-comparison-india interactive hub
+  if (/^\/ott-comparison-india$/i.test(cleanPath)) {
+    return {
+      kind: 'ott-comparison',
+      path: '/ott-comparison-india',
+      languageSlug: null,
+      languageLabel: null,
+      platformSlug: null,
+      platformLabel: null,
+      canonicalPlatform: null,
+      freeOnly: false,
+      completedOnly: false,
+    };
+  }
+
+  // 0b. /completed-<language>-dubbed-anime programmatic SEO hubs
+  const completedLangMatch = cleanPath.match(/^\/completed-([a-z-]+)-dubbed-anime$/i);
+  if (completedLangMatch) {
+    const langMeta = resolveRegionalLanguageSlug(completedLangMatch[1]);
+    if (!langMeta || !DUB_HUB_LANGUAGES.some((l) => l.slug === langMeta.slug)) {
+      return null;
+    }
+    return {
+      kind: 'completed-language',
+      path: `/completed-${langMeta.slug}-dubbed-anime`,
+      languageSlug: langMeta.slug,
+      languageLabel: langMeta.label,
+      platformSlug: null,
+      platformLabel: null,
+      canonicalPlatform: null,
+      freeOnly: false,
+      completedOnly: true,
+    };
+  }
+
+  // 1. /free-dubbed-anime-india (dedicated SEO hub) or /free-dubbed-anime (legacy alias)
+  const freeIndiaMatch = cleanPath.match(/^\/free-dubbed-anime-india(?:\/([^/]+))?$/i);
+  if (freeIndiaMatch) {
+    const langMeta = freeIndiaMatch[1] ? resolveRegionalLanguageSlug(freeIndiaMatch[1]) : null;
+    if (freeIndiaMatch[1] && !langMeta) return null;
+    return {
+      kind: 'free',
+      path: langMeta ? `/free-dubbed-anime-india/${langMeta.slug}` : '/free-dubbed-anime-india',
+      languageSlug: langMeta ? langMeta.slug : null,
+      languageLabel: langMeta ? langMeta.label : null,
+      platformSlug: null,
+      platformLabel: null,
+      canonicalPlatform: null,
+      freeOnly: true,
+    };
+  }
+
   const freeMatch = cleanPath.match(/^\/free-dubbed-anime(?:\/([^/]+))?$/i);
   if (freeMatch) {
     const langMeta = freeMatch[1] ? resolveRegionalLanguageSlug(freeMatch[1]) : null;
@@ -369,10 +423,41 @@ export function buildDubHubSeoMeta(
       .replace(/&/g, '\\u0026');
   };
 
+  if (hub.kind === 'ott-comparison') {
+    const title = `Best OTT for Dubbed Anime in India (${seoYear}) — Coverage & Price Comparison | AniDub India`;
+    const description = `Compare Crunchyroll, Netflix, JioHotstar, Prime Video, Muse India & Sony LIV dub coverage, monthly INR pricing, and uncut vs TV edits for Hindi, Tamil, Telugu, Malayalam, Kannada & Bengali anime in ${seoYear}.`;
+    return {
+      title,
+      ogTitle: title,
+      description,
+      image: defaultImage,
+      canonicalUrl,
+      ogType: 'website',
+      htmlLang: 'en',
+      jsonLd: buildCollectionJsonLd(title, description),
+    };
+  }
+
+  if (hub.kind === 'completed-language') {
+    const langLabel = hub.languageLabel || 'Regional';
+    const title = `Completed ${langLabel} Dubbed Anime List (${seoYear}) — 100% Finished Dubs | AniDub India`;
+    const description = `Binge-ready list of 100% completed ${langLabel} dubbed anime in India with verified official OTT links across Crunchyroll, Netflix, JioHotstar, Prime Video & Muse India (${seoYear}).`;
+    return {
+      title,
+      ogTitle: title,
+      description,
+      image: defaultImage,
+      canonicalUrl,
+      ogType: 'website',
+      htmlLang: 'en',
+      jsonLd: buildCollectionJsonLd(title, description),
+    };
+  }
+
   if (hub.kind === 'free') {
     const langPrefix = hub.languageLabel ? `${hub.languageLabel} ` : '';
-    const title = `Free ${langPrefix}Dubbed Anime List (${seoYear}) — Official OTT Guide | AniDub India`;
-    const description = `Watch official free ${langPrefix.toLowerCase()}dubbed anime in India on Muse India, Ani-One Asia, and YouTube. Verified regional audio tracks and episode guides on AniDub India.`;
+    const title = `Free ${langPrefix}Dubbed Anime in India (${seoYear}) — Official Guide | AniDub India`;
+    const description = `Watch official free ${langPrefix.toLowerCase()}dubbed anime in India across Muse India, Ani-One India, Amazon MX Player, YouTube, and free JioHotstar streams. Verified audio & episode guides on AniDub India.`;
     return {
       title,
       ogTitle: title,
@@ -444,16 +529,61 @@ function extractPlatformsForAnime(anime: any): string[] {
   );
 }
 
-function isFreeOfficialPlatformAnime(anime: any): boolean {
+function hasFreeJioHotstarStream(anime: any): boolean {
+  if (!anime || typeof anime !== 'object') return false;
+  const rawList: unknown[] = [];
+  const candidates = [anime.platforms_data, anime.streaming_partners, anime.platform_links];
+  for (const c of candidates) {
+    if (!c) continue;
+    if (Array.isArray(c)) {
+      rawList.push(...c);
+    } else if (typeof c === 'string') {
+      const trimmed = c.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) rawList.push(...parsed);
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+    }
+  }
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const name = String(obj.name ?? obj.platform ?? obj.title ?? '').toLowerCase();
+    if (!name.includes('jiohotstar') && !name.includes('hotstar')) continue;
+    const tier = String(obj.tier ?? obj.access_type ?? obj.accessType ?? obj.pricing ?? '').toLowerCase();
+    if (
+      obj.is_free === true ||
+      obj.isFree === true ||
+      obj.free === true ||
+      tier.includes('free') ||
+      tier.includes('avod')
+    ) {
+      return true;
+    }
+  }
+  const rawPlatform = String(anime?.platform || '').toLowerCase();
+  return (
+    (rawPlatform.includes('jiohotstar') || rawPlatform.includes('hotstar')) &&
+    rawPlatform.includes('free')
+  );
+}
+
+export function isFreeOfficialPlatformAnime(anime: any): boolean {
   const platforms = extractPlatformsForAnime(anime).map((p) => p.toLowerCase());
   for (const pattern of FREE_LEGAL_PLATFORM_PATTERNS) {
     if (platforms.some((p) => p.includes(pattern))) return true;
   }
+  if (hasFreeJioHotstarStream(anime)) return true;
   const rawPlatform = String(anime?.platform || '').toLowerCase();
   const rawUrl = String(anime?.streamUrl || anime?.watch_url || '').toLowerCase();
   return (
     rawPlatform.includes('muse') ||
     rawPlatform.includes('ani-one') ||
+    rawPlatform.includes('mx player') ||
     rawPlatform.includes('youtube') ||
     rawUrl.includes('youtube.com') ||
     rawUrl.includes('youtu.be')
@@ -508,6 +638,14 @@ export function filterCatalogForDubHub<T extends Record<string, any>>(
       const langs = extractLanguageTokens(anime);
       const targetLang = (hub.languageLabel || hub.languageSlug).toLowerCase();
       if (!langs.includes(targetLang) && !langs.includes(hub.languageSlug.toLowerCase())) {
+        return false;
+      }
+    }
+
+    // 3b. Completed-Only Dub Filter (100% completed dubs in target language)
+    if (hub.completedOnly || hub.kind === 'completed-language') {
+      const completeness = evaluateAnimeDubCompleteness(anime, hub.languageLabel || 'All');
+      if (!completeness.isComplete) {
         return false;
       }
     }
@@ -726,18 +864,24 @@ export async function resolveDubHubSeoResponse(params: {
 
   const baseMeta = buildDubHubSeoMeta(hub, origin, publicSiteUrl, matchedItems);
   const hubHeading =
-    hub.kind === 'free'
-      ? `Free ${hub.languageLabel ? `${hub.languageLabel} ` : ''}Dubbed Anime List`
-      : hub.kind === 'ott' && hub.platformLabel
-        ? `${hub.platformLabel}${hub.languageLabel ? ` ${hub.languageLabel}` : ''} Dubbed Anime List`
-        : `${hub.languageLabel || 'Regional'} Dubbed Anime List`;
+    hub.kind === 'ott-comparison'
+      ? `Best OTT for Dubbed Anime in India (${new Date().getFullYear()})`
+      : hub.kind === 'completed-language'
+        ? `Completed ${hub.languageLabel || 'Regional'} Dubbed Anime List`
+        : hub.kind === 'free'
+          ? `Free ${hub.languageLabel ? `${hub.languageLabel} ` : ''}Dubbed Anime List`
+          : hub.kind === 'ott' && hub.platformLabel
+            ? `${hub.platformLabel}${hub.languageLabel ? ` ${hub.languageLabel}` : ''} Dubbed Anime List`
+            : `${hub.languageLabel || 'Regional'} Dubbed Anime List`;
   const hubNavLinks = [
+    { label: 'OTT Comparison India', path: '/ott-comparison-india' },
+    { label: 'Free Dubbed Anime India', path: '/free-dubbed-anime-india' },
+    { label: 'Completed Hindi Dubs', path: '/completed-hindi-dubbed-anime' },
+    { label: 'Completed Tamil Dubs', path: '/completed-tamil-dubbed-anime' },
+    { label: 'Completed Telugu Dubs', path: '/completed-telugu-dubbed-anime' },
     { label: 'Tamil Dubbed Anime', path: '/tamil-dubbed-anime' },
     { label: 'Hindi Dubbed Anime', path: '/hindi-dubbed-anime' },
-    { label: 'Telugu Dubbed Anime', path: '/telugu-dubbed-anime' },
     { label: 'Crunchyroll Dubs', path: '/crunchyroll-dubbed-anime' },
-    { label: 'Sony LIV Dubs', path: '/sonyliv-dubbed-anime' },
-    { label: 'Netflix Dubs', path: '/netflix-dubbed-anime' },
   ];
 
   if (matchedItems.length > 0) {

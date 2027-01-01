@@ -36,6 +36,7 @@ import {
   formatUpcomingStartBadge,
   getEffectiveStatus,
 } from '../utils/animeStatus';
+import { evaluateAnimeDubCompleteness } from '../utils/dubDiscoveryFilters';
 import { useTranslation } from 'react-i18next';
 
 export const TRENDING_VOTE_THRESHOLD = 100;
@@ -85,6 +86,7 @@ export interface AnimeCardProps {
   isCached?: boolean;
   priorityPlatform?: string | null;
   priorityPlatforms?: string[];
+  activeDubLanguage?: string | null;
 }
 
 export const ParallaxCard: React.FC<{ children: React.ReactNode; className?: string }> = ({
@@ -162,6 +164,17 @@ export function extractShortLanguageCodes(rawLangs: unknown): string[] {
   return ordered.map((norm) => LANG_SHORT_CODE[norm] || norm.slice(0, 2).toUpperCase());
 }
 
+export function formatCompactCardPlatformLabel(platformName: string): string {
+  const clean = String(platformName || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower === 'amazon mx player' || lower === 'mx player') return 'MX Player';
+  if (lower.includes('muse india')) return 'Muse India';
+  if (lower.includes('ani-one')) return 'Ani-One India';
+  if (lower === 'amazon prime video' || lower === 'amazon prime') return 'Prime Video';
+  return clean;
+}
+
 export const ABOVE_THE_FOLD_PRIORITY_COUNT = 4;
 
 const AnimeCardComponent: React.FC<AnimeCardProps> = ({
@@ -175,6 +188,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   isCached = false,
   priorityPlatform = null,
   priorityPlatforms = [],
+  activeDubLanguage = 'All',
 }) => {
   const isPriorityCard = Boolean(
     priority || (typeof index === 'number' && index < ABOVE_THE_FOLD_PRIORITY_COUNT)
@@ -276,7 +290,7 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const isPlatformVerified = platforms.length > 0;
   const isFreeEligible = isFreeLegalStreaming(anime);
   const primaryPlatformLabel = isPlatformVerified
-    ? platforms[0]
+    ? formatCompactCardPlatformLabel(platforms[0])
     : t('common:notVerified', 'Not verified');
   const extraPlatformCount = platforms.length > 1 ? platforms.length - 1 : 0;
 
@@ -304,6 +318,10 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const effectiveAnimeStatus = getEffectiveStatus(animeRecord);
   const isMainStatusAiring = effectiveAnimeStatus === 'Airing';
   const isMainStatusUpcoming = effectiveAnimeStatus === 'Upcoming';
+  const dubCompleteness = evaluateAnimeDubCompleteness(
+    animeRecord,
+    activeDubLanguage || 'All'
+  );
   const upcomingStartDate = isMainStatusUpcoming
     ? extractEffectiveAiringStartDate(animeRecord)
     : null;
@@ -538,6 +556,19 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
                 >
                   <Star className="w-3 h-3 fill-[#F9C876] text-[#F9C876]" />
                   {numericRating.toFixed(1)}
+                </span>
+              </div>
+            )}
+
+            {/* Clear Partial Dub indicator on poster so users avoid mid-series sub-only drops */}
+            {dubCompleteness.isPartial && (
+              <div className="absolute bottom-2 left-2 pointer-events-none">
+                <span
+                  data-testid="anime-card-partial-dub-badge"
+                  title="Only some seasons/episodes are dubbed in the selected language"
+                  className="inline-flex items-center px-1.5 py-0.5 rounded-[6px] bg-amber-500/90 text-[#0B0A10] text-[9px] font-black uppercase tracking-wider leading-none shadow-sm"
+                >
+                  Partial Dub
                 </span>
               </div>
             )}

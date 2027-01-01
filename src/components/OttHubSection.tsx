@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   Tv,
   Check,
+  Download,
   Sparkles,
   ChevronDown,
   ChevronUp,
   ArrowRight,
   PlayCircle,
+  Smartphone,
   X,
 } from 'lucide-react';
 import {
@@ -14,8 +16,11 @@ import {
   OTT_COVERAGE_LANGUAGES,
   computeOttHubStats,
   calculateSubscriptionCoverage,
+  normalizeCanonicalOttName,
   type OttHubItemStat,
 } from '../utils/ottHub';
+import { computeBestValueOttRecommendation } from '../utils/ottOptimizer';
+import { downloadCoverageStoryCardPng } from '../utils/storyCardGenerator';
 
 const COVERAGE_LANGUAGES = OTT_COVERAGE_LANGUAGES;
 
@@ -56,7 +61,7 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
 }) => {
   const [isHubExpanded, setIsHubExpanded] = useState(false);
   const [coverageLanguage, setCoverageLanguage] = useState<string>(() =>
-    COVERAGE_LANGUAGES.includes(activeLanguage as any) ? activeLanguage : 'Tamil'
+    COVERAGE_LANGUAGES.includes(activeLanguage as any) ? activeLanguage : 'All'
   );
   const hasCatalogData = Array.isArray(catalogIndex) && catalogIndex.length > 0;
   const showCoverageLoading = Boolean(isLoadingCatalogIndex || (!hasCatalogData && !catalogIndexError));
@@ -70,6 +75,13 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
     () => calculateSubscriptionCoverage(catalogIndex, mySubscriptions, coverageLanguage),
     [catalogIndex, mySubscriptions, coverageLanguage]
   );
+
+  const bestValueRecommendation = useMemo(
+    () => computeBestValueOttRecommendation(catalogIndex, coverageLanguage),
+    [catalogIndex, coverageLanguage]
+  );
+
+  const [isGeneratingCard, setIsGeneratingCard] = useState(false);
 
   const isSheet = mode === 'sheet';
 
@@ -152,7 +164,9 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
 
         <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
           {MAJOR_INDIAN_OTTS.map((ott) => {
-            const isSelected = mySubscriptions.includes(ott.id);
+            const isSelected = mySubscriptions.some(
+              (id) => (normalizeCanonicalOttName(id) || id).toLowerCase() === ott.id.toLowerCase()
+            );
             const stat = hubStats.find((s) => s.platform.id === ott.id);
             const titleCount = stat?.count ?? 0;
 
@@ -201,7 +215,7 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
                   aria-hidden="true"
                   className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border flex items-center justify-center shrink-0 transition-colors duration-180 ${
                     isSelected
-                      ? 'bg-[var(--accent-primary)] border-[var(--accent-hover)] text-[var(--accent-on-primary)]'
+                      ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                       : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-transparent'
                   }`}
                 >
@@ -296,7 +310,7 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
               <strong className="text-[var(--text-primary)] tabular-nums">
                 {mySubscriptions.length} selected {mySubscriptions.length === 1 ? 'OTT' : 'OTTs'}
               </strong>{' '}
-              cover{' '}
+              {mySubscriptions.length === 1 ? 'covers' : 'cover'}{' '}
               <strong className="text-[#34D399] tabular-nums">{coverage.percentage}%</strong>{' '}
               <span className="tabular-nums">
                 ({coverage.coveredCount} of {coverage.totalCount})
@@ -309,6 +323,48 @@ export const OttHubSection: React.FC<OttHubSectionProps> = ({
                 style={{ width: `${Math.min(100, Math.max(0, coverage.percentage))}%` }}
               />
             </div>
+
+            {!showCoverageLoading && hasCatalogData && coverage.totalCount > 0 && (
+              <button
+                type="button"
+                disabled={isGeneratingCard}
+                data-testid="hub-share-coverage-card-btn"
+                onClick={() => {
+                  if (isGeneratingCard) return;
+                  setIsGeneratingCard(true);
+                  downloadCoverageStoryCardPng({
+                    language: coverage.language,
+                    selectedPlatforms: mySubscriptions,
+                    coveredCount: coverage.coveredCount,
+                    totalCount: coverage.totalCount,
+                    percentage: coverage.percentage,
+                    bestValueLine: bestValueRecommendation?.summaryLine || null,
+                  }).finally(() => setIsGeneratingCard(false));
+                }}
+                className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/40 text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Smartphone className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <span>{isGeneratingCard ? 'Generating Card...' : 'Share My Coverage Card (9:16)'}</span>
+                </span>
+                <Download className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {!showCoverageLoading && hasCatalogData && bestValueRecommendation && (
+          <div
+            data-testid="hub-best-value-optimizer"
+            className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 space-y-0.5"
+          >
+            <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>Best Value for {bestValueRecommendation.displayLanguage}</span>
+            </div>
+            <p className="text-[11.5px] font-semibold text-[var(--text-primary)] leading-snug">
+              {bestValueRecommendation.summaryLine}
+            </p>
           </div>
         )}
       </div>

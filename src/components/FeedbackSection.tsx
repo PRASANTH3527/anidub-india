@@ -222,12 +222,12 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
                   {t('common:footer.regionalHeading', 'Regional Dubbed Anime Languages')}
                 </span>
                 <a
-                  href="/free-dubbed-anime"
+                  href="/free-dubbed-anime-india"
                   data-testid="footer-dub-hub-free"
                   onClick={(e) => {
                     if (onNavigateDubHub) {
                       e.preventDefault();
-                      onNavigateDubHub('/free-dubbed-anime');
+                      onNavigateDubHub('/free-dubbed-anime-india');
                     }
                   }}
                   className="min-h-[30px] px-2.5 py-1 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/35 text-[11px] font-bold text-emerald-700 dark:text-[#34D399] inline-flex items-center gap-1 transition-colors"
@@ -281,7 +281,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2">
                 {FOOTER_POPULAR_DUB_HUBS.map((hub) => {
-                  const isFree = hub.path === '/free-dubbed-anime';
+                  const isFree = hub.path === '/free-dubbed-anime-india';
                   return (
                     <a
                       key={hub.path}

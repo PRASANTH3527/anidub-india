@@ -33,6 +33,7 @@ import {
   type EffectiveStatus,
   extractEffectiveAiringStartDate,
   getEffectivePlatformStatus,
+  isPurelyUpcomingAnime,
 } from './animeStatus';
 
 export interface OttPlatformConfig {
@@ -1259,10 +1260,7 @@ export function formatWhereToWatchCtaBadge(
   if (ottCount === 0 && tvCount > 0) {
     return tvCount === 1 ? '1 TV Channel' : `${tvCount} TV Channels`;
   }
-  if (tvCount === 0 && ottCount > 0) {
-    return `${ottCount} OTT`;
-  }
-  return `${entries.length} Platforms`;
+  return entries.length === 1 ? '1 Platform' : `${entries.length} Platforms`;
 }
 
 export interface WhereToWatchSeasonLink {
@@ -1606,13 +1604,17 @@ export function computeOttHubStats<
     cover_url?: string;
     rating?: number;
     popularity?: number;
+    status?: unknown;
     platform?: unknown;
     platforms?: unknown;
     platforms_data?: unknown;
     streaming_partners?: unknown;
   },
->(catalog: T[]): OttHubItemStat[] {
-  const safeList = Array.isArray(catalog) ? catalog : [];
+>(catalog: T[], options?: { excludePurelyUpcoming?: boolean }): OttHubItemStat[] {
+  const excludePurelyUpcoming = options?.excludePurelyUpcoming ?? true;
+  const safeList = (Array.isArray(catalog) ? catalog : []).filter(
+    (anime) => anime && (!excludePurelyUpcoming || !isPurelyUpcomingAnime(anime as Record<string, unknown>))
+  );
 
   // Pre-extract platforms per anime once
   const enriched = safeList.map((anime) => ({
@@ -1720,6 +1722,7 @@ export interface SubscriptionCoverageResult {
 export function calculateSubscriptionCoverage<
   T extends {
     languages?: unknown;
+    status?: unknown;
     platform?: unknown;
     platforms?: unknown;
     platforms_data?: unknown;
@@ -1728,17 +1731,24 @@ export function calculateSubscriptionCoverage<
 >(
   catalog: T[],
   selectedPlatforms: string[],
-  language = 'All'
+  language = 'All',
+  options?: { excludePurelyUpcoming?: boolean }
 ): SubscriptionCoverageResult {
-  const safeCatalog = Array.isArray(catalog) ? catalog : [];
+  const excludePurelyUpcoming = options?.excludePurelyUpcoming ?? true;
+  const safeCatalog = (Array.isArray(catalog) ? catalog : []).filter(
+    (anime) => anime && (!excludePurelyUpcoming || !isPurelyUpcomingAnime(anime as Record<string, unknown>))
+  );
   const cleanLang = (language || 'All').trim();
-  const filterByLang = cleanLang && cleanLang.toLowerCase() !== 'all';
+  const targetLangLower = cleanLang.toLowerCase();
+  const filterByLang = Boolean(cleanLang) && targetLangLower !== 'all';
 
   const matchingLangCatalog = filterByLang
     ? safeCatalog.filter((anime) => {
         const raw = anime.languages;
-        const langStr = Array.isArray(raw) ? raw.join(',') : String(raw || '');
-        return langStr.toLowerCase().includes(cleanLang.toLowerCase());
+        const tokens = (Array.isArray(raw) ? raw.map(String) : String(raw || '').split(/[,/|•+·]+/))
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean);
+        return tokens.includes(targetLangLower);
       })
     : safeCatalog;
 

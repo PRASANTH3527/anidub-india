@@ -2407,12 +2407,14 @@ export interface AnimeShareSheetPayloadInput {
   rating?: number | null;
   ratingCount?: number | null;
   origin?: string;
+  officialWatchLinks?: Array<{ name: string; url?: string | null; isFree?: boolean }>;
 }
 
 export interface AnimeShareSheetPayload {
   shareUrl: string;
   captionText: string;
   formattedPostText: string;
+  creatorDescriptionText: string;
   whatsappUrl: string;
   telegramUrl: string;
 }
@@ -2466,10 +2468,51 @@ export function buildAnimeSharePayload(
   ];
   const formattedPostText = formattedPostLines.join('\n');
 
+  const officialLinkLines: string[] = [];
+  if (Array.isArray(input.officialWatchLinks) && input.officialWatchLinks.length > 0) {
+    const seenNames = new Set<string>();
+    for (const entry of input.officialWatchLinks) {
+      const name = String(entry?.name || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+      const freeTag = entry?.isFree ? ' (FREE Official)' : '';
+      const cleanUrl = typeof entry?.url === 'string' && /^https?:\/\//i.test(entry.url.trim())
+        ? entry.url.trim()
+        : '';
+      officialLinkLines.push(cleanUrl ? `• ${name}${freeTag}: ${cleanUrl}` : `• ${name}${freeTag}`);
+    }
+  } else if (Array.isArray(input.platforms) && input.platforms.length > 0) {
+    for (const p of input.platforms.filter(Boolean)) {
+      officialLinkLines.push(`• ${p}`);
+    }
+  } else {
+    officialLinkLines.push('• Check verified Indian OTT availability on AniDub India');
+  }
+
+  const creatorDescriptionLines = [
+    `🎬 ${title}${yearSuffix} — Official Indian Dub Guide`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `🎙️ Verified Indian Dubs: ${dubs}`,
+    ...(scorePart ? [`⭐ Rating: ${scorePart}`] : []),
+    ``,
+    `📺 Official Watch Links (India):`,
+    ...officialLinkLines,
+    ``,
+    `🌐 Full Episode Matrix & Dub Status:`,
+    shareUrl,
+    ``,
+    `🙌 Credits: Verified on AniDub India (${cleanOrigin})`,
+    `#AnimeInIndia #DubbedAnime #AniDubIndia`,
+  ];
+  const creatorDescriptionText = creatorDescriptionLines.join('\n');
+
   return {
     shareUrl,
     captionText,
     formattedPostText,
+    creatorDescriptionText,
     whatsappUrl: `https://wa.me/?text=${encodeURIComponent(captionText)}`,
     telegramUrl: `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(telegramCaption)}`,
   };
@@ -2564,7 +2607,19 @@ function collectSitemapEntries(
   for (const landingPath of SITEMAP_FLAT_LANDING_PAGES) {
     pushEntry(`${origin}${landingPath}`, defaultLastmod);
   }
+  pushEntry(`${origin}/free-dubbed-anime-india`, defaultLastmod);
   pushEntry(`${origin}/free-dubbed-anime`, defaultLastmod);
+  pushEntry(`${origin}/ott-comparison-india`, defaultLastmod);
+  for (const completedSlug of [
+    '/completed-hindi-dubbed-anime',
+    '/completed-tamil-dubbed-anime',
+    '/completed-telugu-dubbed-anime',
+    '/completed-malayalam-dubbed-anime',
+    '/completed-kannada-dubbed-anime',
+    '/completed-bengali-dubbed-anime',
+  ]) {
+    pushEntry(`${origin}${completedSlug}`, defaultLastmod);
+  }
   pushEntry(`${origin}/dubs/bengali`, defaultLastmod);
   for (const platformSlug of SITEMAP_UNIQUE_OTT_HUBS) {
     pushEntry(`${origin}/ott/${platformSlug}`, defaultLastmod);

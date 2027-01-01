@@ -1841,7 +1841,7 @@ export default function App() {
 
             {/* WATCHLIST / STATUS-BASED LIBRARY VIEW */}
             {(activeTab === 'watchlist' || activeTab === 'library') && (
-              <Suspense fallback={<ViewLoadingFallback />}>
+              <Suspense fallback={<ViewLoadingFallback tab="watchlist" />}>
                 <WatchlistView
                   watchlist={realSavedWatchlist}
                   onSelectAnime={(anime) => {
@@ -1878,7 +1878,7 @@ export default function App() {
 
             {/* WEEKLY SIMULCAST SCHEDULE VIEW */}
             {activeTab === 'schedule' && (
-              <Suspense fallback={<ViewLoadingFallback />}>
+              <Suspense fallback={<ViewLoadingFallback tab="schedule" />}>
                 <WeeklyScheduleView
                   onSelectAnime={(anime) => {
                     handleOpenAnime(anime);
@@ -1894,7 +1894,7 @@ export default function App() {
 
             {/* PROFILE VIEW */}
             {activeTab === 'profile' && (
-              <Suspense fallback={<ViewLoadingFallback />}>
+              <Suspense fallback={<ViewLoadingFallback tab="profile" />}>
                 <ProfileView
                   watchlist={watchlist}
                   catalogList={effectiveFullCatalog}
@@ -1970,7 +1970,7 @@ export default function App() {
 
             {/* LIVE COMMUNITY CHAT & HUB VIEW */}
             {activeTab === 'chat' && (
-              <Suspense fallback={<ViewLoadingFallback />}>
+              <Suspense fallback={<ViewLoadingFallback tab="chat" />}>
                 <CommunityChatView
                   user={currentUserSummary}
                   catalogList={effectiveFullCatalog}

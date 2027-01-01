@@ -368,10 +368,10 @@ describe('6. TV Broadcast Channel Handling (No Watch URL Required)', () => {
       formatWhereToWatchCtaBadge([{ isTvBroadcast: true }, { isTvBroadcast: true }]),
       '2 TV Channels'
     );
-    assert.equal(formatWhereToWatchCtaBadge([{ isTvBroadcast: false }]), '1 OTT');
+    assert.equal(formatWhereToWatchCtaBadge([{ isTvBroadcast: false }]), '1 Platform');
     assert.equal(
       formatWhereToWatchCtaBadge([{ isTvBroadcast: false }, { isTvBroadcast: false }]),
-      '2 OTT'
+      '2 Platforms'
     );
     assert.equal(
       formatWhereToWatchCtaBadge([{ isTvBroadcast: true }, { isTvBroadcast: false }]),
