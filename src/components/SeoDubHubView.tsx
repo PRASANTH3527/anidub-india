@@ -298,7 +298,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
           type="button"
           onClick={onBackToCatalog}
           data-testid="dub-hub-back-btn"
-          className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           <span>Explore All Dubs</span>
@@ -358,7 +358,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                   type="button"
                   data-testid={`hub-lang-pill-${lang.slug}`}
                   onClick={() => handleLanguagePillClick(lang.slug)}
-                  className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'
@@ -379,7 +379,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
               type="button"
               data-testid="hub-lang-pill-free"
               onClick={() => handleLanguagePillClick('free')}
-              className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 hubRoute.freeOnly
                   ? 'bg-emerald-500 text-black border-emerald-400'
                   : 'bg-emerald-500/12 text-[#34D399] border-emerald-500/30 hover:border-emerald-400'
@@ -406,7 +406,7 @@ export const SeoDubHubView: React.FC<SeoDubHubViewProps> = ({
                   type="button"
                   data-testid={`hub-ott-pill-${ott.slug || 'all'}`}
                   onClick={() => handleOttPillClick(ott.slug)}
-                  className={`min-h-[34px] px-3 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-bold shrink-0 border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-primary)]'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50'

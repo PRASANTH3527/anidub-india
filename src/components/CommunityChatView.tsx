@@ -1624,7 +1624,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     type="button"
                     onClick={() => setHubSearchQuery('')}
                     aria-label="Clear community search"
-                    className="absolute right-2.5 w-6 h-6 rounded-full bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                    className="absolute right-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1651,7 +1651,7 @@ export const CommunityChatView: React.FC<CommunityChatViewProps> = ({
                     aria-selected={active}
                     data-testid={`hub-tab-${tab.id}`}
                     onClick={() => setActiveHubTab(tab.id)}
-                    className={`h-9 min-h-[36px] px-2.5 rounded-xl text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
+                    className={`min-h-[44px] px-2.5 rounded-xl text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-transform duration-150 active:scale-[0.97] tab-pill-transition cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-extrabold shadow-xs'
                         : 'font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/50'

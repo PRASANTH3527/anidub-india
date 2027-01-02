@@ -24,6 +24,7 @@ import {
 import { AnimeCard } from './AnimeCard';
 import { PlatformsPicker } from './PlatformsPicker';
 import { Button } from './ui/Button';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { cloudflareApi, type CatalogMeta, type CatalogSummary } from '../services/cloudflareApi';
 import { computeDynamicLanguageFilters } from '../utils/languages';
 import {
@@ -311,6 +312,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [internalSearch, setInternalSearch] = useState(
     () => initialUrlFilters.search || searchQuery || ''
   );
+  const isCompactMobileSearch = useMediaQuery('(max-width: 399px)');
 
   // Sync URL ?q= into parent searchQuery on initial load if present
   useEffect(() => {
@@ -1641,7 +1643,9 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                   placeholder={
                     voiceSearch.isListening
                       ? t('explore:voiceListeningPlaceholder', 'Listening… speak an anime title')
-                      : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
+                      : isCompactMobileSearch
+                        ? 'Search anime...'
+                        : t('explore:searchPlaceholder', 'Search English or Japanese title, alias (e.g. JJK), studio...')
                   }
                   className={`w-full h-[44px] min-h-[44px] bg-[var(--bg-surface)] border ${
                     voiceSearch.isListening

@@ -330,6 +330,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
   const { language: uiLocale } = useLanguage();
   const [fetchedRecord, setFetchedRecord] = useState<any | null>(null);
   const [fetchingDetail, setFetchingDetail] = useState<boolean>(false);
+  const [loadedHeroPosterUrl, setLoadedHeroPosterUrl] = useState<string | null>(null);
   const [internalReportOpen, setInternalReportOpen] = useState<boolean>(false);
   const [wsReviewError, setWsReviewError] = useState<string | null>(null);
   const [publishedTranslation, setPublishedTranslation] = useState<AnimeTranslationItem | null>(null);
@@ -2393,7 +2394,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               ? t('animeDetails:inLibrary', 'Saved in library')
               : t('animeDetails:addToLibrary', 'Save to library')
           }
-          className={`min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+          className={`min-w-0 min-h-[44px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
             watchlistPopped ? 'animate-micro-pop ' : ''
           }${
             isInWatchlist
@@ -2423,7 +2424,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
               ? t('animeDetails:following', 'Following')
               : t('animeDetails:follow', 'Follow')
           }
-          className={`min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-colors duration-180 cursor-pointer ${
+          className={`min-w-0 min-h-[44px] px-2.5 rounded-[var(--radius-control)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap border transition-colors duration-180 cursor-pointer ${
             isFollowed
               ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]/45'
               : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]'
@@ -2443,7 +2444,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           data-testid={isDesktopSidebar ? 'detail-share-btn' : 'detail-share-btn-mobile'}
           aria-label={t('animeDetails:share', 'Share')}
           title={t('animeDetails:share', 'Share')}
-          className="min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer"
+          className="min-w-0 min-h-[44px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer"
         >
           <Share2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
           <span>Share</span>
@@ -2457,7 +2458,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
           }}
           aria-label={t('animeDetails:reportWrongInfo', 'Report wrong info')}
           title={t('animeDetails:reportWrongInfo', 'Report wrong info')}
-          className="min-w-0 min-h-[40px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[#F87171]/12 text-[var(--text-primary)] border border-[var(--border-strong)] hover:border-[#F87171]/60 font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-180 cursor-pointer"
+          className="min-w-0 min-h-[44px] px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[#F87171]/12 text-[var(--text-primary)] border border-[var(--border-strong)] hover:border-[#F87171]/60 font-semibold text-[12px] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-180 cursor-pointer"
         >
           <Flag className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
           <span>Report</span>
@@ -2584,6 +2585,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
             {/* DESKTOP STICKY LEFT SIDEBAR */}
             <aside className="hidden lg:flex lg:flex-col gap-4 lg:sticky lg:top-[84px]">
               <div className="relative w-full aspect-[2/3] rounded-[var(--radius-card)] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl">
+                {loadedHeroPosterUrl !== anime.poster && (
+                  <div
+                    data-testid="detail-hero-poster-shimmer"
+                    aria-hidden="true"
+                    className="absolute inset-0 animate-shimmer bg-[var(--bg-elevated)]"
+                  />
+                )}
                 <OptimizedImage
                   src={anime.poster}
                   alt={`${anime.title} official Indian dubbed anime poster`}
@@ -2591,12 +2599,16 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   height={480}
                   loading="eager"
                   fetchPriority="high"
-                  className="w-full h-full object-cover"
+                  onLoad={() => setLoadedHeroPosterUrl(anime.poster || null)}
+                  onError={() => setLoadedHeroPosterUrl(anime.poster || null)}
+                  className={`relative z-[1] w-full h-full object-cover transition-opacity duration-300 ${
+                    loadedHeroPosterUrl === anime.poster ? 'opacity-100' : 'opacity-0'
+                  }`}
                   aspectRatio="portrait"
                   priority={true}
                 />
                 {heroRating && (
-                  <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-[8px] bg-black/75 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[12px] font-extrabold text-white tabular-nums shadow-md">
+                  <span className="absolute z-[2] top-2.5 right-2.5 px-2.5 py-1 rounded-[8px] bg-black/75 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[12px] font-extrabold text-white tabular-nums shadow-md">
                     <Star className="w-3.5 h-3.5 fill-[#FBBF24] text-[#FBBF24]" />
                     {heroRating.value.toFixed(1)}
                   </span>
@@ -2613,6 +2625,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                 {/* Tighter Hero Card: Left Poster + Right Title & Metadata */}
                 <div className="flex items-end gap-3.5 sm:gap-5 lg:block">
                   <div className="relative lg:hidden w-[106px] sm:w-[124px] aspect-[2/3] rounded-[14px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl shrink-0">
+                    {loadedHeroPosterUrl !== anime.poster && (
+                      <div
+                        data-testid="detail-hero-poster-shimmer-mobile"
+                        aria-hidden="true"
+                        className="absolute inset-0 animate-shimmer bg-[var(--bg-elevated)]"
+                      />
+                    )}
                     <OptimizedImage
                       src={anime.poster}
                       alt={`${anime.title} official Indian dubbed anime poster`}
@@ -2620,14 +2639,18 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       height={360}
                       loading="eager"
                       fetchPriority="high"
-                      className="w-full h-full object-cover"
+                      onLoad={() => setLoadedHeroPosterUrl(anime.poster || null)}
+                      onError={() => setLoadedHeroPosterUrl(anime.poster || null)}
+                      className={`relative z-[1] w-full h-full object-cover transition-opacity duration-300 ${
+                        loadedHeroPosterUrl === anime.poster ? 'opacity-100' : 'opacity-0'
+                      }`}
                       aspectRatio="portrait"
                       priority={true}
                     />
                     {heroRating && (
                       <span
                         data-testid="hero-single-rating"
-                        className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-[7px] bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[11px] font-extrabold text-white tabular-nums shadow-sm"
+                        className="absolute z-[2] bottom-1.5 right-1.5 px-2 py-0.5 rounded-[7px] bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-1 text-[11px] font-extrabold text-white tabular-nums shadow-sm"
                       >
                         <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
                         {heroRating.value.toFixed(1)}
@@ -2713,55 +2736,48 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       )}
                     </div>
 
-                    {/* Compact Dub Coverage Summary Strip (HI: S1–S2 · TA: S1) */}
+                    {/* Compact Dub Coverage Summary Strip (clean pills, no dangling pipes on mobile wrap) */}
                     {dubCoverageSummary.length > 0 && (
                       <div
                         data-testid="hero-dub-coverage-strip"
-                        className="mt-2 inline-flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] sm:text-[12px]"
+                        className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-2 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] sm:text-[12px]"
                       >
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] shrink-0">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] shrink-0 mr-0.5">
                           Dub Coverage
                         </span>
-                        <span className="text-[var(--text-muted)]/60" aria-hidden="true">|</span>
-                        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-semibold text-[var(--text-primary)] tabular-nums">
-                          {dubCoverageSummary.map((item, idx) => (
-                            <React.Fragment key={item.language}>
-                              {idx > 0 && (
-                                <span className="text-[var(--text-muted)]" aria-hidden="true">
-                                  ·
-                                </span>
-                              )}
-                              <span title={`${item.language}: ${item.detail}`}>
-                                <span className="text-[var(--accent-primary)] font-bold">
-                                  {item.code}:
-                                </span>{' '}
-                                <span className="text-[var(--text-secondary)]">{item.detail}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)] tabular-nums">
+                          {dubCoverageSummary.map((item) => (
+                            <span
+                              key={item.language}
+                              title={`${item.language}: ${item.detail}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                            >
+                              <span className="text-[var(--accent-primary)] font-bold">
+                                {item.code}:
                               </span>
-                            </React.Fragment>
-                          ))}
-                        </span>
-                        {dubCutSummary.badges.length > 0 && (
-                          <>
-                            <span className="text-[var(--text-muted)]/60" aria-hidden="true">|</span>
-                            <span className="inline-flex flex-wrap items-center gap-1">
-                              {dubCutSummary.badges.map((cut) => (
-                                <span
-                                  key={cut.kind}
-                                  data-testid="dub-coverage-cut-badge"
-                                  data-cut-kind={cut.kind}
-                                  title={cut.tooltip}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold border ${
-                                    cut.kind === 'uncut-ott'
-                                      ? 'bg-emerald-500/12 border-emerald-500/35 text-[#059669] dark:text-[#34D399]'
-                                      : 'bg-amber-500/12 border-amber-500/35 text-[#B45309] dark:text-[#FBBF24]'
-                                  }`}
-                                >
-                                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                                  {cut.label}
-                                </span>
-                              ))}
+                              <span className="text-[var(--text-secondary)]">{item.detail}</span>
                             </span>
-                          </>
+                          ))}
+                        </div>
+                        {dubCutSummary.badges.length > 0 && (
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            {dubCutSummary.badges.map((cut) => (
+                              <span
+                                key={cut.kind}
+                                data-testid="dub-coverage-cut-badge"
+                                data-cut-kind={cut.kind}
+                                title={cut.tooltip}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10px] font-bold border ${
+                                  cut.kind === 'uncut-ott'
+                                    ? 'bg-emerald-500/12 border-emerald-500/35 text-[#059669] dark:text-[#34D399]'
+                                    : 'bg-amber-500/12 border-amber-500/35 text-[#B45309] dark:text-[#FBBF24]'
+                                }`}
+                              >
+                                <ShieldCheck className="w-3 h-3 shrink-0" />
+                                {cut.label}
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )}
@@ -2808,7 +2824,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                               onShowToast?.('Could not export calendar file.', 'error');
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[11.5px] sm:text-[12px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[11.5px] sm:text-[12px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer"
                         >
                           <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                           Add to Calendar
@@ -2829,7 +2845,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                           key={card.language}
                           type="button"
                           onClick={() => setActiveTab('seasons-dubs')}
-                          className="min-h-[30px] px-2.5 py-1 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                          className="min-h-[44px] px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
                           <span className="text-[var(--accent-primary)] font-bold">
                             {nativeWord}
@@ -2849,7 +2865,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                       type="button"
                       data-testid="hero-user-rating-pill"
                       onClick={handleHeroUserRatingClick}
-                      className="min-h-[30px] px-2.5 py-1 rounded-[9px] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/35 inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer"
+                      className="min-h-[44px] px-3 py-1.5 rounded-[10px] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/35 inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer"
                     >
                       <Star className="w-3.5 h-3.5 fill-current shrink-0" />
                       <span className="tabular-nums">
@@ -2863,7 +2879,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     type="button"
                     data-testid="hero-dub-rating-pill"
                     onClick={handleHeroRateDubClick}
-                    className={`min-h-[30px] px-2.5 py-1 rounded-[9px] border inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer ${
+                    className={`min-h-[44px] px-3 py-1.5 rounded-[10px] border inline-flex items-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer ${
                       dubReviewsSummary.count > 0 && dubReviewsSummary.overall !== null
                         ? 'bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#B45309] dark:text-[#FBBF24] border-[#F59E0B]/35'
                         : 'bg-[var(--accent-soft)] hover:bg-[var(--accent-primary)] text-[var(--accent-primary)] hover:text-[var(--accent-on-primary)] border-[var(--accent-primary)]/40'
@@ -5302,7 +5318,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="mobile-sticky-watch-cta"
-                  className={`flex-1 min-w-0 h-[40px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] ${
+                  className={`flex-1 min-w-0 min-h-[44px] h-[44px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] ${
                     isFreeCta
                       ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                       : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)]'
@@ -5316,7 +5332,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                   type="button"
                   onClick={handlePrimaryWhereToWatchClick}
                   data-testid="mobile-sticky-watch-cta"
-                  className={`flex-1 min-w-0 h-[40px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                  className={`flex-1 min-w-0 min-h-[44px] h-[44px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
                     isFreeCta
                       ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                       : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)]'
@@ -5336,7 +5352,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                 aria-pressed={isInWatchlist}
                 aria-label={isInWatchlist ? 'Remove from saved library' : 'Save to library'}
                 data-testid="mobile-sticky-save-btn"
-                className={`min-w-[70px] h-[40px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+                className={`min-w-[70px] min-h-[44px] h-[44px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
                   isInWatchlist
                     ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/50 text-[var(--accent-primary)]'
                     : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
@@ -5363,7 +5379,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
                     : 'All available episodes watched'
                 }
                 data-testid="mobile-sticky-plus-one-btn"
-                className={`min-w-[68px] h-[40px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`min-w-[68px] min-h-[44px] h-[44px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   !canPlusOne
                     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
                     : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'

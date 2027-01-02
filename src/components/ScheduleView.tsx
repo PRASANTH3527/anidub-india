@@ -659,7 +659,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   onKeyDown={(e) => e.stopPropagation()}
                   aria-label={`Add ${anime.title} to calendar`}
                   title="Add to Calendar (.ics)"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--bg-elevated)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[10.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-1.5 rounded-[10px] bg-[var(--bg-elevated)] hover:bg-[var(--accent-primary)]/15 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-hover)] transition-colors cursor-pointer shrink-0"
                 >
                   <CalendarPlus className="w-3 h-3 shrink-0" />
                   <span className="hidden sm:inline">Add to Calendar</span>

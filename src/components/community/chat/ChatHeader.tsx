@@ -77,16 +77,16 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   return (
     <header className="shrink-0 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/80 z-20">
       {/* Sticky Chat Header Row (56px height) */}
-      <div className="h-14 px-2.5 sm:px-4 flex items-center justify-between gap-2">
+      <div className="min-h-[56px] px-1.5 sm:px-4 flex items-center justify-between gap-1 sm:gap-2">
         {/* Left: Back Arrow (Mobile) + Colorful Room Icon + Room Name & Active Subtitle */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           {onBackToDirectory && (
             <button
               type="button"
               data-testid="chat-mobile-back-btn"
               onClick={onBackToDirectory}
               aria-label="Back to rooms directory"
-              className="lg:hidden w-10 h-10 -ml-1 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-95 transition-all cursor-pointer shrink-0"
+              className="lg:hidden w-11 h-11 min-w-[44px] min-h-[44px] -ml-0.5 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-95 transition-all cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -132,8 +132,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Uniform Compact Icon Action Bar (Pinned, Saved, Search, Mute, Spoiler Shield, Info) */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right: Uniform 44px Touch-Friendly Icon Action Bar (Pinned, Saved, Search, Mute, Spoiler Shield, Info) */}
+        <div className="flex items-center gap-0 sm:gap-1 shrink-0">
           {pinnedCount > 0 && onTogglePinnedBanner && (
             <button
               type="button"
@@ -141,7 +141,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               onClick={onTogglePinnedBanner}
               aria-label={`${pinnedCount} pinned messages`}
               title="Toggle pinned messages"
-              className="h-9 px-2.5 rounded-xl bg-amber-500/12 text-amber-500 text-[11.5px] font-bold inline-flex items-center gap-1 hover:bg-amber-500/20 transition-colors cursor-pointer"
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-amber-500/12 text-amber-500 text-[11.5px] font-bold inline-flex items-center justify-center gap-1 hover:bg-amber-500/20 transition-colors cursor-pointer"
             >
               <Pin className="w-3.5 h-3.5" />
               <span>{pinnedCount}</span>
@@ -155,11 +155,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               onClick={onOpenSavedMessages}
               aria-label="Saved messages"
               title="Saved messages"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer relative"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer relative"
             >
               <Bookmark className="w-4 h-4" />
               {savedCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--accent-primary)]" />
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[var(--accent-primary)]" />
               )}
             </button>
           )}
@@ -171,7 +171,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             aria-label="Search messages in room"
             aria-pressed={isSearchOpen}
             title="Search in room"
-            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
               isSearchOpen
                 ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -188,7 +188,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               aria-label={isRoomMuted ? 'Unmute room notifications' : 'Mute room notifications'}
               aria-pressed={isRoomMuted}
               title={isRoomMuted ? 'Room muted — click to unmute' : 'Mute room'}
-              className={`hidden sm:flex w-9 h-9 rounded-xl items-center justify-center transition-colors cursor-pointer ${
+              className={`hidden sm:flex w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl items-center justify-center transition-colors cursor-pointer ${
                 isRoomMuted
                   ? 'bg-amber-500/15 text-amber-400'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -217,7 +217,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 ? 'Spoiler Shield ON (tap to disable)'
                 : 'Spoiler Shield OFF (tap to enable)'
             }
-            className={`w-9 md:w-auto md:px-2.5 h-9 rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${
+            className={`min-w-[44px] min-h-[44px] w-11 md:w-auto md:px-2.5 h-11 rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${
               spoilerShieldEnabled
                 ? 'text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/15 md:bg-[var(--accent-primary)]/12'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -238,7 +238,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             aria-label="Room info, pinned & saved messages"
             aria-pressed={isRoomInfoOpen}
             title="Room Info & Pinned"
-            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
               isRoomInfoOpen
                 ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -268,7 +268,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 type="button"
                 onClick={() => onSearchQueryChange('')}
                 aria-label="Clear search query"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-1 top-1/2 -translate-y-1/2"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-0 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
