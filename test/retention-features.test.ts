@@ -200,7 +200,8 @@ test('Retention Wiring: CatalogView removes NewDubsThisWeekStrip carousel while 
   assert.equal(catalogSrc.includes('<NewDubsThisWeekStrip'), false, 'New Dubs carousel must be removed from Explore (/)');
   assert.equal(catalogSrc.includes('New Dubs This Week'), false, 'New Dubs heading must not appear in CatalogView');
   assert.ok(catalogSrc.includes('<StarterCollectionsStrip'));
-  assert.ok(catalogSrc.includes('catalogAnimePool={searchCatalogSource}'));
+  assert.ok(catalogSrc.includes('catalogAnimePool={hasFullCatalogIndex ? fullCatalogIndex : []}'));
+  assert.ok(catalogSrc.includes('serverCounts={scServerCounts}'));
 
   assert.equal(
     fs.existsSync(path.resolve(process.cwd(), 'src/components/NewDubsThisWeekStrip.tsx')),

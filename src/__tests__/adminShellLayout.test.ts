@@ -72,7 +72,7 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
   }
   assert.deepEqual(
     [...ADMIN_TOOLS_TABS],
-    ['imdb_checker', 'data_health', 'franchises', 'personal_insights', 'community_catalog']
+    ['imdb_checker', 'data_health', 'franchises', 'starter_collections', 'personal_insights', 'community_catalog']
   );
 
   for (const moreTab of ADMIN_MORE_TABS) {
@@ -93,6 +93,7 @@ test('resolveMobileAdminActiveGroup maps Pending, Tools, and More accurately and
     'imdb_checker',
     'data_health',
     'franchises',
+    'starter_collections',
     'analytics',
     'personal_insights',
     'community_catalog',

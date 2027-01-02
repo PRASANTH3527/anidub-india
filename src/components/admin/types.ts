@@ -15,6 +15,7 @@ export type AdminActiveTab =
   | 'backup'
   | 'recycle_bin'
   | 'activity_log'
+  | 'starter_collections'
   | 'settings';
 
 export type FeedbackStatus = 'open' | 'in_progress' | 'resolved';

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspens
 import {
   CheckCircle2, XCircle, Plus, Search, ShieldAlert, Clock, Film, Download, Upload, LogOut,
   Terminal, BarChart3, Settings, ArrowLeft, ShieldCheck, LayoutDashboard,
-  Layers, Star, RefreshCw,
+  Layers, Sparkles, Star, RefreshCw,
   MessageSquare, AlertTriangle, TrendingUp, Users,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +27,7 @@ import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminCatalogTab } from './admin/AdminCatalogTab';
 import { AdminDataHealthTab } from './admin/AdminDataHealthTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
+import { AdminStarterCollectionsTab } from './admin/AdminStarterCollectionsTab';
 import { AdminTerminalHud } from './admin/AdminTerminalHud';
 import { AdminCommandPalette } from './admin/AdminCommandPalette';
 import { AdminCsvHelpModal } from './admin/AdminCsvHelpModal';
@@ -395,7 +396,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (activeTab === 'data_health' ||
         activeTab === 'imdb_checker' ||
         activeTab === 'backup' ||
-        activeTab === 'franchises')
+        activeTab === 'franchises' ||
+        activeTab === 'starter_collections')
     ) {
       void fetchFullIndexForTools(false);
     }
@@ -1523,6 +1525,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         { id: 'catalog', label: 'Anime Catalog', icon: Film, badge: overviewStats.publishedAnimeCount },
         { id: 'moderation', label: 'Pending & Feedback', icon: Clock, badge: totalModerationBadge > 0 ? totalModerationBadge : undefined },
         { id: 'franchises', label: 'Franchise Builder', icon: Layers },
+        { id: 'starter_collections', label: 'Starter Collections', icon: Sparkles },
       ],
     },
     {
@@ -1955,6 +1958,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onCommitStagedCsv={handleCommitStagedCsv}
               onOpenCsvHelp={() => setIsCsvHelpOpen(true)}
               onDownloadSampleCsv={handleDownloadSampleCSV}
+              onSuccess={(msg) => showToast(msg, 'success')}
+              onError={(msg) => showToast(msg, 'error')}
+            />
+          )}
+
+          {/* SECTION 9B: STARTER COLLECTIONS (EXPLORE PILLS CONFIG) */}
+          {effectiveTab === 'starter_collections' && (
+            <AdminStarterCollectionsTab
+              catalogList={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
               onSuccess={(msg) => showToast(msg, 'success')}
               onError={(msg) => showToast(msg, 'error')}
             />

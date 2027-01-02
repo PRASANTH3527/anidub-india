@@ -115,12 +115,14 @@ export const ADMIN_TOOLS_TABS: readonly AdminActiveTab[] = [
   'imdb_checker',
   'data_health',
   'franchises',
+  'starter_collections',
   'personal_insights',
   'community_catalog',
 ] as const;
 
 export const ADMIN_STUDIO_TABS: readonly AdminActiveTab[] = [
   'franchises',
+  'starter_collections',
 ] as const;
 
 export const ADMIN_MORE_TABS: readonly AdminActiveTab[] = [
@@ -136,6 +138,7 @@ export const ADMIN_QUICK_PILL_TABS: ReadonlyArray<{
   { id: 'overview', label: 'Overview' },
   { id: 'moderation', label: 'Pending Reviews' },
   { id: 'catalog', label: 'Anime Catalog' },
+  { id: 'starter_collections', label: 'Starter Collections' },
   { id: 'imdb_checker', label: 'IMDb & Diagnostics' },
   { id: 'analytics', label: 'Edge Analytics' },
   { id: 'personal_insights', label: 'Top Personal Anime' },

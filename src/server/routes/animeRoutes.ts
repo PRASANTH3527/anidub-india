@@ -75,6 +75,13 @@ import {
 } from './shared';
 import { sanitizePlainText, sanitizeSafeHttpUrl } from '../../utils/securitySanitizer';
 import {
+  STARTER_COLLECTIONS_SETTING_KEY,
+  computeStarterCollectionsSummaryPayload,
+  createDefaultStarterCollectionsConfig,
+  parseStarterCollectionsConfigJson,
+  type StarterCollectionsConfig,
+} from '../../utils/starterCollections';
+import {
   KV_KEY_CATALOG,
   KV_KEY_CATALOG_INDEX,
   KV_KEY_CATALOG_SUMMARY,
@@ -989,6 +996,28 @@ export async function getCachedFranchiseLinksMap(
   return franchiseKeyByAnimeId;
 }
 
+export async function loadStarterCollectionsConfigFromDb(
+  db: D1DatabaseLike | null | undefined
+): Promise<StarterCollectionsConfig> {
+  if (!db) return createDefaultStarterCollectionsConfig();
+  try {
+    const row = await db
+      .prepare('SELECT setting_value, updated_at FROM app_settings WHERE setting_key = ?')
+      .bind(STARTER_COLLECTIONS_SETTING_KEY)
+      .first<{ setting_value?: string | null; updated_at?: string | null }>();
+    if (!row?.setting_value) {
+      return createDefaultStarterCollectionsConfig();
+    }
+    const parsed = parseStarterCollectionsConfigJson(row.setting_value);
+    return {
+      ...parsed,
+      ...(row.updated_at && !parsed.updatedAt ? { updatedAt: row.updated_at } : {}),
+    };
+  } catch {
+    return createDefaultStarterCollectionsConfig();
+  }
+}
+
 export async function computeCatalogSummary(
   db: D1DatabaseLike,
   includePending = false,
@@ -1048,10 +1077,35 @@ export async function computeCatalogSummary(
         .first();
     }
 
-    const langRows = await db
-      .prepare(`SELECT languages FROM anime ${summaryWhere} LIMIT 500`)
-      .all();
-    const langEntries = (langRows?.results || []).map((r) => ({
+    let summaryCatalogRows: Record<string, unknown>[] = [];
+    try {
+      const fullRes = await db
+        .prepare(
+          `SELECT id, slug, languages, genres, status, airing_status, type, episodes_count, rating, platform, platforms_data
+           FROM anime ${summaryWhere} LIMIT 1000`
+        )
+        .all();
+      summaryCatalogRows = (fullRes?.results || []) as Record<string, unknown>[];
+    } catch (fullErr) {
+      if (!isMissingColumnError(fullErr)) throw fullErr;
+      try {
+        const midRes = await db
+          .prepare(
+            `SELECT id, slug, languages, genres, status, type, episodes_count, rating, platform
+             FROM anime ${summaryWhere} LIMIT 1000`
+          )
+          .all();
+        summaryCatalogRows = (midRes?.results || []) as Record<string, unknown>[];
+      } catch (midErr) {
+        if (!isMissingColumnError(midErr)) throw midErr;
+        const langRows = await db
+          .prepare(`SELECT languages FROM anime ${summaryWhere} LIMIT 1000`)
+          .all();
+        summaryCatalogRows = (langRows?.results || []) as Record<string, unknown>[];
+      }
+    }
+
+    const langEntries = summaryCatalogRows.map((r) => ({
       languages: r.languages as string | string[] | null | undefined,
     }));
     const languagesList = extractUniqueLanguagesFromAnimeList(langEntries);
@@ -1077,6 +1131,14 @@ export async function computeCatalogSummary(
       languagesString: formatLanguagesBulletList(languagesList),
       languageFilters,
     };
+
+    if (!adminCatalog && !includePending) {
+      const starterConfig = await loadStarterCollectionsConfigFromDb(db);
+      summaryPayload.starterCollections = computeStarterCollectionsSummaryPayload(
+        summaryCatalogRows,
+        starterConfig
+      );
+    }
 
     if (!adminCatalog && !includePending && dbKey && typeof dbKey === 'object') {
       let scopedMap = catalogSummaryCacheByDb.get(dbKey);
@@ -1135,6 +1197,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               languagesList: [],
               languagesString: '',
               languageFilters: [],
+              starterCollections: computeStarterCollectionsSummaryPayload(
+                [],
+                createDefaultStarterCollectionsConfig()
+              ),
             },
           },
           200,
@@ -1162,6 +1228,10 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
           languagesList: [],
           languagesString: '',
           languageFilters: [],
+          starterCollections: computeStarterCollectionsSummaryPayload(
+            [],
+            await loadStarterCollectionsConfigFromDb(env.DB)
+          ),
         },
       };
       if (!bypassSummaryCache) {

@@ -77,9 +77,11 @@ const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ 
 import { ContinueWatchingStrip } from './ContinueWatchingStrip';
 import { StarterCollectionsStrip } from './StarterCollectionsStrip';
 import {
-  STARTER_COLLECTIONS,
+  DEFAULT_STARTER_COLLECTIONS_CONFIG,
   filterCatalogByStarterCollection,
+  resolveServerStarterCollectionCounts,
   type StarterCollectionId,
+  type StarterCollectionsSummaryPayload,
 } from '../utils/starterCollections';
 import {
   WATCH_TOGETHER_LANGUAGES,
@@ -368,6 +370,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [watchTogetherEnabled, setWatchTogetherEnabled] = useState<boolean>(false);
   const [watchTogetherLanguages, setWatchTogetherLanguages] = useState<string[]>([]);
   const [activeStarterCollection, setActiveStarterCollection] = useState<StarterCollectionId | null>(null);
+  const [liveStarterCollectionsOverride, setLiveStarterCollectionsOverride] =
+    useState<StarterCollectionsSummaryPayload | null>(null);
   const [isSmartFilterOpen, setIsSmartFilterOpen] = useState<boolean>(false);
   const [isPlatformsOpen, setIsPlatformsOpen] = useState<boolean>(false);
   const [saveAsMyOtts, setSaveAsMyOtts] = useState<boolean>(() =>
@@ -390,6 +394,28 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       onRequestFullCatalogIndex?.();
     }
   }, [isPlatformsOpen, watchTogetherEnabled, fullyDubbedOnly, activeStarterCollection, effectiveSearch, onRequestFullCatalogIndex]);
+
+  // Listen for instant same-session Admin Dashboard saves so Explore updates immediately
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleStarterConfigUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<StarterCollectionsSummaryPayload | undefined>).detail;
+      if (detail?.config) {
+        setLiveStarterCollectionsOverride({
+          config: detail.config,
+          counts: detail.counts || {},
+          countsByLanguage: detail.countsByLanguage || {},
+        });
+        if (detail.config.enabled === false) {
+          setActiveStarterCollection(null);
+        }
+      }
+    };
+    window.addEventListener('anidub:starter-collections-updated', handleStarterConfigUpdated);
+    return () => {
+      window.removeEventListener('anidub:starter-collections-updated', handleStarterConfigUpdated);
+    };
+  }, []);
 
   // Lock background scroll & support Escape dismiss while Filter sheet or mobile Platforms sheet is open
   useEffect(() => {
@@ -1296,6 +1322,12 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const displayedAnime = useMemo(() => {
     let baseList = rawAnimeList;
 
+    const starterCollectionsPayload =
+      liveStarterCollectionsOverride || catalogSummary?.starterCollections || null;
+    const starterCollectionsList =
+      starterCollectionsPayload?.config?.collections ||
+      DEFAULT_STARTER_COLLECTIONS_CONFIG.collections;
+
     if (activeStarterCollection) {
       const normalizedPool = normalizeBatchItems(
         searchCatalogSource.length > 0 ? searchCatalogSource : rawAnimeList
@@ -1303,7 +1335,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
       baseList = filterCatalogByStarterCollection(
         normalizedPool,
         activeStarterCollection,
-        selectedLanguage
+        selectedLanguage,
+        starterCollectionsList
       );
       const q = (effectiveSearch || '').trim().toLowerCase();
       if (q) {
@@ -1407,6 +1440,8 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     minRating,
     episodeLength,
     effectiveSearch,
+    liveStarterCollectionsOverride,
+    catalogSummary,
   ]);
 
   // Compute dynamic regional dub language filter buttons from backend summary or loaded list
@@ -2588,39 +2623,49 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           />
         )}
 
-        {/* 6. ZERO-D1-COST PAN-INDIAN "STARTER COLLECTIONS" STRIP */}
-        {!(effectiveSearch || '').trim() && (
-          <StarterCollectionsStrip
-            catalogAnimePool={searchCatalogSource}
-            preferredLanguage={selectedLanguage}
-            activeCollection={activeStarterCollection}
-            onSelectCollection={(colId) => setActiveStarterCollection(colId)}
-          />
-        )}
+        {/* 6. ADMIN-CONTROLLED, ZERO-EXTRA-D1-READ "STARTER COLLECTIONS" STRIP */}
+        {!(effectiveSearch || '').trim() && (() => {
+          const scPayload =
+            liveStarterCollectionsOverride || catalogSummary?.starterCollections || null;
+          const scConfig = scPayload?.config ?? DEFAULT_STARTER_COLLECTIONS_CONFIG;
+          const scServerCounts = resolveServerStarterCollectionCounts(scPayload, selectedLanguage);
+          return (
+            <>
+              <StarterCollectionsStrip
+                catalogAnimePool={hasFullCatalogIndex ? fullCatalogIndex : []}
+                config={scConfig}
+                serverCounts={scServerCounts}
+                preferredLanguage={selectedLanguage}
+                activeCollection={activeStarterCollection}
+                onSelectCollection={(colId) => setActiveStarterCollection(colId)}
+              />
 
-        {activeStarterCollection && (
-          <div
-            data-testid="active-starter-collection-banner"
-            className="mt-1.5 flex items-center justify-between gap-2 px-3 py-2 rounded-[11px] bg-[var(--accent-primary)]/10 border border-[var(--accent-primary)]/35 text-[12px]"
-          >
-            <span className="font-bold text-[var(--text-primary)] truncate">
-              Playlist:{' '}
-              <span className="text-[var(--accent-hover)]">
-                {STARTER_COLLECTIONS.find((c) => c.id === activeStarterCollection)?.label}
-              </span>{' '}
-              <span className="text-[var(--text-secondary)] font-semibold tabular-nums">
-                ({displayedAnime.length})
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveStarterCollection(null)}
-              className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
-            >
-              Show All
-            </button>
-          </div>
-        )}
+              {activeStarterCollection && scConfig.enabled !== false && (
+                <div
+                  data-testid="active-starter-collection-banner"
+                  className="mt-1.5 flex items-center justify-between gap-2 px-3 py-2 rounded-[11px] bg-[var(--accent-primary)]/10 border border-[var(--accent-primary)]/35 text-[12px]"
+                >
+                  <span className="font-bold text-[var(--text-primary)] truncate">
+                    Playlist:{' '}
+                    <span className="text-[var(--accent-hover)]">
+                      {scConfig.collections.find((c) => c.id === activeStarterCollection)?.label}
+                    </span>{' '}
+                    <span className="text-[var(--text-secondary)] font-semibold tabular-nums">
+                      ({displayedAnime.length})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveStarterCollection(null)}
+                    className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
+                  >
+                    Show All
+                  </button>
+                </div>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {/* FOR YOU METADATA BANNER */}

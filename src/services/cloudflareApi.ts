@@ -22,6 +22,10 @@ import {
   writeWatchlistToStorage,
 } from '../utils/watchlist';
 import { CACHE_TTLS, queryCache } from './queryCache';
+import type {
+  StarterCollectionsConfig,
+  StarterCollectionsSummaryPayload,
+} from '../utils/starterCollections';
 import {
   isAdminAnalyticsPath,
   isAnalyticsAdminSessionActive,
@@ -430,6 +434,7 @@ export interface CatalogSummary {
   languagesList: string[];
   languagesString: string;
   languageFilters?: { label: string; value: string; count: number }[];
+  starterCollections?: StarterCollectionsSummaryPayload;
 }
 
 const CATALOG_INDEX_STORAGE_KEY = 'anidub_catalog_index_v1';
@@ -3145,6 +3150,47 @@ class CloudflareApiService {
       body: JSON.stringify(payload)
     });
     return await res.json();
+  }
+
+  /**
+   * STARTER COLLECTIONS: Fetches Admin-controlled Starter Collections config (Admin Auth Required)
+   */
+  public async fetchAdminStarterCollections(): Promise<{
+    success?: boolean;
+    config?: StarterCollectionsConfig;
+    starterCollections?: StarterCollectionsSummaryPayload | null;
+    error?: string;
+  }> {
+    const res = await this.smartFetch('/api/admin/starter-collections', {
+      method: 'GET',
+      headers: this.getHeaders(true),
+      cache: 'no-store',
+    });
+    return await res.json();
+  }
+
+  /**
+   * STARTER COLLECTIONS: Saves Admin-controlled config and refreshes cached summaries (Admin Auth Required)
+   */
+  public async saveAdminStarterCollections(config: StarterCollectionsConfig): Promise<{
+    success?: boolean;
+    config?: StarterCollectionsConfig;
+    cacheInvalidated?: boolean;
+    starterCollections?: StarterCollectionsSummaryPayload | null;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await this.smartFetch('/api/admin/starter-collections', {
+      method: 'PUT',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ config }),
+    });
+    const json = await res.json();
+    if (res.ok && json?.success) {
+      this.clearCatalogIndexCache();
+      queryCache.invalidateAll();
+    }
+    return json;
   }
 
   /**

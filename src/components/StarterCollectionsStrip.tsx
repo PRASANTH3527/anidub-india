@@ -1,19 +1,26 @@
 import React, { useMemo } from 'react';
 import { Flame, PlaySquare, ShieldCheck, Sparkles, Timer, X } from 'lucide-react';
 import {
-  STARTER_COLLECTIONS,
+  DEFAULT_STARTER_COLLECTIONS_CONFIG,
   computeStarterCollectionCounts,
   type StarterCollectionId,
+  type StarterCollectionMeta,
+  type StarterCollectionsConfig,
 } from '../utils/starterCollections';
 
 export interface StarterCollectionsStripProps {
+  /** Full catalog pool (NEVER a paginated 12-item slice). Pass empty array when full index is not loaded yet. */
   catalogAnimePool: readonly Record<string, any>[];
+  /** Admin-controlled config delivered from the cached catalog summary payload. */
+  config?: StarterCollectionsConfig | null;
+  /** Precomputed full-catalog counts from cached catalog summary payload (for preferredLanguage). */
+  serverCounts?: Record<string, number> | null;
   preferredLanguage?: string;
   activeCollection: StarterCollectionId | null;
   onSelectCollection: (collectionId: StarterCollectionId | null) => void;
 }
 
-const COLLECTION_ICON_MAP: Record<StarterCollectionId, React.ComponentType<{ className?: string }>> = {
+const LEGACY_LUCIDE_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   'free-youtube': PlaySquare,
   'weekend-binge': Timer,
   'completed-shonen': Flame,
@@ -25,6 +32,8 @@ const ACTIVE_COLOR_MAP: Record<string, string> = {
   violet: 'bg-[var(--accent-primary)]/18 border-[var(--accent-primary)]/60 text-[var(--accent-hover)]',
   amber: 'bg-amber-500/18 border-amber-500/60 text-amber-700 dark:text-amber-300',
   sky: 'bg-sky-500/18 border-sky-500/60 text-sky-700 dark:text-sky-300',
+  rose: 'bg-rose-500/18 border-rose-500/60 text-rose-700 dark:text-rose-300',
+  indigo: 'bg-indigo-500/18 border-indigo-500/60 text-indigo-700 dark:text-indigo-300',
 };
 
 const IDLE_ICON_COLOR_MAP: Record<string, string> = {
@@ -32,21 +41,71 @@ const IDLE_ICON_COLOR_MAP: Record<string, string> = {
   violet: 'text-[var(--accent-primary)]',
   amber: 'text-amber-600 dark:text-amber-400',
   sky: 'text-sky-600 dark:text-sky-400',
+  rose: 'text-rose-600 dark:text-rose-400',
+  indigo: 'text-indigo-600 dark:text-indigo-400',
 };
+
+function renderCollectionIcon(
+  col: StarterCollectionMeta,
+  isActive: boolean
+): React.ReactNode {
+  const iconKey = String(col.icon || col.id || '').trim();
+  const LegacyIcon = LEGACY_LUCIDE_ICON_MAP[iconKey];
+  if (LegacyIcon) {
+    return (
+      <LegacyIcon
+        className={`w-3.5 h-3.5 shrink-0 ${
+          isActive ? 'text-current' : IDLE_ICON_COLOR_MAP[col.accentClass] || ''
+        }`}
+      />
+    );
+  }
+  return (
+    <span className="text-[13px] leading-none shrink-0" aria-hidden="true">
+      {iconKey || '✨'}
+    </span>
+  );
+}
 
 export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = ({
   catalogAnimePool,
+  config,
+  serverCounts = null,
   preferredLanguage = 'All',
   activeCollection,
   onSelectCollection,
 }) => {
-  const counts = useMemo(
-    () => computeStarterCollectionCounts(catalogAnimePool, preferredLanguage),
-    [catalogAnimePool, preferredLanguage]
+  const effectiveConfig = config ?? DEFAULT_STARTER_COLLECTIONS_CONFIG;
+  const enabledCollections = useMemo(
+    () => (Array.isArray(effectiveConfig.collections) ? effectiveConfig.collections.filter((c) => c.enabled) : []),
+    [effectiveConfig.collections]
   );
 
-  const hasAnyMatches = Object.values(counts).some((c) => c > 0);
-  if (!hasAnyMatches && !activeCollection) return null;
+  // Prefer live counts computed over the full client catalog index when loaded;
+  // otherwise use server-precomputed full-catalog counts from the cached summary payload.
+  const counts = useMemo(() => {
+    if (Array.isArray(catalogAnimePool) && catalogAnimePool.length > 0) {
+      return computeStarterCollectionCounts(
+        catalogAnimePool,
+        preferredLanguage,
+        enabledCollections
+      );
+    }
+    return serverCounts ?? {};
+  }, [catalogAnimePool, serverCounts, preferredLanguage, enabledCollections]);
+
+  // Hide any collection with 0 matches (unless currently selected so user can clear it)
+  const visibleCollections = useMemo(
+    () =>
+      enabledCollections.filter((col) => {
+        const count = Number(counts[col.id]) || 0;
+        return count > 0 || activeCollection === col.id;
+      }),
+    [enabledCollections, counts, activeCollection]
+  );
+
+  if (effectiveConfig.enabled === false) return null;
+  if (visibleCollections.length === 0 && !activeCollection) return null;
 
   const langTag =
     preferredLanguage && preferredLanguage.toLowerCase() !== 'all'
@@ -84,17 +143,16 @@ export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = (
       </div>
 
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        {STARTER_COLLECTIONS.map((col) => {
-          const Icon = COLLECTION_ICON_MAP[col.id];
+        {visibleCollections.map((col) => {
           const isActive = activeCollection === col.id;
-          const count = counts[col.id] || 0;
+          const count = Number(counts[col.id]) || 0;
           return (
             <button
               key={col.id}
               type="button"
               data-testid={`starter-collection-pill-${col.id}`}
               aria-pressed={isActive}
-              title={col.description}
+              title={col.description || col.label}
               onClick={() => onSelectCollection(isActive ? null : col.id)}
               className={`min-h-[34px] px-2.5 py-1 rounded-[10px] border inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-bold whitespace-nowrap transition-all shrink-0 cursor-pointer ${
                 isActive
@@ -102,11 +160,7 @@ export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = (
                   : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-[var(--text-primary)]'
               }`}
             >
-              <Icon
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  isActive ? 'text-current' : IDLE_ICON_COLOR_MAP[col.accentClass] || ''
-                }`}
-              />
+              {renderCollectionIcon(col, isActive)}
               <span>{col.label}</span>
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold tabular-nums ${

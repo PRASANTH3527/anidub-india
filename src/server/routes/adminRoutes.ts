@@ -55,10 +55,16 @@ import {
   resolveSafeApprovalStatus,
 } from '../../utils/moderationStatus';
 import {
+  computeCatalogSummary,
   invalidatePublicCatalogMemoryCaches,
+  loadStarterCollectionsConfigFromDb,
   removeAnimeFacets,
   syncAnimeFacets,
 } from './animeRoutes';
+import {
+  STARTER_COLLECTIONS_SETTING_KEY,
+  sanitizeStarterCollectionsConfig,
+} from '../../utils/starterCollections';
 
 interface CsvImportRow {
   [key: string]: unknown;
@@ -1761,6 +1767,130 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         return safeInternalErrorResponse(jsonResponse, request, err, 'admin-telegram-test');
       }
     }
+  }
+
+  // 12. ADMIN STARTER COLLECTIONS CONFIG (Stored in existing `app_settings`, zero extra D1 tables or KV keys)
+  if (path === '/api/admin/starter-collections' || path === '/api/admin/starter-collections/') {
+    const session = await getAdminAuth(request, env);
+    if (!session.userId || !session.isAdmin) {
+      return jsonResponse(
+        {
+          success: false,
+          error:
+            session.error ||
+            (!session.userId
+              ? 'Unauthorized: Valid Clerk Admin session required'
+              : 'Forbidden: Admin access required'),
+        },
+        !session.userId ? 401 : 403,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (method === 'GET') {
+      try {
+        const config = await loadStarterCollectionsConfigFromDb(env.DB);
+        let starterCollections: unknown = null;
+        if (env.DB) {
+          const summary = await computeCatalogSummary(env.DB, false, 0).catch(() => undefined);
+          starterCollections = summary?.starterCollections ?? null;
+        }
+        return jsonResponse(
+          {
+            success: true,
+            config,
+            starterCollections,
+          },
+          200,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      } catch (err) {
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-starter-collections-get');
+      }
+    }
+
+    if (method === 'PUT' || method === 'POST') {
+      try {
+        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return jsonResponse(
+            { success: false, error: 'Invalid JSON payload for Starter Collections config.' },
+            400,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        const candidate =
+          body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+            ? body.config
+            : body;
+        const normalized = sanitizeStarterCollectionsConfig({
+          ...(candidate as Record<string, unknown>),
+          updatedAt: new Date().toISOString(),
+        });
+
+        if (!env.DB) {
+          return jsonResponse(
+            { success: false, error: 'D1 database unavailable.' },
+            503,
+            request,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
+
+        await ensureAppSettingsTable(env.DB);
+        const actor = session.email || session.userId || 'admin';
+        const serialized = JSON.stringify(normalized);
+
+        await env.DB.prepare(
+          `INSERT INTO app_settings (setting_key, setting_value, updated_by, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT(setting_key) DO UPDATE SET
+             setting_value = excluded.setting_value,
+             updated_by = excluded.updated_by,
+             updated_at = datetime('now')`
+        )
+          .bind(STARTER_COLLECTIONS_SETTING_KEY, serialized, actor)
+          .run();
+
+        await recordAdminActivityLog(env.DB, {
+          actor_email: actor,
+          action_type: 'UPDATE_STARTER_COLLECTIONS',
+          entity_type: 'settings',
+          entity_id: STARTER_COLLECTIONS_SETTING_KEY,
+          summary: `Updated Starter Collections (${normalized.enabled ? 'enabled' : 'hidden'}, ${normalized.collections.length} collections)`,
+        }).catch(() => {});
+
+        invalidatePublicCatalogMemoryCaches(env.DB);
+        const kvInvalidated = await invalidateAnimeKvCache(env, { resolveFromDb: false });
+        const freshSummary = await computeCatalogSummary(env.DB, false, 0).catch(() => undefined);
+
+        return jsonResponse(
+          {
+            success: true,
+            config: normalized,
+            cacheInvalidated: kvInvalidated,
+            starterCollections: freshSummary?.starterCollections ?? null,
+            message: 'Starter Collections saved and cached config refreshed!',
+          },
+          200,
+          request,
+          withCacheInvalidatedHeader(kvInvalidated, { 'Cache-Control': 'no-store' })
+        );
+      } catch (err) {
+        return safeInternalErrorResponse(jsonResponse, request, err, 'admin-starter-collections-put');
+      }
+    }
+
+    return jsonResponse(
+      { success: false, error: 'Method Not Allowed' },
+      405,
+      request,
+      { 'Cache-Control': 'no-store' }
+    );
   }
 
   return null;

@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   Settings,
   ShieldCheck,
+  Sparkles,
   Star,
   Terminal,
   TrendingUp,
@@ -200,6 +201,12 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
                     label: 'Franchise Builder',
                     sub: 'Anime Universe & Smart Watch Order',
                     icon: Layers,
+                  },
+                  {
+                    id: 'starter_collections',
+                    label: 'Starter Collections',
+                    sub: 'Explore pill strip rules, slugs & toggle',
+                    icon: Sparkles,
                   },
                 ] as const
               ).map((item) => {
