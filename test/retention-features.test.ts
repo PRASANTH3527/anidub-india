@@ -195,11 +195,11 @@ test('Story Card 3: renderAnimeStoryCardCanvas renders full dark-mode card clean
   assert.ok(drawnTexts.includes('anidub.in/anime/demon-slayer'));
 });
 
-test('Retention Wiring: CatalogView, NewDubsThisWeekStrip, and AnimeShareSheetModal integrate zero-D1 features cleanly', () => {
+test('Retention Wiring: CatalogView removes NewDubsThisWeekStrip carousel while keeping StarterCollectionsStrip and AnimeShareSheetModal', () => {
   const catalogSrc = read('src/components/CatalogView.tsx');
-  assert.ok(catalogSrc.includes('<NewDubsThisWeekStrip'));
+  assert.equal(catalogSrc.includes('<NewDubsThisWeekStrip'), false, 'New Dubs carousel must be removed from Explore (/)');
+  assert.ok(catalogSrc.includes('<StarterCollectionsStrip'));
   assert.ok(catalogSrc.includes('catalogAnimePool={searchCatalogSource}'));
-  assert.match(catalogSrc, /!\(effectiveSearch \|\| ''\)\.trim\(\) && \(\s*<NewDubsThisWeekStrip/);
 
   const stripSrc = read('src/components/NewDubsThisWeekStrip.tsx');
   assert.ok(stripSrc.includes('data-testid="new-dubs-this-week-strip"'));

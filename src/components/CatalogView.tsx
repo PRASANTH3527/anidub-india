@@ -75,7 +75,6 @@ import {
 
 const RecentlyViewedRow = lazy(() => import('./RecentlyViewedRow').then(m => ({ default: m.RecentlyViewedRow })));
 import { ContinueWatchingStrip } from './ContinueWatchingStrip';
-import { NewDubsThisWeekStrip } from './NewDubsThisWeekStrip';
 import { StarterCollectionsStrip } from './StarterCollectionsStrip';
 import {
   STARTER_COLLECTIONS,
@@ -2588,16 +2587,7 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
           />
         )}
 
-        {/* 6. ZERO-D1-COST "NEW DUBS THIS WEEK" HORIZONTAL POSTER STRIP */}
-        {!(effectiveSearch || '').trim() && (
-          <NewDubsThisWeekStrip
-            catalogAnimePool={searchCatalogSource}
-            preferredLanguage={selectedLanguage}
-            onSelectAnime={(anime) => handleSelectAnimeWithScrollSave(anime)}
-          />
-        )}
-
-        {/* 7. ZERO-D1-COST PAN-INDIAN "STARTER COLLECTIONS" STRIP */}
+        {/* 6. ZERO-D1-COST PAN-INDIAN "STARTER COLLECTIONS" STRIP */}
         {!(effectiveSearch || '').trim() && (
           <StarterCollectionsStrip
             catalogAnimePool={searchCatalogSource}

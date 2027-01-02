@@ -6,6 +6,7 @@
 import { parsePlatformList } from './dataNormalization';
 import { getEffectiveStatus } from './animeStatus';
 import { getNormalizedDubLanguages } from './dubDiscoveryFilters';
+import { normalizeCanonicalOttList } from './ottHub';
 
 export type StarterCollectionId =
   | 'free-youtube'
@@ -119,19 +120,95 @@ function isMovieFormat(anime: Record<string, any>): boolean {
   return t.includes('movie') || t.includes('film');
 }
 
+function matchesFreeYoutubeText(value: unknown): boolean {
+  if (!value) return false;
+  const text = String(value).toLowerCase();
+  return (
+    YOUTUBE_FREE_PATTERNS.some((pat) => text.includes(pat)) ||
+    text.includes('youtube.com') ||
+    text.includes('youtu.be')
+  );
+}
+
+function collectStructuredEntries(value: unknown): Record<string, any>[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is Record<string, any> => Boolean(item && typeof item === 'object'));
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item): item is Record<string, any> => Boolean(item && typeof item === 'object'));
+        }
+      } catch {
+        return [];
+      }
+    }
+  }
+  return [];
+}
+
 function isFreeYoutubeSource(anime: Record<string, any>): boolean {
-  const platforms = parsePlatformList(
-    anime.platforms ?? anime.platform ?? anime.streaming_links ?? anime.platform_links
-  ).map((p) => p.toLowerCase());
-  if (platforms.some((p) => YOUTUBE_FREE_PATTERNS.some((pat) => p.includes(pat)))) {
+  // 1. Canonical OTT list reads platform + platforms + platforms_data + streaming_partners together
+  const canonicalOtts = normalizeCanonicalOttList(anime);
+  if (canonicalOtts.some((p) => matchesFreeYoutubeText(p))) {
     return true;
   }
-  const rawPlatform = String(anime.platform || '').toLowerCase();
-  const rawUrl = String(anime.streamUrl ?? anime.watch_url ?? '').toLowerCase();
-  return (
-    YOUTUBE_FREE_PATTERNS.some((pat) => rawPlatform.includes(pat)) ||
-    rawUrl.includes('youtube.com') ||
-    rawUrl.includes('youtu.be')
+
+  // 2. Fallback raw multi-field platform list (handles streaming_links, platform_links, watch_links)
+  const rawPlatforms = parsePlatformList(
+    anime.platform,
+    anime.platforms,
+    anime.platforms_data ??
+      anime.streaming_partners ??
+      anime.streaming_links ??
+      anime.platform_links ??
+      anime.watch_links,
+    { defaultFallback: [] }
+  );
+  if (rawPlatforms.some((p) => matchesFreeYoutubeText(p))) {
+    return true;
+  }
+
+  // 3. Direct URL / text fields
+  if (
+    matchesFreeYoutubeText(anime.platform) ||
+    matchesFreeYoutubeText(anime.streamUrl) ||
+    matchesFreeYoutubeText(anime.stream_url) ||
+    matchesFreeYoutubeText(anime.watch_url) ||
+    matchesFreeYoutubeText(anime.watchUrl) ||
+    matchesFreeYoutubeText(anime.youtube_url) ||
+    matchesFreeYoutubeText(anime.official_url)
+  ) {
+    return true;
+  }
+
+  // 4. Structured platform entries & dub matrix rows (name, platform, url, link, watch_url)
+  const structuredLists = [
+    ...collectStructuredEntries(anime.platforms_data),
+    ...collectStructuredEntries(anime.platformsData),
+    ...collectStructuredEntries(anime.streaming_partners),
+    ...collectStructuredEntries(anime.platforms),
+    ...collectStructuredEntries(anime.streaming_links),
+    ...collectStructuredEntries(anime.platform_links),
+    ...collectStructuredEntries(anime.watch_links),
+    ...collectStructuredEntries(anime.dub_matrix),
+    ...collectStructuredEntries(anime.dubMatrix),
+  ];
+
+  return structuredLists.some(
+    (entry) =>
+      matchesFreeYoutubeText(entry.name) ||
+      matchesFreeYoutubeText(entry.platform) ||
+      matchesFreeYoutubeText(entry.platform_name) ||
+      matchesFreeYoutubeText(entry.platformName) ||
+      matchesFreeYoutubeText(entry.url) ||
+      matchesFreeYoutubeText(entry.watch_url) ||
+      matchesFreeYoutubeText(entry.watchUrl) ||
+      matchesFreeYoutubeText(entry.stream_url) ||
+      matchesFreeYoutubeText(entry.link)
   );
 }
 

@@ -479,7 +479,7 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
     <section
       data-testid="continue-watching-strip"
       aria-label="Continue Watching"
-      className="pt-1.5 pb-1 space-y-2"
+      className="pt-1 pb-0.5 space-y-1.5"
     >
       {/* Section Header */}
       <div className="flex items-center justify-between gap-2">
@@ -566,10 +566,10 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
                   }
                 }}
                 data-testid={`continue-watching-card-${item.key}`}
-                className="w-[258px] sm:w-[270px] shrink-0 snap-start rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 p-2.5 flex items-center gap-2.5 text-left shadow-sm transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer group select-none"
+                className="w-[238px] sm:w-[258px] shrink-0 snap-start rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 p-2 flex items-center gap-2 text-left shadow-sm transition-transform duration-150 active:scale-[0.97] motion-reduce:transition-none cursor-pointer group select-none"
               >
-                {/* Left: Small Rounded 2:3 Poster Thumbnail */}
-                <div className="w-13 h-[76px] rounded-xl overflow-hidden shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] relative">
+                {/* Left: Compact Rounded 2:3 Poster Thumbnail */}
+                <div className="w-11 h-[64px] rounded-lg overflow-hidden shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] relative">
                   <ContinueWatchingPoster
                     src={item.posterUrl}
                     title={item.title}
@@ -578,7 +578,7 @@ export const ContinueWatchingStrip: React.FC<ContinueWatchingStripProps> = ({
                 </div>
 
                 {/* Right: Title, Badge, Progress Label, Bar & +1 Ep Action */}
-                <div className="flex-1 min-w-0 flex flex-col justify-between h-[76px]">
+                <div className="flex-1 min-w-0 flex flex-col justify-between h-[64px]">
                   {/* Top Row: Title + Catalog/Private Badge */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-1.5">

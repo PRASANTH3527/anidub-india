@@ -57,12 +57,12 @@ export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = (
     <section
       aria-label="Pan-Indian Starter Collections"
       data-testid="starter-collections-strip"
-      className="pt-1.5 pb-0.5 space-y-1.5"
+      className="pt-1 pb-0 space-y-1"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-          <h2 className="text-[12px] sm:text-[13px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+          <h2 className="text-[11.5px] sm:text-[12.5px] font-extrabold text-[var(--text-primary)] tracking-tight truncate">
             Starter Collections
           </h2>
           <span className="hidden sm:inline text-[10.5px] font-semibold text-[var(--text-muted)]">
@@ -83,7 +83,7 @@ export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = (
         )}
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {STARTER_COLLECTIONS.map((col) => {
           const Icon = COLLECTION_ICON_MAP[col.id];
           const isActive = activeCollection === col.id;
@@ -96,7 +96,7 @@ export const StarterCollectionsStrip: React.FC<StarterCollectionsStripProps> = (
               aria-pressed={isActive}
               title={col.description}
               onClick={() => onSelectCollection(isActive ? null : col.id)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-[11px] border inline-flex items-center gap-1.5 text-[11.5px] sm:text-[12px] font-bold whitespace-nowrap transition-all shrink-0 cursor-pointer ${
+              className={`min-h-[34px] px-2.5 py-1 rounded-[10px] border inline-flex items-center gap-1.5 text-[11px] sm:text-[12px] font-bold whitespace-nowrap transition-all shrink-0 cursor-pointer ${
                 isActive
                   ? ACTIVE_COLOR_MAP[col.accentClass] || ACTIVE_COLOR_MAP.violet
                   : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40 text-[var(--text-primary)]'
