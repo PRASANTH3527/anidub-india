@@ -37,6 +37,7 @@ import {
   getEffectiveStatus,
 } from '../utils/animeStatus';
 import { evaluateAnimeDubCompleteness } from '../utils/dubDiscoveryFilters';
+import { buildCardQuickPeekData } from '../utils/cardQuickPeek';
 import { useTranslation } from 'react-i18next';
 
 export const TRENDING_VOTE_THRESHOLD = 100;
@@ -66,6 +67,9 @@ export interface AnimeCardData {
   platforms_data?: unknown;
   streaming_partners?: unknown;
   airing_platforms?: unknown;
+  dub_matrix?: unknown;
+  dubMatrix?: unknown;
+  mixed_entries?: unknown;
   type?: string;
   likesCount?: number;
 }
@@ -201,8 +205,67 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
   const [failedPosterSrc, setFailedPosterSrc] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState<number>(0);
   const [bookmarkPopped, setBookmarkPopped] = useState<boolean>(false);
+  const [quickPeekPos, setQuickPeekPos] = useState<{
+    top: number;
+    left: number;
+    side: 'right' | 'left';
+  } | null>(null);
+  const cardArticleRef = useRef<HTMLElement>(null);
+  const quickPeekTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
+
+  const clearQuickPeek = () => {
+    if (quickPeekTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(quickPeekTimerRef.current);
+      quickPeekTimerRef.current = null;
+    }
+    setQuickPeekPos(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (quickPeekTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(quickPeekTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!quickPeekPos) return;
+    const hideOnScroll = () => clearQuickPeek();
+    window.addEventListener('scroll', hideOnScroll, { passive: true });
+    return () => window.removeEventListener('scroll', hideOnScroll);
+  }, [quickPeekPos]);
+
+  const handleCardMouseEnter = () => {
+    if (typeof window === 'undefined' || menuOpen) return;
+    if (window.innerWidth < 1024) return;
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover)').matches) {
+      return;
+    }
+    if (quickPeekTimerRef.current !== null) {
+      window.clearTimeout(quickPeekTimerRef.current);
+    }
+    quickPeekTimerRef.current = window.setTimeout(() => {
+      quickPeekTimerRef.current = null;
+      const el = cardArticleRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const popoverW = 268;
+      const popoverH = 176;
+      const gutter = 12;
+      const fitsRight = rect.right + gutter + popoverW <= window.innerWidth - 12;
+      const left = fitsRight
+        ? rect.right + gutter
+        : Math.max(12, rect.left - gutter - popoverW);
+      const top = Math.max(
+        72,
+        Math.min(rect.top + 8, window.innerHeight - popoverH - 16)
+      );
+      setQuickPeekPos({ top, left, side: fitsRight ? 'right' : 'left' });
+    }, 350);
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -494,6 +557,10 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
     <>
       <div className={`h-full ${!isPriorityCard ? 'catalog-card-contain' : ''}`}>
         <article
+          ref={cardArticleRef}
+          onMouseEnter={handleCardMouseEnter}
+          onMouseLeave={clearQuickPeek}
+          onClickCapture={clearQuickPeek}
           data-testid="anime-card"
           className="group relative h-full flex flex-col rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/60 sm:hover:scale-[1.02] transition-transform duration-150 active:scale-[0.97] overflow-hidden motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
         >
@@ -783,6 +850,83 @@ const AnimeCardComponent: React.FC<AnimeCardProps> = ({
       </div>
 
       {mobileOverflowSheet}
+
+      {quickPeekPos &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const peek = buildCardQuickPeekData(anime as unknown as Record<string, unknown>);
+          return createPortal(
+            <div
+              role="tooltip"
+              data-testid="anime-card-quick-peek"
+              data-side={quickPeekPos.side}
+              style={{ top: quickPeekPos.top, left: quickPeekPos.left, width: 268 }}
+              className="hidden lg:block fixed z-[85] pointer-events-none rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-2xl p-3.5 space-y-2.5 animate-in fade-in duration-150"
+            >
+              <div className="space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="text-[13px] font-bold text-[var(--text-primary)] leading-snug line-clamp-2">
+                    {peek.title}
+                  </h4>
+                  {peek.ratingLabel && (
+                    <span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10.5px] font-bold text-amber-600 dark:text-amber-300 tabular-nums">
+                      <Star className="w-2.5 h-2.5 fill-current" />
+                      {peek.ratingLabel}
+                    </span>
+                  )}
+                </div>
+                {(peek.yearLabel || peek.episodesLabel) && (
+                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    {[peek.yearLabel, peek.episodesLabel].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+              </div>
+
+              {peek.coverageLine && (
+                <div className="space-y-1">
+                  <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                    Dub Coverage
+                  </div>
+                  <p
+                    data-testid="quick-peek-coverage"
+                    className="text-[11.5px] font-bold text-[var(--text-primary)] leading-snug"
+                  >
+                    {peek.coverageLine}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {peek.dubCutBadge && (
+                  <span
+                    data-testid="quick-peek-cut-badge"
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                      peek.dubCutBadge.kind === 'uncut-ott'
+                        ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/35'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
+                    }`}
+                  >
+                    {peek.dubCutBadge.label}
+                  </span>
+                )}
+                {peek.platforms.slice(0, 4).map((plat) => (
+                  <span
+                    key={plat.name}
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                      plat.isFree
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    {formatCompactCardPlatformLabel(plat.name)}
+                    {plat.isFree ? ' · Free' : ''}
+                  </span>
+                ))}
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
 
       {showReportModal && (
         <ReportModal

@@ -181,11 +181,21 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
         scoreCount,
         origin: currentOrigin,
       });
+      if (result.cancelled) {
+        setStoryCardState('idle');
+        return;
+      }
       setStoryCardState('saved');
+      const sizeKb =
+        typeof result.sizeBytes === 'number' && result.sizeBytes > 0
+          ? ` (${Math.max(1, Math.round(result.sizeBytes / 1024))} KB)`
+          : '';
       onShowToast?.(
-        result.usedPosterFallback
-          ? 'Saved 9:16 Story Card PNG! (Poster used clean fallback due to host CORS)'
-          : 'Saved 9:16 Story Card PNG for WhatsApp, Instagram & Telegram!',
+        result.shareMode === 'native-share'
+          ? `Ready to post 9:16 Story Card JPEG${sizeKb}!`
+          : result.usedPosterFallback
+            ? `Saved 9:16 Story Card JPEG${sizeKb}! (Poster used clean fallback due to host CORS)`
+            : `Saved 9:16 Story Card JPEG${sizeKb} for WhatsApp Status & Instagram Stories!`,
         'success'
       );
       window.setTimeout(() => {
@@ -193,7 +203,7 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
       }, 2400);
     } catch {
       setStoryCardState('idle');
-      onShowToast?.('Could not generate Story Card PNG. Please try again.', 'error');
+      onShowToast?.('Could not generate Story Card. Please try again.', 'error');
     }
   };
 
@@ -380,9 +390,9 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
               <span className="min-w-0">
                 <span className="block leading-tight truncate">
                   {storyCardState === 'generating'
-                    ? 'Generating Story Card PNG...'
+                    ? 'Preparing Story Card JPEG...'
                     : storyCardState === 'saved'
-                      ? 'Story Card Saved!'
+                      ? 'Story Card Ready!'
                       : 'Download Story Card (9:16)'}
                 </span>
                 <span
@@ -392,7 +402,7 @@ export const AnimeShareSheetModal: React.FC<AnimeShareSheetModalProps> = ({
                       : 'text-zinc-300/85'
                   }`}
                 >
-                  Dark-mode PNG for Instagram, WhatsApp &amp; Telegram
+                  Crisp JPEG for 1-tap WhatsApp Status &amp; Instagram Stories
                 </span>
               </span>
             </span>

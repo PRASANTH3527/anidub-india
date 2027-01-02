@@ -1343,7 +1343,7 @@ export const LiveChat: React.FC<LiveChatProps> = ({
 
   const isDubRadarRoom = useMemo(() => {
     const lower = String(room || '').trim().toLowerCase();
-    return lower === 'dubradar' || lower === 'dub-radar';
+    return lower === 'dub_radar' || lower === 'dubradar' || lower === 'dub-radar';
   }, [room]);
 
   const dubRadarCatalogMessages = useMemo(() => {

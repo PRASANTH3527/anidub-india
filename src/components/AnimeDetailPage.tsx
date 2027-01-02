@@ -1350,6 +1350,11 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         : currentSeasonMaxEpisodes ?? null;
     const numericId = Number(anime.id);
 
+    if (totalWatchedAcrossSeasons > 0 && (overrideStatus || !personalWatchStatus || personalWatchStatus === 'Plan to Watch')) {
+      setPersonalWatchStatus(effectiveStatus);
+      writePersonalWatchStatus(anime.id, effectiveStatus, storage);
+    }
+
     if (Number.isInteger(numericId) && numericId > 0) {
       saveAnimeWatchProgress(
         numericId,
@@ -1379,6 +1384,13 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         // Ignore storage errors
       }
       dispatchProgressSynced({ source: 'detail-update', animeId: numericId });
+    }
+
+    if (totalWatchedAcrossSeasons > 0) {
+      onUpdateStatus?.(anime.id, effectiveStatus);
+      if (!isInWatchlist) {
+        onToggleWatchlist(anime.id);
+      }
     }
 
     if (user?.id && Number.isInteger(numericId) && numericId > 0) {
@@ -1589,7 +1601,39 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       anime.episodesCount && anime.episodesCount > 0
         ? anime.episodesCount
         : currentSeasonMaxEpisodes ?? null;
+    const completedEpisodeCount =
+      nextStatus === 'Completed' && totalKnown && totalKnown > 0
+        ? Math.max(totalWatched, totalKnown)
+        : totalWatched;
     if (Number.isInteger(numericId) && numericId > 0) {
+      if (nextStatus === 'Completed' && totalKnown && totalKnown > 0) {
+        try {
+          if (storage) {
+            const legacyProgress = JSON.parse(storage.getItem('anime_progress') || '{}');
+            legacyProgress[String(numericId)] = completedEpisodeCount;
+            storage.setItem('anime_progress', JSON.stringify(legacyProgress));
+
+            const seasonProgressAll = JSON.parse(storage.getItem('anime_season_progress_v2') || '{}');
+            seasonProgressAll[String(numericId)] = {
+              ...(seasonProgressAll[String(numericId)] && typeof seasonProgressAll[String(numericId)] === 'object'
+                ? seasonProgressAll[String(numericId)]
+                : {}),
+              [selectedProgressSeason]: completedEpisodeCount,
+            };
+            storage.setItem('anime_season_progress_v2', JSON.stringify(seasonProgressAll));
+
+            const filledBySeason: Record<number, number[]> = { ...watchedEpisodesBySeason };
+            filledBySeason[selectedProgressSeason] = Array.from(
+              { length: completedEpisodeCount },
+              (_, idx) => idx + 1
+            );
+            setWatchedEpisodesBySeason(filledBySeason);
+            writeStoredWatchedEpisodesBySeason(anime.id, filledBySeason, storage);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
       setAnimeLibraryStatus(
         numericId,
         watchlistStatusToLibraryStatus(nextStatus),
@@ -1601,7 +1645,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         {
           animeId: numericId,
           season: selectedProgressSeason,
-          episode: nextStatus === 'Completed' && totalKnown ? Math.max(totalWatched, totalKnown) : totalWatched,
+          episode: completedEpisodeCount,
           totalEpisodes: totalKnown,
           completed: nextStatus === 'Completed',
         },
@@ -2460,7 +2504,7 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
       data-testid="anime-detail-page"
       className={
         asPage
-          ? 'w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24'
+          ? 'w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-36 lg:pb-24'
           : 'relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-5xl max-h-[92vh] overflow-x-clip bg-[var(--bg-canvas)] rounded-t-[20px] sm:rounded-[20px] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col animate-sheet-up'
       }
     >
@@ -5223,6 +5267,123 @@ export const AnimeDetailPage: React.FC<AnimeDetailPageProps> = ({
         }
         onShowToast={onShowToast}
       />
+
+      {/* Sticky 52px Mobile Thumb-Zone Bottom Bar (Watch Free / Watch on OTT, Save, +1 Ep) */}
+      {asPage &&
+        (() => {
+          const primaryFreeCard = partitionedWatchCards.freeCards[0] || null;
+          const primarySubCard = partitionedWatchCards.subscriptionCards[0] || null;
+          const primaryTvCard = partitionedWatchCards.tvBroadcastCards[0] || null;
+          const primaryCard = primaryFreeCard || primarySubCard || primaryTvCard;
+          const primaryUrl = primaryCard?.entry?.directUrl || '';
+          const isFreeCta = Boolean(primaryFreeCard);
+          const primaryLabel = isFreeCta
+            ? 'Watch Free'
+            : primarySubCard
+              ? `Watch on ${primarySubCard.name}`
+              : primaryTvCard
+                ? `On ${primaryTvCard.name}`
+                : 'Where to Watch';
+          const canPlusOne =
+            !episodeStats.isCompleted &&
+            !(seasonReleaseInfo.isRestricted && allReleasedWatched);
+
+          return (
+            <div
+              data-testid="detail-mobile-sticky-bar"
+              role="region"
+              aria-label="Quick anime actions"
+              style={{ bottom: 'calc(58px + env(safe-area-inset-bottom, 0px))' }}
+              className="lg:hidden fixed inset-x-0 z-40 h-[52px] px-3 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] shadow-[0_-4px_16px_rgba(0,0,0,0.22)] flex items-center gap-2"
+            >
+              {primaryUrl ? (
+                <a
+                  href={primaryUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="mobile-sticky-watch-cta"
+                  className={`flex-1 min-w-0 h-[40px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] ${
+                    isFreeCta
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)]'
+                  }`}
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{primaryLabel}</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePrimaryWhereToWatchClick}
+                  data-testid="mobile-sticky-watch-cta"
+                  className={`flex-1 min-w-0 h-[40px] px-3.5 rounded-xl font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                    isFreeCta
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on-primary)]'
+                  }`}
+                >
+                  <Tv className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{primaryLabel}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  setWatchlistPopped(true);
+                  onToggleWatchlist(anime.id, e);
+                }}
+                aria-pressed={isInWatchlist}
+                aria-label={isInWatchlist ? 'Remove from saved library' : 'Save to library'}
+                data-testid="mobile-sticky-save-btn"
+                className={`min-w-[70px] h-[40px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${
+                  isInWatchlist
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/50 text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                }`}
+              >
+                <Heart
+                  className={`w-3.5 h-3.5 shrink-0 ${isInWatchlist ? 'fill-current' : ''}`}
+                />
+                <span>{isInWatchlist ? 'Saved' : 'Save'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!canPlusOne}
+                onClick={() => {
+                  setPlusOnePopped(true);
+                  handleIncrementNextEpisode();
+                }}
+                aria-label={
+                  canPlusOne
+                    ? episodeStats.nextEpisode
+                      ? `Log episode ${episodeStats.nextEpisode} watched`
+                      : 'Log next episode watched'
+                    : 'All available episodes watched'
+                }
+                data-testid="mobile-sticky-plus-one-btn"
+                className={`min-w-[68px] h-[40px] px-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-transform duration-150 active:scale-[0.97] cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  !canPlusOne
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+                }`}
+              >
+                {canPlusOne ? (
+                  <>
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>+1 Ep</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Done</span>
+                  </>
+                )}
+              </button>
+            </div>
+          );
+        })()}
     </div>
   );
 

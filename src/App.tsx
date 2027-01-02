@@ -101,6 +101,7 @@ const LanguageLandingView = lazy(() => import('./components/LanguageLandingView'
 const SeoDubHubView = lazy(() => import('./components/SeoDubHubView').then(m => ({ default: m.SeoDubHubView })));
 const LegalPage = lazy(() => import('./components/LegalPage').then(m => ({ default: m.LegalPage })));
 const CompareAnimeModal = lazy(() => import('./components/CompareAnimeModal').then(m => ({ default: m.CompareAnimeModal })));
+const CommandPaletteModal = lazy(() => import('./components/CommandPaletteModal').then(m => ({ default: m.CommandPaletteModal })));
 
 
 
@@ -172,6 +173,7 @@ export default function App() {
   const [rouletteActiveFilters, setRouletteActiveFilters] = useState<ExploreActiveFilters | undefined>(undefined);
   const [isCollectionOpen, setIsCollectionOpen] = useState(false);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [compareInitialAnime, setCompareInitialAnime] = useState<any | null>(null);
   const [catalogList, setCatalogList] = useState<any[]>([]);
   const [fullCatalogIndex, setFullCatalogIndex] = useState<any[]>([]);
@@ -231,6 +233,33 @@ export default function App() {
     } finally {
       setIsFullCatalogIndexLoading(false);
     }
+  }, []);
+
+  // Global Desktop Command Palette shortcuts (Cmd/Ctrl + K toggles; / opens when not typing)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleGlobalCommandKey = (e: KeyboardEvent) => {
+      if (window.location.pathname.startsWith('/admin')) return;
+      const keyLower = String(e.key || '').toLowerCase();
+      if (e.repeat) return;
+      const isCmdK = (e.metaKey || e.ctrlKey) && !e.altKey && keyLower === 'k';
+      if (isCmdK) {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (keyLower === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = String(target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        setIsCommandPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalCommandKey);
+    return () => window.removeEventListener('keydown', handleGlobalCommandKey);
   }, []);
 
   // Lazy-load lightweight full catalog index strictly on demand (never eagerly on Explore, Schedule, Hub, or Profile)
@@ -1560,6 +1589,7 @@ export default function App() {
           currentLang={currentLang}
           setCurrentLang={setCurrentLang}
           hideMobileBottomNav={activeTab === 'chat' && isMobileChatRoomFullScreen}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         />
       )}
 
@@ -2235,6 +2265,45 @@ export default function App() {
 
       {/* 7. Global Searchable Website Language Selector Sheet / Modal */}
       <LanguageSelector />
+
+      {/* 8. Desktop Global Command Palette (Cmd/Ctrl + K or /) */}
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            catalogList={fullCatalogIndex.length > 0 ? fullCatalogIndex : catalogList}
+            onRequestCatalogIndex={() => {
+              void ensureFullCatalogIndex();
+            }}
+            onSelectAnime={(anime) => {
+              const idOrSlug = anime.slug || anime.id;
+              if (idOrSlug !== undefined && idOrSlug !== null) {
+                handleOpenAnime(idOrSlug);
+              }
+            }}
+            onNavigateRoute={(routePath, navTab) => {
+              if (navTab) {
+                handleNavigateTab(navTab);
+              } else {
+                handleNavigateDubHub(routePath);
+              }
+            }}
+            onApplyOttFilter={(ottFilter) => {
+              const params = new URLSearchParams();
+              if (ottFilter.freeLegal) params.set('freeLegal', 'true');
+              if (ottFilter.platform) params.set('platform', ottFilter.platform);
+              const qs = params.toString();
+              const nextUrl = qs ? `/?${qs}` : '/';
+              if (typeof window !== 'undefined') {
+                window.history.pushState({}, '', nextUrl);
+                handleNavigateTab('explore');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

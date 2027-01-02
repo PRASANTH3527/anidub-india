@@ -102,6 +102,8 @@ function extractGenreTokens(anime: Record<string, any>): string[] {
 
 function extractEpisodeTotal(anime: Record<string, any>): number {
   const raw =
+    anime.episodes_count ??
+    anime.episodesCount ??
     anime.episodes ??
     anime.totalEpisodes ??
     anime.total_episodes ??
@@ -155,7 +157,7 @@ export function matchesStarterCollection(
     case 'weekend-binge': {
       if (isMovieFormat(anime)) return false;
       const eps = extractEpisodeTotal(anime);
-      return eps >= 6 && eps <= 13;
+      return eps >= 10 && eps <= 13;
     }
 
     case 'completed-shonen': {

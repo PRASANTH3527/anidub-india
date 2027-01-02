@@ -880,17 +880,48 @@ function pickBestDubMatrixRow(
   const rows = rawMatrix.filter((r) => r && typeof r === 'object') as DubMatrixEntryLike[];
   if (rows.length === 0) return null;
 
+  const LANGUAGE_ALIAS_TO_CODE: Record<string, string> = {
+    hindi: 'hi',
+    hi: 'hi',
+    tamil: 'ta',
+    ta: 'ta',
+    telugu: 'te',
+    te: 'te',
+    malayalam: 'ml',
+    ml: 'ml',
+    kannada: 'kn',
+    kn: 'kn',
+    bengali: 'bn',
+    bn: 'bn',
+    marathi: 'mr',
+    mr: 'mr',
+    gujarati: 'gu',
+    gu: 'gu',
+    punjabi: 'pa',
+    pa: 'pa',
+    english: 'en',
+    en: 'en',
+    japanese: 'ja',
+    ja: 'ja',
+  };
+
   const platLower = String(platformName || '').trim().toLowerCase();
-  const langSet = new Set(
-    (platformLanguages || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean)
-  );
+  const langSet = new Set<string>();
+  for (const rawLang of platformLanguages || []) {
+    const clean = String(rawLang || '').trim().toLowerCase();
+    if (!clean) continue;
+    langSet.add(clean);
+    const mapped = LANGUAGE_ALIAS_TO_CODE[clean];
+    if (mapped) langSet.add(mapped);
+  }
 
   const scoreRow = (row: DubMatrixEntryLike): number => {
     let score = 0;
     const seasonNum = Number(row.season_number) || 1;
     const status = String(row.availability_status || '').trim().toLowerCase();
     const rowPlat = String(row.platform_name || '').trim().toLowerCase();
-    const rowLang = String(row.language_code || '').trim().toLowerCase();
+    const rowLangRaw = String(row.language_code || '').trim().toLowerCase();
+    const rowLang = LANGUAGE_ALIAS_TO_CODE[rowLangRaw] || rowLangRaw;
     const dubbed = Number(row.dubbed_episodes) || 0;
     const total = Number(row.total_episodes) || 0;
 
@@ -902,7 +933,7 @@ function pickBestDubMatrixRow(
     if (platLower && rowPlat && (rowPlat.includes(platLower) || platLower.includes(rowPlat))) {
       score += 30;
     }
-    if (langSet.size > 0 && rowLang && langSet.has(rowLang)) {
+    if (langSet.size > 0 && rowLang && (langSet.has(rowLang) || langSet.has(rowLangRaw))) {
       score += 25;
     }
     if (dubbed > 0) score += 15;
@@ -1153,15 +1184,25 @@ export function resolveScheduleEpisodeRelease(params: {
         source = 'airingStartDate';
       }
     }
-    if (
+    const hasAuthoritativeCap =
+      (matrixDubbedEpisodes !== null &&
+        totalEpisodes !== null &&
+        matrixDubbedEpisodes < totalEpisodes) ||
+      (platformCurrentEpisode !== null &&
+        totalEpisodes !== null &&
+        platformCurrentEpisode < totalEpisodes);
+    const shouldPreferExplicitEpisode =
       verifiedExplicitEpisode !== null &&
-      dayInfo.isToday &&
-      (calculatedEp === null || verifiedExplicitEpisode > calculatedEp)
-    ) {
+      (calculatedEp === null ||
+        (dayInfo.isToday && verifiedExplicitEpisode > calculatedEp) ||
+        (hasAuthoritativeCap &&
+          calculatedEp >= (totalEpisodes as number) &&
+          verifiedExplicitEpisode < (totalEpisodes as number)));
+    if (shouldPreferExplicitEpisode) {
       calculatedEp = verifiedExplicitEpisode;
       calculatedEpEnd =
         epsPerAir > 1
-          ? Math.max(verifiedExplicitEpisode, calculatedEpEnd ?? verifiedExplicitEpisode)
+          ? Math.max(verifiedExplicitEpisode, Math.min(calculatedEpEnd ?? verifiedExplicitEpisode, verifiedExplicitEpisode + epsPerAir - 1))
           : verifiedExplicitEpisode;
       source =
         platformCurrentEpisode !== null || animeCurrentEpisode !== null

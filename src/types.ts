@@ -319,7 +319,9 @@ export function normalizeWatchlistProp(
 
   let statusMap: Record<string, WatchlistStatus> = {};
   try {
-    statusMap = JSON.parse(localStorage.getItem('anidub_watchlist_status_v2') || '{}');
+    const personalMap = JSON.parse(localStorage.getItem('anime_personal_watch_status_v1') || '{}');
+    const v2Map = JSON.parse(localStorage.getItem('anidub_watchlist_status_v2') || '{}');
+    statusMap = { ...personalMap, ...v2Map };
   } catch {
     statusMap = {};
   }
@@ -350,7 +352,7 @@ export function normalizeWatchlistProp(
             (entry as any).episodes_count !== undefined ||
             (entry as any).episodesCount !== undefined
         );
-        const rawStatus = (entry as any).watchStatus || statusMap[id];
+        const rawStatus = statusMap[id] || (entry as any).watchStatus;
         const validStatuses: WatchlistStatus[] = [
           'Watching',
           'Completed',

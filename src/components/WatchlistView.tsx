@@ -14,7 +14,7 @@ import { ConfirmDialog, LibraryPageSkeleton } from './ui/EclipseState';
 import { normalizeDubSeasonBreakdowns } from '../utils/dubProgress';
 import { cloudflareApi } from '../services/cloudflareApi';
 import { getClerkSessionToken } from '../lib/clerk';
-import { saveAnimeWatchProgress } from '../utils/watchProgress';
+import { getAllWatchProgress, saveAnimeWatchProgress } from '../utils/watchProgress';
 import { reconcileWatchlistCardStatus, setAnimeLibraryStatus } from '../utils/libraryStatus';
 import { StatusDropdownSelect } from './details/StatusDropdownSelect';
 import {
@@ -318,7 +318,16 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
             (acc, val) => acc + (Number(val) || 0),
             0
           );
-          if (sum > 0) merged[animeId] = sum;
+          if (sum > 0) merged[animeId] = Math.max(Number(merged[animeId]) || 0, sum);
+        }
+      }
+      const cfProgress = getAllWatchProgress(localStorage, userId);
+      for (const [animeId, entry] of Object.entries(cfProgress)) {
+        const ep = Number(entry?.episode) || 0;
+        const total = Number(entry?.totalEpisodes) || 0;
+        const effectiveEp = entry?.completed && total > 0 ? Math.max(ep, total) : ep;
+        if (effectiveEp > 0) {
+          merged[animeId] = Math.max(Number(merged[animeId]) || 0, effectiveEp);
         }
       }
       setProgressMap(merged);
@@ -341,21 +350,31 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   // Normalize watchlist items and enrich with catalog data
   const enrichedItems = useMemo(() => {
     const { items, animePool } = normalizeWatchlistProp(watchlist, animeListProp || catalogList);
+    const cfProgress =
+      typeof localStorage !== 'undefined' ? getAllWatchProgress(localStorage, userId) : {};
     return items
       .map((item) => {
         const anime = animePool.find((a) => String(a.id) === String(item.id));
         if (!anime) return null;
-        const watched = progressMap[anime.id] ?? 0;
+        const cfEntry = cfProgress[Number(anime.id)];
         const seasons = normalizeDubSeasonBreakdowns(anime);
         const totalVerifiedEpisodes =
           anime.episodesCount && anime.episodesCount > 0
             ? anime.episodesCount
             : seasons.reduce((acc: number, s) => acc + (s.totalEpisodes || 0), 0) || null;
-        const effectiveStatus = reconcileWatchlistCardStatus(
-          item.status,
-          watched,
-          totalVerifiedEpisodes
-        );
+        const rawWatched = progressMap[anime.id] ?? 0;
+        const watched =
+          cfEntry?.completed && totalVerifiedEpisodes && totalVerifiedEpisodes > 0
+            ? Math.max(rawWatched, totalVerifiedEpisodes)
+            : Math.max(rawWatched, Number(cfEntry?.episode) || 0);
+        const effectiveStatus =
+          item.status === 'Completed' && cfEntry?.completed
+            ? 'Completed'
+            : reconcileWatchlistCardStatus(
+                item.status,
+                watched,
+                totalVerifiedEpisodes
+              );
         return {
           ...item,
           status: effectiveStatus,
@@ -365,7 +384,7 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [watchlist, animeListProp, catalogList, progressMap, localStatusVersion]);
+  }, [watchlist, animeListProp, catalogList, progressMap, localStatusVersion, userId]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { All: enrichedItems.length };

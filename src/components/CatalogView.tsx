@@ -38,6 +38,9 @@ import type { SupportedLanguage } from '../utils/i18n';
 import {
   CANONICAL_OTT_FILTER_OPTIONS,
   calculateSubscriptionCoverage,
+  isFreeLegalStreaming,
+  isTvBroadcastOnly,
+  matchesSelectedPlatforms,
   readSaveMyOttsPreference,
   writeSaveMyOttsPreference,
 } from '../utils/ottHub';
@@ -64,6 +67,7 @@ import { useVoiceSearch } from '../hooks/useVoiceSearch';
 import { VoiceVisualizer } from './VoiceVisualizer';
 import { MicPermissionBottomSheet } from './MicPermissionBottomSheet';
 import {
+  isPurelyUpcomingAnime,
   resolveExploreDisplayCounts,
   shouldExcludePurelyUpcomingForStatusFilter,
 } from '../utils/animeStatus';
@@ -1312,11 +1316,59 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     }
 
     if (isWatchTogetherActive) {
+      const excludeUpcoming = shouldExcludePurelyUpcomingForStatusFilter(selectedStatus);
       const sourceForAnd = activeStarterCollection
         ? baseList
         : normalizeBatchItems(
             searchCatalogSource.length > 0 ? searchCatalogSource : rawAnimeList
-          );
+          ).filter((item) => {
+            if (!item) return false;
+            if (excludeUpcoming && isPurelyUpcomingAnime(item as unknown as Record<string, unknown>)) {
+              return false;
+            }
+            if (selectedGenre !== 'All Genres') {
+              const gStr = String((item as any).genres || (item as any).genre || '').toLowerCase();
+              if (!gStr.includes(selectedGenre.toLowerCase())) return false;
+            }
+            if (selectedType !== 'All Types') {
+              const itemType = String((item as any).type || 'TV Series').toLowerCase();
+              const targetType = selectedType.toLowerCase();
+              if (targetType === 'movies' || targetType === 'movie') {
+                if (!itemType.includes('movie')) return false;
+              } else if (!itemType.includes(targetType)) {
+                return false;
+              }
+            }
+            if (minRating > 0 && (Number((item as any).rating) || 0) < minRating) {
+              return false;
+            }
+            if (episodeLength !== 'any') {
+              const eps = Number((item as any).episodesCount ?? (item as any).episodes_count ?? (item as any).episodes ?? 0);
+              if (episodeLength === '1-13' && !(eps >= 1 && eps <= 13)) return false;
+              if (episodeLength === '14-26' && !(eps >= 14 && eps <= 26)) return false;
+              if (episodeLength === '27-100' && !(eps >= 27 && eps <= 100)) return false;
+              if (episodeLength === '100+' && !(eps >= 100)) return false;
+            }
+            if (freeLegalOnly && !isFreeLegalStreaming(item as unknown as Record<string, unknown>)) {
+              return false;
+            }
+            if (tvBroadcastOnly && !isTvBroadcastOnly(item as unknown as Record<string, unknown>)) {
+              return false;
+            }
+            if (
+              selectedPlatform !== 'All Platforms' &&
+              !matchesSelectedPlatforms(item as unknown as Record<string, unknown>, [selectedPlatform])
+            ) {
+              return false;
+            }
+            if (
+              activeSubscriptionPlatforms.length > 0 &&
+              !matchesSelectedPlatforms(item as unknown as Record<string, unknown>, activeSubscriptionPlatforms)
+            ) {
+              return false;
+            }
+            return true;
+          });
       const filtered = filterCatalogByDiscoveryToggles(sourceForAnd, {
         completeDubsOnly: fullyDubbedOnly,
         targetLanguage: watchTogetherLanguages[0] || selectedLanguage,
@@ -1343,6 +1395,15 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
     normalizeBatchItems,
     watchTogetherLanguages,
     selectedLanguage,
+    selectedStatus,
+    selectedGenre,
+    selectedType,
+    selectedPlatform,
+    activeSubscriptionPlatforms,
+    freeLegalOnly,
+    tvBroadcastOnly,
+    minRating,
+    episodeLength,
     effectiveSearch,
   ]);
 
@@ -1988,37 +2049,78 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
 
                 {/* 2. DUB LANGUAGES (Balanced Grid Pills) */}
                 <section className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                    {t('explore:filterSheet.dubLanguages', 'Dub Languages')}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      {t('explore:filterSheet.dubLanguages', 'Dub Languages')}
+                    </div>
+                    {watchTogetherEnabled && watchTogetherLanguages.length > 0 && (
+                      <span className="text-[11px] font-semibold text-[var(--accent-hover)]">
+                        {`${watchTogetherLanguages.length} selected (AND)`}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {languageRailPills.map((langItem) => {
-                      const active =
-                        selectedLanguage.toLowerCase() === langItem.value.toLowerCase() ||
-                        (selectedLanguage === 'All' && langItem.value === 'All');
-                      const sheetLangLabel =
-                        langItem.value === 'All'
-                          ? t('common:all', 'All')
-                          : t(`common:languages.${langItem.value.toLowerCase()}`, langItem.label);
-                      return (
-                        <button
-                          key={`sheet_lang_${langItem.value}`}
-                          type="button"
-                          onClick={() => setSelectedLanguage(langItem.value)}
-                          aria-pressed={active}
-                          className={`min-h-[42px] min-w-[74px] px-4 py-2 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center ${
-                            active
-                              ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
-                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
-                          }`}
-                        >
-                          {sheetLangLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Single unified language row: multi-select when AND is ON, single-select when OFF */}
+                  {!watchTogetherEnabled ? (
+                    <div className="flex flex-wrap gap-2">
+                      {languageRailPills.map((langItem) => {
+                        const active =
+                          selectedLanguage.toLowerCase() === langItem.value.toLowerCase() ||
+                          (selectedLanguage === 'All' && langItem.value === 'All');
+                        const sheetLangLabel =
+                          langItem.value === 'All'
+                            ? t('common:all', 'All')
+                            : t(`common:languages.${langItem.value.toLowerCase()}`, langItem.label);
+                        return (
+                          <button
+                            key={`sheet_lang_${langItem.value}`}
+                            type="button"
+                            onClick={() => setSelectedLanguage(langItem.value)}
+                            aria-pressed={active}
+                            className={`min-h-[42px] min-w-[74px] px-4 py-2 rounded-full text-xs font-semibold border transition-transform duration-150 active:scale-[0.97] tab-pill-transition motion-reduce:transition-none cursor-pointer inline-flex items-center justify-center ${
+                              active
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
+                                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+                            }`}
+                          >
+                            {sheetLangLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 pt-0.5" data-testid="watch-together-lang-group">
+                      {WATCH_TOGETHER_LANGUAGES.map((langName) => {
+                        const isSelected = watchTogetherLanguages.some(
+                          (l) => l.toLowerCase() === langName.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={`wt_lang_${langName}`}
+                            type="button"
+                            aria-pressed={isSelected}
+                            data-testid={`watch-together-lang-${langName.toLowerCase()}`}
+                            onClick={() => {
+                              setWatchTogetherLanguages((prev) =>
+                                prev.some((l) => l.toLowerCase() === langName.toLowerCase())
+                                  ? prev.filter((l) => l.toLowerCase() !== langName.toLowerCase())
+                                  : [...prev, langName]
+                              );
+                            }}
+                            className={`min-h-[42px] px-3.5 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                              isSelected
+                                ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
+                                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            <span>{langName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {/* Watch Together (AND) Multi-Language Discovery Toggle */}
-                  <div className="pt-2 space-y-2">
+                  <div className="pt-1.5">
                     <button
                       type="button"
                       role="switch"
@@ -2027,8 +2129,10 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                       onClick={() => {
                         setWatchTogetherEnabled((prev) => {
                           const next = !prev;
-                          if (next && watchTogetherLanguages.length === 0 && selectedLanguage !== 'All') {
-                            setWatchTogetherLanguages([selectedLanguage]);
+                          if (next) {
+                            if (watchTogetherLanguages.length === 0 && selectedLanguage !== 'All') {
+                              setWatchTogetherLanguages([selectedLanguage]);
+                            }
                           }
                           return next;
                         });
@@ -2058,39 +2162,6 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
                         />
                       </span>
                     </button>
-
-                    {watchTogetherEnabled && (
-                      <div className="flex flex-wrap gap-2 pt-0.5" data-testid="watch-together-lang-group">
-                        {WATCH_TOGETHER_LANGUAGES.map((langName) => {
-                          const isSelected = watchTogetherLanguages.some(
-                            (l) => l.toLowerCase() === langName.toLowerCase()
-                          );
-                          return (
-                            <button
-                              key={`wt_lang_${langName}`}
-                              type="button"
-                              aria-pressed={isSelected}
-                              data-testid={`watch-together-lang-${langName.toLowerCase()}`}
-                              onClick={() => {
-                                setWatchTogetherLanguages((prev) =>
-                                  prev.some((l) => l.toLowerCase() === langName.toLowerCase())
-                                    ? prev.filter((l) => l.toLowerCase() !== langName.toLowerCase())
-                                    : [...prev, langName]
-                                );
-                              }}
-                              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                                isSelected
-                                  ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] border-[var(--accent-hover)] font-bold'
-                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50'
-                              }`}
-                            >
-                              {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                              <span>{langName}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
                 </section>
 

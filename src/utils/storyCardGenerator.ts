@@ -10,6 +10,10 @@ import { SITE_ORIGIN } from './seoMeta';
 
 export const STORY_CARD_WIDTH = 1080;
 export const STORY_CARD_HEIGHT = 1920;
+export const STORY_CARD_JPEG_MIME = 'image/jpeg';
+export const STORY_CARD_JPEG_QUALITY = 0.86;
+export const STORY_CARD_JPEG_FALLBACK_QUALITY = 0.78;
+export const STORY_CARD_MAX_BYTES = 450 * 1024;
 
 export interface AnimeStoryCardInput {
   title: string;
@@ -43,6 +47,138 @@ export interface StoryCardExportResult {
   usedPosterFallback: boolean;
   width: number;
   height: number;
+  mimeType?: 'image/jpeg' | 'image/png';
+  sizeBytes?: number;
+  shareMode?: 'native-share' | 'download';
+  cancelled?: boolean;
+}
+
+export function toJpegFilename(filename: string): string {
+  const clean = String(filename || 'anidub-story.jpg').trim();
+  if (/\.jpe?g$/i.test(clean)) return clean;
+  if (/\.[a-z0-9]+$/i.test(clean)) {
+    return clean.replace(/\.[a-z0-9]+$/i, '.jpg');
+  }
+  return `${clean}.jpg`;
+}
+
+export function canNavigatorShareFiles(file: File): boolean {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  if (typeof navigator.canShare === 'function') {
+    try {
+      return Boolean(navigator.canShare({ files: [file] }));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function encodeCanvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality = STORY_CARD_JPEG_QUALITY
+): Promise<Blob | null> {
+  return await new Promise((resolve) => {
+    try {
+      canvas.toBlob((b) => resolve(b), STORY_CARD_JPEG_MIME, quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function triggerBrowserDownload(
+  blob: Blob | null,
+  canvas: HTMLCanvasElement,
+  filename: string
+): void {
+  const link = document.createElement('a');
+  link.download = filename;
+
+  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  } else {
+    link.href = canvas.toDataURL(STORY_CARD_JPEG_MIME, STORY_CARD_JPEG_QUALITY);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+}
+
+/**
+ * Exports a 9:16 HTML5 <canvas> as a crisp JPEG (quality 0.86, stepping down once to 0.78
+ * if larger than 450 KB) and invokes 1-tap navigator.share({ files }) on supported mobile
+ * browsers with automatic download fallback.
+ */
+export async function exportCanvasAsJpegAndShare(
+  canvas: HTMLCanvasElement,
+  options: {
+    filename: string;
+    title: string;
+    text: string;
+    usedPosterFallback?: boolean;
+  }
+): Promise<StoryCardExportResult> {
+  const jpegFilename = toJpegFilename(options.filename);
+  let blob = await encodeCanvasToJpegBlob(canvas, STORY_CARD_JPEG_QUALITY);
+
+  if (blob && blob.size > STORY_CARD_MAX_BYTES) {
+    const compactBlob = await encodeCanvasToJpegBlob(canvas, STORY_CARD_JPEG_FALLBACK_QUALITY);
+    if (compactBlob && compactBlob.size < blob.size) {
+      blob = compactBlob;
+    }
+  }
+
+  let shareMode: 'native-share' | 'download' = 'download';
+  let cancelled = false;
+  let sharedSuccessfully = false;
+
+  if (blob && typeof File !== 'undefined') {
+    const file = new File([blob], jpegFilename, {
+      type: STORY_CARD_JPEG_MIME,
+      lastModified: Date.now(),
+    });
+    if (canNavigatorShareFiles(file)) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: options.title,
+          text: options.text,
+        });
+        shareMode = 'native-share';
+        sharedSuccessfully = true;
+      } catch (err: any) {
+        if (err && err.name === 'AbortError') {
+          shareMode = 'native-share';
+          cancelled = true;
+        }
+      }
+    }
+  }
+
+  if (!sharedSuccessfully && !cancelled) {
+    triggerBrowserDownload(blob, canvas, jpegFilename);
+    shareMode = 'download';
+  }
+
+  return {
+    success: !cancelled,
+    filename: jpegFilename,
+    usedPosterFallback: Boolean(options.usedPosterFallback),
+    width: STORY_CARD_WIDTH,
+    height: STORY_CARD_HEIGHT,
+    mimeType: STORY_CARD_JPEG_MIME,
+    sizeBytes: blob?.size,
+    shareMode,
+    cancelled,
+  };
 }
 
 export function sanitizeStoryCardFilename(slugOrTitle: string | number): string {
@@ -750,38 +886,13 @@ export async function downloadAnimeStoryCardPng(
   const canvas = document.createElement('canvas');
   renderAnimeStoryCardCanvas(canvas, data, posterImg);
 
-  const blob: Blob | null = await new Promise((resolve) => {
-    try {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    } catch {
-      resolve(null);
-    }
-  });
-
-  const link = document.createElement('a');
-  link.download = data.filename;
-
-  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    const objectUrl = URL.createObjectURL(blob);
-    link.href = objectUrl;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-  } else {
-    link.href = canvas.toDataURL('image/png');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }
-
-  return {
-    success: true,
+  const shareText = `${data.title} — Indian Dub (${data.languages.slice(0, 4).join(', ')}) on AniDub India: https://${data.shortUrl}`;
+  return exportCanvasAsJpegAndShare(canvas, {
     filename: data.filename,
+    title: `${data.title} — AniDub India`,
+    text: shareText,
     usedPosterFallback: !posterImg,
-    width: STORY_CARD_WIDTH,
-    height: STORY_CARD_HEIGHT,
-  };
+  });
 }
 
 export interface OttCoverageStoryCardInput {
@@ -1111,38 +1222,11 @@ export async function downloadCoverageStoryCardPng(
   const canvas = document.createElement('canvas');
   renderCoverageStoryCardCanvas(canvas, data);
 
-  const blob: Blob | null = await new Promise((resolve) => {
-    try {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    } catch {
-      resolve(null);
-    }
-  });
-
-  const link = document.createElement('a');
-  link.download = data.filename;
-
-  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    const objectUrl = URL.createObjectURL(blob);
-    link.href = objectUrl;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-  } else {
-    link.href = canvas.toDataURL('image/png');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }
-
-  return {
-    success: true,
+  return exportCanvasAsJpegAndShare(canvas, {
     filename: data.filename,
-    usedPosterFallback: false,
-    width: STORY_CARD_WIDTH,
-    height: STORY_CARD_HEIGHT,
-  };
+    title: `My ${data.languageLabel} Anime Dub Coverage — ${data.percentage}%`,
+    text: `My Indian OTT setup covers ${data.percentage}% (${data.coveredCount}/${data.totalCount}) of ${data.languageLabel} dubbed anime on AniDub India! https://${data.shortUrl}`,
+  });
 }
 
 export interface WeeklyScheduleCardItem {
@@ -1429,36 +1513,9 @@ export async function downloadWeeklyScheduleCardPng(
   const canvas = document.createElement('canvas');
   renderWeeklyScheduleCardCanvas(canvas, data);
 
-  const blob: Blob | null = await new Promise((resolve) => {
-    try {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    } catch {
-      resolve(null);
-    }
-  });
-
-  const link = document.createElement('a');
-  link.download = data.filename;
-
-  if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    const objectUrl = URL.createObjectURL(blob);
-    link.href = objectUrl;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-  } else {
-    link.href = canvas.toDataURL('image/png');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }
-
-  return {
-    success: true,
+  return exportCanvasAsJpegAndShare(canvas, {
     filename: data.filename,
-    usedPosterFallback: false,
-    width: STORY_CARD_WIDTH,
-    height: STORY_CARD_HEIGHT,
-  };
+    title: `${data.scopeLabel} — AniDub India Schedule`,
+    text: `Check out this week's Indian anime dub drops (${data.scopeLabel}) on AniDub India: https://${data.shortUrl}`,
+  });
 }

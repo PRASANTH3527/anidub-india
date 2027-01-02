@@ -257,6 +257,83 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [coverageCardState, setCoverageCardState] = useState<'idle' | 'generating' | 'saved'>('idle');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(max-width: 639px)').matches;
+    }
+    return window.innerWidth < 640;
+  });
+  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState<boolean>(false);
+  const dragStartYRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateViewport = () => {
+      if (typeof window.matchMedia === 'function') {
+        setIsMobileViewport(window.matchMedia('(max-width: 639px)').matches);
+      } else {
+        setIsMobileViewport(window.innerWidth < 640);
+      }
+    };
+    updateViewport();
+    if (typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(max-width: 639px)');
+      const listener = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', listener);
+        return () => mql.removeEventListener('change', listener);
+      }
+      mql.addListener(listener);
+      return () => mql.removeListener(listener);
+    }
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDragOffsetY(0);
+      setIsDraggingSheet(false);
+      dragStartYRef.current = null;
+      activePointerIdRef.current = null;
+    }
+  }, [isOpen]);
+
+  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragStartYRef.current = e.clientY;
+    activePointerIdRef.current = e.pointerId;
+    setIsDraggingSheet(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors on synthetic events
+    }
+  };
+
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    const deltaY = Math.max(0, e.clientY - dragStartYRef.current);
+    setDragOffsetY(deltaY);
+  };
+
+  const finishSheetDrag = (finalY?: number) => {
+    const startY = dragStartYRef.current;
+    const delta =
+      typeof finalY === 'number' && startY !== null ? Math.max(0, finalY - startY) : dragOffsetY;
+    dragStartYRef.current = null;
+    activePointerIdRef.current = null;
+    setIsDraggingSheet(false);
+    if (delta >= 80) {
+      setDragOffsetY(0);
+      onClose();
+    } else {
+      setDragOffsetY(0);
+    }
+  };
 
   const normalizedSelected = selectedPlatforms.map((id) => normalizeCanonicalOttName(id) || id);
   const selectedVisuals = normalizedSelected
@@ -278,7 +355,7 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
     };
 
     const handlePointerDown = (e: MouseEvent) => {
-      if (window.innerWidth < 640) return; // Mobile uses explicit backdrop click
+      if (isMobileViewport) return; // Mobile uses explicit backdrop click / swipe-down
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -290,7 +367,7 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handlePointerDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, isMobileViewport, onClose]);
 
   const renderPlatformOption = (platform: OfficialPlatformVisual) => {
     const isSelected = selectedSet.has(platform.id.toLowerCase());
@@ -564,41 +641,74 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
         />
       </button>
 
-      {/* Desktop Dropdown Popover */}
-      {isOpen && (
-        <>
-          <div
-            role="dialog"
-            aria-modal="false"
-            aria-label="Official Indian Platforms"
-            data-testid="platforms-picker-popover"
-            className="hidden sm:block absolute right-0 top-[calc(100%+8px)] z-[76] w-[390px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
-          >
-            {pickerBody}
-          </div>
-
-          {/* Mobile Slide-Up Bottom Sheet */}
-          <div className="sm:hidden fixed inset-0 z-[76] flex items-end justify-center">
+      {/* Single Conditionally Mounted Dialog: Mobile Bottom Sheet OR Desktop Popover */}
+      {isOpen &&
+        (isMobileViewport ? (
+          <div className="fixed inset-0 z-[76] flex items-end justify-center">
             <div
               onClick={onClose}
               aria-hidden="true"
               className="fixed inset-0 bg-black/65 backdrop-blur-xs animate-backdrop-fade"
+              style={
+                dragOffsetY > 0
+                  ? { opacity: Math.max(0.25, 1 - dragOffsetY / 320) }
+                  : undefined
+              }
             />
             <div
               role="dialog"
               aria-modal="true"
               aria-label="Official Indian Platforms"
               data-testid="platforms-picker-sheet"
+              style={{
+                transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
+                transition: isDraggingSheet ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
               className="relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] shadow-2xl overflow-hidden animate-sheet-up"
             >
-              <div className="pt-2.5 pb-1 flex justify-center bg-[var(--bg-surface)] shrink-0">
-                <div className="w-10 h-1 rounded-full bg-[var(--border-subtle)]" />
+              <div
+                data-testid="platforms-picker-drag-handle"
+                role="presentation"
+                onPointerDown={handleSheetPointerDown}
+                onPointerMove={handleSheetPointerMove}
+                onPointerUp={(e) => finishSheetDrag(e.clientY)}
+                onPointerCancel={() => finishSheetDrag()}
+                onTouchStart={(e) => {
+                  const t = e.touches[0];
+                  if (t) {
+                    dragStartYRef.current = t.clientY;
+                    setIsDraggingSheet(true);
+                  }
+                }}
+                onTouchMove={(e) => {
+                  const t = e.touches[0];
+                  if (t && dragStartYRef.current !== null) {
+                    setDragOffsetY(Math.max(0, t.clientY - dragStartYRef.current));
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  const t = e.changedTouches[0];
+                  finishSheetDrag(t?.clientY);
+                }}
+                className="pt-3 pb-2 flex justify-center bg-[var(--bg-surface)] shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+                aria-label="Swipe down to close platforms sheet"
+              >
+                <div className="w-11 h-1.5 rounded-full bg-[var(--border-strong)]/80" />
               </div>
               {pickerBody}
             </div>
           </div>
-        </>
-      )}
+        ) : (
+          <div
+            role="dialog"
+            aria-modal="false"
+            aria-label="Official Indian Platforms"
+            data-testid="platforms-picker-popover"
+            className="absolute right-0 top-[calc(100%+8px)] z-[76] w-[390px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+          >
+            {pickerBody}
+          </div>
+        ))}
     </div>
   );
 };

@@ -1917,9 +1917,11 @@ export async function handleAnimeRoutes(ctx: RouteContext): Promise<Response | n
               if (matchedIds.length === 0) {
                 whereClauses.push('1 = 0');
               } else {
-                const placeholders = matchedIds.map(() => '?').join(', ');
-                whereClauses.push(`anime.id IN (${placeholders})`);
-                params.push(...matchedIds);
+                // Inline strictly validated positive integers (0 bound params) to stay well
+                // under Cloudflare D1's 100-variable limit when combined with freeLegal/other
+                // filters, while avoiding correlated EXISTS subqueries against anime_dub_matrix.
+                const safeIdList = matchedIds.map((n) => String(Math.floor(n))).join(', ');
+                whereClauses.push(`anime.id IN (${safeIdList})`);
               }
             } catch {
               whereClauses.push('1 = 0');

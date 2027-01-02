@@ -7,6 +7,7 @@ import {
   Globe,
   LayoutGrid,
   Palette,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ interface NavbarProps {
   setCurrentLang?: (lang: string) => void;
   unreadAlertsCount?: number;
   hideMobileBottomNav?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
 interface NavTabConfig {
@@ -75,6 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAdminAuthenticated,
   unreadAlertsCount = 0,
   hideMobileBottomNav = false,
+  onOpenCommandPalette,
 }) => {
   const { user, isSignedIn } = useUser();
   const { t } = useTranslation(['navigation', 'common']);
@@ -398,8 +401,28 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </div>
 
-          {/* RIGHT: Desktop Language Globe + Palette (Appearance) + Tools Menu Trigger */}
+          {/* RIGHT: Desktop Cmd+K + Language Globe + Palette (Appearance) + Tools Menu Trigger */}
           <div ref={toolsContainerRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsToolsOpen(false);
+                  onOpenCommandPalette();
+                }}
+                data-testid="navbar-command-palette-trigger"
+                aria-label="Open quick command palette (Ctrl+K or /)"
+                title="Quick Command Palette (Cmd/Ctrl + K or /)"
+                className="hidden lg:inline-flex items-center gap-2 h-9 px-3 rounded-[var(--radius-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                <span className="hidden xl:inline">Search...</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold text-[var(--text-muted)] leading-none">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+
             {/* Desktop Searchable Language Globe Popover (1024px+ only; mobile lives in Tools Sheet & Profile) */}
             <DesktopLanguagePopover onOpen={() => setIsToolsOpen(false)} />
 
