@@ -45,14 +45,17 @@ describe('Retention & Discovery Upgrades (Zero-D1-Cost)', () => {
       assert.equal(selected[0].badgeLabel, 'NEW');
     });
 
-    it('renders crisp pill and OTT badge hooks inside NewDubsThisWeekStrip.tsx', () => {
-      const src = fs.readFileSync(
-        path.resolve('src/components/NewDubsThisWeekStrip.tsx'),
+    it('confirms NewDubsThisWeekStrip.tsx is deleted and no longer rendered on Explore (/)', () => {
+      assert.equal(
+        fs.existsSync(path.resolve('src/components/NewDubsThisWeekStrip.tsx')),
+        false
+      );
+      const catalogSrc = fs.readFileSync(
+        path.resolve('src/components/CatalogView.tsx'),
         'utf8'
       );
-      assert.ok(src.includes('entry.pillLabel'));
-      assert.ok(src.includes('data-testid="new-dubs-strip-ott-badge"'));
-      assert.ok(src.includes('entry.primaryPlatformLabel'));
+      assert.equal(catalogSrc.includes('New Dubs This Week'), false);
+      assert.equal(catalogSrc.includes('NewDubsThisWeekStrip'), false);
     });
   });
 

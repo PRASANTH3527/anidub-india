@@ -198,17 +198,15 @@ test('Story Card 3: renderAnimeStoryCardCanvas renders full dark-mode card clean
 test('Retention Wiring: CatalogView removes NewDubsThisWeekStrip carousel while keeping StarterCollectionsStrip and AnimeShareSheetModal', () => {
   const catalogSrc = read('src/components/CatalogView.tsx');
   assert.equal(catalogSrc.includes('<NewDubsThisWeekStrip'), false, 'New Dubs carousel must be removed from Explore (/)');
+  assert.equal(catalogSrc.includes('New Dubs This Week'), false, 'New Dubs heading must not appear in CatalogView');
   assert.ok(catalogSrc.includes('<StarterCollectionsStrip'));
   assert.ok(catalogSrc.includes('catalogAnimePool={searchCatalogSource}'));
 
-  const stripSrc = read('src/components/NewDubsThisWeekStrip.tsx');
-  assert.ok(stripSrc.includes('data-testid="new-dubs-this-week-strip"'));
-  assert.ok(stripSrc.includes('data-testid="new-dubs-strip-new-badge"'));
-  assert.ok(stripSrc.includes('New Dubs This Week'));
-  assert.ok(stripSrc.includes('loading="lazy"'));
-  assert.ok(stripSrc.includes('decoding="async"'));
-  assert.ok(stripSrc.includes('referrerPolicy="no-referrer"'));
-  assert.equal(stripSrc.includes('fetch('), false, 'Strip must make zero network/D1 calls');
+  assert.equal(
+    fs.existsSync(path.resolve(process.cwd(), 'src/components/NewDubsThisWeekStrip.tsx')),
+    false,
+    'NewDubsThisWeekStrip.tsx must be completely deleted'
+  );
 
   const shareSrc = read('src/components/details/AnimeShareSheetModal.tsx');
   assert.ok(shareSrc.includes('data-testid="share-download-story-card-btn"'));

@@ -32,10 +32,24 @@ createRoot(document.getElementById('root')!).render(
 );
 
 if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  let hasRefreshedForSwUpdate = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || hasRefreshedForSwUpdate) return;
+    hasRefreshedForSwUpdate = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-      // Non-fatal in restricted/sandboxed preview frames
-    });
+    navigator.serviceWorker
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((registration) => {
+        registration.update().catch(() => {});
+      })
+      .catch(() => {
+        // Non-fatal in restricted/sandboxed preview frames
+      });
   });
 }
 

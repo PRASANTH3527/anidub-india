@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'anidub-static-v6';
+const CACHE_VERSION = 'anidub-static-v7';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -150,7 +150,16 @@ async function precacheAppAssets() {
   );
 }
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('install', (event) => {
+  if (typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+  }
   event.waitUntil(precacheAppAssets().then(() => self.skipWaiting()));
 });
 

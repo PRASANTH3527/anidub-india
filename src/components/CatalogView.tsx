@@ -378,17 +378,18 @@ const CatalogViewComponent: React.FC<CatalogViewProps> = ({
   const [isAllGenresExpanded, setIsAllGenresExpanded] = useState<boolean>(false);
   const [isAllPlatformsExpanded, setIsAllPlatformsExpanded] = useState<boolean>(false);
 
-  // Lazy-load lightweight full catalog index when the user opens Platforms picker, types into search, or activates Watch Together / Complete Dubs
+  // Lazy-load lightweight full catalog index when the user opens Platforms picker, types into search, activates Starter Collections, or activates Watch Together / Complete Dubs
   useEffect(() => {
     if (
       isPlatformsOpen ||
       watchTogetherEnabled ||
       fullyDubbedOnly ||
+      Boolean(activeStarterCollection) ||
       (effectiveSearch && effectiveSearch.trim().length >= 1)
     ) {
       onRequestFullCatalogIndex?.();
     }
-  }, [isPlatformsOpen, watchTogetherEnabled, fullyDubbedOnly, effectiveSearch, onRequestFullCatalogIndex]);
+  }, [isPlatformsOpen, watchTogetherEnabled, fullyDubbedOnly, activeStarterCollection, effectiveSearch, onRequestFullCatalogIndex]);
 
   // Lock background scroll & support Escape dismiss while Filter sheet or mobile Platforms sheet is open
   useEffect(() => {

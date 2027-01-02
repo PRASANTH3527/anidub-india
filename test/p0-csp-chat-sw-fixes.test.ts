@@ -234,12 +234,12 @@ test('P0-3: Service Worker precaches /theme-init.js + clean shell and serves SPA
   });
   await installPromise;
 
-  const v6Cache = cacheStore.get('anidub-static-v6');
-  assert.ok(v6Cache, 'SW must create anidub-static-v6 cache');
-  assert.ok(v6Cache!.has('/theme-init.js'), 'SW must precache /theme-init.js');
-  assert.ok(v6Cache!.has('/index.html'), 'SW must precache /index.html despite optional asset failure');
-  assert.ok(v6Cache!.has('/'), 'SW must precache / alias');
-  const cachedIndex = v6Cache!.get('/index.html')!;
+  const v7Cache = cacheStore.get('anidub-static-v7');
+  assert.ok(v7Cache, 'SW must create anidub-static-v7 cache');
+  assert.ok(v7Cache!.has('/theme-init.js'), 'SW must precache /theme-init.js');
+  assert.ok(v7Cache!.has('/index.html'), 'SW must precache /index.html despite optional asset failure');
+  assert.ok(v7Cache!.has('/'), 'SW must precache / alias');
+  const cachedIndex = v7Cache!.get('/index.html')!;
   assert.equal(cachedIndex.redirected, false, 'cached shell must not carry redirected=true');
 
   // Trigger activate
@@ -251,7 +251,8 @@ test('P0-3: Service Worker precaches /theme-init.js + clean shell and serves SPA
   });
   await activatePromise;
   assert.equal(cacheStore.has('anidub-static-v5'), false, 'SW activate must purge old cache versions');
-  assert.equal(cacheStore.has('anidub-static-v6'), true, 'SW activate must retain active cache');
+  assert.equal(cacheStore.has('anidub-static-v6'), false, 'SW activate must purge v6 cache version');
+  assert.equal(cacheStore.has('anidub-static-v7'), true, 'SW activate must retain active cache');
 
   // Verify /api/* requests are bypassed
   let apiIntercepted = false;
