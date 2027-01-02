@@ -479,6 +479,8 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
     let activeAnimeCount = 0;
     let pendingAnimeCount = 0;
     let unverifiedDubsCount = 0;
+    let missingPlatformLinksCount = 0;
+    let verifiedOttLinksCount = 0;
     let missingTranslationsCount = 0;
     let reviewsCount = 0;
     let feedbackCount = 0;
@@ -507,28 +509,13 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         const adminCatalogClause = buildAdminCatalogSqlClause(modCaps);
         const pendingClause = buildPendingModerationSqlClause(modCaps);
 
-        const countsRow = await env.DB.prepare(
-          `SELECT
-            COUNT(*) as totalCount,
-            SUM(CASE WHEN ${adminCatalogClause} THEN 1 ELSE 0 END) as catalogCount,
-            SUM(CASE WHEN ${publicLiveClause} THEN 1 ELSE 0 END) as activeCount,
-            SUM(CASE WHEN ${pendingClause} THEN 1 ELSE 0 END) as pendingCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%hindi%' THEN 1 ELSE 0 END) as hindiCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%tamil%' THEN 1 ELSE 0 END) as tamilCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%telugu%' THEN 1 ELSE 0 END) as teluguCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%malayalam%' THEN 1 ELSE 0 END) as malayalamCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%kannada%' THEN 1 ELSE 0 END) as kannadaCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%bengali%' THEN 1 ELSE 0 END) as bengaliCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%marathi%' THEN 1 ELSE 0 END) as marathiCount,
-            SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%gujarati%' THEN 1 ELSE 0 END) as gujaratiCount
-          FROM anime`
-        ).first<{
+        type StatusCountsRow = {
           totalCount?: number;
           catalogCount?: number;
           activeCount?: number;
           pendingCount?: number;
           unverifiedCount?: number;
+          missingPlatformLinksCount?: number;
           hindiCount?: number;
           tamilCount?: number;
           teluguCount?: number;
@@ -537,7 +524,49 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           bengaliCount?: number;
           marathiCount?: number;
           gujaratiCount?: number;
-        }>();
+        };
+
+        let countsRow: StatusCountsRow | null = null;
+        try {
+          countsRow = await env.DB.prepare(
+            `SELECT
+              COUNT(*) as totalCount,
+              SUM(CASE WHEN ${adminCatalogClause} THEN 1 ELSE 0 END) as catalogCount,
+              SUM(CASE WHEN ${publicLiveClause} THEN 1 ELSE 0 END) as activeCount,
+              SUM(CASE WHEN ${pendingClause} THEN 1 ELSE 0 END) as pendingCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(platform, '')) = '' AND TRIM(COALESCE(watch_url, '')) = '' AND TRIM(COALESCE(platforms_data, '')) IN ('', '[]') THEN 1 ELSE 0 END) as missingPlatformLinksCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%hindi%' THEN 1 ELSE 0 END) as hindiCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%tamil%' THEN 1 ELSE 0 END) as tamilCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%telugu%' THEN 1 ELSE 0 END) as teluguCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%malayalam%' THEN 1 ELSE 0 END) as malayalamCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%kannada%' THEN 1 ELSE 0 END) as kannadaCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%bengali%' THEN 1 ELSE 0 END) as bengaliCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%marathi%' THEN 1 ELSE 0 END) as marathiCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%gujarati%' THEN 1 ELSE 0 END) as gujaratiCount
+            FROM anime`
+          ).first<StatusCountsRow>();
+        } catch (countsErr) {
+          if (!isMissingColumnError(countsErr)) throw countsErr;
+          countsRow = await env.DB.prepare(
+            `SELECT
+              COUNT(*) as totalCount,
+              SUM(CASE WHEN ${adminCatalogClause} THEN 1 ELSE 0 END) as catalogCount,
+              SUM(CASE WHEN ${publicLiveClause} THEN 1 ELSE 0 END) as activeCount,
+              SUM(CASE WHEN ${pendingClause} THEN 1 ELSE 0 END) as pendingCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(languages, '')) = '' THEN 1 ELSE 0 END) as unverifiedCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND TRIM(COALESCE(platform, '')) = '' THEN 1 ELSE 0 END) as missingPlatformLinksCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%hindi%' THEN 1 ELSE 0 END) as hindiCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%tamil%' THEN 1 ELSE 0 END) as tamilCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%telugu%' THEN 1 ELSE 0 END) as teluguCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%malayalam%' THEN 1 ELSE 0 END) as malayalamCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%kannada%' THEN 1 ELSE 0 END) as kannadaCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%bengali%' THEN 1 ELSE 0 END) as bengaliCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%marathi%' THEN 1 ELSE 0 END) as marathiCount,
+              SUM(CASE WHEN ${adminCatalogClause} AND LOWER(COALESCE(languages, '')) LIKE '%gujarati%' THEN 1 ELSE 0 END) as gujaratiCount
+            FROM anime`
+          ).first<StatusCountsRow>();
+        }
 
         d1Connected = true;
         totalAnimeCount = Number(countsRow?.totalCount || 0);
@@ -545,6 +574,8 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
         activeAnimeCount = Number(countsRow?.activeCount || 0);
         pendingAnimeCount = Number(countsRow?.pendingCount || 0);
         unverifiedDubsCount = Number(countsRow?.unverifiedCount || 0);
+        missingPlatformLinksCount = Number(countsRow?.missingPlatformLinksCount || 0);
+        verifiedOttLinksCount = Math.max(0, catalogAnimeCount - missingPlatformLinksCount);
         languageCounts = {
           Hindi: Number(countsRow?.hindiCount || 0),
           Tamil: Number(countsRow?.tamilCount || 0),
@@ -557,7 +588,7 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           Unverified: unverifiedDubsCount,
         };
 
-        const [revRes, fbRes, openFbRes, repRes, wlRes, transRes, logsRes, genreRowsRes] = await Promise.all([
+        const [revRes, fbRes, openFbRes, repRes, wlRes, transRes, logsRes, genreRowsRes, matrixLangRes] = await Promise.all([
           env.DB.prepare('SELECT COUNT(*) as cnt FROM reviews').first<{ cnt?: number }>().catch(() => null),
           env.DB.prepare('SELECT COUNT(*) as cnt FROM feedback').first<{ cnt?: number }>().catch(() => null),
           env.DB.prepare("SELECT COUNT(*) as cnt FROM feedback WHERE COALESCE(LOWER(status), 'open') != 'resolved'")
@@ -575,10 +606,46 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
           )
             .all()
             .catch(() => ({ results: [] })),
-          env.DB.prepare(`SELECT genres FROM anime WHERE ${adminCatalogClause} AND genres IS NOT NULL AND TRIM(genres) != ""`)
+          env.DB.prepare(`SELECT genres FROM anime WHERE ${adminCatalogClause} AND genres IS NOT NULL AND TRIM(genres) != ''`)
             .all<{ genres?: string | null }>()
             .catch(() => ({ results: [] })),
+          env.DB.prepare(
+            `SELECT LOWER(TRIM(COALESCE(language_code, ''))) as lang_code, COUNT(DISTINCT anime_id) as cnt
+             FROM anime_dub_matrix
+             WHERE LOWER(COALESCE(availability_status, '')) NOT IN ('unavailable', 'cancelled', 'canceled', 'rejected')
+             GROUP BY lang_code`
+          )
+            .all<{ lang_code?: string; cnt?: number }>()
+            .catch(() => ({ results: [] })),
         ]);
+
+        const matrixLangKeyMap: Record<string, string> = {
+          hi: 'Hindi',
+          hindi: 'Hindi',
+          ta: 'Tamil',
+          tamil: 'Tamil',
+          te: 'Telugu',
+          telugu: 'Telugu',
+          ml: 'Malayalam',
+          malayalam: 'Malayalam',
+          kn: 'Kannada',
+          kannada: 'Kannada',
+          bn: 'Bengali',
+          bengali: 'Bengali',
+          mr: 'Marathi',
+          marathi: 'Marathi',
+          gu: 'Gujarati',
+          gujarati: 'Gujarati',
+        };
+        for (const row of matrixLangRes?.results || []) {
+          const mappedKey = matrixLangKeyMap[String(row.lang_code || '').trim().toLowerCase()];
+          if (mappedKey) {
+            languageCounts[mappedKey] = Math.max(
+              Number(languageCounts[mappedKey] || 0),
+              Number(row.cnt || 0)
+            );
+          }
+        }
 
         reviewsCount = Number(revRes?.cnt || 0);
         feedbackCount = Number(fbRes?.cnt || 0);
@@ -648,6 +715,8 @@ export async function handleAdminRoutes(ctx: RouteContext): Promise<Response | n
             pendingAnimeCount,
             pendingModerationCount: pendingAnimeCount,
             unverifiedDubsCount,
+            missingPlatformLinksCount,
+            verifiedOttLinksCount,
             missingTranslationsCount,
             reviewsCount,
             feedbackCount,

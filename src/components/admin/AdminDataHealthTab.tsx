@@ -11,6 +11,7 @@ import {
   XCircle,
   Star,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import type { DataHealthFilter } from './types';
 import { cloudflareApi, type AdminLinkCheckResponse } from '../../services/cloudflareApi';
@@ -25,6 +26,8 @@ import {
   scanExtendedDataHealth,
   type ExtendedDataHealthReport,
 } from '../../utils/adminPhase35Polish';
+import { buildRapidFixQueueItems } from '../../utils/adminSafetyHelpers';
+import { AdminRapidFixDrawer, type RapidFixPatch } from './AdminRapidFixDrawer';
 
 type ExtendedDataHealthCategory =
   | 'orphan_franchise_links'
@@ -115,6 +118,11 @@ export interface AdminDataHealthTabProps {
   isCheckingLinks: boolean;
   onRunLinkCheck: () => void;
   onFlaggedCountChange?: (flaggedCount: number) => void;
+  onSummaryChange?: (summary: {
+    flaggedCount: number;
+    missingPlatformLinksCount: number;
+    unverifiedDubsCount: number;
+  }) => void;
 }
 
 const SCANNER_CATEGORIES: Array<{
@@ -147,6 +155,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   isCheckingLinks,
   onRunLinkCheck,
   onFlaggedCountChange,
+  onSummaryChange,
 }) => {
   const [serverScanReport, setServerScanReport] = useState<DataHealthScanReport | null>(null);
   const [extendedIssues, setExtendedIssues] = useState<ExtendedDataHealthIssue[]>([]);
@@ -154,8 +163,13 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     orphan_franchise_links: 0,
     conflicting_watch_order: 0,
   });
-  const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [isScanning, setIsScanning] = useState<boolean>(true);
+  const [hasCompletedInitialScan, setHasCompletedInitialScan] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [rapidFixOpen, setRapidFixOpen] = useState<boolean>(false);
+  const [fixedPatchByAnimeId, setFixedPatchByAnimeId] = useState<
+    Record<string, { resolvedCategories: string[]; patch: RapidFixPatch }>
+  >({});
 
   // Phase 3.5: Bounded chunked OTT link checker with live progress & Cancel
   const [chunkedLinkReport, setChunkedLinkReport] = useState<AdminLinkCheckResponse | null>(null);
@@ -174,6 +188,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   const runServerScan = useCallback(async () => {
     setIsScanning(true);
     setScanError(null);
+    setFixedPatchByAnimeId({});
     try {
       const res: any = await cloudflareApi.fetchAdminDataHealth();
       if (res.report) {
@@ -212,6 +227,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
       setExtendedCounts(normalized.countsByCategory);
     } finally {
       setIsScanning(false);
+      setHasCompletedInitialScan(true);
     }
   }, []);
 
@@ -329,11 +345,31 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
   );
   const effectiveHealthFilter = validCategoryIds.has(healthFilter) ? healthFilter : 'all';
 
+  const unresolvedIssues = useMemo(() => {
+    if (Object.keys(fixedPatchByAnimeId).length === 0) return activeScanReport.issues;
+    return activeScanReport.issues.filter((iss) => {
+      const entry = fixedPatchByAnimeId[String(iss.animeId)];
+      if (!entry) return true;
+      return !entry.resolvedCategories.includes(iss.category);
+    });
+  }, [activeScanReport.issues, fixedPatchByAnimeId]);
+
+  const resolvedCategoryDeductions = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const iss of activeScanReport.issues) {
+      const entry = fixedPatchByAnimeId[String(iss.animeId)];
+      if (entry && entry.resolvedCategories.includes(iss.category)) {
+        counts[iss.category] = (counts[iss.category] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [activeScanReport.issues, fixedPatchByAnimeId]);
+
   const filteredIssues = useMemo(() => {
     if (isExtendedFilter(effectiveHealthFilter)) return [];
-    if (effectiveHealthFilter === 'all') return activeScanReport.issues;
-    return activeScanReport.issues.filter((iss) => iss.category === effectiveHealthFilter);
-  }, [activeScanReport, effectiveHealthFilter]);
+    if (effectiveHealthFilter === 'all') return unresolvedIssues;
+    return unresolvedIssues.filter((iss) => iss.category === effectiveHealthFilter);
+  }, [unresolvedIssues, effectiveHealthFilter]);
 
   const filteredExtendedIssues = useMemo(() => {
     if (effectiveHealthFilter === 'all') return extendedIssues;
@@ -343,15 +379,80 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
     return [];
   }, [extendedIssues, effectiveHealthFilter]);
 
-  const totalCombinedIssues = activeScanReport.issues.length + extendedIssues.length;
-  const displayHealthyCount = activeScanReport.healthyCount;
-  const displayFlaggedCount = serverScanReport
-    ? serverScanReport.flaggedCount
-    : activeScanReport.flaggedCount + extendedIssues.length;
+  const rapidFixQueue = useMemo(() => {
+    const patchedById = new Map<string, any>(animeById);
+    for (const [id, entry] of Object.entries(fixedPatchByAnimeId)) {
+      const existing = patchedById.get(id) || {};
+      patchedById.set(id, { ...existing, ...entry.patch });
+    }
+    return buildRapidFixQueueItems(
+      unresolvedIssues,
+      patchedById,
+      isExtendedFilter(effectiveHealthFilter) ? 'all' : effectiveHealthFilter
+    );
+  }, [unresolvedIssues, animeById, fixedPatchByAnimeId, effectiveHealthFilter]);
+
+  const handleRapidFixSaved = useCallback(
+    (animeId: number, patch: RapidFixPatch, resolvedCategories: string[]) => {
+      setFixedPatchByAnimeId((prev) => {
+        const key = String(animeId);
+        const existing = prev[key];
+        const mergedCats = Array.from(
+          new Set([...(existing?.resolvedCategories || []), ...resolvedCategories])
+        );
+        return {
+          ...prev,
+          [key]: {
+            resolvedCategories: mergedCats,
+            patch: { ...(existing?.patch || {}), ...patch },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const totalCombinedIssues = unresolvedIssues.length + extendedIssues.length;
+  const resolvedUniqueAnimeCount = useMemo(() => {
+    if (Object.keys(fixedPatchByAnimeId).length === 0) return 0;
+    const remainingIds = new Set(unresolvedIssues.map((iss) => String(iss.animeId)));
+    let cleared = 0;
+    for (const id of Object.keys(fixedPatchByAnimeId)) {
+      if (!remainingIds.has(id)) cleared++;
+    }
+    return cleared;
+  }, [fixedPatchByAnimeId, unresolvedIssues]);
+  const displayHealthyCount = activeScanReport.healthyCount + resolvedUniqueAnimeCount;
+  const displayFlaggedCount = Math.max(
+    0,
+    (serverScanReport
+      ? serverScanReport.flaggedCount
+      : activeScanReport.flaggedCount + extendedIssues.length) - resolvedUniqueAnimeCount
+  );
 
   useEffect(() => {
     onFlaggedCountChange?.(displayFlaggedCount);
-  }, [displayFlaggedCount, onFlaggedCountChange]);
+    const countsByCat = activeScanReport.countsByCategory || activeScanReport.categoryCounts;
+    const rawMissingPlatform = Number(countsByCat?.missing_platform_links || 0);
+    const rawUnverifiedDubs = Number(countsByCat?.unverified_dubs || 0);
+    onSummaryChange?.({
+      flaggedCount: displayFlaggedCount,
+      missingPlatformLinksCount: Math.max(
+        0,
+        rawMissingPlatform - (resolvedCategoryDeductions.missing_platform_links || 0)
+      ),
+      unverifiedDubsCount: Math.max(
+        0,
+        rawUnverifiedDubs - (resolvedCategoryDeductions.unverified_dubs || 0)
+      ),
+    });
+  }, [
+    displayFlaggedCount,
+    activeScanReport,
+    resolvedCategoryDeductions,
+    onFlaggedCountChange,
+    onSummaryChange,
+  ]);
 
   return (
     <div data-testid="admin-data-health-tab" className="space-y-6 text-[var(--text-primary)]">
@@ -368,6 +469,22 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            data-testid="data-health-start-rapid-fix-btn"
+            onClick={() => setRapidFixOpen(true)}
+            disabled={rapidFixQueue.length === 0 || !hasCompletedInitialScan}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:opacity-95 text-[var(--accent-on-primary,#fff)] text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <Zap className="w-4 h-4 shrink-0" />
+            <span>
+              Start Rapid-Fix Queue
+              {hasCompletedInitialScan && rapidFixQueue.length > 0
+                ? ` (${rapidFixQueue.length})`
+                : ''}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={runServerScan}
@@ -439,22 +556,44 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
             </button>
           )}
 
-          <div className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-center">
-            <div className="text-base font-black text-emerald-600 dark:text-emerald-400">
-              {displayHealthyCount}
-            </div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              Healthy
-            </div>
-          </div>
-          <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-center">
-            <div className="text-base font-black text-amber-600 dark:text-amber-400">
-              {displayFlaggedCount}
-            </div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-              Flagged
-            </div>
-          </div>
+          {!hasCompletedInitialScan || (isScanning && !serverScanReport) ? (
+            <>
+              <div
+                data-testid="data-health-counters-skeleton"
+                aria-label="Loading healthy count"
+                className="px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] min-w-[78px] space-y-1.5"
+              >
+                <div className="h-5 w-8 mx-auto rounded bg-[var(--border-subtle)] animate-pulse" />
+                <div className="h-2.5 w-12 mx-auto rounded bg-[var(--border-subtle)] animate-pulse" />
+              </div>
+              <div
+                aria-label="Loading flagged count"
+                className="px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] min-w-[78px] space-y-1.5"
+              >
+                <div className="h-5 w-8 mx-auto rounded bg-[var(--border-subtle)] animate-pulse" />
+                <div className="h-2.5 w-12 mx-auto rounded bg-[var(--border-subtle)] animate-pulse" />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-center">
+                <div className="text-base font-black text-emerald-600 dark:text-emerald-400">
+                  {displayHealthyCount}
+                </div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  Healthy
+                </div>
+              </div>
+              <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-center">
+                <div className="text-base font-black text-amber-600 dark:text-amber-400">
+                  {displayFlaggedCount}
+                </div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  Flagged
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -591,7 +730,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
       {/* Scanner Category Filter Pills */}
       <div className="flex flex-wrap gap-2" data-testid="data-health-filter-bar">
         {SCANNER_CATEGORIES.map((pill) => {
-          const categoryCount =
+          const rawCategoryCount =
             pill.id === 'all'
               ? totalCombinedIssues
               : isExtendedFilter(pill.id)
@@ -599,6 +738,10 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                 : activeScanReport.countsByCategory?.[pill.id as DataHealthIssueCategory] ??
                   activeScanReport.categoryCounts?.[pill.id as DataHealthIssueCategory] ??
                   activeScanReport.issues.filter((iss) => iss.category === pill.id).length;
+          const categoryCount =
+            pill.id === 'all' || isExtendedFilter(pill.id)
+              ? rawCategoryCount
+              : Math.max(0, rawCategoryCount - (resolvedCategoryDeductions[pill.id] || 0));
           return (
             <button
               key={pill.id}
@@ -621,7 +764,29 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
       </div>
 
       {/* Flagged Issues List */}
-      {filteredIssues.length === 0 && filteredExtendedIssues.length === 0 ? (
+      {!hasCompletedInitialScan || (isScanning && !serverScanReport) ? (
+        <div
+          data-testid="data-health-issues-skeleton"
+          aria-busy="true"
+          className="space-y-3"
+        >
+          {[0, 1, 2].map((key) => (
+            <div
+              key={key}
+              className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col md:flex-row md:items-center justify-between gap-4 animate-pulse"
+            >
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="w-12 h-16 rounded-xl bg-[var(--bg-elevated)] shrink-0" />
+                <div className="space-y-2 flex-1 min-w-0">
+                  <div className="h-4 w-48 max-w-full rounded bg-[var(--bg-elevated)]" />
+                  <div className="h-3 w-72 max-w-full rounded bg-[var(--bg-elevated)]" />
+                </div>
+              </div>
+              <div className="h-11 w-full md:w-32 rounded-xl bg-[var(--bg-elevated)] shrink-0" />
+            </div>
+          ))}
+        </div>
+      ) : filteredIssues.length === 0 && filteredExtendedIssues.length === 0 ? (
         <div className="p-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center">
           <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-3" />
           <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -639,11 +804,11 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
               <div
                 key={`ext-${ext.category}-${ext.entityId}-${idx}`}
                 data-testid={`extended-health-issue-${ext.category}`}
-                className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">
+                    <h4 className="text-sm font-bold text-[var(--text-primary)] break-words">
                       {ext.title}
                     </h4>
                     <span className="text-[11px] font-mono text-[var(--text-secondary)]">
@@ -668,7 +833,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                   <button
                     type="button"
                     onClick={onJumpToFranchises}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold shrink-0 cursor-pointer"
+                    className="min-h-[44px] w-full md:w-auto px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     Open Franchise Builder
                   </button>
@@ -676,7 +841,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onEditAnime(matchedAnime, 'identity')}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    className="min-h-[44px] w-full md:w-auto px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Fix in Editor</span>
@@ -700,9 +865,9 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
               <div
                 key={`${issue.animeId}-${issue.category}-${idx}`}
                 data-testid={`data-health-issue-${issue.category}-${issue.animeId}`}
-                className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
-                <div className="flex items-center gap-3.5 min-w-0">
+                <div className="flex items-start gap-3.5 min-w-0">
                   <img
                     src={issue.cover_image || '/logo.png'}
                     alt={issue.title}
@@ -711,7 +876,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">
+                      <h4 className="text-sm font-bold text-[var(--text-primary)] break-words">
                         {issue.title}
                       </h4>
                       <span className="text-[11px] font-mono text-[var(--text-secondary)]">
@@ -748,7 +913,7 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
                   type="button"
                   data-testid={`fix-in-editor-${issue.animeId}`}
                   onClick={() => onEditAnime(fullAnime, issue.targetEditorTab)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold flex items-center gap-1.5 shrink-0 self-end sm:self-center cursor-pointer"
+                  className="min-h-[44px] w-full md:w-auto px-4 py-2 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>Fix in Editor</span>
@@ -758,6 +923,14 @@ export const AdminDataHealthTab: React.FC<AdminDataHealthTabProps> = ({
           })}
         </div>
       )}
+
+      <AdminRapidFixDrawer
+        isOpen={rapidFixOpen}
+        queue={rapidFixQueue}
+        onClose={() => setRapidFixOpen(false)}
+        onItemFixed={handleRapidFixSaved}
+        onOpenFullEditor={onEditAnime}
+      />
     </div>
   );
 };

@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { cloudflareApi } from '../../services/cloudflareApi';
+import { buildSafeTelegramCredentialsPayload } from '../../utils/adminSafetyHelpers';
 
 export interface AdminSettingsTabProps {
   tgStatus: {
@@ -63,6 +64,33 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   onError,
 }) => {
   const [isDownloadingSnapshot, setIsDownloadingSnapshot] = useState(false);
+  const [tgGuardMessage, setTgGuardMessage] = useState<string | null>(null);
+
+  const tgGuardPreview = buildSafeTelegramCredentialsPayload({
+    token: tgToken,
+    chatId: tgChatId,
+    status: tgStatus,
+  });
+
+  const handleGuardedSaveTelegram = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = buildSafeTelegramCredentialsPayload({
+      token: tgToken,
+      chatId: tgChatId,
+      status: tgStatus,
+    });
+    if (!check.canSubmit) {
+      setTgGuardMessage(check.reason || 'Existing live secrets are protected.');
+      onError?.(check.reason || 'Existing live secrets are protected.');
+      return;
+    }
+    setTgGuardMessage(
+      check.skippedMaskedFields.length > 0
+        ? `Kept existing ${check.skippedMaskedFields.join(' & ')} secret unchanged while updating the new value.`
+        : null
+    );
+    onSaveTelegram(e);
+  };
 
   const handleDownloadJsonSnapshot = async () => {
     setIsDownloadingSnapshot(true);
@@ -215,7 +243,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           </div>
         </div>
 
-        <form onSubmit={onSaveTelegram} className="space-y-4">
+        <form onSubmit={handleGuardedSaveTelegram} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider flex items-center justify-between">
@@ -272,11 +300,27 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             </div>
           </div>
 
+          {tgGuardMessage && (
+            <div
+              data-testid="telegram-secret-guard-notice"
+              className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-semibold text-amber-400 flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>{tgGuardMessage}</span>
+            </div>
+          )}
+
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="submit"
-                disabled={isSavingTg}
+                data-testid="telegram-save-credentials-btn"
+                disabled={isSavingTg || !tgGuardPreview.canSubmit}
+                title={
+                  !tgGuardPreview.canSubmit
+                    ? tgGuardPreview.reason
+                    : 'Save new Telegram credentials'
+                }
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs sm:text-sm transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {isSavingTg ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}

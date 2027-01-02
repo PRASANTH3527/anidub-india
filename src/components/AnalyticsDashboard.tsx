@@ -31,6 +31,7 @@ import {
   formatRelativeTimeAgo,
   normalizeCanonicalOttPlatform,
 } from '../utils/analytics';
+import { formatMetricUnit } from '../utils/adminUiHelpers';
 
 export type AnalyticsTimeframe = 'today' | '7d' | '30d' | '90d';
 
@@ -837,20 +838,22 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                       </p>
                       <div className="flex items-center gap-2.5 text-[11px] text-[var(--text-secondary)] mt-0.5 flex-wrap">
                         <span>
-                          <strong className="text-[var(--text-primary)]">{anime.views}</strong> views
+                          <strong className="text-[var(--text-primary)]">{anime.views}</strong>{' '}
+                          {formatMetricUnit(anime.views, 'view')}
                         </span>
                         <span>·</span>
                         <span>
                           <strong className="text-emerald-600 dark:text-emerald-400">
                             {anime.ottClicks}
                           </strong>{' '}
-                          OTT clicks
+                          {formatMetricUnit(anime.ottClicks, 'OTT click')}
                         </span>
                         {anime.watchlistAdds > 0 && (
                           <>
                             <span>·</span>
                             <span>
-                              <strong className="text-sky-500">{anime.watchlistAdds}</strong> saves
+                              <strong className="text-sky-500">{anime.watchlistAdds}</strong>{' '}
+                              {formatMetricUnit(anime.watchlistAdds, 'save')}
                             </span>
                           </>
                         )}

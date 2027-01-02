@@ -444,7 +444,7 @@ export const AdminPersonalTrackerInsightsTab: React.FC<
               <article
                 key={`${item.normalized_title}-${item.rank}`}
                 data-testid={`insights-row-${item.rank}`}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 hover:border-purple-500/35 transition-colors"
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center gap-3 hover:border-purple-500/35 transition-colors"
               >
                 {/* Left cluster: Rank + Poster + Main Meta */}
                 <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -518,7 +518,7 @@ export const AdminPersonalTrackerInsightsTab: React.FC<
                 </div>
 
                 {/* Right cluster: Users Saved Badge + Optional Add Action */}
-                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border-subtle)] shrink-0">
+                <div className="flex flex-wrap md:flex-col items-center md:items-end justify-between gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-[var(--border-subtle)] shrink-0">
                   <div
                     data-testid={`insights-users-saved-${item.rank}`}
                     className="px-3 py-1.5 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-600 dark:text-purple-300 inline-flex items-center gap-1.5"
@@ -537,7 +537,7 @@ export const AdminPersonalTrackerInsightsTab: React.FC<
                       type="button"
                       data-testid={`insights-add-catalog-${item.rank}`}
                       onClick={() => onAddMissingAnimeTitle(item.title)}
-                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-purple-600 hover:text-white border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      className="min-h-[44px] w-full sm:w-auto px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-purple-600 hover:text-white border border-[var(--border-subtle)] text-[11px] font-extrabold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5 shrink-0" />
                       <span>Add to Catalog</span>

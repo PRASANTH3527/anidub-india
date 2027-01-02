@@ -172,6 +172,9 @@ export interface AdminOverviewStats {
   openFeedbackCount: number;
   totalFeedbackCount: number;
   unverifiedDubsCount: number;
+  verifiedOttLinksCount?: number;
+  missingPlatformLinksCount?: number;
+  flaggedHealthCount?: number;
   missingTranslationsCount: number;
   reviewsCount: number;
   reportsCount: number;

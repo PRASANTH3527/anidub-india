@@ -19,6 +19,7 @@ import {
   getPosterInitials,
   isValidPosterUrl,
 } from '../../utils/moderationStatus';
+import { splitPlatformTags } from '../../utils/adminUiHelpers';
 import {
   findPotentialCatalogDuplicates,
   REJECTION_REASON_PRESETS,
@@ -1024,11 +1025,24 @@ export const AdminModerationInboxTab: React.FC<AdminModerationInboxTabProps> = (
                         )}
                       </div>
 
-                      <div className="text-xs text-slate-400">
-                        {anime.type || 'Type TBA'} · {anime.year || 'Year TBA'} · Status:{' '}
-                        <span className="text-slate-200 font-bold">{resolvedAiringStatus}</span> · OTT:{' '}
-                        <span className="text-cyan-400 font-bold">
-                          {anime.platform || 'Unverified'}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                        <span>
+                          {anime.type || 'Type TBA'} · {anime.year || 'Year TBA'} · Status:{' '}
+                          <span className="text-slate-200 font-bold">{resolvedAiringStatus}</span>
+                        </span>
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          {splitPlatformTags(anime.platform, anime.streaming_partners).length > 0 ? (
+                            splitPlatformTags(anime.platform, anime.streaming_partners).map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-1.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-bold text-cyan-300"
+                              >
+                                {tag}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-cyan-400 font-bold">Unverified</span>
+                          )}
                         </span>
                       </div>
 

@@ -80,8 +80,9 @@ import { useTranslation } from 'react-i18next';
 
 interface DubInfoModalProps {
   isOpen: boolean;
-  mode?: 'submit' | 'edit';
+  mode?: 'submit' | 'create' | 'edit';
   allowAdminDirectPublish?: boolean;
+  isAdminVerified?: boolean;
   initialData?: any;
   existingCatalog?: Array<{ id?: number | string; title?: string; slug?: string; type?: string }>;
   onClose: () => void;
@@ -158,6 +159,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
   isOpen,
   mode = 'submit',
   allowAdminDirectPublish = false,
+  isAdminVerified = false,
   initialData,
   existingCatalog = [],
   onClose,
@@ -165,10 +167,14 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 }) => {
   const { isSignedIn, user: clerkUser } = useUser();
   const isAdminSessionVerified = Boolean(
-    isSignedIn && clerkUser && isAuthorizedClerkAdmin(clerkUser)
+    isAdminVerified || (isSignedIn && clerkUser && isAuthorizedClerkAdmin(clerkUser))
   );
   const isEditMode = mode === 'edit';
-  const isAdminDirectMode = Boolean(allowAdminDirectPublish && isAdminSessionVerified);
+  const isAdminDirectMode = Boolean(
+    !isEditMode &&
+      (mode === 'create' || allowAdminDirectPublish) &&
+      isAdminSessionVerified
+  );
   const isPublicSubmitMode = !isEditMode && !isAdminDirectMode;
   const { t } = useTranslation(['forms', 'common']);
 
@@ -758,7 +764,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
     setIsSubmitting(true);
 
     // Duplicate Validation: verify if an anime with the same Title already exists
-    if (mode === 'submit') {
+    if (mode === 'submit' || mode === 'create') {
       try {
         const { data: existing } = await cloudflareApi.fetchCatalog({ search: title.trim() });
         const cleanTitle = title.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -995,6 +1001,12 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
         status: statusState,
         airing_status: statusState,
         submissionStatus: resolvedSubmissionStatus,
+        ...(isAdminDirectMode
+          ? {
+              approval_status: 'approved',
+              is_published: 1,
+            }
+          : {}),
         languages: derivedGlobalDubs.join(', '),
         platform: normalizePlatformString(persistedPartners.map((p) => p.name).filter(Boolean)),
         watch_url: resolvedPrimaryWatchUrl,
@@ -1117,7 +1129,7 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
 
   const hasUnsavedChanges = Boolean(
     !isSuccess &&
-      mode === 'submit' &&
+      (mode === 'submit' || mode === 'create') &&
       (title.trim().length > 0 || synopsis.trim().length > 0)
   );
 
@@ -1159,6 +1171,9 @@ export const DubInfoModal: React.FC<DubInfoModalProps> = ({
       />
 
       <motion.div 
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditMode ? 'Edit Anime Info' : isAdminDirectMode ? 'Add New Anime' : 'Submit Dub Info'}
         initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
         animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
         exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}

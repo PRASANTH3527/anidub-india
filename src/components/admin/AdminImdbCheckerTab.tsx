@@ -17,6 +17,7 @@ import {
   Info,
   Edit3,
   RefreshCw,
+  ChevronDown,
 } from 'lucide-react';
 import { cloudflareApi } from '../../services/cloudflareApi';
 import {
@@ -63,7 +64,8 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
 
   // Live D1 Diagnostics Health State
   const [healthReport, setHealthReport] = useState<DiagnosticsHealthReport | null>(null);
-  const [isLoadingHealth, setIsLoadingHealth] = useState<boolean>(false);
+  const [isLoadingHealth, setIsLoadingHealth] = useState<boolean>(true);
+  const [hasResolvedHealth, setHasResolvedHealth] = useState<boolean>(false);
   const [showCorruptList, setShowCorruptList] = useState<boolean>(false);
 
   // Live Rating Probe State
@@ -163,7 +165,10 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
         }
       } finally {
         window.clearTimeout(timer);
-        if (isMountedRef.current) setIsLoadingHealth(false);
+        if (isMountedRef.current) {
+          setIsLoadingHealth(false);
+          setHasResolvedHealth(true);
+        }
       }
     },
     [emitLog]
@@ -423,7 +428,6 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
     }
   };
 
-  const combinedLogs = terminalLogs.length > 0 ? terminalLogs : localLogs;
   const bulkSyncCount = selectedIds.length > 0 ? selectedIds.length : actionableResults.length;
 
   return (
@@ -455,28 +459,42 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
 
           {/* Compact Source Status Pill */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            <span
-              data-testid="source-pill-omdb"
-              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${
-                effectiveSources.hasOmdbKey
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                  : 'bg-amber-500/15 border-amber-500/30 text-amber-400'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  effectiveSources.hasOmdbKey ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
+            {!hasResolvedHealth || (isLoadingHealth && !healthReport && !sourcesStatus) ? (
+              <div
+                data-testid="source-pill-omdb-skeleton"
+                aria-label="Checking IMDb source status"
+                className="h-7 w-36 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] animate-pulse"
               />
-              <span>
-                IMDb (OMDb): {effectiveSources.hasOmdbKey ? 'Active' : 'Add OMDB_API_KEY'}
+            ) : (
+              <span
+                data-testid="source-pill-omdb"
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                  effectiveSources.hasOmdbKey
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    : 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    effectiveSources.hasOmdbKey ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span>
+                  IMDb (OMDb): {effectiveSources.hasOmdbKey ? 'Active' : 'Add OMDB_API_KEY'}
+                </span>
               </span>
-            </span>
+            )}
           </div>
         </div>
 
         {/* Helpful 1-line banner when OMDB_API_KEY is not yet configured */}
-        {!effectiveSources.hasOmdbKey && (
+        {!hasResolvedHealth || (isLoadingHealth && !healthReport && !sourcesStatus) ? (
+          <div
+            data-testid="omdb-key-info-skeleton"
+            aria-hidden="true"
+            className="h-10 w-full rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] animate-pulse"
+          />
+        ) : !effectiveSources.hasOmdbKey ? (
           <div
             data-testid="omdb-key-info-banner"
             className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 flex items-center gap-2"
@@ -486,7 +504,7 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
               Add <code className="px-1.5 py-0.5 rounded bg-black/30 font-mono text-amber-200">OMDB_API_KEY</code> in Cloudflare Pages Secrets for direct IMDb scores.
             </span>
           </div>
-        )}
+        ) : null}
 
         {/* Primary Probe CTA + Optional Cancel */}
         <div className="flex items-center gap-2">
@@ -706,18 +724,26 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
           </div>
 
           <div className="sm:col-span-2 space-y-1">
-            <label className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">
+            <label
+              htmlFor="imdb-batch-size-select"
+              className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider"
+            >
               Batch Size
             </label>
-            <select
-              value={batchSize}
-              onChange={(e) => setBatchSize(Math.min(10, Math.max(1, Number(e.target.value))))}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)]"
-            >
-              <option value={5}>5 titles</option>
-              <option value={8}>8 titles</option>
-              <option value={10}>10 titles</option>
-            </select>
+            <div className="relative">
+              <select
+                id="imdb-batch-size-select"
+                aria-label="Batch size"
+                value={batchSize}
+                onChange={(e) => setBatchSize(Math.min(10, Math.max(1, Number(e.target.value))))}
+                className="w-full min-h-[44px] appearance-none pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+              >
+                <option value={5}>5 titles</option>
+                <option value={8}>8 titles</option>
+                <option value={10}>10 titles</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
           </div>
         </div>
       </div>
@@ -957,79 +983,6 @@ export const AdminImdbCheckerTab: React.FC<AdminImdbCheckerTabProps> = ({
           )}
         </div>
       )}
-
-      {/* 4. EMBEDDED >_ SYS_TERM STREAM CONSOLE */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-[#070B14] border border-cyan-500/25 space-y-3 shadow-lg font-mono">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-cyan-500/20">
-          <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-cyan-400" />
-            <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
-              &gt;_ SYS_TERM STREAM
-            </span>
-            <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[10px] font-extrabold text-emerald-400">
-              ONLINE
-            </span>
-          </div>
-
-          {onExpandTerminal && (
-            <button
-              type="button"
-              onClick={onExpandTerminal}
-              className="min-h-[34px] px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-bold text-cyan-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>Expand Floating Console</span>
-            </button>
-          )}
-        </div>
-
-        <div className="max-h-48 overflow-y-auto space-y-1.5 text-xs">
-          {combinedLogs.length === 0 ? (
-            <>
-              <div className="text-cyan-400/90">
-                <span className="text-slate-500">[{new Date().toLocaleTimeString()}]</span>{' '}
-                <span className="text-emerald-400 font-bold">[SUCCESS]</span> Connected to Cloudflare D1 Edge Database • Schema verified.
-              </div>
-              <div className="text-slate-300">
-                <span className="text-slate-500">[{new Date().toLocaleTimeString()}]</span>{' '}
-                <span className="text-cyan-400 font-bold">[INFO]</span> Telemetry &amp; IMDb scoring probe standing by ({effectiveTotalLive} live D1 records).
-              </div>
-            </>
-          ) : (
-            combinedLogs
-              .slice(-15)
-              .reverse()
-              .map((log, i) => {
-                if (typeof log === 'string') {
-                  return (
-                    <div key={i} className="text-slate-300 leading-relaxed">
-                      <span>{log}</span>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={log.id || i} className="text-slate-300 leading-relaxed">
-                    <span className="text-slate-500">[{log.timestamp || log.time || new Date().toLocaleTimeString()}]</span>{' '}
-                    <span
-                      className={`font-bold ${
-                        log.type === 'ERROR'
-                          ? 'text-rose-400'
-                          : log.type === 'SUCCESS'
-                            ? 'text-emerald-400'
-                            : log.type === 'WARN'
-                              ? 'text-amber-400'
-                              : 'text-cyan-400'
-                      }`}
-                    >
-                      [{log.type || 'INFO'}]
-                    </span>{' '}
-                    <span>{log.message || log.msg}</span>
-                  </div>
-                );
-              })
-          )}
-        </div>
-      </div>
     </div>
   );
 };

@@ -13,7 +13,9 @@ import {
   Sparkles,
   Trash2,
   X,
+  ChevronDown,
 } from 'lucide-react';
+import { ConfirmDialog } from '../ui/EclipseState';
 import { cloudflareApi } from '../../services/cloudflareApi';
 import {
   STARTER_COLLECTION_ACCENTS,
@@ -299,6 +301,7 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
             <input
               type="checkbox"
               data-testid="starter-collections-master-toggle"
+              aria-label="Show Starter Collections on Explore"
               checked={draft.enabled}
               onChange={(e) => setDraft((prev) => ({ ...prev, enabled: e.target.checked }))}
               className="w-4 h-4 accent-[var(--accent-primary)] cursor-pointer"
@@ -326,36 +329,15 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
               <span>Add Collection</span>
             </button>
 
-            {confirmResetOpen ? (
-              <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-amber-500/10 border border-amber-500/35">
-                <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 pl-1">
-                  Restore 4 defaults?
-                </span>
-                <button
-                  type="button"
-                  onClick={handleResetDefaults}
-                  className="min-h-[36px] px-2.5 rounded-lg bg-amber-500 text-black text-xs font-extrabold cursor-pointer"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetOpen(false)}
-                  className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)] text-xs font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmResetOpen(true)}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Defaults</span>
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="starter-collections-reset-btn"
+              onClick={() => setConfirmResetOpen(true)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-transparent hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Defaults</span>
+            </button>
           </div>
 
           <button
@@ -380,6 +362,16 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmResetOpen}
+        onClose={() => setConfirmResetOpen(false)}
+        onConfirm={handleResetDefaults}
+        title="Reset Starter Collections to Defaults?"
+        description="This replaces your current draft with the 4 default Starter Collections. Custom collections and manual slug picks will be discarded until you save."
+        confirmLabel="Reset Defaults"
+        destructive
+      />
 
       {/* COLLECTIONS LIST */}
       <div className="space-y-3">
@@ -636,49 +628,57 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
                             <span className="text-[11px] font-bold text-[var(--text-secondary)]">
                               Free Streaming
                             </span>
-                            <select
-                              value={col.rule?.free || 'any'}
-                              onChange={(e) =>
-                                updateCollection(col.id, (c) => ({
-                                  ...c,
-                                  rule: {
-                                    ...(c.rule || {}),
-                                    free: e.target.value as StarterCollectionFreeFilter,
-                                  },
-                                }))
-                              }
-                              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-primary)]"
-                            >
-                              <option value="any">Any OTT / Free</option>
-                              <option value="youtube">Free YouTube / Muse / Ani-One</option>
-                              <option value="free-all">All Free Official OTTs</option>
-                            </select>
+                            <div className="relative">
+                              <select
+                                aria-label={`Free streaming filter for ${col.label}`}
+                                value={col.rule?.free || 'any'}
+                                onChange={(e) =>
+                                  updateCollection(col.id, (c) => ({
+                                    ...c,
+                                    rule: {
+                                      ...(c.rule || {}),
+                                      free: e.target.value as StarterCollectionFreeFilter,
+                                    },
+                                  }))
+                                }
+                                className="w-full min-h-[44px] appearance-none pl-3 pr-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <option value="any">Any OTT / Free</option>
+                                <option value="youtube">Free YouTube / Muse / Ani-One</option>
+                                <option value="free-all">All Free Official OTTs</option>
+                              </select>
+                              <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
                           </label>
 
                           <label className="space-y-1">
                             <span className="text-[11px] font-bold text-[var(--text-secondary)]">
                               Language
                             </span>
-                            <select
-                              value={col.rule?.language || 'All'}
-                              onChange={(e) =>
-                                updateCollection(col.id, (c) => ({
-                                  ...c,
-                                  rule: {
-                                    ...(c.rule || {}),
-                                    language: e.target.value === 'All' ? undefined : e.target.value,
-                                  },
-                                }))
-                              }
-                              className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-primary)]"
-                            >
-                              <option value="All">All Languages</option>
-                              {OFFICIAL_INDIAN_LANGUAGES.map((lang) => (
-                                <option key={lang} value={lang}>
-                                  {lang}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="relative">
+                              <select
+                                aria-label={`Language filter for ${col.label}`}
+                                value={col.rule?.language || 'All'}
+                                onChange={(e) =>
+                                  updateCollection(col.id, (c) => ({
+                                    ...c,
+                                    rule: {
+                                      ...(c.rule || {}),
+                                      language: e.target.value === 'All' ? undefined : e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full min-h-[44px] appearance-none pl-3 pr-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <option value="All">All Languages</option>
+                                {OFFICIAL_INDIAN_LANGUAGES.map((lang) => (
+                                  <option key={lang} value={lang}>
+                                    {lang}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
                           </label>
 
                           <label className="space-y-1">
@@ -747,9 +747,10 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
                         </label>
 
                         <div className="flex flex-wrap items-center gap-4 pt-1">
-                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[36px]">
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[44px]">
                             <input
                               type="checkbox"
+                              aria-label={`Completed only for ${col.label}`}
                               checked={col.rule?.completed === true}
                               onChange={(e) =>
                                 updateCollection(col.id, (c) => ({
@@ -762,9 +763,10 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
                             Completed Only
                           </label>
 
-                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[36px]">
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[44px]">
                             <input
                               type="checkbox"
+                              aria-label={`Exclude movies for ${col.label}`}
                               checked={col.rule?.excludeMovies === true}
                               onChange={(e) =>
                                 updateCollection(col.id, (c) => ({
@@ -777,9 +779,10 @@ export const AdminStarterCollectionsTab: React.FC<AdminStarterCollectionsTabProp
                             Exclude Movies
                           </label>
 
-                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[36px]">
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)] cursor-pointer min-h-[44px]">
                             <input
                               type="checkbox"
+                              aria-label={`Family-safe exclude mature for ${col.label}`}
                               checked={col.rule?.excludeMature === true}
                               onChange={(e) =>
                                 updateCollection(col.id, (c) => ({

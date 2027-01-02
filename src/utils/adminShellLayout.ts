@@ -143,10 +143,10 @@ export const ADMIN_QUICK_PILL_TABS: ReadonlyArray<{
   { id: 'analytics', label: 'Edge Analytics' },
   { id: 'personal_insights', label: 'Top Personal Anime' },
   { id: 'community_catalog', label: 'Community Catalog' },
-  { id: 'settings', label: 'Cloud Infrastructure' },
+  { id: 'settings', label: 'Telegram & Settings' },
   { id: 'backup', label: 'Bulk CSV & Backup' },
   { id: 'data_health', label: 'Data Health' },
-  { id: 'franchises', label: 'Franchise' },
+  { id: 'franchises', label: 'Franchise Builder' },
 ];
 
 export function resolveMobileAdminActiveGroup(effectiveTab: AdminActiveTab): AdminMobileNavGroup {

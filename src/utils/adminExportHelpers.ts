@@ -1,4 +1,5 @@
 import { computeGenreDistributionFromCatalog } from './adminLegacyRestore';
+import { findMissingPlatformLinksForRow } from './adminOpsPro';
 import { isLiveCatalogEntry, isPendingSubmission, isPublicLiveRecord } from './moderationStatus';
 import type { AdminFeedbackItem, AdminOverviewStats } from '../components/admin/types';
 
@@ -110,6 +111,36 @@ export function buildCatalogExportSql(exportList: any[]): string {
   return lines.join('\n');
 }
 
+function hasAnyOttPlatformSignal(anime: any): boolean {
+  if (!anime || typeof anime !== 'object') return false;
+  if (typeof anime.platform === 'string' && anime.platform.trim() && anime.platform.trim() !== '[]') {
+    return true;
+  }
+  if (Array.isArray(anime.platforms) && anime.platforms.some((p: any) => String(p || '').trim())) {
+    return true;
+  }
+  const watchUrl = String(anime.watch_url ?? anime.watchUrl ?? anime.streamUrl ?? '').trim();
+  if (watchUrl) return true;
+  const rawPartners =
+    anime.platforms_data ??
+    anime.platformsData ??
+    anime.streaming_partners ??
+    anime.streamingPartners ??
+    anime.watch_providers;
+  if (Array.isArray(rawPartners) && rawPartners.length > 0) return true;
+  if (typeof rawPartners === 'string') {
+    const trimmed = rawPartners.trim();
+    if (trimmed && trimmed !== '[]' && trimmed !== 'null') return true;
+  }
+  return false;
+}
+
+export interface OverviewDataHealthCounts {
+  flaggedCount?: number;
+  missingPlatformLinksCount?: number;
+  unverifiedDubsCount?: number;
+}
+
 export function computeAdminOverviewStats(input: {
   cfStatus: any;
   fullAdminIndex: any[];
@@ -117,14 +148,22 @@ export function computeAdminOverviewStats(input: {
   catalogTotalItems: number;
   pendingItems: any[];
   feedbackList: AdminFeedbackItem[];
+  dataHealthCounts?: OverviewDataHealthCounts | null;
 }): AdminOverviewStats {
-  const { cfStatus, fullAdminIndex, catalogItems, catalogTotalItems, pendingItems, feedbackList } =
-    input;
+  const {
+    cfStatus,
+    fullAdminIndex,
+    catalogItems,
+    catalogTotalItems,
+    pendingItems,
+    feedbackList,
+    dataHealthCounts,
+  } = input;
   const rawPool = fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems;
   const sourcePool = (Array.isArray(rawPool) ? rawPool : []).filter(isLiveCatalogEntry);
   const filteredPending = (Array.isArray(pendingItems) ? pendingItems : []).filter(isPendingSubmission);
 
-  const languageCounts: Record<string, number> = {
+  const poolLanguageCounts: Record<string, number> = {
     Hindi: 0,
     Tamil: 0,
     Telugu: 0,
@@ -136,6 +175,7 @@ export function computeAdminOverviewStats(input: {
 
   let unverifiedCount = 0;
   let publishedCount = 0;
+  let sourcePoolMissingOttCount = 0;
 
   for (const anime of sourcePool) {
     if (isPublicLiveRecord(anime)) {
@@ -153,16 +193,20 @@ export function computeAdminOverviewStats(input: {
 
     if (langs.length === 0) {
       unverifiedCount++;
-      languageCounts.Unverified++;
+      poolLanguageCounts.Unverified++;
     } else {
       for (const lang of langs) {
-        const key = Object.keys(languageCounts).find(
+        const key = Object.keys(poolLanguageCounts).find(
           (k) => k.toLowerCase() === lang.toLowerCase()
         );
         if (key && key !== 'Unverified') {
-          languageCounts[key] = (languageCounts[key] || 0) + 1;
+          poolLanguageCounts[key] = (poolLanguageCounts[key] || 0) + 1;
         }
       }
+    }
+
+    if (!hasAnyOttPlatformSignal(anime) || findMissingPlatformLinksForRow(anime).length > 0) {
+      sourcePoolMissingOttCount++;
     }
   }
 
@@ -193,11 +237,109 @@ export function computeAdminOverviewStats(input: {
     totalCatalogRecords
   );
 
+  const hasFullPoolLoaded =
+    fullAdminIndex.length > 0 &&
+    (totalCatalogRecords <= 0 || sourcePool.length >= Math.floor(totalCatalogRecords * 0.5));
+
+  const serverLangCounts = d1Summary?.languageCounts;
+  const serverLangSum =
+    serverLangCounts && typeof serverLangCounts === 'object'
+      ? Object.values(serverLangCounts).reduce<number>((sum, val) => sum + Math.max(0, Number(val) || 0), 0)
+      : 0;
+  const resolvedLanguageCounts: Record<string, number> =
+    serverLangCounts && typeof serverLangCounts === 'object' && serverLangSum > 0
+      ? {
+          Hindi: Math.max(
+            Math.max(0, Number(serverLangCounts.Hindi || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Hindi : 0
+          ),
+          Tamil: Math.max(
+            Math.max(0, Number(serverLangCounts.Tamil || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Tamil : 0
+          ),
+          Telugu: Math.max(
+            Math.max(0, Number(serverLangCounts.Telugu || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Telugu : 0
+          ),
+          Malayalam: Math.max(
+            Math.max(0, Number(serverLangCounts.Malayalam || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Malayalam : 0
+          ),
+          Kannada: Math.max(
+            Math.max(0, Number(serverLangCounts.Kannada || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Kannada : 0
+          ),
+          Bengali: Math.max(
+            Math.max(0, Number(serverLangCounts.Bengali || 0)),
+            hasFullPoolLoaded ? poolLanguageCounts.Bengali : 0
+          ),
+          ...(serverLangCounts.Marathi !== undefined ? { Marathi: Math.max(0, Number(serverLangCounts.Marathi || 0)) } : {}),
+          ...(serverLangCounts.Gujarati !== undefined ? { Gujarati: Math.max(0, Number(serverLangCounts.Gujarati || 0)) } : {}),
+          Unverified: Math.max(0, Number(serverLangCounts.Unverified ?? d1Summary?.unverifiedDubsCount ?? 0)),
+        }
+      : poolLanguageCounts;
+
   const openFeedbackCount = (feedbackList || []).filter(
     (f) => String(f.status || 'open').toLowerCase() !== 'resolved'
   ).length;
 
-  const genreDist = computeGenreDistributionFromCatalog(sourcePool, totalCatalogRecords || 1);
+  const serverGenreCounts = d1Summary?.genreCounts;
+  const hasServerGenreCounts =
+    Boolean(serverGenreCounts) &&
+    typeof serverGenreCounts === 'object' &&
+    Object.values(serverGenreCounts).some((val) => Number(val) > 0);
+  const resolvedGenreCounts = hasServerGenreCounts
+    ? Object.fromEntries(
+        Object.entries(serverGenreCounts as Record<string, unknown>).map(([k, v]) => [
+          k,
+          Math.max(0, Number(v) || 0),
+        ])
+      )
+    : computeGenreDistributionFromCatalog(sourcePool, totalCatalogRecords || 1).genreCounts;
+
+  const hasHealthUnverified =
+    dataHealthCounts?.unverifiedDubsCount !== undefined &&
+    Number.isFinite(Number(dataHealthCounts.unverifiedDubsCount));
+  const hasServerUnverified =
+    d1Summary?.unverifiedDubsCount !== undefined &&
+    Number.isFinite(Number(d1Summary.unverifiedDubsCount));
+  const resolvedUnverifiedDubs = hasHealthUnverified
+    ? Math.max(0, Number(dataHealthCounts!.unverifiedDubsCount))
+    : hasServerUnverified
+      ? Math.max(0, Number(d1Summary.unverifiedDubsCount))
+      : unverifiedCount;
+
+  const hasHealthMissingOtt =
+    dataHealthCounts?.missingPlatformLinksCount !== undefined &&
+    Number.isFinite(Number(dataHealthCounts.missingPlatformLinksCount));
+  const hasServerMissingOtt =
+    d1Summary?.missingPlatformLinksCount !== undefined &&
+    Number.isFinite(Number(d1Summary.missingPlatformLinksCount));
+
+  const resolvedMissingPlatformLinks = hasHealthMissingOtt
+    ? Math.max(0, Number(dataHealthCounts!.missingPlatformLinksCount))
+    : hasFullPoolLoaded && hasServerMissingOtt
+      ? Math.max(Number(d1Summary.missingPlatformLinksCount || 0), sourcePoolMissingOttCount)
+      : hasFullPoolLoaded
+        ? sourcePoolMissingOttCount
+        : hasServerMissingOtt
+          ? Math.max(0, Number(d1Summary.missingPlatformLinksCount))
+          : sourcePool.length > 0
+            ? sourcePoolMissingOttCount
+            : 0;
+
+  const resolvedVerifiedOttLinks = hasHealthMissingOtt || hasFullPoolLoaded
+    ? Math.max(0, totalCatalogRecords - resolvedMissingPlatformLinks)
+    : d1Summary?.verifiedOttLinksCount !== undefined &&
+        Number.isFinite(Number(d1Summary.verifiedOttLinksCount))
+      ? Math.max(0, Number(d1Summary.verifiedOttLinksCount))
+      : Math.max(0, totalCatalogRecords - resolvedMissingPlatformLinks);
+
+  const resolvedFlaggedHealthCount =
+    dataHealthCounts?.flaggedCount !== undefined &&
+    Number.isFinite(Number(dataHealthCounts.flaggedCount))
+      ? Math.max(0, Number(dataHealthCounts.flaggedCount))
+      : undefined;
 
   return {
     publishedAnimeCount: resolvedPublished,
@@ -208,15 +350,18 @@ export function computeAdminOverviewStats(input: {
       feedbackList.length,
       Number(d1Summary?.feedbackCount || 0)
     ),
-    unverifiedDubsCount: unverifiedCount,
+    unverifiedDubsCount: resolvedUnverifiedDubs,
+    verifiedOttLinksCount: resolvedVerifiedOttLinks,
+    missingPlatformLinksCount: resolvedMissingPlatformLinks,
+    flaggedHealthCount: resolvedFlaggedHealthCount,
     missingTranslationsCount: Number(d1Summary?.missingTranslationsCount ?? resolvedPublished),
     reviewsCount: Number(d1Summary?.reviewsCount || 0),
     reportsCount: Number(d1Summary?.reportsCount || 0),
     watchlistCount: Number(d1Summary?.watchlistCount || 0),
     d1Connected: Boolean(cfStatus?.services?.d1?.status === 'Connected' || cfStatus?.ok),
     d1LatencyMs: Number(d1Summary?.latencyMs || 12),
-    languageCounts,
-    genreCounts: genreDist.genreCounts,
+    languageCounts: resolvedLanguageCounts,
+    genreCounts: resolvedGenreCounts,
   };
 }
 

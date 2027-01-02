@@ -49,6 +49,8 @@ import {
   isValidPosterUrl,
   resolveSafeApprovalStatus,
 } from '../utils/moderationStatus';
+import { buildAdminUrl, parseModerationSubTabParam, resolveAdminRouteState } from '../utils/adminUiHelpers';
+import { buildSafeTelegramCredentialsPayload, getUnifiedAdminTabLabel } from '../utils/adminSafetyHelpers';
 
 const AnalyticsDashboard = lazy(() =>
   import('./AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
@@ -106,7 +108,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     return 'overview';
   });
-  const [moderationSubTab, setModerationSubTab] = useState<'all' | 'pending' | 'feedback' | 'reports'>('pending');
+  const [moderationSubTab, setModerationSubTab] = useState<'all' | 'pending' | 'feedback' | 'reports'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return parseModerationSubTabParam(params.get('sub'), params.get('tab'));
+    }
+    return 'pending';
+  });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileStudioOpen, setIsMobileStudioOpen] = useState<boolean>(false);
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
@@ -178,6 +186,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Data Health & Link Checker State
   const [serverDataHealthFlaggedCount, setServerDataHealthFlaggedCount] = useState<number | null>(null);
+  const [dataHealthSummary, setDataHealthSummary] = useState<{
+    flaggedCount: number;
+    missingPlatformLinksCount: number;
+    unverifiedDubsCount: number;
+  } | null>(null);
   const [linkCheckReport, setLinkCheckReport] = useState<AdminLinkCheckResponse | null>(null);
   const [isCheckingLinks, setIsCheckingLinks] = useState<boolean>(false);
 
@@ -268,6 +281,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       } else if (e.key === 'Escape') {
         setIsCommandPaletteOpen(false);
         setIsMobileMoreOpen(false);
+        setIsMobileStudioOpen(false);
+        setIsDiagnosticsOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -301,25 +316,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [filterStatus, filterLanguage, sortBy]);
 
-  // Persist catalog URL query params while browsing /admin so back-navigation from Editor restores state
+  // Persist catalog & moderation sub-tab URL query params while browsing /admin so refresh and Back/Forward restore state
   useEffect(() => {
-    if (typeof window === 'undefined' || activeTab === 'editor') return;
-    const params = new URLSearchParams();
-    if (activeTab && activeTab !== 'overview') params.set('tab', activeTab);
-    if (debouncedSearch) params.set('q', debouncedSearch);
-    if (filterStatus && filterStatus !== 'All') params.set('status', filterStatus);
-    if (filterLanguage && filterLanguage !== 'All') params.set('lang', filterLanguage);
-    if (sortBy && sortBy !== 'id_desc') params.set('sort', sortBy);
-    if (catalogPage > 1) params.set('page', String(catalogPage));
-    const qs = params.toString();
-    const targetUrl = qs ? `/admin?${qs}` : '/admin';
-    if (
-      window.location.pathname === '/admin' &&
-      `${window.location.pathname}${window.location.search}` !== targetUrl
-    ) {
+    if (typeof window === 'undefined' || activeTab === 'editor' || window.location.pathname !== '/admin') return;
+    const targetUrl = buildAdminUrl({
+      tab: activeTab, sub: moderationSubTab, q: debouncedSearch,
+      status: filterStatus, lang: filterLanguage, sort: sortBy, page: catalogPage,
+    });
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.replaceState(null, '', targetUrl);
     }
-  }, [activeTab, debouncedSearch, filterStatus, filterLanguage, sortBy, catalogPage]);
+  }, [activeTab, moderationSubTab, debouncedSearch, filterStatus, filterLanguage, sortBy, catalogPage]);
+
+  // Restore activeTab and moderationSubTab on browser Back/Forward
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const resolved = resolveAdminRouteState(window.location.pathname, window.location.search);
+      if (!resolved) return;
+      setActiveTab(resolved.tab as AdminActiveTab);
+      if (resolved.sub) setModerationSubTab(resolved.sub);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // 1. Server-Side Paginated D1 Catalog Loader with AbortController cancellation
   const fetchPaginatedAdminCatalog = useCallback(
@@ -393,7 +413,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (
       isClerkAdminAuthorized &&
-      (activeTab === 'data_health' ||
+      (activeTab === 'overview' ||
+        activeTab === 'data_health' ||
         activeTab === 'imdb_checker' ||
         activeTab === 'backup' ||
         activeTab === 'franchises' ||
@@ -677,8 +698,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         catalogTotalItems,
         pendingItems,
         feedbackList,
+        dataHealthCounts: dataHealthSummary,
       }),
-    [cfStatus, fullAdminIndex, catalogItems, catalogTotalItems, pendingItems, feedbackList]
+    [
+      cfStatus,
+      fullAdminIndex,
+      catalogItems,
+      catalogTotalItems,
+      pendingItems,
+      feedbackList,
+      dataHealthSummary,
+    ]
   );
 
   // 9. Data Health Report (lazy-loaded from /api/admin/data-health when Data Health tab opens; never scan lightweight /api/anime/index)
@@ -687,7 +717,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [fullAdminIndex, catalogItems]
   );
 
-  const effectiveDataHealthBadgeCount = serverDataHealthFlaggedCount ?? 0;
+  const effectiveDataHealthBadgeCount =
+    serverDataHealthFlaggedCount ?? overviewStats.missingPlatformLinksCount ?? 0;
 
   const dataHealthReport = useMemo(() => {
     const audited = dataHealthPool
@@ -1144,27 +1175,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSaveTelegram = async (e: React.FormEvent) => {
     e.preventDefault();
+    const guard = buildSafeTelegramCredentialsPayload({ token: tgToken, chatId: tgChatId, status: tgStatus });
+    if (!guard.canSubmit) {
+      showToast(guard.reason || 'Existing Telegram secrets preserved.', 'error');
+      return;
+    }
     setIsSavingTg(true);
     try {
       const res = await cloudflareApi.updateTelegramSettings({
-        token: tgToken,
-        chatId: tgChatId,
+        ...(guard.token !== undefined ? { token: guard.token } : {}),
+        ...(guard.chatId !== undefined ? { chatId: guard.chatId } : {}),
       });
       if (res.success) {
-        const botTokenSet =
-          typeof res.botTokenSet === 'boolean'
-            ? res.botTokenSet
-            : Boolean(tgToken.trim() || tgStatus.botTokenSet);
-        const chatIdSet =
-          typeof res.chatIdSet === 'boolean'
-            ? res.chatIdSet
-            : Boolean(tgChatId.trim() || tgStatus.chatIdSet);
-        const configured =
-          typeof res.configured === 'boolean' ? res.configured : botTokenSet && chatIdSet;
+        const botTokenSet = typeof res.botTokenSet === 'boolean' ? res.botTokenSet : Boolean(guard.token || tgStatus.botTokenSet);
+        const chatIdSet = typeof res.chatIdSet === 'boolean' ? res.chatIdSet : Boolean(guard.chatId || tgStatus.chatIdSet);
+        const configured = typeof res.configured === 'boolean' ? res.configured : botTokenSet && chatIdSet;
         setTgStatus({
-          configured,
-          botTokenSet,
-          chatIdSet,
+          configured, botTokenSet, chatIdSet,
           maskedToken: res.maskedToken ?? tgStatus.maskedToken,
           chatIdMasked: res.chatIdMasked ?? tgStatus.chatIdMasked,
           source: res.source ?? tgStatus.source,
@@ -1474,18 +1501,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const effectiveTab: AdminActiveTab = activeTab === 'pending' || activeTab === 'feedback' ? 'moderation' : activeTab;
 
+  const pushAdminTabUrl = (tab: AdminActiveTab, sub?: 'pending' | 'reports' | 'feedback') => {
+    if (typeof window === 'undefined' || tab === 'editor') return;
+    const targetUrl = buildAdminUrl({ tab, sub });
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, '', targetUrl);
+    }
+  };
+
   const handleSelectNavTab = (tab: AdminActiveTab) => {
     if (tab === 'pending' || tab === 'moderation') {
       setActiveTab('moderation');
       setModerationSubTab('pending');
+      pushAdminTabUrl('moderation', 'pending');
     } else if (tab === 'feedback') {
       setActiveTab('moderation');
       setModerationSubTab('feedback');
+      pushAdminTabUrl('moderation', 'feedback');
     } else {
       setActiveTab(tab);
-    }
-    if (typeof window !== 'undefined' && tab !== 'editor' && window.location.pathname.startsWith('/admin/catalog/')) {
-      window.history.pushState(null, '', '/admin');
+      pushAdminTabUrl(tab);
     }
     setIsMobileStudioOpen(false);
     setIsMobileMoreOpen(false);
@@ -1521,34 +1556,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       groupLabel: 'Workspace',
       items: [
-        { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
-        { id: 'catalog', label: 'Anime Catalog', icon: Film, badge: overviewStats.publishedAnimeCount },
-        { id: 'moderation', label: 'Pending & Feedback', icon: Clock, badge: totalModerationBadge > 0 ? totalModerationBadge : undefined },
-        { id: 'franchises', label: 'Franchise Builder', icon: Layers },
-        { id: 'starter_collections', label: 'Starter Collections', icon: Sparkles },
+        { id: 'overview', label: getUnifiedAdminTabLabel('overview'), icon: LayoutDashboard },
+        { id: 'catalog', label: getUnifiedAdminTabLabel('catalog'), icon: Film, badge: overviewStats.publishedAnimeCount },
+        { id: 'moderation', label: getUnifiedAdminTabLabel('moderation'), icon: Clock, badge: totalModerationBadge > 0 ? totalModerationBadge : undefined },
+        { id: 'franchises', label: getUnifiedAdminTabLabel('franchises'), icon: Layers },
+        { id: 'starter_collections', label: getUnifiedAdminTabLabel('starter_collections'), icon: Sparkles },
       ],
     },
     {
       groupLabel: 'Operations & Tools',
       items: [
-        { id: 'data_health', label: 'Data Health QA', icon: ShieldCheck, badge: dataHealthReport.summary.all > 0 ? dataHealthReport.summary.all : undefined },
-        { id: 'imdb_checker', label: 'IMDb Ratings Checker', icon: Star },
-        { id: 'analytics', label: 'Analytics 2.0', icon: BarChart3 },
-        { id: 'personal_insights', label: 'Top Personal Anime', icon: TrendingUp },
-        { id: 'community_catalog', label: 'Community Catalog', icon: Users },
+        { id: 'data_health', label: getUnifiedAdminTabLabel('data_health'), icon: ShieldCheck, badge: dataHealthReport.summary.all > 0 ? dataHealthReport.summary.all : undefined },
+        { id: 'imdb_checker', label: getUnifiedAdminTabLabel('imdb_checker'), icon: Star },
+        { id: 'analytics', label: getUnifiedAdminTabLabel('analytics'), icon: BarChart3 },
+        { id: 'personal_insights', label: getUnifiedAdminTabLabel('personal_insights'), icon: TrendingUp },
+        { id: 'community_catalog', label: getUnifiedAdminTabLabel('community_catalog'), icon: Users },
       ],
     },
     {
       groupLabel: 'System',
       items: [
-        { id: 'backup', label: 'Bulk CSV & Backup', icon: Upload },
-        { id: 'settings', label: 'Telegram & Settings', icon: Settings },
+        { id: 'backup', label: getUnifiedAdminTabLabel('backup'), icon: Upload },
+        { id: 'settings', label: getUnifiedAdminTabLabel('settings'), icon: Settings },
       ],
     },
   ];
 
   return (
-    <div data-testid="admin-workspace-shell" className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col lg:flex-row pb-20 lg:pb-0">
+    <div data-testid="admin-workspace-shell" className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col lg:flex-row pb-24 md:pb-8">
       <input type="file" accept=".csv,text/csv,text/plain,application/vnd.ms-excel" ref={csvInputRef} onChange={handleCsvUpload} data-testid="admin-csv-file-input" className="hidden" />
 
       {/* 1. DESKTOP COLLAPSIBLE 240PX SIDEBAR */}
@@ -1597,8 +1632,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               (effectiveTab === tabItem.id ||
                 (tabItem.id === 'catalog' && effectiveTab === 'editor')) &&
               (tabItem.id !== 'moderation' || moderationSubTab === 'pending');
-            const displayLabel =
-              tabItem.id === 'moderation' ? 'Pending Reviews' : tabItem.id === 'catalog' ? 'Anime Catalog' : tabItem.id === 'imdb_checker' ? 'IMDb & Diagnostics' : tabItem.id === 'analytics' ? 'Edge Analytics' : tabItem.id === 'settings' ? 'Cloud Infrastructure' : tabItem.label;
+            const displayLabel = getUnifiedAdminTabLabel(tabItem.id, tabItem.label);
             const TabIcon =
               tabItem.id === 'overview' ? LayoutDashboard : tabItem.id === 'moderation' ? Clock : tabItem.id === 'catalog' ? Film : tabItem.id === 'imdb_checker' ? Star : tabItem.id === 'analytics' ? BarChart3 : tabItem.id === 'personal_insights' ? TrendingUp : tabItem.id === 'community_catalog' ? Users : tabItem.id === 'settings' ? Settings : tabItem.id === 'backup' ? Upload : tabItem.id === 'data_health' ? ShieldCheck : Layers;
             const badgeCount =
@@ -1614,7 +1648,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     if (tabItem.id === 'moderation') setModerationSubTab('pending');
                     handleSelectNavTab(tabItem.id);
                   }}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${
                     isTabActive ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1636,9 +1670,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={() => {
                         setModerationSubTab('reports');
                         setActiveTab('moderation');
+                        pushAdminTabUrl('moderation', 'reports');
                         void fetchReportsItems();
                       }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'reports' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'reports' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
                     >
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span>Reports</span>
@@ -1652,7 +1687,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button" role="tab" data-testid="admin-quick-tab-user-feedback"
                       aria-selected={effectiveTab === 'moderation' && moderationSubTab === 'feedback'}
                       onClick={() => { setModerationSubTab('feedback'); handleSelectNavTab('feedback'); }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-all cursor-pointer ${effectiveTab === 'moderation' && moderationSubTab === 'feedback' ? 'bg-[#c084fc] text-[#090d16] shadow-md shadow-purple-500/20' : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
                     >
                       <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                       <span>User Feedback</span>
@@ -1670,7 +1705,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
 
         {/* Active Workspace Section Content */}
-        <div className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-4">
+        <main
+          aria-label="Admin workspace content"
+          className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-5 py-3 sm:py-4 pb-24 md:pb-8 space-y-4"
+        >
           {/* GLOBAL CSV UPLOAD STATUS / SUMMARY BANNER (When triggered outside Catalog tab) */}
           {effectiveTab !== 'catalog' && isUploadingCsv && (
             <div
@@ -1879,6 +1917,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               isCheckingLinks={isCheckingLinks}
               onRunLinkCheck={handleRunLinkCheck}
               onFlaggedCountChange={setServerDataHealthFlaggedCount}
+              onSummaryChange={setDataHealthSummary}
             />
           )}
 
@@ -1994,7 +2033,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onExportCsv={handleExportCSV}
             />
           )}
-        </div>
+        </main>
       </div>
 
       {/* 3. DEDICATED ADMIN MOBILE 5-TAB BOTTOM NAVIGATION BAR & SHEETS */}
@@ -2042,13 +2081,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         isNormalizingPlatforms={isNormalizingPlatforms}
       />
 
-      {/* 4B. FLOATING BOTTOM-RIGHT ">_ SYS_TERM" PILL BUTTON (Hidden when any modal is open) */}
+      {/* 4B. FLOATING BOTTOM-RIGHT ">_ SYS_TERM" PILL BUTTON (Desktop only; mobile uses More -> Diagnostics) */}
       {!isDiagnosticsOpen && !isAddModalOpen && !isCsvHelpOpen && !isCommandPaletteOpen && !confirmDialog?.isOpen && (
         <button
           type="button"
           data-testid="admin-floating-sys-term"
           onClick={() => setIsDiagnosticsOpen(true)}
-          className="fixed bottom-20 lg:bottom-6 right-4 z-20 min-h-[40px] px-3.5 py-2 rounded-full bg-[#090d16]/95 hover:bg-[#0e1526] border border-cyan-500/40 text-cyan-300 text-xs font-mono font-extrabold shadow-xl shadow-cyan-500/15 flex items-center gap-2 cursor-pointer transition-all"
+          className="hidden lg:flex fixed bottom-6 right-4 z-20 min-h-[44px] px-3.5 py-2 rounded-full bg-[#090d16]/95 hover:bg-[#0e1526] border border-cyan-500/40 text-cyan-300 text-xs font-mono font-extrabold shadow-xl shadow-cyan-500/15 items-center gap-2 cursor-pointer transition-all"
           title="Open Live System Terminal (>_ SYS_TERM)"
         >
           <span className="text-cyan-400 font-black">&gt;_</span>
@@ -2096,8 +2135,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* 7. CLASSIC SINGLE-SCROLL ADD / EDIT ANIME MODAL */}
       <DubInfoModal
         key={editingAnime?.id ? `edit-${editingAnime.id}` : isAddModalOpen ? 'add-new' : 'closed'}
-        mode={editingAnime?.id ? 'edit' : 'submit'}
+        mode={editingAnime?.id ? 'edit' : 'create'}
         allowAdminDirectPublish
+        isAdminVerified={isClerkAdminAuthorized}
         isOpen={isAddModalOpen}
         existingCatalog={fullAdminIndex.length > 0 ? fullAdminIndex : catalogItems}
         onClose={() => {

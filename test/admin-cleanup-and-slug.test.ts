@@ -267,8 +267,8 @@ test('AdminDashboard enforces cleaned-up navigation, DubInfoModal edit mode, and
   assert.equal(dashboardSrc.includes('AdminActivityLogTab'), false);
   assert.equal(dashboardSrc.includes('AdminRecycleBinTab'), false);
 
-  // Classic DubInfoModal must receive explicit edit vs submit mode and prevent double-POST
-  assert.ok(dashboardSrc.includes("mode={editingAnime?.id ? 'edit' : 'submit'}"));
+  // Classic DubInfoModal must receive explicit edit vs create mode and prevent double-POST
+  assert.ok(dashboardSrc.includes("mode={editingAnime?.id ? 'edit' : 'create'}"));
   assert.ok(dashboardSrc.includes('_savedToServer'));
 
   // Maintainability threshold check

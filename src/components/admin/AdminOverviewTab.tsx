@@ -95,10 +95,20 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
     };
   });
 
-  const verifiedOttCount = Math.max(
-    0,
-    (stats.totalAnimeCount || stats.publishedAnimeCount || 0) - (stats.unverifiedDubsCount || 0)
-  );
+  const missingOttCount = Math.max(0, Number(stats.missingPlatformLinksCount ?? 0));
+  const flaggedHealthCount =
+    stats.flaggedHealthCount !== undefined
+      ? Math.max(0, Number(stats.flaggedHealthCount) || 0)
+      : 0;
+  const verifiedOttCount =
+    stats.verifiedOttLinksCount !== undefined
+      ? Math.max(0, Number(stats.verifiedOttLinksCount))
+      : Math.max(
+          0,
+          (stats.totalAnimeCount || stats.publishedAnimeCount || 0) -
+            (stats.missingPlatformLinksCount ?? stats.unverifiedDubsCount ?? 0)
+        );
+  const hasDataHealthIssues = flaggedHealthCount > 0 || missingOttCount > 0;
   const communityUpvotesTotal =
     (stats.watchlistCount || 0) + (stats.reviewsCount || 0) + (stats.publishedAnimeCount || 0);
 
@@ -147,8 +157,10 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
         <button
           type="button"
           data-testid="kpi-card-unverified"
-          onClick={() => onSetActiveTab('catalog')}
-          className="text-left p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-cyan-500/50 transition-all flex flex-col justify-between gap-3 shadow-md cursor-pointer group"
+          onClick={() => onSetActiveTab(missingOttCount > 0 ? 'data_health' : 'catalog')}
+          className={`text-left p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] transition-all flex flex-col justify-between gap-3 shadow-md cursor-pointer group ${
+            missingOttCount > 0 ? 'hover:border-amber-500/50' : 'hover:border-cyan-500/50'
+          }`}
         >
           <div className="flex items-start justify-between gap-2 w-full">
             <div>
@@ -159,14 +171,30 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
                 {verifiedOttCount.toLocaleString()}
               </div>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+            <div
+              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                missingOttCount > 0
+                  ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                  : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-400'
+              }`}
+            >
               <Globe className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
-            <span className="w-2 h-2 rounded-full bg-cyan-400" />
-            <span>Active Stream Routing</span>
-          </div>
+          {missingOttCount > 0 ? (
+            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              <span>
+                {missingOttCount.toLocaleString()} missing platform link
+                {missingOttCount === 1 ? '' : 's'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
+              <span className="w-2 h-2 rounded-full bg-cyan-400" />
+              <span>Active Stream Routing</span>
+            </div>
+          )}
         </button>
 
         {/* Card 3: PENDING REVIEWS */}
@@ -493,7 +521,7 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
           </button>
         </div>
 
-        {healthySummaryText && (
+        {healthySummaryText && !hasDataHealthIssues && (
           <div
             data-testid="overview-healthy-strip"
             className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold flex items-center gap-2 overflow-x-auto no-scrollbar"
@@ -503,8 +531,52 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
           </div>
         )}
 
-        {actionableAlerts.length > 0 && (
+        {(actionableAlerts.length > 0 || hasDataHealthIssues) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {flaggedHealthCount > 0 && (
+              <div
+                data-testid="overview-alert-data-health"
+                className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-[var(--text-primary)] truncate tabular-nums">
+                    {flaggedHealthCount.toLocaleString()} Flagged Title
+                    {flaggedHealthCount === 1 ? '' : 's'} in Data Health
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSetActiveTab('data_health')}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-amber-500 hover:text-[#090d16] border border-amber-500/30 text-xs font-bold text-amber-400 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Inspect →
+                </button>
+              </div>
+            )}
+
+            {missingOttCount > 0 && (
+              <div
+                data-testid="overview-alert-missing-ott"
+                className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Globe className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="text-xs font-bold text-[var(--text-primary)] truncate tabular-nums">
+                    {missingOttCount.toLocaleString()} Missing Platform Link
+                    {missingOttCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSetActiveTab('data_health')}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-rose-500 hover:text-white border border-rose-500/30 text-xs font-bold text-rose-400 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  Fix →
+                </button>
+              </div>
+            )}
+
             {actionableAlerts.map((alert) => {
               const iconEl =
                 alert.id === 'moderation' ? (

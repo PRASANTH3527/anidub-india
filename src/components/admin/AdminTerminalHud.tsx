@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { validateImageUpload } from '../../utils/imgbb';
 import { cloudflareApi } from '../../services/cloudflareApi';
+import { ConfirmDialog } from '../ui/EclipseState';
 
 export interface AdminTerminalHudProps {
   isOpen: boolean;
@@ -66,6 +67,7 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
 }) => {
   const [drawerTab, setDrawerTab] = useState<'terminal' | 'cloudflare' | 'schema'>('terminal');
   const [copiedSchema, setCopiedSchema] = useState(false);
+  const [confirmNormalizeOpen, setConfirmNormalizeOpen] = useState(false);
   const [imgbbTesting, setImgbbTesting] = useState(false);
   const [imgbbResult, setImgbbResult] = useState<{
     ok: boolean;
@@ -144,6 +146,9 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Terminal HUD and Edge Diagnostics"
         className="w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] text-[var(--text-primary)] flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -166,7 +171,7 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
               type="button"
               onClick={onRunDiagnostics}
               disabled={isTestingApi}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isTestingApi ? 'animate-spin text-[var(--accent-primary)]' : ''}`}
@@ -177,7 +182,7 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Diagnostics Drawer"
-              className="min-w-[40px] min-h-[40px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -519,9 +524,10 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
                   </div>
                   <button
                     type="button"
+                    data-testid="diagnostics-run-cleanup-btn"
                     disabled={isNormalizingPlatforms}
-                    onClick={onNormalizePlatforms}
-                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                    onClick={() => setConfirmNormalizeOpen(true)}
+                    className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     {isNormalizingPlatforms ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
@@ -536,6 +542,20 @@ export const AdminTerminalHud: React.FC<AdminTerminalHudProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmNormalizeOpen}
+        onClose={() => setConfirmNormalizeOpen(false)}
+        onConfirm={() => {
+          setConfirmNormalizeOpen(false);
+          onNormalizePlatforms?.();
+        }}
+        title="Run Legacy OTT Platform Normalizer?"
+        description="This bulk-updates platform naming variants across Cloudflare D1 anime records (e.g., standardizing Crunchyroll, Muse India, and Ani-One labels). Continue?"
+        confirmLabel="Run Cleanup"
+        destructive
+        loading={isNormalizingPlatforms}
+      />
     </div>
   );
 };

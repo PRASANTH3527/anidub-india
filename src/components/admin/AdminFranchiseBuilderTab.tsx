@@ -11,6 +11,7 @@ import {
   X,
   Check,
   Pencil,
+  ChevronDown,
 } from 'lucide-react';
 import { cloudflareApi } from '../../services/cloudflareApi';
 import {
@@ -621,40 +622,43 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
 
       {/* 1. COMPACT SAVED WATCH ORDERS BAR */}
       <section className="rounded-2xl bg-[#161428]/95 border border-purple-500/20 p-3 shadow-lg shadow-black/25">
-        <div className="flex items-center gap-2">
-          <select
-            aria-label="Saved watch orders"
-            data-testid="franchise-series-select"
-            value={selectedKey}
-            disabled={loading}
-            onChange={(e) => handleSelectSeries(e.target.value)}
-            className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#100E1D] border border-purple-500/25 text-sm font-medium text-white focus:outline-none focus:border-purple-400"
-          >
-            {loading ? (
-              <option value="">Loading saved lists...</option>
-            ) : (
-              <>
-                {!selectedKey && (
-                  <option value="">
-                    {savedFranchises.length > 0
-                      ? 'New Watch Order (type anime below)...'
-                      : 'No saved lists — type anime below...'}
-                  </option>
-                )}
-                {savedFranchises.map((f) => (
-                  <option key={f.franchise_key} value={f.franchise_key}>
-                    {f.display_title} ({f.entry_count})
-                  </option>
-                ))}
-              </>
-            )}
-          </select>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <select
+              aria-label="Saved watch orders"
+              data-testid="franchise-series-select"
+              value={selectedKey}
+              disabled={loading}
+              onChange={(e) => handleSelectSeries(e.target.value)}
+              className="w-full min-h-[44px] appearance-none pl-3 pr-9 rounded-xl bg-[#100E1D] border border-purple-500/25 text-sm font-medium text-white focus:outline-none focus:border-purple-400 cursor-pointer"
+            >
+              {loading ? (
+                <option value="">Loading saved lists...</option>
+              ) : (
+                <>
+                  {!selectedKey && (
+                    <option value="">
+                      {savedFranchises.length > 0
+                        ? 'New Watch Order (type anime below)...'
+                        : 'No saved lists — type anime below...'}
+                    </option>
+                  )}
+                  {savedFranchises.map((f) => (
+                    <option key={f.franchise_key} value={f.franchise_key}>
+                      {f.display_title} ({f.entry_count})
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
 
           <button
             type="button"
             data-testid="franchise-new-list-btn"
             onClick={handleStartNewList}
-            className="shrink-0 h-10 px-3.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/40 text-purple-100 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="shrink-0 min-h-[44px] w-full sm:w-auto px-3.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/40 text-purple-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New List</span>
@@ -734,7 +738,7 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
 
                     {/* Title + Type + Year */}
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-white truncate">
+                      <div className="text-sm font-semibold text-white break-words">
                         {item.title}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -879,41 +883,43 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
                   className="rounded-xl bg-[#100E1D] border border-white/10 p-2.5"
                 >
                   {/* Top Line: Order Pill, Poster, Title, Reorder & Delete */}
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-8 h-8 rounded-lg bg-purple-500/20 border border-purple-500/35 text-purple-200 text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-                      #{entry.watch_order || idx + 1}
-                    </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+                      <span className="w-8 h-8 rounded-lg bg-purple-500/20 border border-purple-500/35 text-purple-200 text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+                        #{entry.watch_order || idx + 1}
+                      </span>
 
-                    <div className="w-9 h-12 rounded-lg overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
-                      {posterUrl ? (
-                        <img
-                          src={posterUrl}
-                          alt={entry.title || `Anime #${entry.anime_id}`}
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Film className="w-4 h-4 text-slate-500" />
-                      )}
+                      <div className="w-9 h-12 rounded-lg overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+                        {posterUrl ? (
+                          <img
+                            src={posterUrl}
+                            alt={entry.title || `Anime #${entry.anime_id}`}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Film className="w-4 h-4 text-slate-500" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-white break-words leading-snug">
+                          {entry.title || `Anime #${entry.anime_id}`}
+                        </div>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                          {entry.type && <span>{entry.type}</span>}
+                          {entry.year ? <span className="tabular-nums">{entry.year}</span> : null}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-white truncate">
-                        {entry.title || `Anime #${entry.anime_id}`}
-                      </div>
-                      <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                        {entry.type && <span>{entry.type}</span>}
-                        {entry.year ? <span className="tabular-nums">{entry.year}</span> : null}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center justify-end gap-1.5 shrink-0">
                       <button
                         type="button"
                         aria-label={`Move ${entry.title || entry.anime_id} up`}
                         disabled={idx === 0 || reordering || isDeleting}
                         onClick={() => handleMoveEntry(idx, 'up')}
-                        className="w-8 h-8 rounded-lg bg-white/5 hover:bg-purple-500/25 disabled:opacity-30 border border-white/10 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg bg-white/5 hover:bg-purple-500/25 disabled:opacity-30 border border-white/10 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -922,7 +928,7 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
                         aria-label={`Move ${entry.title || entry.anime_id} down`}
                         disabled={idx === entries.length - 1 || reordering || isDeleting}
                         onClick={() => handleMoveEntry(idx, 'down')}
-                        className="w-8 h-8 rounded-lg bg-white/5 hover:bg-purple-500/25 disabled:opacity-30 border border-white/10 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg bg-white/5 hover:bg-purple-500/25 disabled:opacity-30 border border-white/10 text-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -931,7 +937,7 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
                         aria-label={`Remove ${entry.title || entry.anime_id}`}
                         disabled={reordering || isDeleting}
                         onClick={() => handleDeleteEntry(entry)}
-                        className="w-8 h-8 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-40 border border-rose-500/30 text-rose-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-lg bg-rose-500/15 hover:bg-rose-500/30 disabled:opacity-40 border border-rose-500/30 text-rose-300 inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         {isDeleting ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -943,20 +949,23 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
                   </div>
 
                   {/* Bottom Inline Controls: Relation selector + optional Note (auto-save via PATCH) */}
-                  <div className="mt-2 pt-2 border-t border-white/5 grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-2">
-                    <select
-                      aria-label={`Relation for ${entry.title || entry.anime_id}`}
-                      data-testid={`franchise-row-relation-${idx + 1}`}
-                      value={entry.relation_label}
-                      onChange={(e) => handleInlineRelationChange(entry, e.target.value)}
-                      className="h-8 px-2.5 rounded-lg bg-[#161428] border border-purple-500/25 text-xs font-medium text-cyan-200 focus:outline-none focus:border-purple-400"
-                    >
-                      {relationOptions.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="mt-2 pt-2 border-t border-white/5 grid grid-cols-1 sm:grid-cols-[160px_1fr] gap-2">
+                    <div className="relative">
+                      <select
+                        aria-label={`Relation for ${entry.title || entry.anime_id}`}
+                        data-testid={`franchise-row-relation-${idx + 1}`}
+                        value={entry.relation_label}
+                        onChange={(e) => handleInlineRelationChange(entry, e.target.value)}
+                        className="w-full min-h-[44px] sm:min-h-[36px] appearance-none pl-2.5 pr-9 rounded-lg bg-[#161428] border border-purple-500/25 text-xs font-medium text-cyan-200 focus:outline-none focus:border-purple-400 cursor-pointer"
+                      >
+                        {relationOptions.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-cyan-300/80 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
 
                     <input
                       type="text"
@@ -972,7 +981,7 @@ export const AdminFranchiseBuilderTab: React.FC<AdminFranchiseBuilderTabProps> =
                       }}
                       placeholder="Note (e.g. Watch after S1)"
                       maxLength={140}
-                      className="h-8 px-2.5 rounded-lg bg-[#161428] border border-white/10 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-400"
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg bg-[#161428] border border-white/10 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-400"
                     />
                   </div>
                 </div>

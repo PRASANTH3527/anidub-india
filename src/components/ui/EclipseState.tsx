@@ -208,6 +208,7 @@ export interface ConfirmDialogProps {
   destructive?: boolean;
   isDestructive?: boolean;
   loading?: boolean;
+  children?: React.ReactNode;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -223,6 +224,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   destructive = false,
   isDestructive = false,
   loading = false,
+  children,
 }) => {
   const { t } = useTranslation(['common']);
   const resolvedOpen = Boolean(isOpen ?? open);
@@ -253,7 +255,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         </>
       }
     >
-      <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">{description}</p>
+      <div className="space-y-3">
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">{description}</p>
+        {children}
+      </div>
     </Modal>
   );
 };

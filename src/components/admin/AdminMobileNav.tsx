@@ -137,6 +137,9 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
           onClick={() => setIsMobileStudioOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Content Studio and Tools"
             className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] rounded-t-2xl p-4 pb-6 space-y-3 shadow-2xl max-h-[82vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
@@ -174,13 +177,13 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
                 [
                   {
                     id: 'imdb_checker',
-                    label: 'IMDb Ratings Checker',
+                    label: 'IMDb & Diagnostics',
                     sub: 'Live IMDb / MAL rating audit & batch sync',
                     icon: Star,
                   },
                   {
                     id: 'data_health',
-                    label: 'Data Health QA',
+                    label: 'Data Health',
                     sub: 'Artwork, OTT links, duplicates & platform cleanup',
                     icon: ShieldCheck,
                   },
@@ -253,6 +256,9 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
           onClick={() => setIsMobileMoreOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Admin Operations and System"
             className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] rounded-t-2xl p-4 pb-6 space-y-3 shadow-2xl max-h-[82vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
@@ -273,8 +279,8 @@ export const AdminMobileNav: React.FC<AdminMobileNavProps> = ({
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'analytics', label: 'Analytics 2.0', icon: BarChart3 },
-                  { id: 'backup', label: 'Backup Center', icon: Download },
+                  { id: 'analytics', label: 'Edge Analytics', icon: BarChart3 },
+                  { id: 'backup', label: 'Bulk CSV & Backup', icon: Download },
                   { id: 'settings', label: 'Telegram & Settings', icon: Settings },
                 ] as const
               ).map((item) => {

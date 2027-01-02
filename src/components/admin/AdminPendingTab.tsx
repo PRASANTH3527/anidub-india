@@ -15,6 +15,7 @@ import {
   isPendingSubmission,
   isValidPosterUrl,
 } from '../../utils/moderationStatus';
+import { splitPlatformTags } from '../../utils/adminUiHelpers';
 
 export interface AdminPendingTabProps {
   pendingItems: any[];
@@ -107,13 +108,22 @@ export const AdminPendingTab: React.FC<AdminPendingTabProps> = ({
                       <h4 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base truncate">
                         {item.title}
                       </h4>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        Platform:{' '}
-                        <span className="text-[var(--text-primary)] font-semibold">
-                          {item.platform || 'Unverified'}
-                        </span>{' '}
-                        • By: {item.submittedBy || 'Community'} • {item.date || 'Recently'}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)] mt-1">
+                        <span>Platform:</span>
+                        {splitPlatformTags(item.platform, item.streaming_partners).length > 0 ? (
+                          splitPlatformTags(item.platform, item.streaming_partners).map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-1.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-bold text-cyan-400"
+                            >
+                              {tag}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[var(--text-primary)] font-semibold">Unverified</span>
+                        )}
+                        <span>• By: {item.submittedBy || 'Community'} • {item.date || 'Recently'}</span>
+                      </div>
                     </div>
 
                     <div className="space-y-1">

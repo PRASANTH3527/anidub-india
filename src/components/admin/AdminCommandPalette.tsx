@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { AdminActiveTab } from './types';
 import { isLiveCatalogEntry, isValidPosterUrl } from '../../utils/moderationStatus';
+import { splitPlatformTags } from '../../utils/adminUiHelpers';
 
 export interface AdminCommandPaletteProps {
   isOpen: boolean;
@@ -391,7 +392,7 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
                         {anime.title}
                       </div>
                       <div className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
-                        #{anime.id} • ★ {anime.rating || '8.5'} • {anime.platform || 'Crunchyroll'}
+                        #{anime.id} • ★ {anime.rating || '8.5'} • {splitPlatformTags(anime.platform, anime.streaming_partners).join(' · ') || 'Crunchyroll'}
                       </div>
                     </div>
                   </div>

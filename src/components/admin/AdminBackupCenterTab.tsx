@@ -11,6 +11,7 @@ import {
   HelpCircle,
   Loader2,
   RefreshCw,
+  ChevronDown,
 } from 'lucide-react';
 import { cloudflareApi } from '../../services/cloudflareApi';
 import {
@@ -20,6 +21,8 @@ import {
 } from '../../utils/adminPhase3Intelligence';
 import type { CsvDryRunSummary } from '../../utils/adminOpsPro';
 import { generateFailedCsvRowsExport } from '../../utils/adminPhase35Polish';
+import { ConfirmDialog } from '../ui/EclipseState';
+import { buildCsvImportPreviewSummary } from '../../utils/adminSafetyHelpers';
 
 export interface AdminBackupCenterTabProps {
   onFallbackExportCsv: () => void;
@@ -95,9 +98,11 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [isExportingJson, setIsExportingJson] = useState(false);
 
-  // Direct CSV Paste Input State (Restored Legacy Bulk CSV Feature)
+  // Direct CSV Paste Input State (collapsible accordion, collapsed on mobile by default)
   const [pastedCsvText, setPastedCsvText] = useState<string>('');
-  const [showPasteBox, setShowPasteBox] = useState<boolean>(initialFocusSection === 'csv');
+  const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
+  const [showSqlExportAccordion, setShowSqlExportAccordion] = useState<boolean>(false);
+  const [confirmCsvImportOpen, setConfirmCsvImportOpen] = useState<boolean>(false);
   const csvSectionRef = useRef<HTMLDivElement>(null);
 
   // JSON Backup Dry-Run Validator State
@@ -109,7 +114,8 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
 
   useEffect(() => {
     if (initialFocusSection === 'csv') {
-      setShowPasteBox(true);
+      const isDesktop = typeof window === 'undefined' ? true : window.innerWidth >= 768;
+      if (isDesktop) setShowPasteBox(true);
       csvSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [initialFocusSection]);
@@ -348,7 +354,7 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {/* Action 1: Server-Side Catalog CSV Export */}
           <button
             type="button"
@@ -426,27 +432,48 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
               Verify table counts &amp; schema compatibility without writing to D1.
             </p>
           </button>
+        </div>
 
-          {/* Action 4: D1 SQL Backup */}
+        {/* Collapsible Accordion: Export D1 SQL Statements */}
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 overflow-hidden">
           <button
             type="button"
-            data-testid="backup-export-sql-btn"
-            onClick={onExportSql}
-            className="min-h-[48px] p-4 rounded-2xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left space-y-1.5 transition-all cursor-pointer"
+            data-testid="backup-sql-accordion-toggle"
+            aria-expanded={showSqlExportAccordion}
+            onClick={() => setShowSqlExportAccordion((prev) => !prev)}
+            className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase text-sky-500">
-                4. D1 SQL Dump
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="w-4 h-4 text-sky-500 shrink-0" />
+              <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                Export D1 SQL Statements
               </span>
-              <Database className="w-4 h-4 text-sky-500" />
+              <span className="hidden sm:inline text-[11px] font-semibold text-[var(--text-secondary)]">
+                (Advanced Dump)
+              </span>
             </div>
-            <div className="text-sm font-bold text-[var(--text-primary)]">
-              Export D1 SQL Statements
-            </div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Generate idempotent INSERT OR REPLACE SQL statements.
-            </p>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-secondary)] shrink-0 transition-transform ${
+                showSqlExportAccordion ? 'rotate-180' : ''
+              }`}
+            />
           </button>
+          {showSqlExportAccordion && (
+            <div className="px-4 pb-4 pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Generate idempotent <code className="font-mono">INSERT OR REPLACE</code> SQL statements for disaster recovery or offline inspection.
+              </p>
+              <button
+                type="button"
+                data-testid="backup-export-sql-btn"
+                onClick={onExportSql}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-500 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download SQL Dump</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* JSON Backup Validator Dry-Run Result Panel */}
@@ -549,14 +576,6 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              data-testid="backup-toggle-paste-csv-btn"
-              onClick={() => setShowPasteBox((prev) => !prev)}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
-            >
-              {showPasteBox ? 'Hide Paste Box' : 'Paste CSV Text'}
-            </button>
-            <button
-              type="button"
               data-testid="backup-upload-csv-btn"
               onClick={onTriggerCsvUpload}
               disabled={isUploadingCsv}
@@ -572,12 +591,33 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
           </div>
         </div>
 
-        {/* Direct CSV Paste Input */}
-        {showPasteBox && (
-          <div
-            data-testid="csv-paste-panel"
-            className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3"
+        {/* Collapsible Accordion: Direct CSV Paste Input */}
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 overflow-hidden">
+          <button
+            type="button"
+            data-testid="backup-toggle-paste-csv-btn"
+            aria-expanded={showPasteBox}
+            onClick={() => setShowPasteBox((prev) => !prev)}
+            className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
           >
+            <div className="flex items-center gap-2 min-w-0">
+              <FileSpreadsheet className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                Paste CSV Text
+              </span>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-secondary)] shrink-0 transition-transform ${
+                showPasteBox ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {showPasteBox && (
+            <div
+              data-testid="csv-paste-panel"
+              className="p-4 border-t border-[var(--border-subtle)] space-y-3"
+            >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="admin-csv-paste-textarea"
@@ -637,8 +677,9 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
                 </button>
               </div>
             </div>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
 
         {/* Safe CSV Dry-Run Report Preview */}
         {csvDryRunReport && (
@@ -771,11 +812,12 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="backup-commit-csv-btn"
                   disabled={isUploadingCsv || csvDryRunReport.validCount === 0}
-                  onClick={onCommitStagedCsv}
+                  onClick={() => setConfirmCsvImportOpen(true)}
                   className="min-h-[44px] px-5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] text-xs font-extrabold cursor-pointer disabled:opacity-50"
                 >
-                  Commit {csvDryRunReport.validCount} Valid Rows to Pending Queue
+                  Import CSV ({csvDryRunReport.validCount} Valid Rows)
                 </button>
               </div>
             </div>
@@ -801,6 +843,61 @@ export const AdminBackupCenterTab: React.FC<AdminBackupCenterTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Explicit Confirmation Modal with Dry-Run Row Summary Preview */}
+      {csvDryRunReport && (() => {
+        const preview = buildCsvImportPreviewSummary(csvDryRunReport);
+        return (
+          <ConfirmDialog
+            isOpen={confirmCsvImportOpen}
+            onClose={() => setConfirmCsvImportOpen(false)}
+            onConfirm={() => {
+              setConfirmCsvImportOpen(false);
+              onCommitStagedCsv();
+            }}
+            title={`Import ${preview.validCount} CSV Row${preview.validCount === 1 ? '' : 's'}?`}
+            description="Review the dry-run summary below before committing valid rows into the Pending Moderation queue."
+            confirmLabel={`Import ${preview.validCount} Valid Rows`}
+            loading={isUploadingCsv}
+          >
+            <div
+              data-testid="csv-import-confirm-summary"
+              className="space-y-2.5 text-xs"
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-bold tabular-nums">
+                <div className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-center">
+                  <div className="text-[10px] text-[var(--text-secondary)] uppercase">Total</div>
+                  <div className="text-sm font-black">{preview.totalRows}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-center text-emerald-500">
+                  <div className="text-[10px] uppercase">Valid</div>
+                  <div className="text-sm font-black">{preview.validCount}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-center text-amber-500">
+                  <div className="text-[10px] uppercase">Duplicates</div>
+                  <div className="text-sm font-black">{preview.duplicateCount}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-red-500/15 border border-red-500/30 text-center text-red-500">
+                  <div className="text-[10px] uppercase">Errors</div>
+                  <div className="text-sm font-black">{preview.invalidCount}</div>
+                </div>
+              </div>
+              {preview.sampleValidTitles.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-[var(--text-secondary)]">
+                    Sample Valid Rows
+                  </div>
+                  <ul className="space-y-0.5 text-[var(--text-primary)] font-semibold">
+                    {preview.sampleValidTitles.map((title, idx) => (
+                      <li key={idx} className="truncate">• {title}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
     </div>
   );
 };

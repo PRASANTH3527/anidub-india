@@ -67,7 +67,7 @@ export const AdminDesktopSidebar: React.FC<AdminDesktopSidebarProps> = ({
         type="button"
         onClick={onToggleCollapse}
         aria-label={isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-        className="min-w-[40px] min-h-[40px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center mx-auto"
+        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center mx-auto"
       >
         {isSidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
       </button>
@@ -91,7 +91,7 @@ export const AdminDesktopSidebar: React.FC<AdminDesktopSidebarProps> = ({
                 data-testid={`admin-nav-${item.id}`}
                 onClick={() => onSelectNavTab(item.id)}
                 title={item.label}
-                className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2.5 transition-all ${
+                className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2.5 transition-all ${
                   isActive
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary,#fff)] shadow-xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
@@ -125,7 +125,7 @@ export const AdminDesktopSidebar: React.FC<AdminDesktopSidebarProps> = ({
         data-testid="admin-diagnostics-trigger"
         onClick={onOpenDiagnostics}
         title="Open Diagnostics Drawer"
-        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2.5 cursor-pointer"
+        className="w-full min-h-[44px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2.5 cursor-pointer"
       >
         <Terminal className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
         {!isSidebarCollapsed && <span>Diagnostics</span>}
@@ -135,7 +135,7 @@ export const AdminDesktopSidebar: React.FC<AdminDesktopSidebarProps> = ({
           type="button"
           onClick={onNavigateHome}
           title="Exit to Site"
-          className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2.5 cursor-pointer"
+          className="w-full min-h-[44px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2.5 cursor-pointer"
         >
           <ExternalLink className="w-4 h-4 shrink-0" />
           {!isSidebarCollapsed && <span>Exit to Site</span>}
@@ -146,7 +146,7 @@ export const AdminDesktopSidebar: React.FC<AdminDesktopSidebarProps> = ({
           type="button"
           onClick={onLogout}
           title="Lock Admin"
-          className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-600 dark:text-red-400 flex items-center gap-2.5 cursor-pointer"
+          className="w-full min-h-[44px] px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-600 dark:text-red-400 flex items-center gap-2.5 cursor-pointer"
         >
           <LogOut className="w-4 h-4 shrink-0" />
           {!isSidebarCollapsed && <span>Lock Admin</span>}
@@ -217,7 +217,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
         type="button"
         data-testid="admin-quick-search-trigger"
         onClick={onOpenCommandPalette}
-        className="w-10 h-10 sm:w-auto sm:min-h-[40px] sm:px-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        className="min-w-[44px] min-h-[44px] sm:w-auto sm:px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         aria-label="Command Palette (Ctrl+K)"
         title="Command Palette (Ctrl+K)"
       >
@@ -232,7 +232,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
         type="button"
         data-testid="admin-topbar-terminal-btn"
         onClick={onToggleDiagnostics}
-        className="relative w-10 h-10 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-cyan-400 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+        className="relative min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-cyan-400 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
         aria-label="Open Live System Terminal"
         title="Live System Terminal (>_)"
       >
@@ -244,7 +244,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
         type="button"
         data-testid="admin-topbar-refresh-btn"
         onClick={onRefreshLiveD1}
-        className="w-10 h-10 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center cursor-pointer transition-colors"
+        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center cursor-pointer transition-colors"
         aria-label="Refresh Live D1 Records"
         title="Refresh Live D1 Records"
       >
@@ -255,7 +255,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
         type="button"
         data-testid="admin-theme-toggle"
         onClick={onOpenAppearance}
-        className="hidden sm:inline-flex min-w-[40px] min-h-[40px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] items-center justify-center cursor-pointer transition-colors"
+        className="hidden sm:inline-flex min-w-[44px] min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] items-center justify-center cursor-pointer transition-colors"
         aria-label={`Switch Theme (${themeDisplayName})`}
         title={`Theme: ${themeDisplayName}`}
       >
@@ -266,7 +266,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
         type="button"
         data-testid="admin-header-add-anime-btn"
         onClick={onOpenAddAnime}
-        className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-sm shadow-purple-600/25"
+        className="hidden sm:inline-flex min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-sm shadow-purple-600/25"
         aria-label="Add Anime"
       >
         <Plus className="w-4 h-4 shrink-0" />
@@ -278,7 +278,7 @@ export const AdminTopBar: React.FC<AdminTopBarProps> = ({
           type="button"
           data-testid="admin-exit-to-site-btn"
           onClick={onNavigateHome}
-          className="w-10 h-10 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-400 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+          className="min-w-[44px] min-h-[44px] rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-400 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
           aria-label="Exit to Site"
           title="Exit to Site"
         >

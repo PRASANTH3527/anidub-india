@@ -14,7 +14,9 @@ import {
   Loader2,
   Upload,
   AlertTriangle,
+  MoreVertical,
 } from 'lucide-react';
+import { ConfirmDialog } from '../ui/EclipseState';
 import { cloudflareApi } from '../../services/cloudflareApi';
 import { uploadToImgBB } from '../../utils/imgbb';
 import {
@@ -47,9 +49,24 @@ export const AdminCommunityCatalogTab: React.FC = () => {
   const [isUploadingPoster, setIsUploadingPoster] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Delete confirm state
+  // Delete confirm & overflow menu state
   const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<CommunityAnimeRecord | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const handlePointerDown = () => setOpenMenuId(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [openMenuId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -434,16 +451,50 @@ export const AdminCommunityCatalogTab: React.FC = () => {
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => setConfirmDeleteEntry(entry)}
-                      aria-label={`Delete ${entry.title}`}
-                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold text-rose-500 cursor-pointer disabled:opacity-50"
+                    {/* Overflow Menu (...) for destructive Delete action */}
+                    <div
+                      className="relative"
+                      onPointerDown={(e) => e.stopPropagation()}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-haspopup="menu"
+                        aria-expanded={openMenuId === entry.id}
+                        aria-label={`More actions for ${entry.title}`}
+                        data-testid={`community-catalog-more-${entry.id}`}
+                        onClick={() =>
+                          setOpenMenuId((prev) => (prev === entry.id ? null : entry.id))
+                        }
+                        className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+
+                      {openMenuId === entry.id && (
+                        <div
+                          role="menu"
+                          data-testid={`community-catalog-menu-${entry.id}`}
+                          className="absolute right-0 mt-1.5 w-44 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-30"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isBusy}
+                            data-testid={`community-catalog-delete-${entry.id}`}
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setConfirmDeleteEntry(entry);
+                            }}
+                            aria-label={`Delete ${entry.title}`}
+                            className="w-full min-h-[44px] px-3 rounded-lg hover:bg-rose-500/15 text-xs font-bold text-rose-500 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Delete entry</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -600,56 +651,23 @@ export const AdminCommunityCatalogTab: React.FC = () => {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {confirmDeleteEntry && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm delete community anime"
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
-                  Delete “{confirmDeleteEntry.title}”?
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  This permanently removes the community catalog entry and all{' '}
-                  {confirmDeleteEntry.contributor_count} contributor vote
-                  {confirmDeleteEntry.contributor_count === 1 ? '' : 's'}. Users’ private Personal Tracker items are unaffected.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setConfirmDeleteEntry(null)}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => void handleConfirmDelete()}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                {isDeleting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Trash2 className="w-3.5 h-3.5" />
-                )}
-                <span>Delete</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Reusable Delete Confirmation Modal */}
+      <ConfirmDialog
+        isOpen={Boolean(confirmDeleteEntry)}
+        onClose={() => {
+          if (!isDeleting) setConfirmDeleteEntry(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+        title={confirmDeleteEntry ? `Delete "${confirmDeleteEntry.title}"?` : 'Delete entry?'}
+        description={
+          confirmDeleteEntry
+            ? `This permanently removes the community catalog entry and all ${confirmDeleteEntry.contributor_count} contributor vote${confirmDeleteEntry.contributor_count === 1 ? '' : 's'}. Users' private Personal Tracker items are unaffected.`
+            : ''
+        }
+        confirmLabel="Delete Permanently"
+        destructive
+        loading={isDeleting}
+      />
     </div>
   );
 };

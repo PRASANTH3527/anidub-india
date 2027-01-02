@@ -38,6 +38,7 @@ import {
   isPublicLiveRecord,
   isValidPosterUrl,
 } from '../../utils/moderationStatus';
+import { splitPlatformTags } from '../../utils/adminUiHelpers';
 
 interface SavedCatalogFilterPreset {
   id: string;
@@ -584,13 +585,14 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               aria-label="Filter by Status"
-              className="w-full min-h-[44px] pl-8 pr-6 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
+              className="w-full min-h-[44px] appearance-none pl-8 pr-9 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
             >
               <option value="All">All Status</option>
               <option value="Airing">Airing</option>
               <option value="Completed">Completed</option>
               <option value="Upcoming">Upcoming</option>
             </select>
+            <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 
           <div className="lg:col-span-3 relative">
@@ -599,7 +601,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               value={filterLanguage}
               onChange={(e) => setFilterLanguage(e.target.value)}
               aria-label="Filter by Language"
-              className="w-full min-h-[44px] pl-8 pr-6 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
+              className="w-full min-h-[44px] appearance-none pl-8 pr-9 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
             >
               <option value="All">All Languages</option>
               <option value="Unverified">Unverified (No Dubs)</option>
@@ -609,6 +611,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                 </option>
               ))}
             </select>
+            <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 
           <div className="lg:col-span-2 relative">
@@ -617,7 +620,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
               aria-label="Sort Catalog"
-              className="w-full min-h-[44px] pl-8 pr-6 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
+              className="w-full min-h-[44px] appearance-none pl-8 pr-9 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:border-purple-500 cursor-pointer"
             >
               <option value="popularity">Sort: Popularity</option>
               <option value="id_desc">Sort: Newest ID</option>
@@ -625,6 +628,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               <option value="rating">Sort: Highest Rated</option>
               <option value="title">Sort: Title (A–Z)</option>
             </select>
+            <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </div>
 
@@ -907,18 +911,22 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
             </button>
 
             <div className="flex items-center gap-1.5">
-              <select
-                value={bulkLanguage}
-                onChange={(e) => setBulkLanguage(e.target.value)}
-                disabled={isBulkProcessing}
-                className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)]"
-              >
-                {OFFICIAL_INDIAN_LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    + {lang}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  value={bulkLanguage}
+                  onChange={(e) => setBulkLanguage(e.target.value)}
+                  disabled={isBulkProcessing}
+                  aria-label="Select bulk dub language"
+                  className="min-h-[44px] appearance-none pl-2.5 pr-9 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                >
+                  {OFFICIAL_INDIAN_LANGUAGES.map((lang) => (
+                    <option key={lang} value={lang}>
+                      + {lang}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -1006,10 +1014,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               : typeof anime.languages === 'string' && anime.languages.trim()
                 ? anime.languages.split(',').map((s: string) => s.trim()).filter(Boolean)
                 : [];
-            const platformBadge =
-              (typeof anime.platform === 'string' && anime.platform.trim()) ||
-              (Array.isArray(anime.streaming_partners) && anime.streaming_partners[0]?.name) ||
-              'Crunchyroll';
+            const platformTags = splitPlatformTags(anime.platform, anime.streaming_partners);
 
             return (
               <div
@@ -1096,9 +1101,16 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-extrabold text-amber-400">
                             ★ {anime.rating || '8.5'}
                           </span>
-                          <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-extrabold text-cyan-400 truncate max-w-[140px]">
-                            {platformBadge}
-                          </span>
+                          <div className="flex flex-wrap gap-1 min-w-0">
+                            {platformTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-extrabold text-cyan-400 break-words"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
                         </>
                       )}
                       {visibleColumns.status && (
@@ -1157,24 +1169,25 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onToggleVisibility(anime)}
+                            aria-label={isPublished ? `Hide ${anime.title}` : `Publish ${anime.title}`}
                             title={isPublished ? 'Published (click to hide)' : 'Hidden (click to publish)'}
-                            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                            className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
                               isPublished
                                 ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
                                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                             }`}
                           >
                             {isPublished ? (
-                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <CheckCircle2 className="w-4 h-4" />
                             ) : (
-                              <EyeOff className="w-3.5 h-3.5" />
+                              <EyeOff className="w-4 h-4" />
                             )}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => handleEditWithScrollSave(anime)}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-extrabold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer transition-colors"
+                          className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-extrabold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <Edit3 className="w-3.5 h-3.5 text-purple-400" />
                           <span>Edit</span>
@@ -1183,7 +1196,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           type="button"
                           onClick={() => onDeleteCatalogAnime(Number(anime.id), anime.title)}
                           aria-label={`Delete ${anime.title}`}
-                          className="min-w-[38px] min-h-[38px] rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 flex items-center justify-center cursor-pointer transition-colors"
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 flex items-center justify-center cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

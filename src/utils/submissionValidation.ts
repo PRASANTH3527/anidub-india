@@ -72,7 +72,9 @@ export function decodeBase64ToBytes(base64: string): Uint8Array | null {
       }
       return bytes;
     }
-    const buf = Buffer.from(normalized, 'base64');
+    const nodeBuffer = (globalThis as { Buffer?: { from(input: string, encoding: string): Uint8Array } }).Buffer;
+    if (!nodeBuffer) return null;
+    const buf = nodeBuffer.from(normalized, 'base64');
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   } catch {
     return null;

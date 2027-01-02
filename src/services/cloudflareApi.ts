@@ -3119,7 +3119,7 @@ class CloudflareApiService {
   /**
    * TELEGRAM: Updates bot credentials (Admin Auth Required)
    */
-  public async updateTelegramSettings(payload: { token: string; chatId: string }): Promise<{
+  public async updateTelegramSettings(payload: { token?: string; chatId?: string }): Promise<{
     success?: boolean;
     configured?: boolean;
     botTokenSet?: boolean;
