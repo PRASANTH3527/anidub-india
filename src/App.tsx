@@ -1552,9 +1552,6 @@ export default function App() {
         />
       </Suspense>
 
-      {/* OFFLINE STATUS INDICATOR (PWA) */}
-      <OfflineIndicator />
-
       {/* 1. PUBLIC NAVBAR & PUBLIC BOTTOM NAV (Completely hidden inside /admin* routes) */}
       {!isAdminRouteActive && (
         <Navbar
@@ -1593,8 +1590,11 @@ export default function App() {
         />
       )}
 
-      {/* FLOATING DISMISSIBLE PWA INSTALL BOTTOM SHEET (Visit #2+ only; 0px beneath header on all routes) */}
-      {!isAdminRouteActive && <PwaInstallBanner />}
+      {/* OFFLINE STATUS INDICATOR (Slim sticky top bar directly beneath header, z-30) */}
+      <OfflineIndicator hasMobileHeader={isAdminRouteActive ? false : activeTab !== 'chat'} />
+
+      {/* FLOATING DISMISSIBLE PWA INSTALL BOTTOM SHEET (Visit #2+ only; suppressed on /anime/:slug & short landscape viewports) */}
+      {!isAdminRouteActive && <PwaInstallBanner isAnimeDetailRoute={isDetailRouteActive} />}
 
       {/* 2. ADMIN DASHBOARD (Protected strictly by Clerk Admin Auth) */}
       {isAdminWorkspaceMounted && (

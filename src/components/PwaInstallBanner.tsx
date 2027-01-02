@@ -1,7 +1,26 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Share, PlusSquare, Smartphone, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePwaInstall } from '../hooks/usePWAInstall';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+
+export const PWA_MIN_VIEWPORT_HEIGHT = 500;
+
+export function isAnimeDetailPathname(pathname: string): boolean {
+  return /^\/anime\/[^/]+/i.test(String(pathname || '').trim());
+}
+
+export function shouldSuppressPwaInstallBanner(params: {
+  isStandalone: boolean;
+  isDetailRoute: boolean;
+  isShortViewport: boolean;
+}): boolean {
+  return Boolean(params.isStandalone || params.isDetailRoute || params.isShortViewport);
+}
+
+export interface PwaInstallBannerProps {
+  isAnimeDetailRoute?: boolean;
+}
 
 export interface PwaInstallGuideModalProps {
   isOpen: boolean;
@@ -104,7 +123,9 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
   );
 };
 
-export const PwaInstallBanner: React.FC = () => {
+export const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({
+  isAnimeDetailRoute = false,
+}) => {
   const { t } = useTranslation(['common']);
   const {
     isStandalone,
@@ -115,8 +136,40 @@ export const PwaInstallBanner: React.FC = () => {
     dismissBanner,
     triggerInstall,
   } = usePwaInstall();
+  const isShortMedia = useMediaQuery(`(max-height: ${PWA_MIN_VIEWPORT_HEIGHT - 1}px)`);
+  const [isShortWindow, setIsShortWindow] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight < PWA_MIN_VIEWPORT_HEIGHT : false
+  );
+  const [isDetailPath, setIsDetailPath] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAnimeDetailPathname(window.location.pathname) : false
+  );
 
-  if (isStandalone) return null;
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncViewportAndRoute = () => {
+      setIsShortWindow(window.innerHeight < PWA_MIN_VIEWPORT_HEIGHT);
+      setIsDetailPath(isAnimeDetailPathname(window.location.pathname));
+    };
+    syncViewportAndRoute();
+    window.addEventListener('resize', syncViewportAndRoute);
+    window.addEventListener('orientationchange', syncViewportAndRoute);
+    window.addEventListener('popstate', syncViewportAndRoute);
+    return () => {
+      window.removeEventListener('resize', syncViewportAndRoute);
+      window.removeEventListener('orientationchange', syncViewportAndRoute);
+      window.removeEventListener('popstate', syncViewportAndRoute);
+    };
+  }, []);
+
+  if (
+    shouldSuppressPwaInstallBanner({
+      isStandalone,
+      isDetailRoute: Boolean(isAnimeDetailRoute || isDetailPath),
+      isShortViewport: Boolean(isShortMedia || isShortWindow),
+    })
+  ) {
+    return null;
+  }
 
   return (
     <>

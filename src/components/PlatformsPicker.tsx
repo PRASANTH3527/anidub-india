@@ -10,6 +10,7 @@ import {
   getIndianOttPriceInfo,
   type BestValueOttRecommendation,
 } from '../utils/ottOptimizer';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 export type OfficialPlatformId =
   | (typeof SUBSCRIPTION_OTT_IDS)[number]
@@ -18,6 +19,7 @@ export type OfficialPlatformId =
 export interface OfficialPlatformVisual {
   id: OfficialPlatformId;
   name: string;
+  displayLabel?: string;
   shortLabel: string;
   group: 'subscription' | 'free';
   bgClass: string;
@@ -155,6 +157,7 @@ export const FREE_OFFICIAL_PLATFORM_CONFIGS: readonly OfficialPlatformVisual[] =
   {
     id: 'Ani-One India',
     name: 'Ani-One India',
+    displayLabel: 'Ani-One',
     shortLabel: 'A1',
     group: 'free',
     bgClass: 'bg-gradient-to-br from-[#0D9488] to-[#06B6D4]',
@@ -169,6 +172,7 @@ export const FREE_OFFICIAL_PLATFORM_CONFIGS: readonly OfficialPlatformVisual[] =
   {
     id: 'Amazon MX Player',
     name: 'Amazon MX Player',
+    displayLabel: 'MX Player',
     shortLabel: 'MX',
     group: 'free',
     bgClass: 'bg-[#0073E6]',
@@ -257,41 +261,11 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [coverageCardState, setCoverageCardState] = useState<'idle' | 'generating' | 'saved'>('idle');
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    if (typeof window.matchMedia === 'function') {
-      return window.matchMedia('(max-width: 639px)').matches;
-    }
-    return window.innerWidth < 640;
-  });
+  const isMobileViewport = useMediaQuery('(max-width: 639px)');
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState<boolean>(false);
   const dragStartYRef = useRef<number | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const updateViewport = () => {
-      if (typeof window.matchMedia === 'function') {
-        setIsMobileViewport(window.matchMedia('(max-width: 639px)').matches);
-      } else {
-        setIsMobileViewport(window.innerWidth < 640);
-      }
-    };
-    updateViewport();
-    if (typeof window.matchMedia === 'function') {
-      const mql = window.matchMedia('(max-width: 639px)');
-      const listener = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
-      if (typeof mql.addEventListener === 'function') {
-        mql.addEventListener('change', listener);
-        return () => mql.removeEventListener('change', listener);
-      }
-      mql.addListener(listener);
-      return () => mql.removeListener(listener);
-    }
-    window.addEventListener('resize', updateViewport);
-    return () => window.removeEventListener('resize', updateViewport);
-  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -377,30 +351,32 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
         type="button"
         onClick={() => onTogglePlatform(platform.id)}
         aria-pressed={isSelected}
+        aria-label={platform.name}
+        title={platform.name}
         data-testid={`platform-option-${platform.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-        className={`min-h-[48px] px-2.5 py-2 rounded-[12px] border flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+        className={`min-h-[48px] px-2 sm:px-2.5 py-2 rounded-[12px] border flex items-center gap-1.5 sm:gap-2.5 text-left transition-all duration-150 active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
           isSelected
             ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)] text-[var(--text-primary)] shadow-xs'
             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 text-[var(--text-primary)]'
         }`}
       >
         <span
-          className={`relative w-8 h-8 rounded-full border flex items-center justify-center shrink-0 shadow-xs ${platform.bgClass} ${platform.textClass} ${platform.borderClass}`}
+          className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center shrink-0 shadow-xs ${platform.bgClass} ${platform.textClass} ${platform.borderClass}`}
         >
           {platform.glyph}
         </span>
         <span className="flex-1 min-w-0">
-          <span className="block text-[12px] font-bold leading-tight truncate">
-            {platform.name}
+          <span className="block text-[11.5px] sm:text-[12px] font-bold leading-tight whitespace-nowrap truncate">
+            {platform.displayLabel || platform.name}
           </span>
           {platform.group === 'free' ? (
-            <span className="block text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5">
+            <span className="block text-[9px] sm:text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5">
               Free Official
             </span>
           ) : (() => {
             const priceInfo = getIndianOttPriceInfo(platform.id);
             return priceInfo ? (
-              <span className="block text-[9.5px] font-semibold text-[var(--text-secondary)] leading-tight mt-0.5 tabular-nums">
+              <span className="block text-[9px] sm:text-[9.5px] font-semibold text-[var(--text-secondary)] leading-tight mt-0.5 tabular-nums">
                 From {priceInfo.priceLabel}
               </span>
             ) : null;
@@ -408,13 +384,13 @@ export const PlatformsPicker: React.FC<PlatformsPickerProps> = ({
         </span>
         <span
           aria-hidden="true"
-          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+          className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
             isSelected
               ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[var(--accent-on-primary)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
           }`}
         >
-          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+          {isSelected && <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />}
         </span>
       </button>
     );

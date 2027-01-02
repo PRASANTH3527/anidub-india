@@ -112,7 +112,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   );
 };
 
-export const OfflineIndicator: React.FC = () => {
+export interface OfflineIndicatorProps {
+  hasMobileHeader?: boolean;
+}
+
+export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({
+  hasMobileHeader = true,
+}) => {
   const isOnline = useOnlineStatus();
   if (isOnline) return null;
 
@@ -120,10 +126,13 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 md:bottom-4 left-4 z-[90] flex items-center gap-2 rounded-xl bg-amber-500/95 border border-amber-300/40 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-xl backdrop-blur-md"
+      data-testid="offline-mode-bar"
+      className={`sticky ${
+        hasMobileHeader ? 'top-[56px] lg:top-[64px]' : 'top-0 lg:top-[64px]'
+      } z-30 w-full flex items-center justify-center gap-2 bg-amber-500/95 border-b border-amber-300/60 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-sm backdrop-blur-md`}
     >
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode — Showing cached data</span>
+      <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span className="truncate">Offline Mode — Showing cached data</span>
     </div>
   );
 };

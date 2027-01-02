@@ -18,8 +18,8 @@ test('Mobile Upgrade 1: PlatformsPicker conditionally mounts only ONE dialog ins
     'utf8'
   );
 
-  // Single conditional mount based on viewport breakpoint
-  assert.match(src, /matchMedia\('\(max-width: 639px\)'\)/);
+  // Single conditional mount based on viewport breakpoint media-query hook
+  assert.match(src, /useMediaQuery\('\(max-width: 639px\)'\)/);
   assert.match(src, /\{isOpen\s*&&\s*\(isMobileViewport\s*\?/s);
   assert.ok(src.includes('data-testid="platforms-picker-sheet"'));
   assert.ok(src.includes('data-testid="platforms-picker-popover"'));
